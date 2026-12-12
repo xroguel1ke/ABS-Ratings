@@ -273,6 +273,98 @@ RE_FROM_AUTHOR661A = re.compile(r"(?i)(?:^|[.!?]\s+|\bin\s+)(?:the|an?|this)\s+(
                                 r"(?P<name>(?-i:[A-Z])[\w.'’-]*(?:\s+(?-i:[A-Z])[\w.'’-]*){0,3})(?:\s+for\s+(?:19|20)\d\d)?\W*$")
 
 
+# F662A (corpus batch 17 part A, review300_g18 / g19 / g20 = 900 never-seen imports, code a4e43b5; German 2026 new releases): ONE ad /
+# blurb / award / credit test for a line or a part, the form ANYWHERE in it (blurb660a judges a ' - ' line only by a match at its start,
+# the parts alone): pitch words ('Must-Listen', 'Suchtpotenzial', '… geht weiter!', 'Die dänische Antwort auf "X"', 'Nervenkitzel
+# garantiert!', '… ist Kult!', 'die perfekte Sommerlektüre', 'beste Küstenkrimi-Unterhaltun[g]', '… des Sommers'), heads ('Das fulminante
+# Finale der … Dilogie', 'Die Fortsetzung der epischen Dark Fantasy', 'Das Debüt der irischen Kultautorin', 'Der neue Roman der …'), author
+# credits with any prefix and typos ('von Bestellerautrin', 'vom Erfolgsautor von »X«', 'von »Zimt«-Autorin', 'der Autorin von »X«', 'Die
+# deutsche Ausgabe der …'), award / sales lines ('Nominiert für …', 'Shortlist …', 'Buchpreis', '130 Auflagen', 'verkaufte Bücher', 'Das
+# Buchereignis des Jahres'), credits ('Volltextlesung von X', 'Foreword by X'), 'Mit exklusivem Bonuskapitel!', a genre word with a German
+# ad adjective ('Spannender Abenteuer-Roman', 'Fesselnde Dark Academia Fantasy'), an adjective list ('Witzig, spannend, very British'), age
+# lines ('Für Kinder ab 10 Jahren', '… Fantasy-Abenteuer ab 10'), quoted fans ('für alle »Nussknacker«-Fans'), English 'Crime Grant
+# Finalist', 'Read the brilliant … from the Queen of Crime Drama', 'A gorgeously uplifting story of new beginnings!' and the book's OWN
+# author named at the end after von / by / des / der ('… by Fenella J. Miller', '… des BookTok-Duos Elizabeth Sagan und James Trevino')
+_ADJ662A = (r"(?:spannend|fesselnd|packend|witzig|humorvoll|hei(?:ß|ss)|heldenhaft|unwiderstehlich|temporeich|mitrei(?:ß|ss)end|"
+            r"herzerw(?:ä|ae)rmend|romantisch|prickelnd|m(?:ä|ae)rchenhaft|bezaubernd|ber(?:ü|ue)hrend|bewegend|hochemotional|d(?:ü|ue)ster|episch|"
+            r"dramatisch|warmherzig|erfrischend|charmant|lustig|skurril|rasant|actionreich|gef(?:ü|ue)hlvoll|sinnlich|leidenschaftlich|tiefgr(?:ü|ue)ndig|"
+            r"atmosph(?:ä|ae)risch|gruselig|schaurig|herzzerrei(?:ß|ss)end|turbulent|aufregend|zauberhaft|unterhaltsam|hochspannend|nervenaufreibend|"
+            r"beklemmend|abgr(?:ü|ue)ndig|fulminant|grandios|herrlich|wunderbar|opulent|genial)")
+_GENRE662A = (r"[\wäöüß-]*(?:roman|romane|thriller|krimi|krimis|fantasy|romance|romantasy|dystopie|mystery|lovestory|liebesgeschichte|jugendbuch|"
+              r"h(?:ö|oe)rbuch|unterhaltung|lekt(?:ü|ue)re|feelgood|dilogie|trilogie|-abenteuer|abenteuerroman)\b")
+_INTENS662A = r"(?:(?:herrlich|wunderbar|sehr|so|einfach|zutiefst|absolut|unglaublich|extrem|total|richtig|hoch)\s+)?"
+_AUTH662A = r"aut(?:o)?r(?:in|innen|s)?"
+RE_AD662A = re.compile(
+    r"(?i)\bmust-?listen\b|^\W*must-?read\b|\bsuchtpotenzial\b|\bsuchtfaktor\b"
+    r"|[\wäöüß-]*(?:abenteuer|reihe|serie|saga|roman|fantasy|romance|romantasy|thriller|krimi|trilogie|dilogie)\b.{0,120}?\bgeht\s+weiter\W*$"
+    r"|^\W*(?:die|eine)\s+(?:[\wäöüß-]+\s+){0,2}?antwort\s+auf\s+[»„“\"'‚]"
+    r"|\b(?:nervenkitzel|spannung|g(?:ä|ae)nsehaut|herzklopfen|lachanf(?:ä|ae)lle|lacher|spa(?:ß|ss)|tr(?:ä|ae)nen|suchtgefahr|kopfkino|happy\s+end)\s+garantiert\b"
+    r"|\bist\s+kult\s*!|\b(?:die|das|der|den)\s+perfekte[nrs]?\s+(?:[\wäöüß-]*(?:lekt(?:ü|ue)re|h(?:ö|oe)rbuch|thriller|krimi|roman|romance|geschenk)\b|(?:sommer|urlaubs|strand|ferien|weihnachts)[\wäöüß-]*)"
+    r"|\bnicht\s+mehr\s+losl(?:ä|ae)sst\b|,\s*(?:das|der|die)\s+dich\s+(?:an\s+deinem|nicht|um\s+den)\b|\bbeste[n]?\s+[\wäöüß-]*unterhalt\w*|\bvoller\s+(?:[\wäöüß-]+\s+)?(?:plot-?)?twists?\b"
+    r"|\b[\wäöüß-]+ste[nrs]?\s+[\wäöüß-]*(?:roman|krimi|thriller|buch|h(?:ö|oe)rbuch|romance|lekt(?:ü|ue)re)\s+des\s+(?:jahres|sommers|winters|herbstes|fr(?:ü|ue)hlings)\b"
+    r"|^\W*(?:(?:das|die|der)\s+)?(?:[\wäöüß-]+\s+){0,3}?(?:finale|fortsetzung|deb(?:ü|ue)t|prequel|auftakt)\s+(?:der|des|vom|von|zu[mr])\s+.{0,80}?"
+    rf"[\wäöüß»«„“\"-]*(?:reihe|serie|saga|trilogie|dilogie|dystopie|fantasy|romantasy|romance|thriller|krimi|roman|geschichten|abenteuer|{_AUTH662A}|bestsellers?|welterfolgs?)\b"
+    r"|^\W*(?:der|die|das|ein|eine)\s+neue\s+(?:gro(?:ß|ss)e\s+)?[\wäöüß-]*(?:roman|thriller|krimi|romance|fantasy|bestseller)\b"
+    rf"|\b(?:vo[mn]|von\s+der|von\s+dem|der|des)\s+(?:[\wäöüß-]+\s+){{0,3}}?(?:[»«„“\"][^»«„“”\"]{{1,60}}[«»“”\"]-?)?[\wäöüß-]*(?:bests?eller|erfolgs|kult|spiegel|booktok|tiktok|star|top|nummer-?1)-?{_AUTH662A}\b"
+    rf"|[»«„“\"][^»«„“”\"]{{1,60}}[«»“”\"]-(?:[\wäöüß]+-?)?{_AUTH662A}\b|\b(?:der|des)\s+{_AUTH662A}\s+(?:von|des)\s+[»«„“\"]"
+    r"|^\W*die\s+deutsche\s+ausgabe\s+(?:der|des|von)\b"
+    r"|\bnominiert\s+f(?:ü|ue)r\b|\b(?:short|long)-?list(?:e)?\b|\b[\wäöüß-]*buchpreis(?:es)?\s+(?:19|20)\d\d\b|\b(?:\d[\d.,]*|millionen?)\s+(?:verkaufte|auflagen\b)|\bverkaufte[n]?\s+(?:b(?:ü|ue)cher|exemplare)\b"
+    r"|\bbuchereignis\b|^\W*(?:ungek(?:ü|ue)rzte\s+|gek(?:ü|ue)rzte\s+|volltext)?lesung\s+(?:von|mit)\s+\S|^\W*gelesen\s+von\s+\S"
+    r"|^\W*(?:with\s+an?\s+)?(?:foreword|preface|afterword|introduction)s?\s+(?:by|from)\s+(?-i:[A-Z])\S*(?:\s+\S+){0,4}\W*$"
+    r"|\bmit\s+(?:(?:exklusive[mn]?|zus(?:ä|ae)tzliche[mn]?)\s+)?bonus-?\s*(?:kapitel|geschichte|story|szene)\b|^\W*includes?\s+(?:an?\s+)?(?:exclusive\s+)?bonus\s+(?:story|chapter|novella|epilogue)\b"
+    rf"|\b(?:atemberaubend|unglaublich|irre|wahnsinnig|unfassbar|herrlich|wunderbar|zutiefst)\s+{_ADJ662A}\b"
+    rf"|\b{_ADJ662A}[\wäöüß-]*\s+(?:[\wäöüß-]+\s+){{0,3}}?{_GENRE662A}|\b(?:hoch)?{_ADJ662A}\w*\s+(?:ya|new\s+adult)\b"
+    rf"|(?:^|[.!?:]\s+)\W*{_INTENS662A}{_ADJ662A}[\wäöüß]*\s*(?:,\s*|\s+(?:und|&)\s+){_INTENS662A}{_ADJ662A}"
+    # (an age line only as its own sentence or right after a fiction kind: '55 kreative Lernangebote für Kinder von 3 bis 10 Jahren' stays)
+    r"|(?:^|[.!?]\s+)\W*f(?:ü|ue)r\s+(?:alle\s+)?(?:kinder|jungen|m(?:ä|ae)dchen|jugendliche|leser(?:innen)?|teens?)(?:\s+und\s+(?:m(?:ä|ae)dchen|jungen|jugendliche|erwachsene))?\s+(?:ab|von)\s+\d{1,2}(?:\s*(?:-|–|bis)\s*\d{1,2})?(?:\s+jahren?)?\W*$"
+    r"|[\wäöüß-]*(?:roman|thriller|krimi|fantasy|romantasy|mystery|abenteuer|dystopie|romance|reihe|serie|trilogie|saga)\s+(?:f(?:ü|ue)r\s+(?:alle\s+)?(?:kinder|jungen|m(?:ä|ae)dchen|jugendliche)(?:\s+und\s+(?:m(?:ä|ae)dchen|jungen))?\s+)?ab\s+\d{1,2}\b"
+    r"|\bein\s+buch\s+f(?:ü|ue)r\s+junge\s+(?:menschen|leser\w*)\s+ab\s+\d"
+    r"|[»«„“\"][^»«„“”\"]{1,60}[«»“”\"]-fans\b|^\W*(?:zum\s+ersten\s+mal|erstmals)\s+(?:erscheinen|erscheint|vereint|in\s+einem\s+band)\b|^\W*achtung[,:!]?\s+(?:es\s+wird\s+)?(?:hei(?:ß|ss)|spicy|spice|suchtgefahr)"
+    r"|^\W*(?:[\w'’&-]+\s+){0,5}?(?:prize|award|grant|medal|dagger)s?\s+(?:finalist|winner|nominee)\W*$|^\W*(?:finalist|winner|nominee)\s*(?:,|:|-|of|for)\s+(?:the\s+)?.{2,80}?\b(?:prize|award|grant|medal|dagger)s?\b.{0,40}$"
+    r"|^\W*read\s+the\s+.{0,80}?\bfrom\s+(?:the\s+)?(?:queen|king|master|mistress|godfather|godmother|grandmaster|doyenne|princess|prince)\s+of\b")
+RE_AD_EN662A = re.compile(r"(?i)^(?:an?|the)\s+(?:[\w-]+ly\s+)?(?:[\w'’-]+\s+){0,2}?(?:story|read|tale|romance|novel|page-?turner)\s+(?:of|about)\b[^!?]{2,120}!\s*$")
+
+
+def ad662a(p, authors=None):
+    """F662A: the start of the first ad / blurb form in the line / part (see above), None = none."""
+    p = re.sub(r'\s+', ' ', str(p or '')).strip()
+    # a trailing bracket is judged alone by shop_cut642 ('Weltkriegs-Thriller über ein deutsches U-Boot im Einsatz (Spannende U-Boot Romane von EK-2 Publishing)')
+    if len(re.findall(r'[^\W\d_]', c_ := re.sub(r'\s*\([^()]*\)\s*$', '', p))) >= 3: p = c_
+    if not p: return None
+    if (m := RE_AD662A.search(p)): return m.start()
+    if RE_AD_EN662A.match(p) and _AD_ADJ660A.search(p): return 0  # 'A gorgeously uplifting story of new beginnings!'
+    # the book's OWN author at the end after von / by / des / der (a name that is NOT the author stays: 'Briefe von Kafka' on another author;
+    # 'from' is no credit: 'Advice & Inspiration from YouTube Sensation Chelsea Crockett')
+    au_ = [a for a in (_fold651(x) for x in authors or [] if isinstance(x, str)) if len(a.split()) >= 2]
+    # - only with a role word in front ('von Bestellerautrin Corina Bomann', 'des bekannten BookTok-Duos …') or on a kind line ('A tale of love
+    # in the darkest of times by Fenella J. Miller'): 'Die gesammelten Schriften von Jeff Bezos', 'And Other Poems by Maya Angelou', 'A New
+    # Translation by Caroline Alexander', 'Insights on Work and Life by Arthur C. Brooks' stay
+    if au_ and (m := re.search(r"(?i)\b(?:von|vom|by|des|der)\s+(?P<w>(?:[\wäöüß»«„“”\"'’-]+\s+){0,4}?)(?P<n>(?-i:[A-ZÄÖÜ])[\w.'’-]*(?:\s+(?:[\w.'’-]+|und|and|&)){1,8})\W*$", p)):
+        tail_ = _fold651(m.group('n'))
+        if any(tail_ == a or tail_.endswith(' ' + a) or tail_.startswith(a + ' und ') or tail_.startswith(a + ' and ') for a in au_) \
+                and (re.search(rf"(?i){_AUTH662A}\b|duos?\b|bestseller|erfolgs|queen|king|master|meister", m.group('w') + ' ' + m.group('n'))
+                     or re.match(r"(?i)(?:an?|the|ein|eine)\s+(?:[\w'’-]+\s+){0,2}?(?:tale|story|novel|romance|saga|thriller|mystery|roman|krimi|liebesroman|m(?:ä|ae)rchen)\b", p)):
+            return m.start()
+    return None
+
+
+def first_part662a(s, authors=None):
+    """F662A: a line whose ad form (ad662a) starts after a real first sentence keeps that sentence ('Das Wikinger-Mysterium. Ein spannender
+    Abenteuerroman für Jungen und Mädchen ab 10' -> 'Das Wikinger-Mysterium'); '' = all ad copy; None = no ad form / not judged here (a
+    ' | ' / ' - ' line: its parts are judged alone). A first sentence with a genre / kind word ('Fantasy-Trilogie in einem Reich …') or a
+    teaser question / exclamation ('Was macht das Leben auf der Erde aus?', 'Erlebe, wie … schlägt!') is no real part."""
+    s = re.sub(r'\s+', ' ', str(s or '')).strip()
+    if not s or re.search(r'\s[|·│]\s|\s[-–—]\s', s) or ad662a(s, authors) is None: return None
+    sn = [x for x in re.split(r'(?<=[.!?])\s+(?=[^\W\d_])', s) if x.strip()]
+    for i in range(1, len(sn)):
+        if ad662a(sn[i], authors) is not None:
+            h = ' '.join(sn[:i]).strip()
+            if ad662a(h, authors) is not None or h.endswith(('?', '!')) or len(h.split()) < 2 or _KIND642.match(h) \
+                    or re.search(rf"(?i){_GENRE662A}|\b(?:saga|reihe|serie|series|krimi|thriller)\b|abenteuer|geschichte|\b{_ADJ662A}", h): return ''
+            return h.rstrip('.').strip() if all(ad662a(x, authors) is not None or _KIND642.match(x) for x in sn[i + 1:]) else None
+    return ''
+
+
 def blurb660a(p, authors=None):
     """F660A: the line / part is a publisher blurb, award / edition / credit note (see above) - True = no subtitle."""
     p = re.sub(r'\s+', ' ', str(p or '')).strip()
@@ -288,6 +380,9 @@ def blurb660a(p, authors=None):
     # F661A: a ' | ' / ' · ' keyword line is judged part by part (shop_cut642) - 'Easy ans Ziel kommen … | Der neue Anti-Ratgeber der
     # SPIEGEL-Bestsellerautorin' keeps its first part
     if re.search(r'\s[|·│]\s', p): return False
+    # F662A: an ad / blurb form anywhere (ad662a) - on a ' - ' line only at its start (the parts are judged alone), a real first sentence
+    # in front of it is kept by shop_cut642 (first_part662a)
+    if (a662_ := ad662a(p, authors)) is not None and (a662_ == 0 or not re.search(r'\s[-–—]\s', p)) and not first_part662a(p, authors): return True
     # (on a ' - ' line only a match at its start: the parts are judged alone - 'Roman - Große Gefühle treffen auf elektrisierende Spannung –
     # der Auftakt der …-Reihe der …-Autorin' keeps its front like before)
     if (mb_ := RE_BLURB661A.search(p)) and (mb_.start() == 0 or not re.search(r'\s[-–—]\s', p)): return True
@@ -318,7 +413,7 @@ def blurb_cut660a(s):
     return x
 
 
-def shop_cut642(sub, lang=None, authors=None):
+def shop_cut642(sub, lang=None, authors=None, _again=True):
     """F642: the subtitle without shop parts (see above) - '' when nothing of the book is left. Parts are split at ' | ' / ' · ' (Amazon /
     Audible.de keyword lines: only the first part is the subtitle; a kind word or pitch as first part makes it all shop text) and at
     ' - ' (only the kind / pitch parts go: 'Familienchaos ahoi - Roman' -> 'Familienchaos ahoi'). A plain subtitle comes back unchanged."""
@@ -327,6 +422,14 @@ def shop_cut642(sub, lang=None, authors=None):
     if (e_ := en_bracket642(s, lang)) is not None: s = e_
     # F660A: U+2502 as a part separator; a blurb / award / edition line as the whole line, else its tail / head only
     s = re.sub(r"\s+│\s+", " | ", s)
+    # F662A (review300_g18 #192 '… die große Fragen stellen| Einzigartige Mischung …'): a pipe with a space on one side only is a separator too;
+    # a real first sentence before an ad form stays alone ('Das Wikinger-Mysterium. Ein spannender Abenteuerroman für Jungen und Mädchen ab 10')
+    # (a line the whole-line test drops stays dropped: 'Gefahr, Geheimnisse und ein unwiderstehlicher Highlander| Gefühl- und Spice-Garantie von
+    # der Besteseller-Autorin der Adairs-Reihe', batch 16's fix)
+    if re.search(r"(?<=\S)\|\s+|\s+\|(?=\S)", s) and blurb660a(s, authors): s = ''
+    s = re.sub(r"(?<=\S)\|\s+|\s+\|(?=\S)", " | ", s)
+    s0_ = s
+    if (h662_ := first_part662a(s, authors)): s = h662_
     s = "" if blurb660a(s, authors) else blurb_cut660a(s)
     s = "" if s and blurb660a(s, authors) else s  # what is left of it may be one itself ('Shortlisted for the HWA Gold Crown, from the bestselling author of …')
     junk = lambda p: bool(_KIND642.match(p) or _PITCH642.search(p) or RE_SUB_JUNK640.match(p) or RE_EDITION_ONLY642.match(p) or RE_KIDS_AGE644.match(p) or RE_KIDS_AGE_EN649.match(p) or blurb660a(p, authors))
@@ -351,6 +454,9 @@ def shop_cut642(sub, lang=None, authors=None):
         if len(keep) < len(parts):
             dd_ = [p for p in dd_ if not RE_CUTOFF651.search(p) and not any(len(_fold651(p)) >= 12 and _fold651(q_).startswith(_fold651(p) + ' ')
                                                                              for q_ in parts if q_ not in keep)]
+            # F662A (review300_g20 #149 'Historischer Roman. Spannend und temporeich – eine Mordserie zu Beginn des 17. Jahrhunderts'): a kept part
+            # in lower case right after a dropped ad part is the rest of that sentence
+            dd_ = [p for p in dd_ if not (p[:1].islower() and (i_ := parts.index(p)) > 0 and parts[i_ - 1] not in keep and ad662a(parts[i_ - 1], authors) is not None)]
         if len(dd_) < len(parts): s = ' - '.join(dd_)
     s = re.sub(r'\s*\(\s*(?:roman|novel)\s*\)\s*$', '', s, flags=re.I).strip()
     if s and len(c_ := RE_BOXSET_BR644.sub('', s).strip()) >= 3: s = c_  # F644: "Blake Franklin's Early Cases (Box Set)" -> the name
@@ -361,6 +467,16 @@ def shop_cut642(sub, lang=None, authors=None):
     if s and (RE_BLURB658.match(s) or RE_AWARD_LINE658.match(s)): s = ''  # F658
     if s and (RE_BLURB659.match(s) or RE_BESTSELLER_TAIL659.search(s)): s = ''  # F659
     if s and RE_KINDLINE661A.fullmatch(s): s = ''  # F661A
+    # F662A: an ad bracket at the end goes alone ('… im Einsatz (Spannende U-Boot Romane von EK-2 Publishing)')
+    if s and (mb_ := re.match(r'^(?P<h>.*?\S)\s*\((?P<b>[^()]+)\)\s*$', s)) and ad662a(mb_.group('b'), authors) is not None and ad662a(mb_.group('h'), authors) is None \
+            and len(re.findall(r'[^\W\d_]', mb_.group('h'))) >= 3 and mb_.group('h').count('(') == mb_.group('h').count(')'): s = mb_.group('h').strip(' ,:;-–')
+    # F662A (review300_g18 B0F1W3DKJG '… of the World (Shark Week Author, Ocean Biology Books, Great White Shark, Aquatic History, Science and
+    # Nature Books,'): a trailing keyword bracket in Title Case - left open with 3+ items, or closed with 4+ items and a shelf word
+    if s and len(re.findall(r'[^\W\d_]', c_ := re.sub(r'\s*\((?:[^(),]{2,40},\s*){2,}[^(),]{0,40}$', '', s).strip(' ,:;-–'))) >= 3: s = c_
+    if s and re.search(r'(?i)\b(?:books?|author|guide|gifts?|for\s+(?:kids|adults|beginners))\s*[,)]', s) \
+            and len(re.findall(r'[^\W\d_]', c_ := re.sub(r'\s*\((?:[^(),]{2,40},\s*){3,}[^(),]{2,40}\)\s*$', '', s).strip(' ,:;-–'))) >= 3: s = c_
+    # F662A: what a partial cut left is judged again ('Roman - Die dänische Antwort auf "Downton Abbey" – opulent, …', 'Das Buchereignis des Jahres: …')
+    if _again and s and s != s0_: s = shop_cut642(s, lang, authors, _again=False) or ''
     return s if s != re.sub(r'\s+', ' ', str(sub or '')).strip() else sub
 
 
@@ -1572,6 +1688,14 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
     for r in records:
         for a in r['authors']: count[author_key(a)][a] += 1
     fixes = {}
+    # F662B (review300_g20 #209 B0HPNBKDSB: three books with Audible's escaped 'Mark O&#39;Neill' outvoted 'Mark O'Neill' behind the same
+    # Audible author record): a spelling with an HTML entity is never the canonical one - it becomes the plain spelling
+    esc_ = lambda sp: isinstance(sp, str) and '&' in sp and bool(re.search(r'&(?:#\d{1,6}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]{2,8});', sp)) and html.unescape(sp) != sp
+    for key, spellings in list(count.items()):
+        for sp in spellings:
+            pl_ = html.unescape(html.unescape(sp)).strip()  # escaped twice: 'O&amp;#39;Farrell'
+            if esc_(sp) and len(pl_) >= 2 and not kept_apart(decisions, 'author', '', sp, pl_):
+                fixes[sp] = pl_
     # a credit word glued to the name ('By: Anthony J. Melchiorri', 2026-11-25 from an outside ABS match): the name without it
     for key, spellings in count.items():
         for sp in spellings:
@@ -1587,7 +1711,7 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
         # ('Thefirstdefier' = the same word with the inner capitals lost) - the capitals are information like accents
         flat_ = lambda sp: not re.search(r'[a-z][A-Z]', sp) and any(o_ != sp and o_.lower() == sp.lower() and re.search(r'[a-z][A-Z]', o_) and sum(c.isupper() for c in o_) > sum(c.isupper() for c in sp)
                                for o_ in spellings)
-        canon = sorted(spellings.items(), key=lambda x: (0 if fold_accents(x[0]) != x[0] else 1, 1 if flat_(x[0]) else 0, -x[1], x[0]))[0][0]
+        canon = sorted(spellings.items(), key=lambda x: (1 if esc_(x[0]) else 0, 0 if fold_accents(x[0]) != x[0] else 1, 1 if flat_(x[0]) else 0, -x[1], x[0]))[0][0]
         for sp in spellings:
             if sp != canon and sp not in fixes and not kept_apart(decisions, 'author', '', sp, canon):
                 fixes[sp] = canon
@@ -1598,7 +1722,7 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
     for asin, group in by_asin.items():
         present = [n for n in group if n in {sp for sps in count.values() for sp in sps}]
         if len({author_key(n) for n in present}) < 2: continue
-        canon = max(present, key=lambda n: (fold_accents(n) != n, sum(count[author_key(n)].values()) if author_key(n) in count else 0, n))
+        canon = max(present, key=lambda n: (not esc_(n), fold_accents(n) != n, sum(count[author_key(n)].values()) if author_key(n) in count else 0, n))  # F662B
         roles = {author_key(x) for x in role_names or ()}
         for n in present:
             if not plausible_same_person(n, canon) or author_key(n) in roles or author_key(canon) in roles:
@@ -2388,7 +2512,9 @@ def kids_xlist659(ladders, text=''):
     # the parenting / relationships shelf is where children's books are cross-listed ('Wenn die Wut brüllt': Kinder im Schulalter, Beziehungen)
     nf = [l_ for l_ in lads if not fiction_ladder646(l_) and len([x for x in l_ if str(x or '').strip()]) >= 2 and str(l_[0] or '').strip() not in GENRE_TOP
           and str(l_[0] or '').strip() not in _KIDS_XLIST659]
-    if len(nf) < 3 or len({str(l_[0]).strip() for l_ in nf}) < 2 or RE_KID_WORDS659.search(str(text or '')): return ladders
+    # F662B (review300_g19 5.2, 1469076837 'Buyer Personas': three 'Business & Careers > Marketing & Sales' ladders + "Children's > Fairy
+    # Tales" -> 'Children's Audiobooks' only): 3+ adult ladders of ONE root count too
+    if len(nf) < 3 or RE_KID_WORDS659.search(str(text or '')): return ladders
     return [l_ for l_ in ladders if l_ is not fic[0]]
 
 
@@ -2447,13 +2573,88 @@ def nf_rescue661(ladders, text=''):
     fic = [l_ for l_ in lads if fiction_ladder646(l_)]
     nf = [l_ for l_ in lads if not fiction_ladder646(l_) and len(_nodes661(l_)) >= 2]
     t = str(text or '')
-    if len(fic) == 1 and len(nf) >= 2 and RE_TRUE661.search(t) and not RE_FICTEXT661.search(t) \
+    # F662B: the new signals never drop 'Erotica > Sex Instruction' (a non-fiction shelf under that root: 'The Mistress Manual', 'How to Talk Dirty')
+    # nor on horror 'true stories' ('True Scary Camping Horror Stories' - told as true, read as fiction)
+    new_ = bool(fic) and _nodes661(fic[0])[0] != 'Erotica' and bool(RE_NF662.search(t) or RE_NFSUB662.search(t.partition(' | ')[2])) \
+        and not re.search(r'(?i)\b(?:horror|scary|creepy|creepypasta|spooky)\b', t)
+    if len(fic) == 1 and len(nf) >= 2 and (RE_TRUE661.search(t) or new_) and not RE_FICTEXT661.search(t) \
             and not {'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(fic[0])) and _nodes661(fic[0])[0] != 'Comedy & Humor':  # comedy_memoir658's shelf
         return [l_ for l_ in ladders if l_ is not fic[0]]
     fmt = [l_ for l_ in fic if format_shelf661(l_)]
     if fmt and all(format_shelf661(l_) or _nodes661(l_) == ['Literature & Fiction', 'Classics'] for l_ in fic) and len(nf) >= 2 and len(nf) > len(fmt) \
             and any(set(_nodes661(l_)) & HOWTO_LEAF661 for l_ in nf):
         return [l_ for l_ in ladders if not any(l_ is f_ for f_ in fic)]
+    return ladders
+
+
+# F662B (review300_g19 / g20 5.2): more non-fiction signals of nf_rescue661 - a handbook, an 'N-in-1' bundle, 'true documented' / 'the real
+# case', 'true ... stories / adventures' ('The Neville Goddard Handbook' Christian Fiction, 'Beyond Life 2-in-1' Historical Mystery, 'Devil in
+# the House: A True Documented Terror ... the Real Case' Suspense); 'a / the ... guide to / for' only in the subtitle (a title 'The
+# Hitchhiker's Guide to the Galaxy' is a novel)
+RE_NF662 = re.compile(r"(?i)\bhandbook\b|\b\d+[- ]in[- ](?:1|one)\b|\btrue[\s-]+documented\b|\bthe\s+real\s+case\b|\btrue\s+(?:[\w'’-]+\s+){0,3}?(?:stories|adventures|accounts|cases)\b")
+RE_NFSUB662 = re.compile(r"(?i)\b(?:a|an|the|your)\s+(?:[\w'’-]+\s+){0,3}?guide\s+(?:to|for)\b")
+RE_FICW662 = re.compile(r"(?i)\b(?:novel(?:la)?s?|romance|liebesroman|love\s+story|a\s+story\s+of\s+love)\b|(?:^|\|\s*)(?:ein(?:e)?\s+(?:[\w-]+\s+){0,3})?roman\s*$")
+RE_TRUECR662 = re.compile(r"(?i)\btrue[- ]crime\s+(?:story|book|account)\b|\b(?:first[- ]person|true|eyewitness)\s+(?:[\w'’-]+\s+){0,2}?accounts?\b|\b(?:this|a)\s+true\s+story\b")
+RE_HOWTO662 = re.compile(r"(?i)\bhow\s+to\b|\bguide\b|\bhandbook\b|\bwrit(?:e|ing)\b|\bcraft\s+of\b|\bworkbook\b")
+_SUM_NOVEL662 = re.compile(r"(?i)\b(?:a|an|this)\s+(?:[\w'’-]+\s+){0,3}?(?:novel(?:la)?|love\s+story|romance)\b")
+
+
+def _fic_genres662(lads):
+    """True when the genres the ladders alone give hold a fiction genre (one that no non-fiction / topic node gives)."""
+    fic = [l_ for l_ in lads if fiction_ladder646(l_)]
+    nf = [l_ for l_ in lads if not fiction_ladder646(l_)]
+    nfk_ = {genre_key(canonical_genre(x) or x) for l_ in nf for x in l_ if str(x or '').strip()}
+    nfk_ |= {genre_key(canonical_genre(l_[i + 1]) or l_[i + 1]) for l_ in fic for i in range(len(l_) - 1) if str(l_[i] or '').strip() in TOPIC_PARENTS}
+    res_ = [g for g in rebuild_genres(['Audiobook'], lads, 6, None) if isinstance(g, str) and genre_key(g) not in PLACEHOLDER_GENRES643]
+    return any(genre_key(g) not in nfk_ for g in res_)
+
+
+def genre_fix662(ladders, text='', summary=''):
+    """F662B (corpus batch 17 part B, reviews review300_g18 / g19 / g20) -> the ladders, changed only in these shapes (no audience root):
+    (a) fiction rescue for weak fiction shelves: a fiction ladder whose leaves give no fiction genre ('Genre Fiction > Urban', bare 'World
+        Literature') and the non-fiction ladders win ('Second Chance Professor: A Secret Child, Surprise Pregnancy Romance' -> 'Parenting &
+        Families'): the title / subtitle says novel / romance / 'Ein ... Roman' or the summary 'a / this ... novel / romance / love story', no
+        memoir ladder, no how-to / writing book -> the fiction ladders + 'Romance > Contemporary' (romance) or 'Literary Fiction';
+    (b) true crime: a 'True Crime' ladder, more non-fiction than fiction ladders (2+), no novel / fiction word in title, subtitle or
+        summary and no mystery / thriller / cozy word in title / subtitle ('A Murder of Crows' cozy mystery keeps its shelves); a CRIME
+        fiction shelf (Mystery / Thriller roots, Crime Fiction, Legal, Police Procedurals) goes only with a non-fiction word ('true ...
+        adventures', 'a first-person account', 'true crime story') - Audible files crime novels under True Crime too ('The Edge of Guilt') -> the fiction ladders go (Caitlin Rother 'I'll Take Care of You' -> only 'Westerns', 'Legally Dead' -> only
+        'Classics', 'Warden Force: ... True Game Warden Adventures' -> 'Police Procedurals');
+    (c) a classics / literary-fiction shelf pair on a history / social-science work: the fiction ladders are only 'Classics' / 'Genre Fiction
+        > Literary Fiction', 3+ non-fiction ladders (twice as many), 2+ of them History / social sciences, no fiction
+        word -> they go (Mayhew 'London Labour and the London Poor' -> only 'Literary Fiction');
+    (d) a novella / novel without any fiction ladder: the subtitle is 'A / An / Ein ... Novel(la) / Roman' or only 'Novel' / 'Roman' -> 'Literary Fiction' only
+        ('The Promise: A Short Christmas Novella' -> Pets & Animal Care; Spirituality; Equestrian Sports)."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    fic = [l_ for l_ in lads if fiction_ladder646(l_)]
+    nf = [l_ for l_ in lads if not fiction_ladder646(l_) and len(_nodes661(l_)) >= 1]
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or ''))
+    sub = t.partition(' | ')[2].strip()
+    ficw_ = bool(RE_FICW662.search(t) or RE_FICTEXT661.search(t) or RE_FICTEXT661.search(sm))
+    # (d)
+    if not fic and nf and re.fullmatch(r"(?i)(?:an?|ein(?:e)?)\s+(?:[\w'’-]+\s+){0,4}(?:novel(?:la)?|roman)|novel(?:la)?|roman", sub) \
+            and not any('Biographies & Memoirs' in l_ for l_ in nf):
+        return [['Literature & Fiction', 'Literary Fiction']]
+    if not fic or not nf: return ladders
+    # (b)
+    crime_ = lambda l_: _nodes661(l_)[0] == 'Mystery, Thriller & Suspense' or bool(set(_nodes661(l_)) & {'Crime Fiction', 'Crime', 'Legal', 'Police Procedurals', 'Noir', 'Serial Killers'})
+    if any('True Crime' in _nodes661(l_) for l_ in nf) and len(nf) >= 2 and len(nf) > len(fic) and not ficw_ \
+            and not re.search(r'(?i)\b(?:cozy|cosy|myster(?:y|ies)|thrillers?|krimis?|detective|whodunn?it)\b', t) \
+            and (not any(crime_(l_) for l_ in fic) or RE_TRUE661.search(t) or RE_NF662.search(t) or RE_TRUECR662.search(f"{t} | {sm}")) \
+            and not any({'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(l_)) for l_ in fic):
+        return [l_ for l_ in ladders if not any(l_ is f_ for f_ in fic)]
+    # (c)
+    cl_ = lambda l_: _nodes661(l_) in (['Literature & Fiction', 'Classics'], ['Literature & Fiction', 'Genre Fiction', 'Literary Fiction'])  # not 'World Literature > Asian' (its region genre)
+    if all(cl_(l_) for l_ in fic) and len(nf) >= 3 and len(nf) >= 2 * len(fic) and not ficw_ \
+            and sum(1 for l_ in nf if _nodes661(l_)[0] in ('History', 'Politics & Social Sciences')) >= 2:
+        return [l_ for l_ in ladders if not any(l_ is f_ for f_ in fic)]
+    # (a)
+    if not any('Biographies & Memoirs' in l_ for l_ in nf) and not RE_HOWTO662.search(t) and not any(set(_nodes661(l_)) & HOWTO_LEAF661 for l_ in nf) \
+            and (RE_FICW662.search(t) or _SUM_NOVEL662.search(sm) or _SUM_FIC661.search(sm)) and not _fic_genres662(lads):
+        # 'Romance' - not for '<subject> Romance' ('The Invisible Heart: An Economic Romance' is an economics novel -> Literary Fiction)
+        rom_ = re.search(r'(?i)\bromance\b', t) and not re.search(r'(?i)\b(?:economic|financial|scientific|mathematical|philosophical|historical|statistical)\s+romance\b', t)
+        return fic + ([['Romance', 'Contemporary']] if rom_ else [['Literature & Fiction', 'Literary Fiction']])
     return ladders
 
 
@@ -2942,6 +3143,8 @@ RE_MARKET_EDITION643 = re.compile(r"(?i)\s*[(\[]\s*(?:german|deutsche|english|da
 def strip_series_format(name):
     """'Spice and Wolf (Light Novel)' / 'How a Realist Hero Rebuilt the Kingdom Light Novel' / 'The Sword of Shannara (Unabridged)' ->
     the name without the format label (user 2026-11-15: '(Light Novel)' out of series names too)."""
+    if isinstance(name, str) and '&' in name and re.search(r'&(?:#\d{1,6}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]{2,8});', name):
+        name = html.unescape(name)  # F662B: 'Rock &amp; Roll' - an HTML entity in a series name (0 in the library)
     n = re.sub(r'(?i)\s*\((?:light\s*novels?|unabridged|ungek(?:ü|ue)rzt)\)', '', name or '')  # F179: '(Abridged)' is an edition (VARIANT_MARKERS) - it stays
     n = re.sub(r'(?i)\s+light\s*novels?\s*$', '', n)
     n = re.sub(r'(?i)\s*\(\d{1,3}[\s-]+books?[\s-]+series\)', '', n)  # F661B (review300_g16 #69): 'Beasts of the Kindred (12 book series)'
