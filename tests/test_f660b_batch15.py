@@ -86,7 +86,9 @@ def test_genres():
     assert S.kids_adult660(uly, 'Ulysses | Penguin Classics') == uly[1:]
     assert S.kids_adult660(uly, 'Ulysses for Kids') == uly
     assert S.kids_adult660([["Children's Audiobooks", 'Literature & Fiction', 'Classics']] + uly[1:], 'Robinson Crusoe') != uly[1:]
-    assert S.kids_adult660(uly + [['Mystery, Thriller & Suspense', 'Mystery', 'Historical']], 'X') == uly + [['Mystery, Thriller & Suspense', 'Mystery', 'Historical']]
+    # F661B: an adult Mystery / Thriller ladder counts as adult fiction now - another root (History) still keeps the old reading
+    assert S.kids_adult660(uly + [['History', 'Europe']], 'X') == uly + [['History', 'Europe']]
+    assert S.kids_adult660(uly + [['Mystery, Thriller & Suspense', 'Mystery', 'Historical']], 'X') == uly[1:] + [['Mystery, Thriller & Suspense', 'Mystery', 'Historical']]
 
 
 def test_title_is_series_name():

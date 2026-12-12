@@ -220,8 +220,8 @@ RE_BLURB660A = re.compile(
     r"|^\W*nach\s+(?:einer|einem|dem|der)\s+(?:idee|figurenwelt|figur|vorlage|motiven|geschichte)\s+von\s+\S.{1,60}$")
 # '<article> <adjectives> novel / read / series ... from / by <Name>' (optionally ', author of <title>')
 RE_FROM_NAME660A = re.compile(r"(?i)(?:^|[.!?]\s+)(?:the|an?|this)\s+(?P<adj>(?:[\w,'’-]+\s+){1,6}?)(?:novel|read|series|story|saga|thriller|mystery|romance|"
-                              r"tale|page-?turner|book|memoir|debut|romcom|rom-com)\s+(?:from|by)\s+(?P<name>(?-i:[A-Z])[\w.'’-]+(?:\s+(?-i:[A-Z])[\w.'’-]+){0,3})"
-                              r"(?P<auth>\s*,\s*(?:the\s+)?(?:[\w-]+\s+){0,3}?author\s+of\s+.{2,100})?\W*$")
+                              r"tale|page-?turner|book|memoir|debut|romcom|rom-com)\s+(?:from|by)\s+(?P<name>(?-i:[A-Z])[\w.'’-]*(?:\s+(?-i:[A-Z])[\w.'’-]*){0,3})"
+                              r"(?P<auth>\s*,\s*(?:the\s+)?(?:[\w-]+\s+){0,3}?author\s+of\s+.{2,100})?(?:\s+for\s+(?:19|20)\d\d)?\W*$")  # F661A: an initial ('Fenella J Miller'), '… for 2026'
 _AD_ADJ660A = re.compile(r"(?i)\b(?:uplifting|heart-?warming|heart-?breaking|unforgettable|gripping|joyful|romantic|moving|emotional|feel-?good|cosy|cozy|"
                          r"charming|utterly|brilliant|stunning|captivating|enchanting|hilarious|thrilling|twisty|addictive|delightful|unputdownable|"
                          r"page-?turning|gritty|spellbinding|riveting|breathtaking|sweeping|poignant|dazzling|irresistible|compelling|shocking|chilling|"
@@ -241,6 +241,36 @@ RE_NEUAUSGABE660A = re.compile(r"(?i)(?:\.\s+|\s*[,:(]\s*|\s+[-–/]\s+)(?:(?:(?
                                r"(?:neuausgabe|neuauflage|sonderausgabe|jubil(?:ä|ae)umsausgabe)\s*\)?\s*$")
 RE_ED_HEAD660A = re.compile(rf"(?i)^\W*{_ED_RUN642}\s*[:–-]\s+(?=\S)")
 RE_BOOK_WEEK660A = re.compile(r"(?i)^\W*(?:(?:as\s+heard\s+on\s+)?(?:bbc\s+)?radio\s+4(?:'s)?\s+book\s+of\s+the\s+week)\s*[,:–-]\s*(?=\S)")
+# F661A (corpus batch 16 part A, review300_g15 #210 / #287 + 9 outside, review300_g16 #137 / #241 + 6 outside): more blurb / credit / shop
+# lines as the WHOLE subtitle / part. English: 'Translated (and Narrated) by X', 'Translated from the German by X', 'Narrated by X',
+# ', for fans of X' after a kind noun, '… in the 25th Eagles of the Empire novel!', 'Collect them all!', '… Read to me book for the entire
+# family to enjoy.', 'From the familiar and much-loved face on our television screens …', '… BRAND NEW for 2026!', '…a heartwarming and
+# uplifting staycation treat of a read!', the shop line 'by Michael C. Stone (2007-05-03)'; German: 'Die große Fortsetzung des
+# Weltbestsellers »Die Firma«', 'Der Autor von "Der Glaspalast" mit seinem neuen …', 'Ein Romantasy-Roman der Atlas-Six-Autorin', '… ein
+# Muss für Grusel- und Wednesday-Fans!' ('-Fans' anywhere, not only at the head)
+RE_BLURB661A = re.compile(
+    r"(?i)^\W*(?:newly\s+)?translated(?:\s+and\s+(?:narrated|read|introduced|edited|annotated))?(?:\s+from\s+the\s+[\w-]+)?(?:\s+by\s+\S.{1,60})?\W*$"
+    r"|^\W*(?:read|narrated|performed)\s+by\s+(?:the\s+author|(?-i:[A-Z])\S*(?:\s+\S+){0,4})\W*$"
+    r"|^(?:the|an?)\s.{3,120}?\b(?:novel|read|thriller|mystery|romance|saga|story|tale|series|book|romcom|rom-com|fantasy|debut),\s+(?:perfect\s+)?for\s+fans\s+of\s+\S"
+    r"|\b(?:in|is)\s+the\s+(?:\d+(?:st|nd|rd|th)|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|latest|next|final)\s+"
+    r"(?:[\w'’&-]+\s+){1,6}?(?:novel|book|mystery|thriller|adventure|instal?lment)\s*[!.]*\s*$"
+    r"|^\W*collect\s+them\s+all\W*$|\bread[-\s]to[-\s]me\s+book\b|\bfor\s+the\s+(?:entire|whole)\s+family\s+to\s+enjoy\W*$"
+    r"|^\W*from\s+(?:the\s+|our\s+)?(?:[\w,'’-]+\s+){0,6}?(?:face|voice|star|presenter|host|comedian|actor|actress)\s+(?:on|of)\s+(?:our\s+|the\s+)?(?:[\w'’-]+\s+){0,2}?"
+    r"(?:screens?|tv|television|radio|bbc|itv)\b"
+    r"|\bbrand\s+new\b.{0,150}?\bfor\s+(?:19|20)\d\d\W*$"
+    r"|(?:\.\.\.|…|[.!?]\s)\s*(?:an?|the)\s+(?:[\w,'’-]+\s+){0,6}?treat\s+of\s+a\s+read\W*$"
+    r"|^by\s+\S.{1,60}?\s*\((?:19|20)\d\d-\d\d-\d\d\)\s*$"
+    r"|^\W*(?:die\s+|eine\s+)?(?:[\wäöüß-]+\s+){0,2}?fortsetzung\s+(?:des|von|zu[mr]?)\s+(?:[\wäöüß-]+\s+){0,2}?(?:welt-?|spiegel-?|nummer-?1-?|mega-?)?bestsellers?\b"
+    r"|^\W*(?:der|die)\s+(?:bestseller-?)?autor(?:in)?\s+(?:von|des|der)\s+[»«„“\"'‘]"
+    r"|\b(?:der|des|vom|von\s+der|von\s+dem)\s+[\wäöüß]+(?:-[\wäöüß]+)*-(?:bestseller-?)?autor(?:in|s)?\b"
+    r"|\b[\wäöüß]+-fans\b"
+    r"|^\W*(?:[^\W\d_][\wäöüß-]*\s+(?:und\s+)?){0,4}?[\wäöüß-]*h(?:ö|oe)r(?:buch|spiel)\s+(?:f(?:ü|ue)r\s+(?:kinder|jugendliche)\s+)?ab\s+\d{1,2}(?:\s+jahren)?\W*$")  # 'Spannendes und witziges Vampirhörbuch ab 10'
+# F661A (review300_g16 #45 'A Crime Novel', #282 'A Mystery'): a kind tagline like 'A Novel' as the whole line
+# (only the plain kind - a genre tagline 'A Psychological Thriller' stays, F579 / test_f642)
+RE_KINDLINE661A = re.compile(r"(?i)\W*(?:an?\s+)?(?:crime\s+novel|mystery|novel\s+of\s+crime)\W*")
+RE_FROM_AUTHOR661A = re.compile(r"(?i)(?:^|[.!?]\s+|\bin\s+)(?:the|an?|this)\s+(?:[\w,'’-]+\s+){0,6}?(?:novel|read|series|story|saga|thriller|mystery|romance|tale|"
+                                r"page-?turner|book|memoir|debut|romcom|rom-com|fantasy|adventure)\s+(?:[\w,'’-]+\s+){0,10}?from\s+"
+                                r"(?P<name>(?-i:[A-Z])[\w.'’-]*(?:\s+(?-i:[A-Z])[\w.'’-]*){0,3})(?:\s+for\s+(?:19|20)\d\d)?\W*$")
 
 
 def blurb660a(p, authors=None):
@@ -255,6 +285,18 @@ def blurb660a(p, authors=None):
             return True
     # a part with 'Featured on' / 'as Seen on' that opens with an article is all ad copy ('The Moving Memoir from the Narrowboat Dweller Featured on …')
     if RE_SEEN_ON660A.search(p) and re.match(r'(?i)^(?:the|an?)\s', p) and _AD_ADJ660A.search(p): return True
+    # F661A: a ' | ' / ' · ' keyword line is judged part by part (shop_cut642) - 'Easy ans Ziel kommen … | Der neue Anti-Ratgeber der
+    # SPIEGEL-Bestsellerautorin' keeps its first part
+    if re.search(r'\s[|·│]\s', p): return False
+    # (on a ' - ' line only a match at its start: the parts are judged alone - 'Roman - Große Gefühle treffen auf elektrisierende Spannung –
+    # der Auftakt der …-Reihe der …-Autorin' keeps its front like before)
+    if (mb_ := RE_BLURB661A.search(p)) and (mb_.start() == 0 or not re.search(r'\s[-–—]\s', p)): return True
+    # F661A (review300_g16 outside: 'A laugh-out-loud getaway romance full of sunshine from Leonie Mack', 'A BRAND NEW heartwarming story of
+    # family secrets, sisterhood and second chances from Helen Rolfe', 'Practical Magic meets Bridgerton in this witchy historical romance
+    # from Darcy McGuire for 2026'): words between the kind noun and 'from <Name>' - only when <Name> is the book's author
+    if (m := RE_FROM_AUTHOR661A.search(p)):
+        nm, au_ = _fold651(m.group('name')), [_fold651(a) for a in authors or [] if isinstance(a, str) and _fold651(a)]
+        if nm and any(nm == a or (len(nm.split()) >= 2 and nm.split()[-1] == a.split()[-1]) for a in au_): return True
     return False
 
 
@@ -294,6 +336,9 @@ def shop_cut642(sub, lang=None, authors=None):
         # is no subtitle either
         # F660A (review300_g13 N1 'romantic suspense meets dead best friend │ Spannungsgeladener Roman'): a first part all in lower case (3+ words) is a keyword line too
         s = '' if not parts or junk(parts[0]) or (len(parts) >= 2 and parts[0] == parts[0].lower() and len(parts[0].split()) >= 4 and not re.search(r'\d', parts[0])) or re.fullmatch(r'(?i)\W*\d{1,3}\s*(?:-?\s*in\s*-?\s*1\s*)?(?:books?|b(?:ü|ue)cher|buch|b(?:ä|ae)nde|teile|folgen)\W*', parts[0]) else parts[0]
+        # F661A (review300_g15 B0H3C5CBGR '… from the KJV of the Bible (Breaking Down the Bible | A … into Modern English, 31)'): a bracket
+        # the split cut open goes ('… of the Bible (Breaking Down the Bible' -> '… of the Bible')
+        if s and s.count('(') > s.count(')') and len(re.findall(r'[^\W\d_]', c_ := re.sub(r'\s*\([^()]*$', '', s).strip(' ,:;-–'))) >= 3: s = c_
     if s and re.search(r'\s[-–]\s', s):
         # a dash inside a quote ('»Reacher – Staffel 3«') is no separator
         q_ = re.sub(r'[»„“"][^»«„“”"]*[«“”"]', lambda m: m.group(0).replace(' – ', ' \x00 ').replace(' - ', ' \x01 '), s)
@@ -315,6 +360,7 @@ def shop_cut642(sub, lang=None, authors=None):
     if s and (c_ := RE_PRESS_QUOTE655.sub('', s).strip(' ,:-–')) != s and len(c_.split()) >= 2: s = c_  # F655
     if s and (RE_BLURB658.match(s) or RE_AWARD_LINE658.match(s)): s = ''  # F658
     if s and (RE_BLURB659.match(s) or RE_BESTSELLER_TAIL659.search(s)): s = ''  # F659
+    if s and RE_KINDLINE661A.fullmatch(s): s = ''  # F661A
     return s if s != re.sub(r'\s+', ' ', str(sub or '')).strip() else sub
 
 
@@ -940,9 +986,10 @@ def _n(x): return str(int(x)) if float(x).is_integer() else str(x)
 # 'Jeffrey Hopkins — Editor Ph.D.', 'LTG Ben Hodges - Foreword USA (Ret.)', 'Eddie S. Glaude — Introduction Jr.'), 'by' after it ('Bob Burg
 # - foreword by', 'Franck Gombert - adapted by'), two roles ('editor and translator', 'translator editor'), 'series editor' and a few more
 # roles (director, essay, prologue, epilogue, Einleitung). The degree tokens are case-sensitive (capitalised abbreviations only).
-_ROLE_WORD645 = (r'(?:series\s+)?(?:other|illustrat\w*|illustrations?|translat\w*|edited|editor|editors|introductions?|intro|foreword|foreward|afterword|preface|dramati[sz]\w*|regie\w*|'
+_ROLE_WORD645 = (r'(?:series\s+)?(?:other|illustrat\w*|illustrations?|translat\w*|edited|editor|editors|abridg\w*|introductions?|intro|foreword|foreward|afterword|preface|dramati[sz]\w*|regie\w*|'
                  r'contributor|creator|adapt\w*|cover\s+\w+|director|essays?|prologue|epilogue|übersetz\w*|übertragen\w*|herausgeb\w*|hrsg\.?|zeichn\w*|'
                  r'illustriert\w*|vorwort|nachwort|einleitung|einf(?:ü|ue)hrung|bearbeit\w*)')  # F653: 'Einführung'
+# F661B (review300_g16 outside the sample, 1722550066 'Mitch Horowitz - abridgement and introduction'): 'abridg...' (abridgement / abridged by)
 # F660B (corpus batch 15 part B, review300_g12 #64 'Jerry Robbins - dramatization', B071XJ4SXH 'Thomas Wolfertz — Other Regieassistenz', g13 N7
 # 'Greg LeMond - foreward', 'Irving Wardle - intro', g14 'Pia Jüngert -Übersetzer'): 'intro', the misspelt 'foreward', 'dramatization', 'Regie...' and a dash glued to the role
 # F652 (corpus batch 7, review300_g4: 'Emily Dickinson - introduction MEd LPC'): mixed-case degrees too (MEd, MSc, MPhil ...)
@@ -1849,6 +1896,7 @@ GENRE_CTX = {  # (parent, leaf) -> genre; None = no genre ('Fantasy > Action & A
     ('Teen & Young Adult', 'Literature & Fiction'): None,
     ('Genre Fiction', 'Urban'): None,  # F423
     ('Erotica', 'Romantic'): 'Romance',  # F646 (corpus review 2026-12-11, Love Language): 'Erotica > Literature & Fiction > Romantic' = erotic romance
+    ('Philosophy', 'Greek & Roman'): None,  # F661B (review300_g17 Plato 'Phaedrus'): ancient philosophy, no Mythology
 }
 GENRE_TOP = {'Teen & Young Adult': 'Young Adult', "Children's Audiobooks": "Children's Audiobooks",
              'Jugendliche & Heranwachsende': 'Young Adult', 'Kinder-Hörbücher': "Children's Audiobooks"}  # audience roots (F424: Audible.de's too)
@@ -2351,12 +2399,69 @@ def kids_adult660(ladders, text=''):
     cross-listing -> left out."""
     lads = [l_ for l_ in ladders or [] if l_]
     kid = [l_ for l_ in lads if GENRE_TOP.get(str(l_[0] or '').strip()) == "Children's Audiobooks"]
-    adult = [l_ for l_ in lads if str(l_[0] or '').strip() == 'Literature & Fiction']  # the general fiction shelves only (library: 'Blackmist' keeps it)
+    # F661B (review300_g16 outside the sample, 1549157043 Connelly 'Fair Warning': one 'Children's > Fairy Tales' ladder next to 4 'Mystery,
+    # Thriller & Suspense' ladders): every adult FICTION root counts (Literature & Fiction, Mystery / Thriller, SF & Fantasy, Romance)
+    adult = [l_ for l_ in lads if str(l_[0] or '').strip() == 'Literature & Fiction' or str(l_[0] or '').strip() in _FIC_SHELF651]  # (library: 'Blackmist' keeps it)
     if len(kid) != 1 or 'Classics' in kid[0] or len(adult) < 4 or len(adult) + 1 != len(lads) or RE_KID_WORDS659.search(str(text or '')): return ladders
+    # the genre-shelf roots only when the children's ladder names another kind (Connelly's 'Fairy Tales' under Mystery shelves; 'Blackmist'
+    # "Children's > Science Fiction & Fantasy" next to SF & Fantasy ladders keeps it - library check)
+    if sum(1 for l_ in adult if str(l_[0] or '').strip() == 'Literature & Fiction') < 4 \
+            and set(_nodes661(kid[0])[1:]) & {x for l_ in adult for x in _nodes661(l_)}: return ladders
     return [l_ for l_ in ladders if l_ is not kid[0]]
 
 
-def fic_rescue660(ladders):
+# F661B (corpus batch 16 part B, review300_g17 #299 + 5.2, g15 5.2/5.3, g16 #110): the mirror of fic_rescue660 and two fiction-rescue gaps
+# - a fiction ladder that is only a FORMAT / topic shelf ('Literature & Fiction > Drama & Plays', '> Anthologies & Short Stories', '> World
+#   Literature > <region>', '> Ancient, Classical & Medieval Literature > Collections') on a how-to / course / philosophy book, or ONE fiction
+#   ladder on a book whose title / subtitle says memoir / true story, is a cross-listing (nf_rescue661);
+# - a summary that calls the book a thriller / novel, and a 'Genre Fiction > Medical' leaf as the only genre, let fic_rescue660 act
+FORMAT_SHELF661 = frozenset({'Drama & Plays', 'Anthologies & Short Stories', 'World Literature'})
+HOWTO_LEAF661 = frozenset({'Acting & Auditioning', 'Language Learning', 'Words, Language & Grammar', 'Philosophy', 'Study Guides & Test Prep',
+                           'Writing & Publishing', 'Music', 'Instruction & Technique', 'Public Speaking', 'Self-Help', 'Teaching'})
+RE_TRUE661 = re.compile(r"(?i)\b(?:(?:a|an|my|the)\s+(?:[\w'’-]+\s+){0,3}?memoir|autobiography|based\s+on\s+(?:a\s+|the\s+)?true\s+(?:events?|story|stories)|an?\s+(?:[\w'’-]+\s+){0,3}?true\s+story)\b")
+RE_FICTEXT661 = re.compile(r"(?i)\b(?:novel(?:la)?s?|roman|fiction|fictional|fictionali[sz]ed|a\s+story\s+inspired)\b")
+
+
+def _nodes661(l_): return [str(x or '').strip() for x in l_ or [] if str(x or '').strip()]
+
+
+def format_shelf661(l_):
+    """F661B: a 'Literature & Fiction' ladder that names only a format / region shelf (no kind of fiction)."""
+    n = _nodes661(l_)
+    if len(n) < 2 or n[0] != 'Literature & Fiction': return False
+    if n[1] == 'Ancient, Classical & Medieval Literature': return n[-1] == 'Collections'
+    return n[1] in FORMAT_SHELF661 and (n[1] != 'Anthologies & Short Stories' or len(n) == 2 or n[-1] in ('Short Stories', 'Anthologies'))
+
+
+def nf_rescue661(ladders, text=''):
+    """F661B -> the ladders without the fiction cross-listing(s), else as given. (a) memoir / true story: the title / subtitle (text) says 'A
+    Memoir' / 'Memoirs' / 'Based on True Events' / 'a true story' and names no novel / fiction, ONE fiction ladder (no historical /
+    biographical fiction) next to 2+ non-fiction ladders -> that fiction ladder goes ('Chosen by a Horse: A Memoir' Mystery > Women Sleuths,
+    'A Foster Care Story Based on True Events' Thriller > Psychological). (b) how-to / course / philosophy: the fiction ladders are format
+    shelves (format_shelf661) plus at most a 'Classics' shelf, 2+ non-fiction ladders (more than the format shelves) of which one names a
+    how-to / course leaf (HOWTO_LEAF661: 'Acting & Auditioning', 'Language Learning', 'Philosophy') -> the format shelves go ('Voiceover
+    Narration' Drama & Plays, Plato's 'Phaedrus' - its Classics shelf too, else it made the philosophy ladders topics -, a Chinese course's
+    Short Stories). Never with an audience root (Children's / Teen)."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    fic = [l_ for l_ in lads if fiction_ladder646(l_)]
+    nf = [l_ for l_ in lads if not fiction_ladder646(l_) and len(_nodes661(l_)) >= 2]
+    t = str(text or '')
+    if len(fic) == 1 and len(nf) >= 2 and RE_TRUE661.search(t) and not RE_FICTEXT661.search(t) \
+            and not {'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(fic[0])) and _nodes661(fic[0])[0] != 'Comedy & Humor':  # comedy_memoir658's shelf
+        return [l_ for l_ in ladders if l_ is not fic[0]]
+    fmt = [l_ for l_ in fic if format_shelf661(l_)]
+    if fmt and all(format_shelf661(l_) or _nodes661(l_) == ['Literature & Fiction', 'Classics'] for l_ in fic) and len(nf) >= 2 and len(nf) > len(fmt) \
+            and any(set(_nodes661(l_)) & HOWTO_LEAF661 for l_ in nf):
+        return [l_ for l_ in ladders if not any(l_ is f_ for f_ in fic)]
+    return ladders
+
+
+# 'this riveting thriller' anywhere; 'novel' only as the summary's opening ('A novel inspired by ...') - 'this unparalleled novel' in a study guide is about another book
+_SUM_FIC661 = re.compile(r"(?i)\b(?:a|an|this)\s+(?:[\w'’-]+\s+){0,3}?thriller\b|^\W*(?:an?)\s+(?:[\w'’-]+\s+){0,3}?novel(?:la)?\b")
+
+
+def fic_rescue660(ladders, summary=''):
     """F660B (corpus batch 15 part B, review300_g14 #43 'Maja & Natascha' -> 'Parenting & Families', 'Der kleine Garten am Meer' -> 'Religion &
     Spirituality', 'Arapaho Revenge' -> 'History; Americas', 'The Reading List' -> 'United States'): a book with 2+ and MORE fiction ladders than
     non-fiction ones (none of them a memoir ladder) whose genres (from its ladders alone) hold no fiction genre - its fiction leaves are themes (tags: Coming of Age, Family
@@ -2365,10 +2470,16 @@ def fic_rescue660(ladders):
     lads = [l_ for l_ in ladders or [] if l_]
     fic = [l_ for l_ in lads if fiction_ladder646(l_)]
     nf = [l_ for l_ in lads if not fiction_ladder646(l_)]
-    if len(fic) < 2 or len(fic) <= len(nf) or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads) \
+    # F661B (review300_g15 5.2 B0HPG7V7PN 'Schreiber's Secret': 'World Literature > Middle Eastern' + 2 non-fiction ladders, summary 'this
+    # riveting thriller'): the summary calling the book a novel / thriller stands for the fiction majority
+    sum_ = bool(fic) and bool(_SUM_FIC661.search(re.sub(r'<[^>]+>', ' ', str(summary or ''))))
+    if (len(fic) < 2 or len(fic) <= len(nf)) and not sum_ or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads) \
             or any('Biographies & Memoirs' in l_ for l_ in nf): return ladders  # no audience shelf, no memoir ladder; one fiction ladder is a cross-listing
     nodes_ = lambda L: {genre_key(canonical_genre(x) or x) for l_ in L for x in l_ if str(x or '').strip()}
     topic_ = {genre_key(canonical_genre(l_[i + 1]) or l_[i + 1]) for l_ in fic for i in range(len(l_) - 1) if str(l_[i] or '').strip() in TOPIC_PARENTS}
+    # F661B (review300_g15 5.3 'Die Ruhe nach dem Sturm', 'Valentinstag', 'Zauberberg 2', g16 #110 'The Queen of Hearts'): the novel shelf
+    # 'Genre Fiction > Medical' reads like a non-fiction genre - as the only genre it is a topic too
+    topic_ |= {genre_key('Medical') for l_ in fic if _nodes661(l_)[-2:] == ['Genre Fiction', 'Medical']}
     nfk_ = nodes_(nf) | topic_
     res_ = [g for g in rebuild_genres(['Audiobook'], lads, 6, None) if isinstance(g, str) and genre_key(g) not in PLACEHOLDER_GENRES643]
     if not res_ or any(genre_key(g) not in nfk_ for g in res_): return ladders
@@ -2833,6 +2944,7 @@ def strip_series_format(name):
     the name without the format label (user 2026-11-15: '(Light Novel)' out of series names too)."""
     n = re.sub(r'(?i)\s*\((?:light\s*novels?|unabridged|ungek(?:ü|ue)rzt)\)', '', name or '')  # F179: '(Abridged)' is an edition (VARIANT_MARKERS) - it stays
     n = re.sub(r'(?i)\s+light\s*novels?\s*$', '', n)
+    n = re.sub(r'(?i)\s*\(\d{1,3}[\s-]+books?[\s-]+series\)', '', n)  # F661B (review300_g16 #69): 'Beasts of the Kindred (12 book series)'
     n = RE_MARKET_EDITION643.sub('', n)  # F643: Audible.de's 'Gabriel Allon (German Edition)' = the series 'Gabriel Allon'
     n = strip_marketing_tail(n)  # F127: 'The Ten Realms: A Military Portal Fantasy LitRPG Series' -> 'The Ten Realms'
     # F644 (corpus batch 2): shop marks of Audible's series names - a trademark sign ("Earth's Children®"), an open range Audible.de keeps
@@ -3279,9 +3391,21 @@ def _subtitle_label(t, series):
 # dropped as ad copy): 'winner' not in the possessive, 'Netflix' only as a screen-adaptation note ('Netflix-Original', 'Netflix series /
 # film', 'on / now / auf / bei Netflix')
 _MARKETING = re.compile(r"(?i)\b(?:best-?sell\w*|award|winner(?!['’]s)|audies|netflix(?=\s*-|\s+(?:series|serie|original|film|movie|show|hit|"
-                        r"adaptation|verfilmung))|(?<=on\s)netflix|(?<=now\s)netflix|(?<=auf\s)netflix|(?<=bei\s)netflix|prime original|now a major|sensation|instant (?:sunday|new york)|"
-                        r"sunday times|new york times|meets the|prepare for|gripping|charming|heart-warming|riotous|"
-                        r"explosive new|new novel in the)\b|^\W*(?:(?:the|an?)\s+)?groundbreaking\b")
+                        r"adaptation|verfilmung))|(?<=on\s)netflix|(?<=now\s)netflix|(?<=auf\s)netflix|(?<=bei\s)netflix|prime original|now a major|instant (?:sunday|new york)|"
+                        r"(?:tiktok|booktok|bookstagram|instagram|youtube|internet|viral|overnight|international|global|worldwide|publishing|literary|bestselling|"
+                        r"(?:the|an?|die|der|eine?)\s+(?:[\w-]+\s+){0,3}?[\w-]*?)sensation(?!\s+seeking)(?!\s+(?-i:[A-Z]))|[\wäöüß]+-sensation|"
+                        r"sunday times|new york times|meets the|gripping|charming|riotous|"
+                        r"explosive new|new novel in the)\b|(?:^|[.!?]\s+|\s[-–—]\s+)prepare\s+for\b"
+                        r"|\bheart-warming\s+(?:[\w-]+\s+){0,3}?(?:novel|read|romance|rom-?com|page-?turner|debut|saga|escape)\b|\bheart-warming\W*$|(?-i:\bheart-warming\b)"
+                        r"|(?-i:\bSENSATION\b)|\bmillion[-\s]+cop(?:y|ies)\b"
+                        r"|^\W*(?:(?:the|an?)\s+)?groundbreaking\s+(?:new|novel|book|bestseller|debut|memoir|from|international|national|sequel|series|thriller|first)\b")
+# F661A (corpus batch 16 part A, review300_g17 outside the sample: 'The High Sensation Seeking Highly Sensitive Person', 'Advice &
+# Inspiration from YouTube Sensation Chelsea Crockett', 'The Heart-warming Tale of a Life-saving Friendship', '9 Epic Ways to Prepare for
+# Adulthood, …', review300_g16 'The Groundbreaking Story of the World's First Talking Dog' were cut as ad copy): 'sensation' only as
+# '<article / platform / hype word> sensation' not followed by a name ('The epic fantasy sensation – prepare for …' stays ad copy), 'Prepare
+# for' only as an opening imperative (also after ' – '), a capitalised 'Heart-warming' only before a reading noun or at the end (the
+# sentence-case blurb 'A hilarious and heart-warming story of …' stays ad copy), 'SENSATION' / 'million copy', 'groundbreaking'
+# only before a book / news word
 # F653 (corpus batch 8, review300_g5 'The Swans of Harlem': '... Their Reclamation of a Groundbreaking History'): 'groundbreaking' is ad copy
 # only as the line's opening word ('The groundbreaking new novel ...'), not inside a real subtitle  # loop 2026-11-30 (F80): Iron Gold 'The explosive new novel in the Red Rising series'
 
@@ -4210,13 +4334,31 @@ def leading_editors(names):
     return list(dict.fromkeys(out))
 
 
+RE_EDITOR661 = re.compile(r'(?i)\s*[-–—]\s*(?:co-?)?(?:editors?|edited\s+by|herausgeb\w*|hrsg\.?)\b[^-–—]*$')
+
+
+def editor_credit661(name):
+    """F661B: an editor role credit, also with the dash glued to the role ('Matthew Goldman -edited by', Tevinter Nights)."""
+    return isinstance(name, str) and is_role_credit(name) and bool(RE_EDITOR661.search(name))
+
+
+def all_role_editors661(names):
+    """F661B (review300_g15 5.2 1705297609 'Linda Goler Blount - foreword; Stephanie Y. Evans - editor; Kanika Bell - editor; ...', g16
+    Tevinter Nights '<4 names> -edited by'): EVERY credit is a role credit or a placeholder ('various') -> its editors (without the role
+    text) are the book's main credits, co-editors equal (else they were learned as role names and dropped behind the first); [] otherwise."""
+    L = [a for a in names or [] if isinstance(a, str) and a.strip()]
+    if not L or not all(is_role_credit(a) or name_key(a) in AUTHOR_PLACEHOLDER for a in L): return []
+    return list(dict.fromkeys(b for a in L if editor_credit661(a) and len((b := role_base(a)).split()) >= 2))
+
+
 # F645 (corpus test 2026-12-11): 'N.N.' (nomen nescio, German shops: 55 of 20,000 books) / 'Unknown' is no author at all; 'Various' is no
 # person either - it goes when a real author remains (an anthology credited only to 'Various' keeps it)
 AUTHOR_NO_NAME = frozenset({'nn', 'div', 'unknown',  # F654: 'div.' (divers, German shops) like 'N.N.'
                             'unknownauthor', 'nomennescio', 'notspecified',  # F653: 'not specified' (Collins)
                             'originalradiobroadcast', 'oldtimeradio'})  # F647: Radio Spirits' credit lines ('Burns & Allen': the only author)
 AUTHOR_PLACEHOLDER = AUTHOR_NO_NAME | {'various', 'variousauthors', 'verschiedene', 'diverse', 'diverseautoren',
-                                       'translator', 'translators', 'editor', 'editors', 'illustrator'}  # F652: a bare role word (Beowulf 'translator')
+                                       'translator', 'translators', 'editor', 'editors', 'illustrator',  # F652: a bare role word (Beowulf 'translator')
+                                       'uncredited', 'notcredited'}  # F661B (review300_g17 B0BNNTKT4V 'uncredited; I. B. Horner'): only next to a real author
 _NAME_PARTICLE645 = frozenset({'von', 'van', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'du', 'des', 'la', 'le', 'al', 'el', 'bin', 'ibn', 'y',
                                'zu', 'ten', 'ter', 'dos', 'das', 'e', 'st', "d'"})
 _COMPANY645 = re.compile(r'(?i)(?:\b|-)(?:books|publishing|publishers?|publications?|press|studios?|media|audio|entertainment|productions?|llc|inc|ltd|'

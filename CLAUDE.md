@@ -758,6 +758,47 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F661A (corpus batch 16 part A - titles / subtitles; reviews review300_g15 / g16 / g17 = 900 never-seen imports, code dfb2fdb; part B =
+  series labels / credits / genres / the F660B pre-filled drop separately; NEW books unless noted). (1) brand_title660a regression
+  B0FRS8YP5T ('Lederstrumpf' #4 + 'Der Romanzyklus' became the title): RE_KINDSUB660A + '…zyklus', cycle, Gesamtausgabe, Omnibus, Box
+  Set, Sammelband, Trilogie / Trilogy …, and never '<article> <one kind word>' ('Die Romanreihe', 'The Collection' - 'The Aftermath',
+  'Das Schiff', 'Dritter Teil: DER GEKOPPELTE' stay promotable, test_f660a). Title = the author's name (2+ words) now also WITHOUT a series
+  ('City Surf' + 'Toronto: St. Lawrence Market Audio Walk', 'St. Maximus the Confessor' + 'The Ascetic Life, …'; corpus: 'Glenn McGrath' +
+  'Line and Strength', 'David Sedaris' + 'Live at Carnegie Hall') - not when the subtitle starts with a digit or has a memoir / career /
+  testimony word ('Andy Rooney' + '60 Years of Wisdom and Wit', 'My Life in Lyrics', 'Friedrich der Große' + 'In Selbstzeugnissen und
+  Anekdoten'). (2) abs_series._MARKETING narrowed (used by clean_series_label_subtitle on every book - library check: 0 changes):
+  'sensation' only as '<article / platform / hype word> sensation', '<X>-Sensation' or 'SENSATION', never before a capitalised name or in
+  'Sensation Seeking' ('Advice & Inspiration from YouTube Sensation Chelsea Crockett', 'The High Sensation Seeking …' stay; 'The epic
+  fantasy sensation – prepare for …' (library: The Devils), 'Die Thriller-Sensation aus Deutschland' go); 'Prepare for' only as an opening
+  imperative (also after ' – '); a capitalised 'Heart-warming' only before a reading noun ('The Heart-warming Tale of a Life-saving
+  Friendship' stays, the sentence-case 'a hilarious and heart-warming story of …' goes); 'groundbreaking' only before a book / news word
+  ('The Groundbreaking Story of …', 'A Groundbreaking Approach …' stay); + 'million copy'. (3) blurb660a widened (RE_BLURB661A,
+  RE_FROM_AUTHOR661A, RE_KINDLINE661A in shop_cut642): 'Translated (and Narrated) by X', 'Translated from the German by X', 'Read /
+  Narrated by X', '<kind noun>, for fans of X', '… in the 25th Eagles of the Empire novel!', 'Collect them all!', 'Read to me book for the
+  entire family to enjoy', 'From the familiar and much-loved face on our television screens …', '… BRAND NEW for 2026!', '…a … staycation
+  treat of a read!', the shop line 'by <Name> (YYYY-MM-DD)', RE_FROM_NAME660A with initials ('Fenella J Miller') and ' for 2026', '<article>
+  … <kind noun> <1-10 words> from <the BOOK's author> [for 20NN]' ('A laugh-out-loud getaway romance full of sunshine from Leonie Mack', '…
+  in this witchy historical romance from Darcy McGuire for 2026'); German 'Die (große) Fortsetzung des Weltbestsellers »X«', 'Der Autor von
+  "X" …', '… der Atlas-Six-Autorin' / '-Bestsellerautorin', '…-Fans' anywhere, '<adjectives> Vampirhörbuch ab 10'; 'A Crime Novel' / 'A
+  Mystery' like 'A Novel' ('A Psychological Thriller' stays a tagline, test_f642). The anywhere forms never judge a whole ' | ' line (its
+  parts are judged alone: 'Easy ans Ziel kommen ohne Selbstoptimierung | Der neue Anti-Ratgeber der SPIEGEL-Bestsellerautorin' keeps its
+  first part) and on a ' - ' line only a match at its start counts. After the ' | ' split a bracket left open goes ('… of the Bible
+  (Breaking Down the Bible' -> '… of the Bible'). (4) Titles: garbled_title660a '010/Gute-Nacht-Geschichten Folge 19+20 - X' (catalogue
+  number + words of the own series + the own number(s)) -> X; own_tail661a ', <own series> Buch N' at the END with the own number
+  ('Schleier der Erinnerung, Macht der Fünf Buch 5'); trope_tail661a ('Apollo: Enemies to more, a woman who refuses …' -> 'Apollo'; only
+  trope words - 'Enemies to lovers', 'forced proximity', 'fake dating', 'who refuses to' …; an article-led genre tagline ('Crossing The
+  Line: An MM Enemies To Lovers Romance') and SEO keyword rests ('Manipulation: The Most Powerful Techniques …') stay); title_tail660a: a
+  full-width colon '：' -> ': ', a bracket of 4+ lower-case keywords ('(sex, adult, relationship counseling, …)'), RE_GENRE_BR660A + tag
+  words dragon / shifter / BBW / BWWM / alien / monster / vampire / mafia / age-gap … ('(Dragon Shifter Scifi BBW BWWM Romance)'), but
+  never when ':' would be left at the end ('Shifter Wolves of Pleasant Valley: (Paranormal Small Town Shifter Romance)' is F647's tagline);
+  rest_desc642 _GENRE_W642 + extreme / splatter / gore / erotic(a) / supernatural / cosmic / psychological / suspense / crime ('Sick F*ck:
+  Extreme Horror' keeps its title - every book, library check 0); the 'Book N: <name>' volume swap (every book) never promotes a rest
+  without 3 letters ('The McCartney Legacy' + 'Volume 2: 1974 – 80'). Not done (part B / later): the F660B pre-filled drop hook (its two
+  g17 regressions B07VB5V7QK / 0008353514 are fixed at the root: new_book_subtitle keeps those subtitles now); labels with kind words /
+  word numbers (g16 #69 / #154); tagline-as-series rename (g15 #235); '(BOOK 5)' left in a tagline subtitle without a series
+  ('Wage Slave to Archmage' + 'An Isekai LitRPG Adventure (BOOK 5)'); German genre taglines as the whole subtitle ('Fantasy Fae-Wandler
+  Liebesroman'). Corpus (19 splits vs own base runs of dfb2fdb, scratchpad b16a): see the batch report. Library check (snapshot + 20261116e,
+  old vs new, scratchpad b16a/libdiff.py + F661A fields): 0 changes; tools/lib_check.py unchanged. tests/test_f661a_batch16.py.
   F660A (corpus batch 15 part A - titles / subtitles; reviews review300_g12 / g13 / g14 = 900 never-seen imports, code e70ea5f; part B =
   series labels / credits / genres separately). (1) ONE bilingual blurb check (abs_series.blurb660a / blurb_cut660a, in shop_cut642 for the
   whole line, for each ' | ' / ' - ' part and once more after a tail cut; '│' U+2502 is a ' | ' separator, a first ' | ' part all in lower
@@ -891,6 +932,45 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   values and Audible products, role credits, audible_result ladders + rebuild_genres; libchk2.py: author fixes, category tags; tools/lib_check.py):
   0 changes (label660 matches 763 library subtitles, all already dropped by the older rules; no junk sequence in the library).
   tests/test_f660b_batch15.py.
+  F661B (corpus batch 16 part B, reviews review300_g15 / g16 / g17 - code dfb2fdb; series labels / numbers, credits, genres; NEW books unless
+  noted): (regression) the F660B pre-filled-subtitle drop only for a label / series / edition / kind reason - ad_line661 (abs_series._MARKETING,
+  RE_DE_MARKETING, sub_ad644, blurb660a) leaves the file-tag subtitle to sub_new647 ('Thrill' + 'The High Sensation Seeking Highly Sensitive
+  Person', 'Max the Miracle Dog' + 'The Heart-warming Tale of a Life-saving Friendship'; both are still cleared by the OLD every-book
+  _MARKETING check of the subtitle step ('a marketing line') until part A narrows _MARKETING). label660: Audible's series name compared without
+  '(abridged)' / '(N book series)' / '[... order]' (ser_clean661, compare only - F179 keeps '(Abridged)' in the field; strip_series_format drops
+  '(N book series)' everywhere: 'Beasts of the Kindred (12 book series)'), English number words after a volume word ('Book Eleven',
+  word_num661), '<own series> <1-4 kind words> #N / , Book N' ('Sookie Stackhouse Southern Vampire Mystery #11'; no ':' after the name -
+  'Legend of the Five Rings: The Collected Novellas, Volume 2' stays), '<own series name> (<X> #N)' with the own number (not a tagline
+  bracket 'A Comedy LitRPG Adventure, Book 3', F573). tagline_series661 (F647 genre-series step): Audible's series name = the subtitle head
+  and the subtitle's '(<X> #N)' has the own number -> series X in the title tail's spelling ('The Classic Edition Reimagined Just-for-Kids!'
+  #5 -> 'Kid Classics' #5; the title tail must name it - 'Hellbent' keeps 'An Orphan X Novel'). prefix_cut661: a series cut from the title head ('Ladybird Audio Adventures: Explorers' -> 'Explorers') is no
+  publisher line - it is written (unnumbered). seq_garbled658: the whole text '<series> N' on a digit-less sequence ('Flüsterwald'
+  #'Staffel II' + 'Flüsterwald 6' -> #6); RE_SEQ_FMT653 (every book): '2 (Dramatized Adaptation)'. An unnumbered other-recording series
+  that is this product's series name without its bracket ('Star Wars: The High Republic' next to '... (Young Adult)') is no second
+  series. Credits: 'abridg...' role word (every book: 'Mitch Horowitz - abridgement and introduction'); anthology_editors (every book):
+  when EVERY credit is a role or a placeholder, its editors are the main credits, also with a glued '-edited by' (all_role_editors661 -
+  before, co-editors were learned as role names and dropped behind the first); a new book whose every author credit (here and on Audible)
+  is a role / placeholder keeps the editors without the role text ('Linda Goler Blount - foreword; Stephanie Y. Evans - editor; ...' ->
+  the 3 editors, 'various; James Aquilone - editor' -> Aquilone; without an editor every role credit's person, not next to a placeholder: 'N.N.; X - Übersetzer' stays); 'uncredited' / 'not credited' are author placeholders (removed next to a
+  real author), 'unknown' / 'not specified' no narrator (NARR_NONPERSON647; 0 in the library); credit_names656 (every book):
+  'Editor C.H. Klotz (38 authors Canaries)' -> 'C.H. Klotz', '... and More....' goes. Genres (audible_result ladders, every book):
+  nf_rescue661 - ONE fiction ladder (no Comedy stand-up shelf, no historical / biographical fiction) on a title / subtitle that says 'A /
+  My ... Memoir' / autobiography / 'Based on True Events' / 'a true story' and no novel / fiction word, 2+ non-fiction ladders -> left out
+  ('Chosen by a Horse: A Memoir', 'A Foster Care Story Based on True Events'; 'Memoirs of a Madman' - Gogol - is no memoir signal); fiction
+  ladders that are only format shelves ('Drama & Plays', 'Anthologies & Short Stories', 'World Literature > X', 'Ancient ... > Collections')
+  + at most 'Classics', 2+ non-fiction ladders with a how-to / course / philosophy leaf (HOWTO_LEAF661) -> all fiction ladders out
+  ('Voiceover Narration', 'Kathleen Turner on Acting', Plato 'Phaedrus', Conversational Chinese / Japanese courses, Augustine's
+  'Confessions', 'Meditations'); GENRE_CTX ('Philosophy', 'Greek & Roman') = no genre (was 'Mythology' on Plato / Diogenes / Seneca);
+  fic_rescue660 also when the summary calls the book 'a / this <...> thriller' or opens with 'A <...> novel' ('this unparalleled novel' in 'The Guide to James Joyce's Ulysses' is no signal) ('Schreiber's Secret' -> Literary Fiction instead of
+  'Politics & Social Sciences') and with 'Genre Fiction > Medical' as the only genre ('Valentinstag', 'Die Ruhe nach dem Sturm', 'The Queen of
+  Hearts' -> Literary Fiction); kids_adult660 counts the adult genre-shelf roots (Mystery / Thriller, SF & Fantasy, Romance) too when the
+  children's ladder names another kind (Connelly 'Fair Warning' loses 'Children's Audiobooks'; 'Blackmist' "Children's > SF & Fantasy" keeps
+  it). Not done: the bare 'Biographies & Memoirs' root on memoirs (no new safe signal - a memoir word is already MEMOIR_TEXT648's), one stray
+  Children's ladder on 'Raising Street Smart Kids' (kid word) / 'Ultrarunning for Normal People' (2 adult ladders of one root, like F659's
+  'Septembersturm'), 'Women's Murder Club BookShots' (pre-set first series - replay only), B0CP69N457's co-editor Bryan Thomas Schmidt (no role
+  on this product; learned as a role name from another product - neutral). Library check (snapshot + 20261116e, old vs new, scratchpad
+  b16b/libdiff16.py + libchk2.py): 0 changes. tests/test_f661b_batch16.py (test_f660b_batch15 kids_adult660 case: the extra ladder is a
+  non-fiction one now).
   F658 (corpus batch 13, review of 300 never-seen imports review300_g10 / run g10b on the split fresh10, 4 clear errors - all German - + ~17
   outside the sample; NEW books only unless noted): (C) title_series_tail(new650): '<own series> <own N>: <rest>' where the rest IS the own
   series name keeps the rest ('Was perfekt war 1: Was perfekt war' -> 'Was perfekt war'; only the bare '<series> N' head - 'X: Volume 1: X'
