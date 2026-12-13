@@ -758,6 +758,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F672 (live rerun f671 2026-12-14): the Hardcover subtitle fill wrote back subtitles an EARLIER run had removed ('Hannibal' 'Movie Tie In', 'The Miniaturist', 'Year One' 'Chapter 1', 'Todesmal' '<label> - Thriller') - ping-pong across runs that F669b (same run only) did not stop. sub_dropped672(key, sub, start_sub): journal_last's single pass also collects every subtitle our runs removed (old set, new empty, not undone) in _SUB_DROPPED672; the fill skips a subtitle that equals or contains one of them or the run's start subtitle. tests/test_f672_sub_pingpong.py.
   F671 (batch 26, live import 'Unfettered' 2026-12-13 + reviews review300_g35 / g36 / g37; NEW books in practice). (P1) runtime_title671:
   audible_verified666 (all five F666 sites), the new-book title step and the co-author add also accept the Audible edition WITHOUT a shared
   narrator when the runtime agrees to Audible's minute (<= 60 s; the API gives whole minutes), the title is Audible's (normalised, an

@@ -11147,6 +11147,21 @@ def label_subtitle_keep(sub):
     first = re.split(r'\s*:\s+', head, maxsplit=1)
     return first[0].strip() if len(first) == 2 and RE_DESC_HEAD.match(first[0]) else s
 
+_SUB_DROPPED672 = {}  # F672: key -> normalised subtitles an earlier run of ours removed (filled with _JOURNAL_LAST, read once per run)
+
+
+def sub_dropped672(key, sub, start_sub=''):
+    """F672 (live rerun f671 2026-12-14: 'Hannibal' 'Movie Tie In', 'The Miniaturist' 'A Collection of Favorite Quotations', 'Year One'
+    'Chapter 1' ... removed by one run, written back by the next run's Hardcover subtitle fill - a ping-pong across runs; 'Todesmal'
+    '<label> - Thriller' = the label dropped this run plus a tail): True when the subtitle contains one we removed before (an earlier run,
+    or this book's subtitle at the start of this run)."""
+    n_ = normalize_title_text(str(sub or ''))
+    if not n_: return False
+    journal_last(key, 'title')  # loads the journal once (fills _SUB_DROPPED672)
+    olds_ = set(_SUB_DROPPED672.get(key) or ()) | ({normalize_title_text(str(start_sub))} if str(start_sub or '').strip() else set())
+    return any(o_ and (o_ == n_ or o_ in n_) for o_ in olds_)
+
+
 def journal_last(key, field):
     """Our last real write of this field (changes.jsonl; undone writes don't count). Read once per run."""
     with IO_LOCK:
@@ -11167,6 +11182,9 @@ def journal_last(key, field):
                         _UNDONE_TAGS.setdefault(e.get('key'), set()).update(str(t).lower() for t in set(e.get('new') or []) - set(e.get('old') or []))
                     if e.get('field') == 'description':  # did our last description write carry a rating block? (block_lost)
                         _BLOCK_KEYS[e.get('key')] = bool(RE_RATING_BLOCK.search(str(e.get('new') or ''))) and 'undo' not in str(e.get('source') or '')  # F285
+                    if e.get('field') == 'subtitle' and str(e.get('old') or '').strip() and not str(e.get('new') or '').strip() \
+                            and 'undo' not in str(e.get('source') or '') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in _undone_ids():
+                        _SUB_DROPPED672.setdefault(e.get('key'), set()).add(normalize_title_text(str(e.get('old'))))  # F672
                     if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters'): continue  # genres / chapters: who decided them last (F59)
                     if 'undo' in str(e.get('source') or ''): _JOURNAL_LAST.pop((e.get('key'), e['field']), None); continue
                     if f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in _undone_ids(): continue  # F226: an undone write does not count
@@ -14928,6 +14946,7 @@ def process_queue(work_queue, history, failed, recheck):
                                  or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) \
                             and not sub_repeats667(hs_, meta.get('title') or title) \
                             and normalize_title_text(hs_) != normalize_title_text(locals().get('sub_start669_') or '') \
+                            and not sub_dropped672(key, hs_, locals().get('sub_start669_') or '') \
                             and abs_update(iid, key, title, {'subtitle': hs_}, meta, 'hardcover_subtitle'):
                         # F669b (live reruns f667-f669: 'Hannibal' 'Movie Tie In', 'The Miniaturist' 'A Collection of Favorite Quotations'
                         # removed by a subtitle rule and written back here in the same run, every run): the fill never restores the subtitle
