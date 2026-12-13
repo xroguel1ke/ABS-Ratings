@@ -14778,7 +14778,12 @@ def process_queue(work_queue, history, failed, recheck):
                     if (nb_sub_ or dup665_) and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data) \
                             and (hs_ := hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                                  or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) \
-                            and not sub_repeats667(hs_, meta.get('title') or title) and abs_update(iid, key, title, {'subtitle': hs_}, meta, 'hardcover_subtitle'):
+                            and not sub_repeats667(hs_, meta.get('title') or title) \
+                            and normalize_title_text(hs_) != normalize_title_text(((item_data.get('media') or {}).get('metadata') or {}).get('subtitle') or '') \
+                            and abs_update(iid, key, title, {'subtitle': hs_}, meta, 'hardcover_subtitle'):
+                        # F669b (live reruns f667-f669: 'Hannibal' 'Movie Tie In', 'The Miniaturist' 'A Collection of Favorite Quotations'
+                        # removed by a subtitle rule and written back here in the same run, every run): the fill never restores the subtitle
+                        # the book had at the start of this run - an earlier rule of this run dropped it on purpose
                         # F416 (shadow test 2026-12-03): a new book (folder data only) whose subtitle is still empty after every rule - the
                         # subtitle of its verified Hardcover title ('Babel' + 'Or the Necessity of Violence: ...'); labels / marketing never
                         logging.info(f"        📚 Subtitle from Hardcover: '{hs_}'{' (DRY_RUN, not saved)' if DRY_RUN else ''}")

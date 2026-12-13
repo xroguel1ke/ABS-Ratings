@@ -121,4 +121,4 @@ def test_series_genre_language_guard():
 def test_hardcover_subtitle_equal_to_title():
     assert A.sub_repeats667('The Lost Heir', 'The Lost Heir') and A.sub_repeats667('the lost heir!', 'The Lost Heir')
     assert not A.sub_repeats667('Wings of Fire, Book 2', 'The Lost Heir') and not A.sub_repeats667('', 'X')
-    assert "and not sub_repeats667(hs_, meta.get('title') or title) and abs_update(iid, key, title, {'subtitle': hs_}" in open(A.__file__, encoding='utf-8').read()
+    assert "and not sub_repeats667(hs_, meta.get('title') or title) \\" in open(A.__file__, encoding='utf-8').read()  # F669b added a guard line before abs_update
