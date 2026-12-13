@@ -6996,10 +6996,11 @@ def search_audible_api(title, authors_list, duration, lang, raw_title=None, requ
             cast_hit_ = bool(cast_ph_ and not a_narr and (len(c_ppl_) >= 4 or c_cast_))
             cast_conflict_ = bool(cast_ph_ and not a_narr and len(c_ppl_) == 1 and not c_cast_
                                   and not any(same_person_name(c_ppl_[0], a_) for a_ in (authors_list or [])))  # review: the author reading is no solo reader of another recording
-            # Same book, possibly another recording (runtime/narrator differ): remembered as a ratings-only fallback
+            # Same book, possibly another recording (runtime differs): remembered as a ratings-only fallback. F665b (user rule: never the ratings
+            # of another narrator's recording): only with a SHARED narrator - a side without narrator gives no cross-edition ratings
             rel_dur_ok = not (duration and p.get('runtime_sec')) or abs(duration - p['runtime_sec']) <= max(2700, 0.25 * duration)
             if t_score >= 0.85 and auth_ok and int(p.get('count') or 0) > 0 and rel_dur_ok and is_boxset_title(found_title) == is_boxset_title(title) \
-                    and not (a_narr and c_narr and not a_narr & c_narr) \
+                    and (bool(a_narr & c_narr) or SEARCH_CTX.get('no_audio')) and not SEARCH_CTX.get('no_related') \
                     and (not series_seq_unconfirmed(abs_series, (p.get("meta_raw") or {}).get("series"))
                          or (t_score >= 0.99 and any(an is not None and cn is not None and an == cn and an >= 2  # exact title + same number, series named differently
                                                      for _, an in _series_pairs(abs_series) for _, cn in _series_pairs((p.get("meta_raw") or {}).get("series"))))):
@@ -11223,6 +11224,8 @@ def process_queue(work_queue, history, failed, recheck):
                 folder_fix = None  # set by folder_volume_conflict() below
                 num_conflict = False  # set below: ABS and Audible title = the same series title with another number
                 narr_override = None  # narrators from the book folder when ABS narrator + ASIN belong to another recording
+                swap_guard_ = False  # F665b: the audio file was replaced in place (length changed) and the ASIN no longer fits it
+                SEARCH_CTX['no_related'] = False  # F665b: per book
                 skip_meta = False
                 rt_only_skip_ = False  # F625: metadata skipped ONLY because the runtime differs (same title / author / narrator)
                 abs_dur = (item_data.get('media') or {}).get('duration') or (item.get('media') or {}).get('duration')
@@ -11381,13 +11384,24 @@ def process_queue(work_queue, history, failed, recheck):
                     logging.info(f"      -> ⚠️ ASIN is another recording (narrator {', '.join(aud_data['narrators_raw'][:2])}, runtime {abs(abs_dur - aud_data['runtime_sec']) // 60:.0f} min off): searching this recording...")
                     should_search, strict_search = True, True
                     if fnarr_: narr_override = fnarr_  # the folder names the recording's narrator (ABS narrator may have come with the wrong ASIN)
+                elif (fm_old_ := (SOURCE_STATE.get(key) or {}).get('file_min')) is not None and abs_dur and aud_data.get('runtime_sec') \
+                        and abs(round(abs_dur / 60) - int(fm_old_)) > 2 and abs(abs_dur - aud_data['runtime_sec']) > 600:
+                    # F665b (1984: the Simon Prebble file 686 min was replaced in place by another recording, 738 min; folder and ABS still name
+                    # Prebble, the ASIN still points to his 686 min listing): the file length changed since the last check and the ASIN is >10 min
+                    # off the new file -> strict search for THIS recording (runtime ±2 min, narrator from the file tags, not the stale folder / ABS
+                    # narrator); no other-edition ratings for such a book
+                    logging.info(f"      -> 🔁 The audio file changed since the last check ({int(fm_old_)} -> {round(abs_dur / 60)} min) and ASIN {asin} "
+                                 f"({format_time(aud_data['runtime_sec'])}) does not fit the new file: searching this recording (runtime must match to ±2 min)...")
+                    should_search, strict_search, swap_guard_ = True, True, True
+                    narr_override = tag_narrators(item_data) or None
                 elif int(aud_data.get('count', 0)) == 0 and aud_data.get('page_ok') and str((aud_data.get('meta_raw') or {}).get('releaseDate') or '')[:10] > datetime.now().strftime('%Y-%m-%d'):
                     # a re-release that is not out yet (Dune B0HQ4V4BGY, 2026-11-24, library 2026-11-09): the released edition has the ratings.
                     # Strict search: the same recording would replace the ASIN, else the other edition's ratings are used (nothing else changes)
                     logging.info(f"      -> 🆕 ASIN is not released yet ({aud_data['meta_raw']['releaseDate']}): looking for the released edition...")
                     should_search, strict_search, unreleased_ = True, True, True
                 elif int(aud_data.get('count', 0)) == 0 and aud_data.get('page_ok'):
-                    logging.info(f"      -> 🆕 Product page exists on {aud_data.get('domain')}, but no ratings yet. No replacement search, re-check in {NO_RATINGS_RECHECK_DAYS} days.")
+                    logging.info(f"      -> 🆕 Product page exists on {aud_data.get('domain')}, but no ratings yet. No replacement search; recorded as a miss "
+                                 f"(asked again next run, paused after {MAX_FAIL_ATTEMPTS} misses).")  # F665b: the old text promised a 7-day re-check
                 elif int(aud_data.get('count', 0)) == 0:
                     logging.info("      -> ⚠️ Found 0 Ratings.")
                     should_search, strict_search = True, True
@@ -11428,18 +11442,21 @@ def process_queue(work_queue, history, failed, recheck):
                     if found: logging.info(f"        ℹ️ hreflang link {found} not taken unchecked - searching"); found = None
                     LAST_MATCH.clear()
                     SEARCH_CTX.clear()
-                    if not narr_override and (fn_ := folder_narrators(item_data)) and meta.get('narrators') and not (
+                    SEARCH_CTX['no_audio'] = not abs_dur  # F665b: e-books (no audio, no narrator) keep the old other-edition behaviour
+                    if not narr_override and not swap_guard_ and (fn_ := folder_narrators(item_data)) and meta.get('narrators') and not (
                             {_k_ for n in fn_ if n and (_k_ := name_key(n))} & {_k_ for n in meta['narrators'] if n and (_k_ := name_key(n))}):
                         # folder and ABS name different narrators: search for the folder's recording, runtime to 2 min (Fool's Errand flip 2026-11-09)
                         narr_override = fn_; SEARCH_CTX_need_exact = True
                     else: SEARCH_CTX_need_exact = False
                     # F259 (parallel review round 4): without an ABS narrator the folder's '{Narrator}' was ignored - another recording was taken
                     search_narr = narr_override or ([] if plaus == "wrong" else (meta.get("narrators") or folder_narrators(item_data) or []))
+                    if swap_guard_: search_narr = narr_override or []  # F665b: folder / ABS narrator belong to the replaced file
                     SEARCH_CTX['dup_claim'] = bool(asin and (ASIN_OWNERS.get(asin, set()) - {key}))  # another ABS book has the same ASIN
                     SEARCH_CTX['pub'], SEARCH_CTX['year'] = meta.get('publisher'), meta.get('publishedYear')
                     SEARCH_CTX['key'] = key; SEARCH_CTX['has_asin'] = bool(asin)
                     if folder_fix or SEARCH_CTX_need_exact or pref_exact_: SEARCH_CTX['need_exact_rt'] = True
                     if pref_exact_: SEARCH_CTX['exact_why'] = 'the current ASIN is this exact recording'
+                    if swap_guard_: SEARCH_CTX['need_exact_rt'], SEARCH_CTX['exact_why'], SEARCH_CTX['no_related'] = True, 'the audio file was replaced', True
                     SEARCH_CTX['want_vol'] = extract_volume(search_title)  # the volume we are looking for (twin check)
                     SEARCH_CTX['folder_num'] = folder_own_number(item_data)  # F414 / F415: the book folder's own number
                     if asin and aud_data and aud_data.get('title_raw'):
@@ -11582,6 +11599,12 @@ def process_queue(work_queue, history, failed, recheck):
                         logging.warning(f"        ⛔ Other-edition candidate '{rel.get('title_raw')}' does not fit '{title}' (title/author): not used")
                         rel = None
                     if rel and not book_lang_allowed((rel.get('meta_raw') or {}).get('language')): rel = None
+                    if rel and (swap_guard_ or (abs_dur and not narr_keys(rel.get('narrators_raw')) & narr_keys(search_narr))):
+                        # F665b (user rule): never the ratings of another narrator's recording - a shared narrator is required (a side without
+                        # narrator is no proof), and none at all for a book whose audio file was just replaced
+                        logging.info(f"        ⛔ Other-edition candidate '{rel.get('title_raw')}' [{rel.get('asin')}] not used: "
+                                     f"{'the audio file was replaced' if swap_guard_ else 'no shared narrator'}")
+                        rel = None
                     if found and found == asin and unreleased_ and rel and aud_data and int(aud_data.get('count', 0)) == 0 and rel.get('asin') != asin \
                             and narr_keys(rel.get('narrators_raw')) & narr_keys(aud_data.get('narrators_raw')):
                         # 2026-11-27 The Hanging Tree: the strict search confirmed the unreleased re-release (Tantor 2027) as THIS recording, so its
@@ -14503,6 +14526,12 @@ def process_queue(work_queue, history, failed, recheck):
                     elif abs_update(iid, key, title, {'language': al_}, meta, 'author_language'):
                         meta['language'] = al_
                         logging.info(f"        🛠️ Language: -> '{al_}' (all other books of {authors[0]} in the library){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+
+                # F665b: the file length this check saw - an in-place audio swap (another recording, same folder) shows as a changed length
+                # next run (swap guard above). Not on a network outage: the guarded search may not have run
+                if abs_dur and not DRY_RUN and not net_guard.book_failed():
+                    with IO_LOCK:
+                        if isinstance(SOURCE_STATE.get(key), dict): SOURCE_STATE[key]['file_min'] = round(abs_dur / 60)
 
                 # Result for the web UI dashboard / problem list
                 if aud_data and aud_data.get('related_edition'):

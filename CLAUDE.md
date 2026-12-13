@@ -795,6 +795,16 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   (6) Open: '1984' B004PLVY78 has NO product image on any Audible store - the cover needs a fallback source (not built).
   Not done: Tinker, Tailor, Soldier, Spy subtitle 'The Karla Trilogy, Book 1' (a sub-series mention F373 / F374 keep on purpose), Jo's Boys
   'Little Women #5', John le Carré as co-author via an afterword, The Exorcist narrator - notes only. tests/test_f665_live.py.
+  F665b (1984: the Simon Prebble file, 686 min, was replaced IN PLACE by another recording, 738 min; folder + ABS still say Prebble, the
+  ASIN B004PLVY78 = his listing, 0 ratings). (1) User rule: never the ratings of another narrator's recording. The other-edition ratings
+  candidate (LAST_SEARCH 'related', search_audible_api) needs a SHARED narrator (a_narr & c_narr) - was: accepted when either side had
+  none; the use site (no ASIN found, current ASIN without ratings -> 'Using ratings of another edition') checks the same against the
+  searched narrators. (2) Swap guard: SOURCE_STATE[key]['file_min'] = the file length (min) of the last check (real runs, not on a
+  network outage). Changed by > 2 min AND the current ASIN > 10 min off the new file -> strict search for THIS recording (need_exact_rt,
+  runtime ±2 min), narrators from the file tags only (tag_narrators; none -> no narrator, never the stale folder / ABS one), and no
+  other-edition ratings at all (SEARCH_CTX 'no_related' + use site). First check of a book (no file_min yet) = no guard. Placed before the
+  unreleased / 'no ratings yet' branches. (3) The 'no ratings yet' log said 're-check in 7 days'; it is a recorded miss (next run, paused
+  after MAX_FAIL_ATTEMPTS) - the text says so now. tests/test_f665b_swap.py.
   F664 (corpus batch 19, review review300_g24 = 2,814 never-seen imports, code 5a673f0; NEW books unless noted). (1) blurb660a: a nameless
   blurb 'from the <praise> author / writer / novelist / bestseller / queen | king | master of … / national treasure' at the END of a line
   that also says 'new', a year or a praise word (RE_FROM_THE664 + RE_NEW_YEAR664: 'The new 2027 crime thriller from the multi-million
