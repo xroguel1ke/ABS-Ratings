@@ -758,6 +758,41 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F667 (batch 22, reviews review300_g25 / g26 / g28 + live imports 2026-12-13 (scratchpad imp2b); NEW books unless noted). (1) F666
+  regression B0HSQSPP4Z: the Audible part '1&2' is a range like '1-2' (rng_ also takes '&' -> '#1-2' on a bundle) and the F666 authority
+  step never narrows a range / list number to one number (seq_narrows667). (2) Titles - title_junk667, in the new-book title branch
+  after the F466 / F617 / F454 keeps, before the caps fix: a CREDITED author at the end (' By X', ' - X', ' (X)', case / dots / 'Sir'
+  ignored: 'Framley Parsonage By Anthony Trollope', 'A STUDY IN SCARLET - SIR ARTHUR CONAN DOYLE', 'martin eden by jack london' ->
+  title-cased); an own-series bracket ending 'Book N' / '—Book Forty-Seven' (number words to 99) with the series number and a shared
+  name word ('(Deadlines Hollywood Mystery Trilogy Book 3)' on 'Deadlines Mysteries' #3); a '(<series words> … Series [N])' bracket;
+  a ': / , / — <series words> Book|# N' tail with the number (NOT a bare ', Book N' and not when the rest is the series name or its head: 'Lord of
+  Darkness, Book 1', 'Ronin: The Minecraft Samurai, Book 5', 'Dragon Heart: Book 12' stay); a '<series words> Book N - ' head (+ a KDP ' : The … Thriller' tagline); '<N>th
+  Anniversary Edition' + '(Illustrated …)'; German '<prefix>: <name> (Buch N): Eine … Serie' (only with a ':' prefix - 'Die Nullform
+  (Buch 3): Eine RealRPG-Serie' keeps the F647 tagline split); an all-caps head before ':' with a mixed-case rest -> caps654 form.
+  en_bracket642: a ':' bracket's numbers are compared before the ':' only ('Männer verstehen [Understand Men: 21 Ways …]').
+  (3) promo_sub667 in new_book_subtitle: 'A/The BRAND NEW …', '(the|a) … new … <kind>' with a praise word or a word in capitals,
+  'for fans of', 'perfect … gift', 'Discover … this stunning book', '… from <credited author>' with new / praise, 'Gesprochen /
+  Gelesen von <Name>', a bare 'von <Name>', 'Für (die) Fans von', 'vom Feinsten' -> no subtitle; a '– Von der beliebten …' tail cut.
+  'A New Life in the Country', 'A Brand New Day', 'Lessons from Jesus' stay. (4) Labels: noseries_label644 (wrapper over
+  _noseries_label644): the label series name without a trailing ' -' / '&', no 'Books 1 &' name and no genre-words-only name
+  (_genre_only667: 'Psychological Suspense Thriller') -> no series. own_label667 in new_book_subtitle with the book's OWN series
+  (Audible's only when it has none - 'Der Herr der Ringe 1' on Middle Earth stays, F373): 'Book <N|word> of the <genre words>
+  <name> Series' (label words minus genre words inside the series name), a bare number = the series number ('23'), a name VARIANT +
+  the number (first two words: 'Bibi Blocksberg erzählt 8', 'Manne Nowak ermittelt 2'), '<name> S3' on the number-less series, box-set
+  words on a range ('ANDRESEN! Fälle 1 - 3', 'Amerika fällt Sammelbände 1'), genre word + name joined by ' I ' / ' | '. Labels with
+  ':' / ',' / a volume word and the exact name + number stay with the older rules. (5) Credits: real_author_filter runs
+  author_names667 first (stray ' .' token, 'DR.' title, AI tools GPT-* / ChatGPT / Copilot / Claude / Gemini next to a person);
+  caps_name_fix title-cases name particles (Di, El, De, Da, Le, La, Vu, Al) and 'DR.'; remove_role_credits (recent books,
+  new_rule_ok): when only 'N.N.' / 'div.' would remain the placeholder goes too (B0BGM97MYW). Not done: '\xed' escapes in Audible's
+  author string (decoding there kept the import's spelling as a second author). (6) Genres (every book): series_genre_fill never adds
+  a genre that sits below a 'Language Learning' node of any ladder (lang_keys667: Czech / Slovak / Thai word lists, 'Hebrew' + 'Danish').
+  Live (a): sub_repeats667 - Hardcover's subtitle (hc_title_tail / hc_subtitle_fill666) is never written when it equals / repeats the
+  title ('The Lost Heir'). Live (b) 'Short Stories' on The Lost World and (d) 'Romance' on Prinzessin Insomnia come from AUDIBLE's own
+  ladders ('Thriller & Suspense > Anthologies & Short Stories'; a bare .de 'Romance' ladder), not from the import / 'Komödie' map
+  (Komödie -> Comedy) - not changed (a rule would touch library books). Not done: live (c) Hardcover 0-rating duplicate entries,
+  biography + fiction ladder (B0HL77GCG5), bare fiction root (B0HQDQ2VN6), TPT writing genre, 'Dark Fae FBI Buch eins' number words
+  into the series, title-tail series from labels ('… Mystery - Book 5'). Library check (snapshot + 20261116e, libdiff22 = libdiff20 +
+  F667 fields, lib_check merges / authors, series_genre_fill with aud_products ladders): 0 changes. tests/test_f667_batch22.py.
   F666 (batch 21, USER DECISION 2026-12-13 for NEW imports; the existing library unchanged except the year guard C). A: once the Audible
   edition is VERIFIED (audible_verified666: runtime +-2 min AND a shared narrator - no narrator = not verified) Audible is authoritative
   for a NEW book (no lock_ tag, no manual-update trigger): (1) subtitle (audible_subtitle666, in the new-book title branch after the F644

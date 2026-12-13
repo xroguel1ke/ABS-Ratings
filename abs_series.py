@@ -133,7 +133,7 @@ def en_bracket642(text, lang):
     if not str(lang or '').lower().startswith(('german', 'deutsch', 'ger', 'de')): return en_bracket652(text)
     m = re.match(r'^(.*\S)\s*\[([^\[\]]+)\]\s*$', str(text or '').strip())
     if not m or not re.search(r'[A-Za-z]{2}', m.group(2)) or _DE_FUNC642.search(m.group(2)) \
-            or not set(re.findall(r'\d+', m.group(2))) <= set(re.findall(r'\d+', m.group(1))) or len(m.group(1).strip()) < 2 \
+            or not set(re.findall(r'\d+', m.group(2).split(': ')[0])) <= set(re.findall(r'\d+', m.group(1))) or len(m.group(1).strip()) < 2 \
             or m.group(1).count('[') != m.group(1).count(']'): return None
     return m.group(1).strip()
 
@@ -658,7 +658,29 @@ def noser_label664(s):
     return '', name, n
 
 
+_GENRE_W667 = frozenset('''psychological suspense thriller thrillers mystery mysteries romance romantic fantasy epic crime cozy cosy dark
+    paranormal historical urban contemporary science fiction sci-fi military space opera litrpg action adventure horror detective police
+    procedural legal spy christian clean sweet small-town western kriminalroman krimi thriller roman psychothriller fantasyroman
+    liebesroman novel novels series book books saga'''.split())
+
+
+def _genre_only667(name):
+    """F667 (4): a label name of genre / kind words only ('Psychological Suspense Thriller') - no series."""
+    ws = re.findall(r"[^\W\d_][\w'’-]*", str(name or '').lower())
+    return bool(ws) and all(w in _GENRE_W667 or w in ('a', 'an', 'the', 'and', '&') for w in ws)
+
+
 def noseries_label644(sub, _br=True):
+    """F667 (4): _noseries_label644 with a clean series name - no trailing ' -' / '&' ('This Artificial Life - 1'), no 'Books 1 &' name, no
+    name of genre words only ('Psychological Suspense Thriller - Book 2'): such a label makes no series (None, the subtitle is judged as before)."""
+    r = _noseries_label644(sub, _br)
+    if not r or not r[1]: return r
+    name = re.sub(r'[\s,:;&–—-]+$', '', r[1]).strip()
+    if len(name) < 3 or re.match(r'(?i)books?\s+\d', name) or _genre_only667(name): return None
+    return (r[0], name, r[2])
+
+
+def _noseries_label644(sub, _br=True):
     """F644: for a book WITHOUT any series - the subtitle is a series / imprint label: returns (rest, name, number) with rest = what is
     left of the subtitle ('' when nothing), name / number = the label's series (number None for a bare label or a 'Part' split), else
     None. The name must be capitalised; a numbered label needs a kind word or ', Book N' / 'Book N' after a name.
@@ -3073,6 +3095,11 @@ def series_genre_fill(ctx, records):
             if x.get('name') and not RE_PUB_COLLECTION659.match(str(x['name'])): by_series[(r['lib'], series_key(x['name']))].append(r)
     changed, orig = 0, {id(r): list(r['genres']) if isinstance(r.get('genres'), list) else None for r in records}
     lads_all = ctx.get('genre_ladders') or {}
+    # F667 (6): genres below a 'Language Learning' node of any ladder here (Slavic Languages, Hebrew, Danish ...) - never from the series
+    _ll667 = ('Language Learning', 'Sprachen lernen', 'Fremdsprachen lernen')
+    lang_keys667 = {genre_key(canonical_genre(str(n_).strip()) or str(n_).strip()) for v_ in (lads_all.values() if isinstance(lads_all, dict) else [])
+                    for l_ in (v_.get('ladders') if isinstance(v_, dict) else v_) or [] if isinstance(l_, list) and any(str(x_).strip() in _ll667 for x_ in l_)
+                    for i_, n_ in enumerate(l_) if i_ > 0 and any(str(x_).strip() in _ll667 for x_ in l_[:i_])}
     drops = ctx.get('genre_drops') if isinstance(ctx.get('genre_drops'), dict) else None
     key_ = lambda r: f"{r['lib']}_{r['id']}"
     # 1) Fantasy / Science Fiction against the series (genre loop 2026-11-16): a volume that has one of them although at most a third of
@@ -3208,6 +3235,9 @@ def series_genre_fill(ctx, records):
             # Audible's catch-all 'Fantasy > Epic' and the romance placement 'Romance > Fantasy' (pre-deploy review: blocked Military / S&S adds)
             if k in ('epicfantasy', 'highfantasy') and any(genre_key(ladder_leaf_genre(l_) or '') in FANTASY_SUBGENRES - {'fairytales', 'fantasyromance', 'epicfantasy', 'highfantasy'}
                                                            for l_ in own_l_): continue
+            # F667 (6) (review300_g28 #31 / #238: Czech / Slovak word lists got 'Southeast Asian Languages' from Thai / Vietnamese volumes of
+            # the multi-language series 'Ich höre zu. Ich wiederhole. Ich spreche.'): a language genre is never taken from the series
+            if k in lang_keys667: continue
             add.append(names[k]); have.add(k); has_main = has_main or k in MAIN_GENRES
         if not add: return False
         new_ = r['genres'] + add
@@ -4779,6 +4809,8 @@ _BRAND663 = frozenset({'sprachen', 'zeit', 'verlag', 'media', 'medien', 'audio',
                        'gmbh', 'llc', 'inc', 'ltd', 'limited', 'corp', 'company', 'stiftung', 'collective', 'team', 'world', 'history', 'university'})
 
 
+_PARTICLE667 = frozenset({'DI', 'EL', 'DE', 'DA', 'DO', 'DU', 'LE', 'LA', 'VU', 'AL'})  # F667 (5)
+
 def caps_name_fix(name):
     """F645: a person's name written in capitals -> normal case ('LUKAS FRISCHGRÜN' -> 'Lukas Frischgrün', 'SEAN O'NEILL' -> "Sean
     O'Neill", 'SUSIE MCIVER' -> 'Susie McIver', 'V.C. CLINTON-BADDELEY' -> 'V.C. Clinton-Baddeley'). Only 2+ words with a word of 3+ letters,
@@ -4800,6 +4832,8 @@ def caps_name_fix(name):
 
     def word(x):
         letters = re.sub(r'[^A-Za-z]', '', fold_accents(x))
+        # F667 (5) (review300_g25 / g26 5.3): a name particle ('MATEO DI MARE', 'EL MOSTAFA OUCHEN') and the title 'DR.' are no initials
+        if x in _PARTICLE667 or x in ('DR.', 'MR.', 'MRS.', 'MS.'): return x[0] + x[1:].lower()
         if len(letters) <= 2 or '.' in x or re.fullmatch(r'[IVXL]+', letters): return x
         if letters.upper() == 'PHD': return re.sub(r'(?i)phd', 'PhD', x)
         if len(letters) <= 4 and not re.search(r'[AEIOUY]', letters): return x  # F663: an initialism ('JRR', 'LCF') keeps its capitals
@@ -4913,6 +4947,14 @@ def remove_role_credits(ctx, records, known_roles=()):
             # F645: co-editors named first together (Tel Aviv Noir 'Assaf Gavron - editor, Etgar Keret - editor') all stay
             lead_ = leading_editors(r['authors'])
             keep = list(dict.fromkeys(lead_ + keep)); drop = [a for a in drop if role_base(a) not in lead_ or not EDITOR_ROLE_RE.search(a)]
+        if drop and keep and all(name_key(a) in AUTHOR_NO_NAME for a in keep) and new_rule_ok(ctx, r):
+            # F667 (5) (review300_g28 #144 B0BGM97MYW 'N.N.; Sophia Schrade - Illustrator'): only a placeholder would remain - it goes too
+            # (like on every book where 'N.N.' is the only credit: no author rather than a fake one)
+            drop, keep = list(r['authors']), []
+            if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'authors': []}, {'authors': [{'name': a} for a in r['authors']]}, 'role_credit_removed'):
+                changed += 1; r['authors'] = []
+                logging.info(f"   🎨 ONLY AUTHORS{' (DRY_RUN)' if dry else ''}: '{r['title']}': removed {', '.join(drop)} (only a placeholder was left)")
+            continue
         if keep == r['authors'] or not keep: continue  # never leave a book without author
         if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'authors': [{'name': a} for a in keep]},
                       {'authors': [{'name': a} for a in r['authors']]}, 'role_credit_removed'):

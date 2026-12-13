@@ -1232,6 +1232,13 @@ def hc_year_backed666(hy, cur_year, aud_year, edition_years, new_book):
     return (None, r_[1]) if not r_[0] else (None, f"{r_[1]}; a library book keeps its year")
 
 
+def seq_narrows667(cur, new):
+    """F667 (1): True when 'new' would cut the range / list number 'cur' ('1&2', '1-2', '1, 2') down to one number ('1') -
+    the F666 authority step never narrows a bundle's range (B0HSQSPP4Z Reese Link Mystery #1&2)."""
+    nums_ = lambda s_: re.findall(r'\d+(?:\.\d+)?', str(s_ or ''))
+    return len(nums_(cur)) >= 2 and len(nums_(new)) < 2
+
+
 def audible_verified666(abs_dur, narrators, aud):
     """F666 A: the Audible edition is VERIFIED as this recording - runtime within 2 min AND a shared narrator (user 2026-12-13)."""
     rt_ = (aud or {}).get('runtime_sec')
@@ -1290,6 +1297,13 @@ def hc_has_subtitle666(sub, hc):
     if len(n_) < 3 or not (hc or {}).get('_cc_ok'): return False
     hay_ = ' ' + normalize_title_text(f"{hc.get('title') or ''} {hc.get('subtitle') or ''}") + ' '
     return (' ' + n_ + ' ') in hay_
+
+
+def sub_repeats667(sub, title):
+    """F667 (live import 2026-12-13 'The Lost Heir' = Wings of Fire #2 got the subtitle 'The Lost Heir' from Hardcover): a subtitle equal
+    to the title (normalised) or only a part of it repeats the title - never written."""
+    s_, t_ = normalize_title_text(sub or ''), normalize_title_text(title or '')
+    return bool(s_) and (s_ == t_ or (len(s_) >= 4 and f" {s_} " in f" {t_} "))
 
 
 def hc_subtitle_fill666(hc, title, series=None, lang=None):
@@ -3336,11 +3350,31 @@ def dedup_names654(names, key):
     return out
 
 
+# F667 (5): author names from Audible's raw credits
+RE_AI_TOOL667 = re.compile(r"(?i)^(?:chat\s*)?gpt[\s-]*\d*(?:\.\d+)?o?$|^(?:microsoft\s+)?copilot$|^(?:anthropic\s+)?claude(?:\s+ai)?$|^(?:google\s+)?gemini$|^openai$")
+
+
+def author_names667(names):
+    """F667 (5): a stray punctuation token ('Dr. Quantum .' -> 'Dr. Quantum'), a capitals title ('DR. Mohamed-Ali Ibrahim'), and an AI
+    tool credited as co-author ('GPT-5', 'copilot', 'ChatGPT' next to a person) dropped. Other entries unchanged. An escaped byte
+    ('Javier Stac\\xedo') is NOT decoded here: the import's own spelling would stay beside it as a second author."""
+    out = []
+    for n in names or []:
+        if isinstance(n, str):
+            n = re.sub(r'\s+[.,;:]+(?=\s|$)', '', n).strip() or n
+            n = re.sub(r'^(DR|MR|MRS|MS)\.(?=\s+[A-Z][a-z])', lambda m: m.group(1).capitalize() + '.', n)  # 'DR. Mohamed-Ali Ibrahim'
+        out.append(n)
+    if any(isinstance(n, str) and not RE_AI_TOOL667.match(n.strip()) for n in out):
+        out = [n for n in out if not (isinstance(n, str) and RE_AI_TOOL667.match(n.strip()))]
+    return out
+
+
 def real_author_filter(names, publisher=None, series_names=(), noasin=()):
     """F645 (corpus test 2026-12-11): Audible's author list without the credits that are no person (abs_series.nonperson_credit: 'N.N.',
     'Various', the publisher 'The Great Courses', the series name 'Greater Than a Tourist') - only when a real author remains; 'N.N.' /
     'Unknown' also when it is the only one (no author at all). Order kept."""
     from abs_series import nonperson_credit, AUTHOR_NO_NAME, brand_credit653
+    names = author_names667(names)  # F667 (5): escaped bytes, stray ' .' tokens, AI tools
     # F654 (corpus batch 9): the same name twice is credited once (first place kept)
     names = dedup_names654(names, name_key)
     np_ = [n for n in names if nonperson_credit(n, publisher, series_names, noasin)]
@@ -5152,6 +5186,167 @@ def word_num661(s):
     return re.sub(r'(?i)\b(book|volume|vol\.|part)\s+(' + '|'.join(_NUM_WORDS661) + r')\s*$',
                   lambda m: f"{m.group(1)} {_NUM_WORDS661.index(m.group(2).lower()) + 1}", str(s or ''))
 
+
+
+# F667 (batch 22, reviews review300_g25 / g26 / g28): title junk of NEW books (KDP / Virtual Voice / .de shapes)
+_TENS667 = ('twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety')  # 20 .. 90
+_RE_NUMW667 = (r"(?:\d{1,4}|(?:" + '|'.join(_TENS667) + r")(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?|"
+               + '|'.join(_NUM_WORDS661) + r")")
+_SERW_STOP667 = frozenset({'the', 'a', 'an', 'of', 'and', 'book', 'books', 'series', 'novel', 'novels', 'mystery', 'mysteries', 'thriller', 'thrillers',
+                 'trilogy', 'saga', 'suspense', 'psychological', 'crime', 'cozy', 'romance', 'fantasy', 'collection', 'der', 'die', 'das', 'ein', 'eine'})
+
+
+def num_word667(w):
+    """'47' / 'Forty-Seven' / 'Five' -> '47' / '47' / '5', else None."""
+    w = re.sub(r'\s+', ' ', str(w or '').strip().lower())
+    if re.fullmatch(r'\d{1,4}', w): return strip_lead0(w)
+    if w in _NUM_WORDS661: return str(_NUM_WORDS661.index(w) + 1)
+    m = re.fullmatch(r'(' + '|'.join(_TENS667) + r')(?:[\s-](one|two|three|four|five|six|seven|eight|nine))?', w)
+    return str((_TENS667.index(m.group(1)) + 2) * 10 + (_NUM_WORDS661.index(m.group(2)) + 1 if m.group(2) else 0)) if m else None
+
+
+def _serw667(s):
+    return {w for w in re.findall(r"[^\W\d_]{3,}", str(s or '').lower()) if w not in _SERW_STOP667}
+
+
+def _ser_hit667(words, series, num):
+    """A numbered series of the book with the number num whose name shares a content word with the words."""
+    return any(strip_lead0(str(x.get('sequence') or '').strip()) == num and _serw667(words) & _serw667(x.get('name'))
+               for x in series or [] if isinstance(x, dict))
+
+
+def _ak667(s):
+    return re.sub(r'^(?:sir|dr|dame|prof)(?=[a-z]{3})', '', re.sub(r'[^a-z]', '', str(s or '').lower()))
+
+
+def title_junk667(t, authors=None, series=None, lang=None):
+    """F667 (2): a NEW book's title without
+    - a credited author at the end: ' By <author>', ' - <author>', ' (<author>)' (case-insensitive, 'Sir' / dots / spaces ignored:
+      'Framley Parsonage By Anthony Trollope', 'A STUDY IN SCARLET - SIR ARTHUR CONAN DOYLE', 'The Philadelphia Negro (W. E. B. Du Bois)');
+    - an own-series bracket ending in 'Book N' / '—Book Forty-Seven' when N is the series number and the bracket shares a word with
+      the series name ('Dead Ringers (Deadlines Hollywood Mystery Trilogy Book 3)' on 'Deadlines Mysteries' #3);
+    - a '(<series words> … Series)' bracket, then a ': <series words> Book N' / ', Book 5' / '— Book 1' tail with the series number;
+    - a '<series words> Book N - ' head with the series number (and then a KDP ' : The … Thriller' tagline);
+    - '<N>th Anniversary Edition' and an '(Illustrated …)' bracket;
+    - German '(Buch N): Eine … Serie' tails ('Aquilon: Der Wassermagier (Buch 4): Eine historische Portal Progression-Fantasy Serie');
+    and title case for an all-lower-case title ('martin eden') or an all-caps head before ':'. Returns the new title or None."""
+    x0 = x = re.sub(r'\s+', ' ', str(t or '')).strip()
+    if not x: return None
+    aks = {k for k in (_ak667(a) for a in authors or [] if isinstance(a, str)) if len(k) >= 5}
+    if aks:
+        for m in reversed(list(re.finditer(r'(?i)\s(?:by|von)\s|\s[-–—]\s|\s?\(', x))):
+            head, tail = x[:m.start()].strip(), x[m.end():].strip()
+            if m.group(0).strip() == '(':
+                if not tail.endswith(')'): continue
+                tail = tail[:-1]
+            if _ak667(tail) in aks and len(re.findall(r'[^\W\d_]{2,}', head)) >= 1 and len(head) >= 2:
+                x = re.sub(r'\s*[:,;-]$', '', head).strip(); break
+    ser = [s_ for s_ in series or [] if isinstance(s_, dict) and str(s_.get('sequence') or '').strip()]
+    if ser:
+        m = re.search(r'(?i)\s*\(([^()]*?)\s*[,:—–-]?\s*\b(?:book|volume|vol\.?|#)\s*#?\s*(' + _RE_NUMW667 + r')\s*\)\s*$', x)
+        if m and x[:m.start()].strip() and _ser_hit667(m.group(1), ser, num_word667(m.group(2))):
+            x = x[:m.start()].strip()
+        m = re.search(r'(?i)\s*\(([^()]*?)\bseries(?:\s+\d{1,4})?\)\s*$', x)
+        if m and x[:m.start()].strip() and any(_serw667(m.group(1)) & _serw667(s_.get('name')) for s_ in ser):
+            x = x[:m.start()].strip()
+        m = re.search(r'(?i)(?:\s*[:,]\s*|\s*[-—–]\s*)(?:an?\s+)?([^:,()]{0,60}?)\s*,?\s*\b(?:book|#)\s*#?\s*(' + _RE_NUMW667 + r')\s*$', x)
+        if m and len(x[:m.start()].strip()) >= 2 and m.group(1).strip() and _ser_hit667(m.group(1), ser, num_word667(m.group(2))) \
+                and any(strip_lead0(str(s_.get('sequence')).strip()) == num_word667(m.group(2)) for s_ in ser) \
+                and not any(plain_key(s_.get('name')).startswith(plain_key(x[:m.start()])) for s_ in ser):  # the series name / its head ('Lord of Darkness, Book 1', 'Ronin: The Minecraft Samurai, Book 5'): kept
+            x = x[:m.start()].strip()
+        m = re.match(r'(?i)^([^:()]{3,60}?)\s+book\s+(' + _RE_NUMW667 + r')\s+[-–—]\s+(.{2,})$', x)
+        if m and _ser_hit667(m.group(1), ser, num_word667(m.group(2))):
+            x = m.group(3).strip()
+            x = re.sub(r'(?i)\s+:\s+(?:the|an?)\s+[^:()]{0,40}\b(?:thriller|romance|mystery|novel|suspense)\s*$', '', x).strip() or x
+    if x != x0: x = re.sub(r'\s*[:,;–—-]+$', '', x).strip() or x  # 'Uniform Scandal: (… Series Book 2)' -> 'Uniform Scandal'
+    x = re.sub(r'(?i)\s+\d{1,3}(?:st|nd|rd|th)\s+anniversary\s+edition\b', '', x).strip()
+    x = re.sub(r'(?i)\s*\(illustrated(?:\s+[^\W\d_]+){0,3}\)\s*$', '', x).strip() or x
+    if str(lang or '').lower().startswith(('german', 'deutsch', 'de')) and re.match(r'^[^:()]{2,}:\s', x):  # '<prefix>: <name> (Buch N): …' only
+        x = re.sub(r'(?i)\s*\((?:buch|band|teil)\s+\d{1,4}\)\s*:\s*(?:eine?\s+)?[^:()]{0,60}\b(?:serie|reihe|saga)\s*$', '', x).strip() or x
+    if x.islower() and len(re.findall(r'[^\W\d_]{2,}', x)) >= 2:
+        x = caps_title654(x.upper(), lang, min_words=2) or x
+    elif (m := re.match(r'^([^:]{3,}?)(\s*:\s*.*)$', x)) and m.group(1).isupper() and any(c.islower() for c in re.sub(r'\([^()]*\)', '', m.group(2))) \
+            and (h_ := caps_title654(m.group(1), lang, min_words=2)):
+        x = h_ + m.group(2)
+    return x if x != x0 and len(x) >= 2 else None
+
+
+# F667 (3): publisher promo lines as subtitles (review300_g25 / g26 / g28)
+_PRAISE667 = (r"(?:chilling|gripping|spicy|steamy|unputdownable|heart-?stopping|heart-?pounding|addictive|explosive|stunning|thrilling|twisty|"
+              r"unforgettable|captivating|breathtaking|page-?turning|jaw-?dropping|nail-?biting|emotional|hilarious|swoon-?worthy|sizzling|dark)")
+_KIND667 = r"(?:thriller|romance|romcom|rom-com|mystery|novel|series|saga|story|crime|suspense|fantasy|read|page-?turner)"
+RE_PROMO667 = re.compile(r"^(?:A|The)\s+BRAND[\s-]+NEW\b"
+                         rf"|(?i:^(?:the|an?)\s+(?:[\w’'-]+\s+){{0,2}}new\s+(?:[\w’'-]+\s+){{0,4}}{_KIND667}\b)"
+                         r"|(?i:\b(?:perfect\s+)?for\s+(?:all\s+)?fans\s+of\b)"
+                         r"|(?i:\bperfect\b[^.!?]{0,40}\bgift\b)"
+                         r"|(?i:^discover\b.{0,80}\bthis\s+(?:stunning|beautiful|gorgeous|wonderful|charming|inspiring)\s+book\b)"
+                         r"|(?i:\bf(?:ü|ue)r\s+(?:die\s+|alle\s+)?fans\s+von\b)"
+                         r"|(?i:\bvom\s+feinsten\b)")
+
+
+def promo_sub667(sub, authors=None):
+    """F667 (3): '' = the subtitle is a promo / credit line ('A BRAND NEW chilling thriller … from Saskia Sarginson', 'The CHILLING new
+    serial killer thriller …', '… for fans of …', '… a perfect mindful gift!', 'Gesprochen von Ilja Richter', 'von MooEntertainment',
+    'Für die Fans von »Honigtot«', '… Psychothrill vom Feinsten!'); a text = the subtitle without a promo tail ('… – Von der beliebten
+    RTL-Moderatorin'); None = no promo. A 'new … <kind>' line needs a praise word or a word in capitals; 'from <author>' at the end needs
+    a credited author and 'new' / a praise word."""
+    s = re.sub(r'\s+', ' ', str(sub or '')).strip()
+    if not s: return None
+    if re.fullmatch(r'(?i)(?:gesprochen|gelesen|erz(?:ä|ae)hlt|read|narrated)\s+(?:von|by)\s+(?:[A-ZÄÖÜ][\w.\'’-]*\s*){1,4}', s): return ''
+    if re.fullmatch(r'von\s+[A-ZÄÖÜ][\w.’\'-]{2,}', s): return ''
+    m = RE_PROMO667.search(s)
+    if m:
+        if re.match(r'(?i)(?:the|an?)\s', m.group(0)) and 'BRAND' not in m.group(0).upper() \
+                and not (re.search(rf'(?i)\b{_PRAISE667}\b', s) or re.search(r'\b[A-Z]{4,}\b', s)): m = None
+    if m: return ''
+    aks = {k for k in (_ak667(a) for a in authors or [] if isinstance(a, str)) if len(k) >= 5}
+    if (mf := re.search(r'\s+from\s+([^,;:()]{3,60})$', s)) and _ak667(mf.group(1)) in aks \
+            and re.search(rf'(?i)\bnew\b|\b{_PRAISE667}\b', s): return ''
+    if (mt := re.search(r'(?i)\s+[-–—]\s+von\s+(?:der|dem|des)\s+(?:beliebten|bekannten|erfolgreichen|preisgekr(?:ö|oe)nten)\s+.{3,60}$', s)) and mt.start() >= 10:
+        return s[:mt.start()].strip()
+    return None
+
+
+# F667 (4): own series labels as a subtitle beside the series (review300_g26 B0GXH651PG, review300_g28 B, #91)
+from abs_series import _genre_only667 as genre_only667  # F667 (4)
+
+
+def own_label667(sub, series):
+    """F667 (4): True when the subtitle is only the book's own series label in a form the older label rules miss:
+    'Book Five of the Epic Fantasy Sentinal Series' (number word, genre words before the name) on Sentinal #5; a bare number equal to
+    the series number ('23' on Danger #23); '<series> S3' / '<series> N' whose first two words are the series' first two and N its
+    number ('Im Klassenzimmer S3' on the number-less 'Im Klassenzimmer', 'Bibi Blocksberg erzählt 8' on 'Bibi Blocksberg erzählt -
+    Kurzhörspiel' #8); a box-set label on a range number ('ANDRESEN! Fälle 1 - 3' on #1-3, 'Amerika fällt Sammelbände 1' on #1-6);
+    genre word + series name joined by ' I ' / ' | ' ('Kriminalroman I Mangfall ermittelt' on Mangfall ermittelt #2)."""
+    s = re.sub(r'\s+', ' ', str(sub or '')).strip()
+    sers = [(str(x.get('name') or x.get('title') or '').strip(), str(x.get('sequence') or x.get('part') or '').strip())
+            for x in series or [] if isinstance(x, dict) and str(x.get('name') or x.get('title') or '').strip()]
+    if not s or not sers: return False
+    seqs = {strip_lead0(q) for _, q in sers if q}
+    if re.fullmatch(r'\d{1,4}', s) and strip_lead0(s) in seqs: return True
+    m = re.fullmatch(r"(?i)book\s+#?\s*(" + _RE_NUMW667 + r")\s+of\s+(?:the\s+)?[\"“']?(.{3,80}?)[\"”']?(?:\s+series)?", s)
+    if m and num_word667(m.group(1)) in seqs and any((lw_ := {w_ for w_ in _serw667(m.group(2)) if not genre_only667(w_)}) and lw_ <= _serw667(n_) and strip_lead0(q) == num_word667(m.group(1)) for n_, q in sers):
+        return True
+    fw = lambda t: [w for w in re.findall(r"[^\W\d_][\w'’!-]*", fold_accents(t).lower()) if w not in ('the', 'der', 'die', 'das')][:2]
+    m = re.fullmatch(r"(?i)(.{3,80}?)\s*(?:,\s*)?(?:(?:boxset|box\s+set|sammelb(?:ä|ae)nde?|f(?:ä|ae)lle|bundle)\s+)?(?:s(?=\d)|#\s*)?(\d{1,4}(?:\s*-\s*\d{1,4})?)", s)
+    # the older label rules decide labels with ':' / ',' / a volume word ('Forgotten Realms: The Sellswords, Book 2', F373 / F374) and the
+    # series' exact name + its number ('Der Herr der Ringe 1'); this one: a name VARIANT + the number, 'S3', box-set words
+    if m and not re.search(r'(?i)[:,]|\b(?:book|buch|band|teil|volume|vol|folge|part)\b', m.group(1)) \
+            and (len(fw(m.group(1))) >= 2 or any(plain_key(m.group(1)) == plain_key(n_) for n_, _ in sers)):
+        n_ = re.sub(r'\s+', '', m.group(2))
+        for nm_, q in sers:
+            if (fw(nm_) != fw(m.group(1)) or len(fw(nm_)) < 2) and plain_key(nm_) != plain_key(m.group(1)): continue
+            box_ = re.search(r'(?i)boxset|box\s+set|sammelb|f(?:ä|ae)lle|bundle', s)
+            if not q and re.match(r'(?i)s\d', s[m.start(2) - 1:m.start(2) + 1]) and plain_key(nm_) == plain_key(m.group(1)): return True
+            if q and '-' not in n_ and strip_lead0(n_) == strip_lead0(q.split('.')[0]) and not box_ and '-' not in q and plain_key(nm_) != plain_key(m.group(1)): return True
+            if q and box_ and re.fullmatch(r'\d+\s*-\s*\d+', q):  # the label's number(s) inside the range, or the pack's count
+                lo_, hi_ = (int(v_) for v_ in q.split('-'))
+                if all(lo_ <= int(v_) <= hi_ for v_ in n_.split('-')): return True
+    parts = [p_.strip() for p_ in re.split(r'\s+(?:I|\|)\s+', s)]
+    if len(parts) >= 2 and all(genre_only667(p_) or any(plain_key(p_) == plain_key(n_) for n_, _ in sers) for p_ in parts) \
+            and any(not genre_only667(p_) for p_ in parts):
+        return True
+    return False
 
 def ser_clean661(name):
     """An Audible series name without '(abridged)' / '(unabridged)', '(N book series)' and an '[... order]' bracket - for label compares only
@@ -9945,6 +10140,11 @@ def new_book_subtitle(sub, folder_series, aud_series, lang=None, title=None, _cu
     if not sub: return sub
     if isinstance(sub, str) and RE_ZW663.search(sub): sub = RE_ZW663.sub('', sub).strip()  # F663: zero-width spaces (B0GY4TWZMH)
     if isinstance(sub, str) and (RE_VERSION_SUB665.fullmatch(sub) or RE_SEQUEL_SUB665.fullmatch(sub)): return ''  # F665: '2.0', 'A Novel: The Sequel to …'
+    if isinstance(sub, str) and (pr667_ := promo_sub667(sub, authors)) is not None:  # F667 (3): promo / credit line, promo tail
+        if not pr667_: return ''
+        sub = pr667_
+    # F667 (4): the book's OWN series (Audible's only without one - a sub-series label like 'Der Herr der Ringe 1' on Middle Earth stays, F373)
+    if _cut642 and isinstance(sub, str) and own_label667(sub, list(folder_series or []) or list(aud_series or [])): return ''
     # F662A (review300_g18 B0HM3BRCSG '… Ohne Auf Ihre Lieblingsspeisen ... Menschen! 2)' on 'Intermittierendes Fasten Für Außergewöhnliche
     # Menschen!.' #2): Amazon cut the line before the own series bracket - the ' ... <series words> N)' tail with the own number goes
     # (the bracket's open head goes with it: '… Haben! (intermittierendes ... Menschen! 1)' -> '… Haben!')
@@ -11962,6 +12162,11 @@ def process_queue(work_queue, history, failed, recheck):
                         # 'GUARDS! GUARDS!', 'overlord_vol_3') - Audible's spelling
                         junk_ = strip_title_junk(cur_)[0] != cur_ or '_' in cur_ or (len(cur_) >= 6 and (cur_.isupper() or cur_.islower()))
                         if junk_ and not same_lbl and normalize_title_text(strip_title_junk(cur_)[0]) == normalize_title_text(fmt_(aud_title)): new_t = fmt_(aud_title)
+                        if new_t and (tj667_ := title_junk667(new_t, list(authors or []) + list(aud_data.get('authors_raw') or []),
+                                                              aud_ser_ + [x for x in (abs_updates.get('series') or []) if isinstance(x, dict)], meta.get('language') or lang)):
+                            # F667 (2): credited author / own-series label / edition / tagline junk of KDP and .de titles
+                            logging.info(f"        ✂️ Title '{new_t}' -> '{tj667_}' (author credit / own series label / edition junk)")
+                            new_t = tj667_
                         caps655_ = False
                         if new_t and (ct654_ := caps_title654(new_t, meta.get('language') or lang)
                                       # F657 (review300_g9 F656 check, 'TWO FACE' + 'RAPE OF CASSANDRA'): a 2-word title in capitals when
@@ -13099,7 +13304,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 s_seq = None
                                 if part_txt := s_obj.get('part'):
                                     if m := re.search(r'(\d+(?:\.\d+)?)', str(part_txt)): s_seq = m.group(1)
-                                rng_ = re.match(r'\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*$', str(part_txt or ''))
+                                rng_ = re.match(r'\s*(\d+(?:\.\d+)?)\s*[-–&]\s*(\d+(?:\.\d+)?)\s*$', str(part_txt or ''))
                                 if s_seq is not None and rng_ and (is_boxset_title(title) or re.search(r"(?i)\b(?:pack|omnibus|collection|complete|bundle|books?\s+\d+\s*[-–&,]|box)\b", f"{title} {aud_data.get('title_raw') or ''} {aud_data.get('subtitle_raw') or ''}")
                                                                    # F639 (import check 2026-12-11, 'Once and Future King' #1-5 = folder '01-05 - The Once and
                                                                    # Future King'): the book folder names the same range - an omnibus without a pack word
@@ -13197,6 +13402,7 @@ def process_queue(work_queue, history, failed, recheck):
                                             logging.info(f"        🔢 Series '{canon}': ABS #{existing['sequence']} -> #{s_seq} (the series' other volumes use Audible's numbering #{sub_.group(1)}.x)")
                                             existing['sequence'] = s_seq
                                         elif new_book and s_seq and 'lock_series' not in tags and not item.get('_manual_trigger') and not folder_number666(item_data) \
+                                                and not seq_narrows667(existing['sequence'], s_seq) \
                                                 and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data) \
                                                 and not {t_.split('|')[0] for t_ in SEQ_TITLES.get((lib_id, str(existing['name']).strip().lower(), str(s_seq).strip()), ())} - {normalize_title_text(title)}:
                                             # F666 A (user 2026-12-13): a NEW book's number from the file tags / ABS's match against the VERIFIED Audible
@@ -14403,7 +14609,7 @@ def process_queue(work_queue, history, failed, recheck):
                     if (nb_sub_ or dup665_) and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data) \
                             and (hs_ := hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                                  or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) \
-                            and abs_update(iid, key, title, {'subtitle': hs_}, meta, 'hardcover_subtitle'):
+                            and not sub_repeats667(hs_, meta.get('title') or title) and abs_update(iid, key, title, {'subtitle': hs_}, meta, 'hardcover_subtitle'):
                         # F416 (shadow test 2026-12-03): a new book (folder data only) whose subtitle is still empty after every rule - the
                         # subtitle of its verified Hardcover title ('Babel' + 'Or the Necessity of Violence: ...'); labels / marketing never
                         logging.info(f"        📚 Subtitle from Hardcover: '{hs_}'{' (DRY_RUN, not saved)' if DRY_RUN else ''}")
