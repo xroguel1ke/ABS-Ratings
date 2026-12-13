@@ -682,6 +682,65 @@ def noseries_label644(sub, _br=True):
     return (r[0], name, r[2])
 
 
+# F670 (batch 25, reviews review300_g32 C / B, g33 C, g34 B / C, books WITHOUT any series): more own label forms that name a series + number
+# - an edition bracket after the label ('Unlock Boundless Power! 3 (Revised Edition)' - Supreme Martial Arts arcs) is cut first;
+# - '(<Name> Series) : Book 1', '<Name>: Book Two' (number words), '<Name>, Episode 6';
+# - ':' like ' - ' between the series and a sub-series: 'Lynyrd Station Protectors: Trafficking, Book 3' (the siblings' ' - Trafficking,
+#   Book N' worked), also in a label bracket '(Tabby's Inspirations: Quick Guides, Book 10)';
+# - '(The) <ordinal> Novel / Book in the <Name> Series' ('Tenth Novel in the Yesterdays War series', 'The 20th Novel in the …');
+# - a label behind a tagline: '<tagline> | Book One of <Name>', '<sentence>. <Name>: Book One' -> the tagline stays as the rest.
+_ORD670 = ('first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth '
+           'seventeenth eighteenth nineteenth twentieth').split()
+RE_ED_BR670 = re.compile(r"(?i)\s*\((?:revised|updated|expanded|new|second|2nd|third|3rd|anniversary|special)(?:\s+(?:and|&)\s+\w+)?\s+edition\)\s*$")
+RE_ORDLBL670 = re.compile(r"^(?i:the\s+)?(?P<o>[A-Za-z]+|\d{1,3}(?:st|nd|rd|th))\s+(?i:novel|book|installment|instalment|volume|adventure|mystery|thriller)\s+"
+                          r"(?i:in|of)\s+(?i:the\s+)?(?P<name>[A-Z][^()|:]{2,60}?)\s+(?i:series|saga|trilogy|chronicles)$")
+
+
+def _num670(w):
+    w = str(w or '').strip().lower()
+    if re.fullmatch(r'\d{1,4}', w): return str(int(w))
+    if w in _WORD_NUM: return str(_WORD_NUM[w])
+    if w in _ORD670: return str(_ORD670.index(w) + 1)
+    if (m := re.fullmatch(r'(\d{1,3})(?:st|nd|rd|th)', w)): return str(int(m.group(1)))
+    return None
+
+
+def noser_label670(s, _tail=True):
+    """F670: ('' or the tagline, name, number) for the forms above, else None."""
+    s = re.sub(r'\s+', ' ', str(s or '')).strip()
+    if not s: return None
+    if (me_ := RE_ED_BR670.search(s)) and me_.start() > 0:
+        r_ = _noseries_label644(s[:me_.start()])
+        return r_ if r_ and r_[1] and r_[2] else None
+    if (m := re.fullmatch(r"\((?P<name>[A-Z][^()]{2,60}?)\)\s*[:,–—-]\s*(?i:book|volume|episode)\s+#?(?P<n>\w+)", s)) and (n := _num670(m.group('n'))):
+        nm_ = re.sub(r'(?i)\s+series$', '', m.group('name').strip())
+        return ('', nm_, n) if len(nm_) >= 3 and not _NOSER_KIND649.match(nm_) and not desc_series650(nm_) else None
+    s2 = re.sub(r'^\((.*)\)$', r'\1', s)
+    if (m := re.fullmatch(r"(?P<a>[A-ZÄÖÜ][^:()\[\]|]{2,60}?)(?::\s+(?P<b>[A-Z][^:,()\[\]|]{2,40}?))?\s*(?:,\s|:\s|\s[-–—]\s)\s*(?i:book|episode|volume)\s+#?(?P<n>[A-Za-z]+|\d{1,4})", s2)) \
+            and (n := _num670(m.group('n'))) and (m.group('b') or not re.fullmatch(r'\d{1,4}', m.group('n')) or re.match(r'(?i)episode', s2[m.end('a'):].strip(' ,:-–—'))):
+        nm_ = f"{m.group('a').strip()}: {m.group('b').strip()}" if m.group('b') else m.group('a').strip(' ,:;-–—')
+        r_ = noser_label664(f"{nm_.replace(': ', ' - ')} - Book {n}")
+        return ('', nm_, n) if r_ and r_[2] == n else None
+    if (m := RE_ORDLBL670.match(s)) and (n := _num670(m.group('o'))) and not _NOSER_KIND649.match(m.group('name')) and not _genre_only670(m.group('name')):
+        return '', m.group('name').strip(), n
+    if _tail:
+        for sep_ in (r'\s+\|\s+', r'(?<=[.!?])\s+'):
+            parts_ = re.split(sep_, s)
+            if len(parts_) >= 2 and len(parts_[0]) >= 8:
+                tl_ = parts_[-1]
+                r_ = noser_label670(tl_, _tail=False) or (noser_label664(tl_) if re.search(r'\d', tl_) else None)
+                if r_ is None and (mo_ := re.fullmatch(r"(?i:book)\s+(?P<n>[A-Za-z]+|\d{1,3})\s+(?i:of)\s+(?P<name>(?:The\s+)?[A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*){0,5})", tl_)) \
+                        and (n_ := _num670(mo_.group('n'))):
+                    r_ = ('', re.sub(r'(?i)\s+series$', '', mo_.group('name')), n_)
+                if r_ and not r_[0] and r_[1] and r_[2] and ',' not in r_[1]:  # a keyword list ('Explore Spanish Culture, Food, Flamenco, Book 4') is no name
+                    return s[:len(s) - len(tl_)].strip(' |'), r_[1], r_[2]
+    return None
+
+
+def _genre_only670(name):
+    return _genre_only667(re.sub(r'(?i)\band\b', ' ', str(name or '')))
+
+
 def _noseries_label644(sub, _br=True):
     """F644: for a book WITHOUT any series - the subtitle is a series / imprint label: returns (rest, name, number) with rest = what is
     left of the subtitle ('' when nothing), name / number = the label's series (number None for a bare label or a 'Part' split), else
@@ -691,6 +750,7 @@ def _noseries_label644(sub, _br=True):
     s = re.sub(r'\s+', ' ', str(sub or '')).strip()
     if not s: return None
     if (r664_ := noser_label664(s)): return r664_
+    if (r670_ := noser_label670(s)): return r670_  # F670
     # F658 (corpus batch 13, review300_g10 outside the sample, KILLER SECRET: 'A Whisper Island Mystery Novel - Book 3 (Whisper Island
     # Mysteries)'): the series tagline + 'Book N' + the series name in brackets -> that series + N
     if (mk_ := re.fullmatch(r"(?i:an?)\s+(?:[A-Z][\w'’&-]*\s+){1,5}(?i:novel|mystery|thriller|romance|story)\s*[-–:,]\s*(?i:book)\s+(?P<n>\d{1,3})\s*"
@@ -2864,6 +2924,63 @@ def bare_fic_root668(genre, text='', summary='', other_ladders=()):
         and not re.search(r"(?i)\b(?:the\s+author|authors?'s?|autor(?:in)?|erinnerung\w*|memories|reise\w*|travel\w*|journey)\b", sm) and '?' not in sm[:300]
 
 
+
+
+# F670 (batch 25, reviews review300_g32 #59 / #185 + 5.2, g34 #100 / #212 + 5.2): a non-fiction book left with ONE fiction genre. Audible's
+# bare 'Literature & Fiction' root counted as a second fiction ladder (F661B / F662B need exactly one / more non-fiction than fiction ladders),
+# and a lone genre-shelf ladder ('Romance > Paranormal') next to three self-help ladders of ONE root passed F656 (it wants 2+ roots).
+# (a) true crime: a 'True Crime' ladder, at most two crime / mystery fiction ladders (bare 'Literature & Fiction' not counted), the title /
+#     subtitle / summary says true stories / true crime / serial killers / unsolved cases / a hypothesis evaluation and names no novel and
+#     no '<a ...> mystery' / cozy / whodunit / thriller ('The Murderer Next Door: … True Stories of Hidden Killers', 'Serial Killers: Ted Bundy')
+#     -> the fiction ladders go. Crime novels cross-listed under True Crime keep theirs ('All Killers Aboard … murder mystery', 4 fiction
+#     ladders; 'Deadlocked' 4 fiction ladders, no true-crime words).
+# (b) memoir: a 'Biographies & Memoirs' ladder (bare too), ONE fiction ladder besides a bare 'Literature & Fiction', 2+ non-fiction
+#     ladders, the title / subtitle / summary says memoir / true story and no novel -> the fiction ladders go ('The Sins of the Man I Called
+#     Dad' - 'the unforgettable memoir of …' -> not 'Crime Fiction').
+# (c) self-help: ONE fiction ladder (besides a bare 'Literature & Fiction') next to 3+ 'Relationships, Parenting & Personal Development' /
+#     'Health & Wellness' ladders, the title / subtitle says essays / self-therapy / motivation / self-help / advice and names no novel /
+#     romance / story -> the fiction ladders go ('WHY … LOVE ITSELF IS SO ILLOGICAL?!: abstract motivation / essays. self-therapy sessions').
+RE_TC670 = re.compile(r"(?i)\btrue[- ]crime\b|\bunsolved\s+(?:and\s+unexplained|myster(?:y|ies)|cases?|crimes?|murders?|killings?)\b|\bhypothes[ie]s\b"
+                      r"|\breal[- ]life\s+(?:cases?|crimes?|murders?|killers?|stories)\b|\bactual\s+cases\b|\bcase\s+files?\b")
+RE_TC_NOVEL670 = re.compile(r"(?i)\b(?:cozy|cosy|thrillers?|krimis?|detective|whodunn?it|murder\s+mystery|(?:a|an|the)\s+(?:[\w'’-]+\s+){0,3}?mystery)\b")
+RE_SELFHELP670 = re.compile(r"(?i)\b(?:essays?|self[- ](?:therapy|help|care|love|worth|esteem)|motivation(?:al)?|advice|affirmations?|workbook|guide|how\s+to)\b")
+_SELFHELP_ROOTS670 = frozenset({'Relationships, Parenting & Personal Development', 'Health & Wellness'})
+
+
+def genre_fix670(ladders, text='', summary=''):
+    """F670 -> the ladders without the fiction cross-listing(s) in the shapes (a) - (c) above, else as given (never with an audience root)."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    bare_lf_ = lambda l_: _nodes661(l_) == ['Literature & Fiction']
+    fic = [l_ for l_ in lads if fiction_ladder646(l_) and not bare_lf_(l_)]
+    nf = [l_ for l_ in lads if not fiction_ladder646(l_) and _nodes661(l_)]
+    nf2 = [l_ for l_ in nf if len(_nodes661(l_)) >= 2]
+    if not fic or not nf: return ladders
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or ''))
+    if any({'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(l_)) for l_ in fic): return ladders
+    novel_ = bool(RE_FICW662.search(t) or RE_FICTEXT661.search(t) or _SUM_NOVEL662.search(sm) or _SUM_FIC661.search(sm))
+    drop_ = lambda: [l_ for l_ in ladders if not (l_ and fiction_ladder646(l_))]
+    crime_ = lambda l_: _nodes661(l_)[0] == 'Mystery, Thriller & Suspense' or bool(set(_nodes661(l_)) & {'Crime Fiction', 'Crime', 'Legal', 'Police Procedurals', 'Noir'})
+    # (a)
+    if any('True Crime' in _nodes661(l_) for l_ in nf2) and len(fic) <= 2 and all(crime_(l_) for l_ in fic) and not novel_ \
+            and not RE_TC_NOVEL670.search(t) and not re.search(r'(?i)\b(?:horror|scary|creepy|spooky)\b', t) \
+            and (RE_NF662.search(t) or RE_TRUECR662.search(f"{t} | {sm}") or RE_TRUECR663T.search(t) or RE_TC670.search(f"{t} | {sm}")
+                 or RE_TRUECR663S.search(sm)):
+        return drop_()
+    # (b) - the bare 'Biographies & Memoirs' root was already skipped next to a fiction ladder: a memoir word in the title / subtitle / the
+    # summary's opening ('the unforgettable memoir of …') counts as that ladder and brings it back
+    bio_ = any(_nodes661(l_)[0] == 'Biographies & Memoirs' for l_ in nf)
+    memo_ = re.search(r"(?i)\b(?:(?:a|an|the|this|her|his|my|their)\s+(?:[\w'’-]+\s+){0,3}?memoir|autobiography)\b", f"{t} | {sm[:400]}")
+    if len(fic) == 1 and len(nf2) >= 2 and (bio_ or memo_) and not novel_ and (RE_TRUE661.search(t) or RE_TRUE661.search(sm) or memo_) \
+            and _nodes661(fic[0])[0] != 'Comedy & Humor':
+        return drop_() + ([] if bio_ else [['Biographies & Memoirs']])
+    # (c)
+    if len(fic) == 1 and len(nf2) >= 3 and all(_nodes661(l_)[0] in _SELFHELP_ROOTS670 for l_ in nf2) and not novel_ \
+            and RE_SELFHELP670.search(t) and not re.search(r"(?i)\b(?:story|stories|tale|saga)\b", t):
+        return drop_()
+    return ladders
+
+
 # 'this riveting thriller' anywhere; 'novel' only as the summary's opening ('A novel inspired by ...') - 'this unparalleled novel' in a study guide is about another book
 _SUM_FIC661 = re.compile(r"(?i)\b(?:a|an|this)\s+(?:[\w'’-]+\s+){0,3}?thriller\b|^\W*(?:an?)\s+(?:[\w'’-]+\s+){0,3}?novel(?:la)?\b")
 
@@ -3902,7 +4019,9 @@ _MARKETING = re.compile(r"(?i)\b(?:best-?sell\w*|award|winner(?!['’]s)|audies|
                         r"adaptation|verfilmung))|(?<=on\s)netflix|(?<=now\s)netflix|(?<=auf\s)netflix|(?<=bei\s)netflix|prime original|now a major|instant (?:sunday|new york)|"
                         r"(?:tiktok|booktok|bookstagram|instagram|youtube|internet|viral|overnight|international|global|worldwide|publishing|literary|bestselling|"
                         r"(?:the|an?|die|der|eine?)\s+(?:[\w-]+\s+){0,3}?[\w-]*?)sensation(?!\s+seeking)(?!\s+(?-i:[A-Z]))|[\wäöüß]+-sensation|"
-                        r"sunday times|new york times|meets the|gripping|charming|riotous|"
+                        r"sunday times|new york times|meets the|riotous|"
+                        # F670 (review300_g32 5.3 B0HJB7ZJBX 'He’s not your Prince Charming'): 'gripping' / 'charming' only as praise of the book
+                        r"(?:a|an|this|the|so|utterly|truly)\s+(?:[\w-]+\s+){0,2}?(?:gripping|charming)|(?:gripping|charming)(?:\s+[\w-]+){0,3}?\s+(?:novel|read|thriller|story|romance|rom-?com|mystery|page-?turner|tale|debut|saga|series|adventure|suspense|cozy|cosy)s?|"
                         r"explosive new|new novel in the)\b|(?:^|[.!?]\s+|\s[-–—]\s+)prepare\s+for\b"
                         r"|\bheart-warming\s+(?:[\w-]+\s+){0,3}?(?:novel|read|romance|rom-?com|page-?turner|debut|saga|escape)\b|\bheart-warming\W*$|(?-i:\bheart-warming\b)"
                         r"|(?-i:\bSENSATION\b)|\bmillion[-\s]+cop(?:y|ies)\b"

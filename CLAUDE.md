@@ -758,6 +758,29 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F670 (batch 25, reviews review300_g32 / g33 / g34; NEW books in practice - the paths act on Audible answers / new-book subtitle and
+  title steps). (P1) abs_series.genre_fix670 (called after genre_fix668 in audible_result): a non-fiction book left with ONE fiction
+  genre - Audible's bare 'Literature & Fiction' root counted as a 2nd fiction ladder, so F661B / F662B never fired. (a) a 'True Crime'
+  ladder + at most 2 crime / mystery fiction ladders (bare L&F not counted) + a true-crime word in title / subtitle / summary ('True
+  Stories', 'True Crime', 'Serial Killers', 'Unsolved and Unexplained', 'hypotheses') and no novel / '<a> … mystery' / cozy / thriller
+  word -> the fiction ladders go (B0HH8TQ7CB, B0HH8JF6Z2, B0HH8WZNVW, B0HH8NT7XR, B0FH7MFQRV, B0H7XH2CKR, B0H9V48PC8, B0H9V6HVLC; 'All
+  Killers Aboard' / 'Deadlocked' keep theirs: 4 fiction ladders / no true-crime word). (b) memoir: one fiction ladder, 2+ non-fiction
+  ladders, a B&M ladder or 'the … memoir of' in title / subtitle / summary opening -> fiction goes, a bare B&M root is added back
+  (B0H2CPRPWP). (c) one fiction ladder vs 3+ Relationships/Parenting/Personal Development or Health ladders and an essays / self-therapy /
+  motivation / guide word, no story / novel word -> fiction goes (B0HJWFTJTB). (P2) abs_series.noser_label670 (first in
+  _noseries_label644, books WITHOUT a series): '(Revised Edition)' cut before parsing (Supreme Martial Arts arcs), '(<Name> Series) : Book
+  N', '<Name>: Book Two' (number words), '<Name>, Episode N', '<A>: <B>, Book N' like ' - ' (also in a label bracket), '(The) <ordinal>
+  Novel in the <Name> series', a label behind a tagline ('<tagline> | Book One of <Name>', '<sentence>. <Name>: Book One'; no comma
+  keyword lists). (P3) brand_title660a: a guide / how-to / audience line (RE_GUIDE670) never replaces a series-name title (B0GZLVT1RR,
+  B0CZSZ1DNX); title_junk667 cut leaves no trailing ':' / ',' / '-' (B0GD8N8STP). (P4) promo_sub667: 'The Paperback / Hardcover / Kindle
+  Edition', '(the) next instalment in the … series', '… from <credited author> for <year>' without BRAND NEW; _MARKETING: 'gripping' /
+  'charming' only as praise ('a gripping thriller', 'charming cozy mystery'), not 'He’s not your Prince Charming'.
+  Not done: 'H.U.W., Book 1' initials, 'First Series · Volume X' / keep-unparsed-label rule, 'Ein Fall für' ordinals, season.episode,
+  'Chicago 45', '1X', title-punctuation on new books (So Long, and Thanks…), P5 names (escaped bytes, Verlag, caps), P6 F666 log, P7.
+  Library check (snapshot 20261116e + live ABS DB copy 2026-12-13; libdiff22, gchk / series_genre_fill, lib_check snapshot + live): 0
+  changes. Corpus vs HEAD: fresh32 15 books changed, fresh33 7, fresh34 13, fresh29 1, fresh30 0, fresh31 3 - all targeted, 0 new
+  findings; lost fiction genres only on the true-crime / memoir / self-help books above.
+  tests/test_f670_batch25.py.
   F669 (batch 24, reviews review300_g29 / g30 / g31 + the live run f668 of 2026-12-13). (P1) author_map669 (the three places that map
   Audible's credits onto the import spellings - F666 'names Audible does not list', the co-author add, the late Hardcover co-author add):
   the same name key first, then a loose match_author hit whose first name agrees (first_compat669: equal after accents / case / titles,

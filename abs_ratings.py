@@ -5344,6 +5344,10 @@ def promo_sub667(sub, authors=None):
     if re.fullmatch(r'(?i)(?:gesprochen|gelesen|erz(?:ä|ae)hlt|read|narrated)\s+(?:von|by)\s+(?:[A-ZÄÖÜ][\w.\'’-]*\s*){1,4}', s): return ''
     if re.fullmatch(r'von\s+[A-ZÄÖÜ][\w.’\'-]{2,}', s): return ''
     if RE_PROMO669.search(s): return ''  # F669
+    # F670 (review300_g33 B0GD7M8824 'THE PAPERBACK EDITION', g34 B0GY4D6P4G 'The next instalment in the Chivalry series from a master of …'):
+    # a print-format line ('Second Edition, Revised' is edition info and stays) and a 'next instalment in the … series' blurb
+    if re.fullmatch(r'(?i)\W*(?:the\s+)?(?:paperback|hardcover|hardback|kindle|e-?book|print|large\s+print)\s+edition\W*', s): return ''
+    if re.search(r'(?i)^\W*(?:the\s+)?(?:\w+\s+)?(?:next|latest|new|final)\s+instal{1,2}ment\s+(?:in|of)\s+(?:the\s+)?\S.{1,80}?\bseries\b', s): return ''
     if (mt_ := RE_PROMO_TAIL669.search(s)) and len(s[:mt_.start()].strip(' .!-–—')) >= 10: return s[:mt_.start()].strip(' -–—')  # F669
     m = RE_PROMO667.search(s)
     if m:
@@ -5353,6 +5357,9 @@ def promo_sub667(sub, authors=None):
     aks = {k for k in (_ak667(a) for a in authors or [] if isinstance(a, str)) if len(k) >= 5}
     if (mf := re.search(r'\s+from\s+([^,;:()]{3,60})$', s)) and _ak667(mf.group(1)) in aks \
             and re.search(rf'(?i)\bnew\b|\b{_PRAISE667}\b', s): return ''
+    # F670 (review300_g32 B0H8TPCW1R 'A luxurious friends to lovers, … billionaire sports romance from VH Nicolson for 2026'): 'from <credited
+    # author> for <year>' at the end is the shop line without 'BRAND NEW'
+    if (mf := re.search(r'\s+from\s+([^,;:()]{3,60}?)\s+for\s+(?:19|20)\d\d\W*$', s)) and _ak667(mf.group(1)) in aks: return ''
     if (mt := re.search(r'(?i)\s+[-–—]\s+von\s+(?:der|dem|des)\s+(?:beliebten|bekannten|erfolgreichen|preisgekr(?:ö|oe)nten)\s+.{3,60}$', s)) and mt.start() >= 10:
         return s[:mt.start()].strip()
     return None
@@ -6678,6 +6685,9 @@ def audible_result(p, asin, domain):
                                                                         f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
     # F668: the one fiction ladder of a book whose title says biography ('The Biography of Stephen King' -> not 'Horror; Occult')
     res['meta_raw']['ladders'] = __import__('abs_series').genre_fix668(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}")
+    # F670: true crime / memoir / self-help left with one fiction genre (a bare Literature & Fiction root no fiction vote)
+    res['meta_raw']['ladders'] = __import__('abs_series').genre_fix670(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                                                                        f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
     note_series(p.get('series'))
     return res
 
@@ -10573,6 +10583,10 @@ def sub_credit663(s, authors=None):
     return out if out == t or len(re.findall(r'[^\W\d_]', out)) >= 3 else ''
 
 
+RE_GUIDE670 = re.compile(r"(?i)\bguide\s+(?:to|for)\b|\b(?:your|a|an|the|ultimate|complete|practical|essential|beginner'?s?)\s+(?:[\w'’-]+\s+){0,2}?guide\b|^\W*how\s+to\b"
+                         r"|\bfor\s+beginners\b|\bstep[- ]by[- ]step\b|\bworkbook\b|\b(?:for|für)\s+(?:the\s+)?(?:whole\s+)?(?:family|families|kids|children|parents|teens)\s*$")
+
+
 def brand_title660a(title, sub, series, authors):
     """F660A (corpus batch 15 part A, review300_g12 #55 / #287 + N4 outside): NEW books. Audible's title is no title but the AUTHOR's name
     ('Otfried Preussler' + 'Hotzeplotz, Folge 3'), a series name of the book with a number other than 1 or none ('Der Aufstieg des
@@ -10587,6 +10601,10 @@ def brand_title660a(title, sub, series, authors):
             or not _sc660(s) or re.match(r'(?i)(?:eine?|einer|an?)\s|\(', s) or re.search(r'(?i)\b(?:buch|band|book|volume|vol\.)\s*\d', s): return None  # a shop / age / blurb line ('For ages 7–11'), a tagline ('Eine fortlaufende Fantasy-Buchreihe')
     s = re.sub(r'\s+', ' ', _sc660(s)).strip()  # its keyword parts ('Das Schiff | Wissenschaftlich fundierte Science Fiction vom Großmeister Morris')
     if len(s) > 70: return None  # SEO copy, no title
+    # F670 (review300_g33 B0GZLVT1RR 'The Power of Aligned Yes' #2 + 'Your Guide to Confident Choices and Boundaries', B0CZSZ1DNX 'Discover
+    # Together' + 'Storytelling for the Whole Family'): a guide / how-to / audience line is the series' pitch, no volume title (the fiction
+    # swaps 'Hunter Kade' -> 'He Taught It how To Hunt', 'The Disavowed' -> 'Project Vanguard' stay)
+    if RE_GUIDE670.search(s): return None
     if RE_PARTONLY663.match(s): return None  # F663 (corpus g22 B0HLPRQT8F 'Sherlock Holmes - Der Blaue Tod' + 'Teil III'): a bare part label is no title
     f = lambda x: normalize_title_text(x or '')
     sers = [{'name': str(x.get('name') or x.get('title')).strip(), 'sequence': strip_lead0(str(x.get('sequence') or x.get('part') or '').strip())}
@@ -12323,6 +12341,7 @@ def process_queue(work_queue, history, failed, recheck):
                         if junk_ and not same_lbl and normalize_title_text(strip_title_junk(cur_)[0]) == normalize_title_text(fmt_(aud_title)): new_t = fmt_(aud_title)
                         if new_t and (tj667_ := title_junk667(new_t, list(authors or []) + list(aud_data.get('authors_raw') or []),
                                                               aud_ser_ + [x for x in (abs_updates.get('series') or []) if isinstance(x, dict)], meta.get('language') or lang)):
+                            tj667_ = re.sub(r'(?<=\w)[\s:;,–—-]+$', '', tj667_) or tj667_  # F670 (review300_g34 B0GD8N8STP 'Neither Wolf nor Dog:'): no separator left at the end
                             # F667 (2): credited author / own-series label / edition / tagline junk of KDP and .de titles
                             logging.info(f"        ✂️ Title '{new_t}' -> '{tj667_}' (author credit / own series label / edition junk)")
                             new_t = tj667_
