@@ -430,6 +430,15 @@ def shop_cut642(sub, lang=None, authors=None, _again=True):
     s = re.sub(r"(?<=\S)\|\s+|\s+\|(?=\S)", " | ", s)
     s0_ = s
     if (h662_ := first_part662a(s, authors)): s = h662_
+    # F663 (corpus g21 5.1 B0G43MN3HC 'Mörderische Geheimnisse - Auftakt der packenden … der »Inheritance Games«-Autorin', g22 B0HQBS92T8
+    # 'Fantasy-Abenteuer für Kinder ab 10 – Drei Geschwister und der Drache ohne Farben'): a line of TWO ' - ' parts where one is a blurb and the
+    # other a short real name (2-8 words, no kind / pitch / age / blurb form) keeps that part
+    if len(p663_ := [x.strip() for x in re.split(r'\s+[-–]\s+', s)]) == 2 and blurb660a(s, authors):
+        k663_ = [x for x in p663_ if not blurb660a(x, authors) and ad662a(x, authors) is None]
+        if len(k663_) == 1 and 2 <= len(k663_[0].split()) <= 8 and re.match(r'[A-ZÄÖÜ»"„]', k663_[0]) and not re.search(r'\d|[!?]', k663_[0]) \
+                and not re.search(r'(?i)deb(?:ü|ue|u)t|gefeiert|bestseller|preisgekr|erfolgs|celebrated|acclaimed|award|autor|author', k663_[0]) \
+                and not (_KIND642.match(k663_[0]) or _PITCH642.search(k663_[0]) or RE_KIDS_AGE644.match(k663_[0]) or RE_KIDS_AGE_EN649.match(k663_[0])):
+            s = k663_[0]
     s = "" if blurb660a(s, authors) else blurb_cut660a(s)
     s = "" if s and blurb660a(s, authors) else s  # what is left of it may be one itself ('Shortlisted for the HWA Gold Crown, from the bestselling author of …')
     junk = lambda p: bool(_KIND642.match(p) or _PITCH642.search(p) or RE_SUB_JUNK640.match(p) or RE_EDITION_ONLY642.match(p) or RE_KIDS_AGE644.match(p) or RE_KIDS_AGE_EN649.match(p) or blurb660a(p, authors))
@@ -1223,6 +1232,32 @@ class Series:
     def authors(self): return {author_key(a) for r, _ in self.entries for a in r['authors']}
 
 
+_NUM663 = re.compile(r'(?:\d+(?:\.\d+)?|[ivx]{1,5}|eins|zwei|drei|vier|fünf|one|two|three|four|five|first|second|third|erste[nrs]?|zweite[nrs]?|dritte[nrs]?)$')
+_VOLW663 = frozenset({'staffel', 'teil', 'band', 'season', 'seasons', 'vol', 'volume', 'book', 'buch', 'folge', 'part', 'episode', 'tome', 'tomo',
+                      'chapter', 'kapitel', 'collection', 'sammelband', 'box', 'set'})
+
+
+def word_diff663(ka, kb):
+    """F663 (corpus g21-g23, series_merge): why two series keys of a fuzzy pair ('similar' / loosely 'spelling') are NOT one series, else
+    None. 'number' = the words that differ are only numbers / volume words with a different number ('KIBU – Staffel 2' vs 'KIBU – Staffel
+    1': a different season is a different series); 'word' = a whole content word was swapped for another word that is no spelling variant
+    of it ('Die Abenteuer des jungen Sherlock Holmes' vs '... des alten ...'). Spelling variants stay similar ('Realm' / 'Realms', 'Tesla_' /
+    'Tesla'). Inserted words alone are no reason here (the loose path needs interleaving numbers)."""
+    wa, wb = ka.split(), kb.split()
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, wa, wb, autojunk=False).get_opcodes():
+        if op == 'equal': continue
+        da, db = wa[i1:i2], wb[j1:j2]
+        nums_a = [w for w in da if _NUM663.match(w)]; nums_b = [w for w in db if _NUM663.match(w)]
+        if (nums_a or nums_b) and nums_a != nums_b and all(_NUM663.match(w) or w in _VOLW663 for w in da + db): return 'number'
+        if op == 'replace':
+            x, y = ' '.join(da), ' '.join(db)
+            if len(da) == len(db):
+                if any(difflib.SequenceMatcher(None, u, v).ratio() < 0.75 and not ((u.startswith(v) or v.startswith(u)) and min(len(u), len(v)) >= 4)
+                       for u, v in zip(da, db)): return 'word'
+            elif difflib.SequenceMatcher(None, x, y).ratio() < 0.75: return 'word'
+    return None
+
+
 def name_relation(a, b):
     """How strongly two series names match: 'exact' (same after removing articles, generic words like
     'Series'/'Saga' and format labels like 'Light Novel') or 'similar' (spelling variant, e.g.
@@ -1236,7 +1271,7 @@ def name_relation(a, b):
         la_, lb_ = len(a.key), len(b.key)
         if 2 * min(la_, lb_) / (la_ + lb_) < FUZZY_NAME_RATIO: return None
         sm_ = difflib.SequenceMatcher(None, a.key, b.key)
-        if sm_.quick_ratio() >= FUZZY_NAME_RATIO and sm_.ratio() >= FUZZY_NAME_RATIO: return 'similar'
+        if sm_.quick_ratio() >= FUZZY_NAME_RATIO and sm_.ratio() >= FUZZY_NAME_RATIO and not word_diff663(a.key, b.key): return 'similar'
     return None
 
 
@@ -1253,7 +1288,7 @@ def loosely_similar(a, b):
     la_, lb_ = len(a.key), len(b.key)
     if 2 * min(la_, lb_) / (la_ + lb_) >= LOOSE_NAME_RATIO:  # I16: = real_quick_ratio without building the matcher
         sm = difflib.SequenceMatcher(None, a.key, b.key)
-        if sm.quick_ratio() >= LOOSE_NAME_RATIO and sm.ratio() >= LOOSE_NAME_RATIO: return 'spelling'
+        if sm.quick_ratio() >= LOOSE_NAME_RATIO and sm.ratio() >= LOOSE_NAME_RATIO and not word_diff663(a.key, b.key): return 'spelling'
     if (wa <= wb or wb <= wa) and max(len(w) for w in (wa & wb or {''})) >= 4: return 'contained'
     return None
 
@@ -2641,7 +2676,8 @@ def genre_fix662(ladders, text='', summary=''):
     crime_ = lambda l_: _nodes661(l_)[0] == 'Mystery, Thriller & Suspense' or bool(set(_nodes661(l_)) & {'Crime Fiction', 'Crime', 'Legal', 'Police Procedurals', 'Noir', 'Serial Killers'})
     if any('True Crime' in _nodes661(l_) for l_ in nf) and len(nf) >= 2 and len(nf) > len(fic) and not ficw_ \
             and not re.search(r'(?i)\b(?:cozy|cosy|myster(?:y|ies)|thrillers?|krimis?|detective|whodunn?it)\b', t) \
-            and (not any(crime_(l_) for l_ in fic) or RE_TRUE661.search(t) or RE_NF662.search(t) or RE_TRUECR662.search(f"{t} | {sm}")) \
+            and (not any(crime_(l_) for l_ in fic) or RE_TRUE661.search(t) or RE_NF662.search(t) or RE_TRUECR662.search(f"{t} | {sm}")
+                 or RE_TRUECR663S.search(sm) or RE_TRUECR663T.search(t)) \
             and not any({'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(l_)) for l_ in fic):
         return [l_ for l_ in ladders if not any(l_ is f_ for f_ in fic)]
     # (c)
@@ -2655,6 +2691,45 @@ def genre_fix662(ladders, text='', summary=''):
         # 'Romance' - not for '<subject> Romance' ('The Invisible Heart: An Economic Romance' is an economics novel -> Literary Fiction)
         rom_ = re.search(r'(?i)\bromance\b', t) and not re.search(r'(?i)\b(?:economic|financial|scientific|mathematical|philosophical|historical|statistical)\s+romance\b', t)
         return fic + ([['Romance', 'Contemporary']] if rom_ else [['Literature & Fiction', 'Literary Fiction']])
+    return ladders
+
+
+# F663 (corpus g22 #72 B01INL59R6 'Similar Transactions' - summary 'a gripping memoir about …'; #96 B0FKZKJZ15 'Serial Killers of the American
+# Heartland' - 'a gripping exploration of true crime'; B0HSXB8LYQ '10 Domestic Crimes That Shattered …'): more non-fiction words of genre_fix662 (b) -
+# 'true crime' / 'memoir' in the summary, 'Serial Killers' / '<N> … Crimes / Murders' in the title / subtitle
+RE_TRUECR663S = re.compile(r"(?i)\btrue[- ]crime\b|\b(?:a|an|this|her|his|my)\s+(?:[\w'’-]+\s+){0,3}?memoir\b")
+RE_TRUECR663T = re.compile(r"(?i)\bserial\s+killers?\b|\b\d{1,3}\s+(?:[\w'’-]+\s+){0,3}?(?:crimes|murders|killings|killers|cases)\b")
+BIO663 = re.compile(r"(?i)\b(?:die\s+)?biogra(?:f|ph)(?:ie|y)\b|\bautobiogra\w+|\bmemoirs?\b|\berinnerungen\b|\ba\s+life\b|\blebensgeschichte\b")
+NAMED_FIC663 = frozenset({"Women's Fiction", 'Coming of Age'})
+
+
+def genre_fix663(ladders, text='', summary=''):
+    """F663 (corpus batch 18, reviews review300_g21 / g22 / g23) -> the ladders, changed only in these shapes (no audience root):
+    (a) a biography: 'Biographies & Memoirs' ladder(s) + ONE fiction ladder that is only 'Poetry' / 'Classics' / 'Drama & Plays' / 'Literary
+        Fiction', the title / subtitle says biography / autobiography / memoir ('Ingeborg Bachmann. Die Biografie') and no novel -> the fiction
+        ladder goes (it made the B&M ladder a topic: only 'Poetry' was left);
+    (b) a novel filed under a NAMED fiction shelf ('Literature & Fiction > Women's Fiction', 'Genre Fiction > Coming of Age') whose genres come
+        out non-fiction only ('Juliette' / 'Dressage at Dawn' -> 'Pets & Animal Care', '22 Bahnen' -> 'Parenting & Families'): no memoir ladder,
+        no how-to / guide / second-person summary, as many fiction as non-fiction ladders or a summary that tells a story -> the fiction ladders +
+        'Literary Fiction'."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    fic = [l_ for l_ in lads if fiction_ladder646(l_)]
+    nf = [l_ for l_ in lads if not fiction_ladder646(l_) and len(_nodes661(l_)) >= 1]
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or ''))
+    if not fic or not nf: return ladders
+    bio_ = [l_ for l_ in nf if _nodes661(l_)[0] == 'Biographies & Memoirs']
+    # (a)
+    if bio_ and len(fic) == 1 and _nodes661(fic[0])[-1] in ('Poetry', 'Classics', 'Drama & Plays', 'Literary Fiction') and BIO663.search(t) \
+            and not RE_FICTEXT661.search(t) and not RE_FICW662.search(t):
+        return [l_ for l_ in ladders if l_ is not fic[0]]
+    # (b)
+    if not bio_ and any(set(_nodes661(l_)) & NAMED_FIC663 for l_ in fic) and not _fic_genres662(lads) and not RE_HOWTO662.search(t) \
+            and not any(set(_nodes661(l_)) & HOWTO_LEAF661 for l_ in nf) and not RE_TRUE661.search(t) and not RE_TRUE661.search(sm) \
+            and not re.search(r"(?i)\b(?:ratgeber|guide|tipps|tips|how\s+to|workbook|handbook|self-help)\b", f"{t} | {sm}") \
+            and (len(fic) >= len(nf) or (not re.search(r"\b(?:[Yy]ou|[Yy]our|[Dd]u|[Dd]ein\w*|[Dd]ich|[Dd]ir)\b", sm) and "?" not in sm[:300]
+                                         and not re.search(r"(?i)\|\s*(?:how|why|what|wie|warum|was)\b", t))) and len(sm.split()) >= 15:
+        return fic + [['Literature & Fiction', 'Literary Fiction']]
     return ladders
 
 
@@ -3147,6 +3222,9 @@ def strip_series_format(name):
         name = html.unescape(name)  # F662B: 'Rock &amp; Roll' - an HTML entity in a series name (0 in the library)
     n = re.sub(r'(?i)\s*\((?:light\s*novels?|unabridged|ungek(?:ü|ue)rzt)\)', '', name or '')  # F179: '(Abridged)' is an edition (VARIANT_MARKERS) - it stays
     n = re.sub(r'(?i)\s+light\s*novels?\s*$', '', n)
+    # F663 (corpus g23: 'Sherlock Holmes - Die galaktischen Fälle (Gelesen von Rupert Pichler)', 13 books): a German reader credit is no part of
+    # the name ('Harry Potter (Narrated by Stephen Fry)' stays - an edition, F580)
+    n = re.sub(r'(?i)\s*\((?:gelesen|vorgelesen|gesprochen)\s+von\s+[^()]{3,60}\)\s*$', '', n)
     n = re.sub(r'(?i)\s*\(\d{1,3}[\s-]+books?[\s-]+series\)', '', n)  # F661B (review300_g16 #69): 'Beasts of the Kindred (12 book series)'
     n = RE_MARKET_EDITION643.sub('', n)  # F643: Audible.de's 'Gabriel Allon (German Edition)' = the series 'Gabriel Allon'
     n = strip_marketing_tail(n)  # F127: 'The Ten Realms: A Military Portal Fantasy LitRPG Series' -> 'The Ten Realms'
@@ -4582,6 +4660,13 @@ def person_like(name):
     return all(x[:1].isupper() or x.lower() in _NAME_PARTICLE645 for x in w)
 
 
+_BRAND663 = frozenset({'sprachen', 'zeit', 'verlag', 'media', 'medien', 'audio', 'audiobooks', 'books', 'press', 'publishing', 'publishers', 'productions',
+                       'production', 'studio', 'studios', 'horbuch', 'horbucher', 'horspiel', 'horspiele', 'edition', 'editions', 'kids', 'radio', 'tv',
+                       'magazin', 'magazine', 'club', 'group', 'gruppe', 'academy', 'akademie', 'entertainment', 'games', 'comics', 'learning',
+                       'language', 'languages', 'school', 'schule', 'institute', 'institut', 'news', 'records', 'music', 'musik', 'films', 'film',
+                       'gmbh', 'llc', 'inc', 'ltd', 'limited', 'corp', 'company', 'stiftung', 'collective', 'team', 'world', 'history', 'university'})
+
+
 def caps_name_fix(name):
     """F645: a person's name written in capitals -> normal case ('LUKAS FRISCHGRÜN' -> 'Lukas Frischgrün', 'SEAN O'NEILL' -> "Sean
     O'Neill", 'SUSIE MCIVER' -> 'Susie McIver', 'V.C. CLINTON-BADDELEY' -> 'V.C. Clinton-Baddeley'). Only 2+ words with a word of 3+ letters,
@@ -4590,6 +4675,11 @@ def caps_name_fix(name):
     w = t.split()
     if len(w) < 2 or t != t.upper() or not is_latin(t) or not any(sum(c.isalpha() for c in x) >= 3 for x in w): return None
     if sum(c.isalpha() for c in t) < 4: return None
+    # F663 (corpus g23: 'ZEIT SPRACHEN' -> 'Zeit Sprachen' on 15 books, 'LCF NS' -> 'Lcf NS'): only initialisms (<= 4 letters, no vowel - 'LCF',
+    # 'NS'; 'JRR TOLKIEN' changes) or a brand / company word: no person's name - it stays as Audible writes it ('RYAN HAYES', 'TOMMY YEO' change)
+    lts = [re.sub(r'[^A-Za-z]', '', fold_accents(x)) for x in w]
+    if all(len(lt) <= 4 and '.' not in x and not re.search(r'[AEIOUY]', lt) for x, lt in zip(w, lts)): return None
+    if any(lt.lower() in _BRAND663 for lt in lts): return None
 
     def seg(s):
         if len(s) <= 2 or not s.isalpha(): return s  # 'O' of O'NEILL, initials
@@ -4599,6 +4689,8 @@ def caps_name_fix(name):
     def word(x):
         letters = re.sub(r'[^A-Za-z]', '', fold_accents(x))
         if len(letters) <= 2 or '.' in x or re.fullmatch(r'[IVXL]+', letters): return x
+        if letters.upper() == 'PHD': return re.sub(r'(?i)phd', 'PhD', x)
+        if len(letters) <= 4 and not re.search(r'[AEIOUY]', letters): return x  # F663: an initialism ('JRR', 'LCF') keeps its capitals
         return re.sub(r"[^\W\d_]+", lambda m: seg(m.group(0)), x)
     out = ' '.join(word(x) for x in w)
     return out if out != t else None

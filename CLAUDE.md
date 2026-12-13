@@ -758,6 +758,51 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F663 (corpus batch 18, reviews review300_g21 / g22 / g23 = 900 never-seen imports, code 99e146f; NEW books unless noted). (1) series_merge
+  (library task, every series): abs_series.word_diff663 - a 'similar' (name_relation) / loosely 'spelling' (loosely_similar) pair is NOT one
+  series when the differing words are only numbers / volume words with another number ('KIBU – Staffel 2' vs 'KIBU – Staffel 1', B0HT9BCDBN /
+  B0HT9MBZT7: merged into Staffel 1 and collided with its #5 / #8) or a whole content word was swapped for a word that is no spelling variant
+  of it ('Die Abenteuer des jungen Sherlock Holmes' vs '… des alten …', B0H4H2LVGW: merged and the alias saved). Spelling variants stay
+  ('Realm' / 'Realms of the Elderlings', 'Where the Hell Is Tesla_' / '?', Konosuba's '(Light Novel)' vs the Japanese + English name - all 63
+  live merges.json series merges keep their relation). tools/lib_check.py (both snapshots) and the 15 merge batches: unchanged (batch 15
+  'missed 1' as before). (2) caps_name_fix (F645): a name of only initialisms (<= 4 letters, no vowel: 'LCF NS') or with a brand / company
+  word (_BRAND663: 'ZEIT SPRACHEN', 'BBC RADIO', 'GLOWSTONE BOOKS') stays as Audible writes it; an initialism token keeps its capitals ('JRR
+  TOLKIEN' -> 'JRR Tolkien', 'PHD' -> 'PhD'); persons change as before ('RYAN HAYES' -> 'Ryan Hayes'). (3) Titles: own_prefix660a keeps '<series> N' when the
+  rest is only a format / shop phrase (RE_FMT_REST663: 'Die Feenspiele 2 - Feen Hörbuch', 'Drachenschwestern 3 - Magisches Hörbuch', 'Toy
+  Story 5. Das Original Hörbuch zum Disney/Pixar-Film'; 'Das Hörbuch der Drachen' is a name); brand_title660a never promotes a bare part
+  label ('Teil III', RE_PARTONLY663, B0HLPRQT8F); after the own-label tail cut (title_series_tail) an edition bracket left at the end goes
+  ('Remote Command (deutsche Ausgabe): Band 5' -> 'Remote Command'); title_edition_cut639 leaves no dangling ',' / ' -' / ':' ('SCA: A
+  Program of Recovery - 3rd Edition, (Revised and Expanded)' -> 'SCA: A Program of Recovery'), and Audible's subtitle that is the title's
+  head before ':' ('SCA') is not taken; own_prefix_title574 (every book): an article + plural kind noun rest is no volume name
+  (RE_GENERIC_REST663: 'Patrick Melrose: The Novels'; 'The Lost Stories' still is); label_head_title663: '<own series>: Band N -
+  (<alias>): <name> (German Edition) (<own series bracket>)' with the own number -> <name> (B0HTCJDXY4). (4) Series / labels: a subtitle
+  label '<name> N' makes a series (and is dropped as a label) only when <name> is series-like (label_series_bad663: no book-kind word alone -
+  'Die Autobiografie' -, no name a number completes - 'Das Geheimnis von Wolke 24', 'Haus Nr. 7' - when no volume word stands between);
+  new_book_subtitle: two own labels joined by ' / ' (B0HJW3JRNS), label_variants663 - 'Der dritte Roman der Jarrow-Trilogie', a leading
+  author / brand name ('Jules Verne, Die neuen Abenteuer des Phileas Fogg, Folge 51' - the rest must name a series, not a bare 'Book 1'),
+  a kind bracket ('Götterdämmerung 4 (LitRPG Roman)'), a two-part range of a pack whose title names its parts ('… - Teil 4 & 5, Sammelband
+  2'), 'Folge' / 'Episode' read as 'Band' - each only with the own series and number (label660 / _subtitle_label); strip_series_format: a
+  German reader credit '(Gelesen von X)' goes from series names ('Harry Potter (Narrated by Stephen Fry)' stays, an edition). (5) Subtitles:
+  sub_credit663 (end of new_book_subtitle, the rest judged once more): credit lines ('Herausgegeben und eingeleitet von X', 'Mit einem
+  Beitrag von X', 'Neu-Übersetzung … von X', 'novelization by X') as the line or its last part, '<kind> von <the book's OWN author>' ('Ein
+  englischer Landhauskrimi von Tobias Riedel', 'Hörspiel von O.Brandi'; a quoted work reference left in front goes too), ' - Inklusive /
+  Exklusiv / Includes …' tails, prize lines / tails ('Lieblingsbuch des unabhängigen Buchhandels 2023', ' - Friedensnobelpreisträgerin
+  2023'), a line without letters or digits ('+'; '1848-1875', 'B2+' stay), an unclosed ' [' / ' (' tail, an orphan '<words>): ' head,
+  zero-width spaces; shop_cut642: a two-part ' - ' blurb line keeps its one short real part ('Mörderische Geheimnisse - Auftakt der …
+  -Autorin', 'Fantasy-Abenteuer für Kinder ab 10 – Drei Geschwister und der Drache ohne Farben'; not an ad / debut / bestseller part).
+  (6) Genres (audible_result ladders, every book): genre_fix662 (b) also with 'true crime' / '<a|this|her> … memoir' in the summary or
+  'Serial Killers' / '<N> … Crimes / Murders' in the title (B01INL59R6, B0FKZKJZ15, B0HSXB8LYQ; 'The Edge of Guilt' stays); genre_fix663
+  (a) a Biographies & Memoirs book whose ONE fiction ladder is only Poetry / Classics / Drama / Literary Fiction and whose title / subtitle
+  says biography / memoir loses that ladder ('Ingeborg Bachmann. Die Biografie' was 'Poetry' only), (b) a named fiction shelf (Women's
+  Fiction, Coming of Age) on a book whose genres came out non-fiction only, no memoir ladder / how-to / guide / second-person summary, as
+  many fiction as non-fiction ladders or a narrative summary (no '?' opening, no 'How / Why …' subtitle) -> the fiction ladders + Literary
+  Fiction ('Juliette', 'Dressage at Dawn', '22 Bahnen'). Not done: 'Safanarion Order, Book 1, 2, 3' on an Omnibus (F80: a pack keeps the
+  parts it holds), B0H8FHVX7T (the label is a file tag - replay keeps it), B0BL1RVP2B (its fiction ladders are gone before the genre
+  step), '(gekürzt)' in series names (F179 edition), Kira Kolumna prefixes, the nested own bracket left on B0HDQ2PCB1. Corpus (own
+  99e146f base runs, scratchpad b18, books with a finding base -> new): fresh23 305 -> 302, fresh22 343 -> 342, fresh21 529 -> 521, fresh18
+  410 -> 410, holdout 1340 -> 1340; series_merge differs only on B0H4H2LVGW, B0HT9BCDBN, B0HT9MBZT7. Library check (snapshot + 20261116e,
+  old vs new, scratchpad b18/libdiff18.py - adds the F663 helpers - + libchk2.py, tools/lib_check.py, live merges.json): 0 changes.
+  tests/test_f663_batch18.py.
   F662A (corpus batch 17 part A - titles / subtitles; reviews review300_g18 / g19 / g20 = 900 never-seen imports, code a4e43b5; part B =
   series labels / credits / genres / ASIN matching / HTML-entity names separately; NEW books unless noted). (1) brand_title660a regression
   B0G75X7LMT ('Jerry Bird' + 'The Making of a Skydiving Legend', the 2nd of 4 authors and the subject): the F661A no-series author-title
