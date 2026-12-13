@@ -791,6 +791,18 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   Shield Hero 15, Malice, The Last Ditch, For the Emperor + the 6 of 2026-12-13). Not done: genre_hc (Hardcover readers decide Fantasy vs
   SF) and F464 (Hardcover's main genre over Audible's only odd genre) still override Audible - existing deliberate rules. Tinker, Tailor:
   subtitle cleared by hand + lock_subtitle. tests/test_f666_batch21.py.
+  F666b (USER DECISION 2026-12-13, refinement of F666 A4 - live rerun f666 dropped 'Crime'/'Thriller' on Erebos 2, 'High Fantasy', 'Epic
+  Western' ...): an import genre F666 drops stays when Hardcover's readers CONFIRM it (hc_confirmed_genres666b; names through de_genre_en /
+  GENRE_RULES / canonical_genre): the genre >= HC_CONFIRM666B_MIN = 3 votes AND >= HC_CONFIRM666B_SHARE = 20 % of the book's top genre, the
+  book >= HC_CONFIRM666B_TOTAL = 10 votes in all (top-15 'gva' sum). Why (live hardcover_cache, 470 books with gva): one genre's count median
+  1 / 75 % 2 / 90 % 3, book sum median 10 / 25 % 5, top genre median 2 - one or two readers or a thinly voted book are no confirmation.
+  Where: at the F666 drop with the cached cross-checked votes (HC_CACHE[key]['gva'], refreshed in bulk at run start); what stays unconfirmed
+  is remembered per thread (_TL.gone666b) and the SAME run's Hardcover step (cross-checked hc_data genre_votes, new_book, no lock_genres,
+  not user-dropped, never beyond GENRE_MAX) adds it back when those votes confirm it (first run of a new book has no cache entry yet).
+  Hardcover never adds genres beyond the existing rules (hc_fill_genres / genre_hc unchanged); 'gva' now has this one reader (F649 test).
+  Live effect on the f666 rerun's 62 books with drops: 0 genres back (Erebos 2's Hardcover votes: YA/Fantasy/SF 1 each; most drops are
+  compound sub-genres Hardcover does not vote: Historical Thriller, Crime Fiction, High Fantasy). Looser 2/20 %/5 would keep only The
+  Alice Network 'Historical Fiction' (2 votes). Tests: tests/test_f666b_genres.py.
   F665 (batch 20, REAL live imports 2026-12-12/13 - review imp24: 288 imports, 23 clear errors; paths the Audible-only corpus never takes:
   Hardcover, import titles / series, ABS's own records). Rules act on NEW books, or (marked 'recent') on books added within NEW_BOOK_DAYS
   so a re-run repairs the first run; the whole live library (results.json, 4,169 books) has exactly the reviewed books as candidates.

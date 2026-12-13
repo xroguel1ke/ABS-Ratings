@@ -11057,6 +11057,33 @@ def hc_genre_votes_all649(votes):
             except (TypeError, ValueError): continue
     return out
 
+# F666b (user 2026-12-13): an import genre the verified Audible edition does not give stays when Hardcover's readers confirm it with
+# enough votes. Measured on the live hardcover_cache 'gva' (470 books, top 15 votes each): one genre's count median 1, 75 % 2, 90 % 3;
+# the book's summed votes median 10, 25 % 5; top genre median 2. So: the genre >= 3 votes (top 10 % of single counts - one or two readers
+# are no confirmation), >= 20 % of the book's top genre (a side vote on a heavily voted book is not), the book >= 10 votes in all (median
+# book; fewer -> no confirmation -> dropped as F666). Names through the genre mapping (de_genre_en, GENRE_RULES, canonical_genre).
+HC_CONFIRM666B_MIN = int(os.getenv('HC_CONFIRM666B_MIN', 3))
+HC_CONFIRM666B_SHARE = float(os.getenv('HC_CONFIRM666B_SHARE', 0.2))
+HC_CONFIRM666B_TOTAL = int(os.getenv('HC_CONFIRM666B_TOTAL', 10))
+
+def hc_confirmed_genres666b(genres, votes):
+    """F666b: the genres of `genres` that Hardcover's vote list ([[name, count], ...] / [(name, count)]) confirms (see the constants)."""
+    from abs_series import canonical_genre as _cg, genre_key as _gk
+    vs_ = []
+    for v_ in votes or []:
+        if isinstance(v_, (list, tuple)) and len(v_) >= 2:
+            try: vs_.append((str(v_[0] or '').strip(), int(v_[1] or 0)))
+            except (TypeError, ValueError): continue
+    if not vs_ or sum(c_ for _, c_ in vs_) < HC_CONFIRM666B_TOTAL: return []
+    top_ = max(c_ for _, c_ in vs_)
+    ok_ = set()
+    for t_, c_ in vs_:
+        if not t_ or c_ < HC_CONFIRM666B_MIN or c_ < HC_CONFIRM666B_SHARE * top_: continue
+        ok_.add(_gk(t_))
+        m_ = apply_genre_rules(de_genre_en(t_))
+        if m_: ok_.add(_gk(_cg(m_) or m_))
+    return [g_ for g_ in genres or [] if isinstance(g_, str) and (_gk(g_) in ok_ or _gk(_cg(g_) or g_) in ok_)]
+
 def rating_only_pass(item, key, idx, total):
     """Audible is fresh for this book, only some rating sources are due (user rule): no Audible request, no metadata change -
     just the missing ratings, added to the existing rating block. Returns True if a source was asked."""
@@ -12889,6 +12916,7 @@ def process_queue(work_queue, history, failed, recheck):
                                                         GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv'), lads_, current_genres, numbered=bool(md_raw.get('series')))
                                    if _gk(g_) not in {_gk(x) for x in current_genres if isinstance(x, str)} | user_dropped(key, 'genres')]
                         cur_h_ = hint_g_ + list(current_genres)
+                        _TL.gone666b = {}  # F666b (per thread = per book): no list of the previous book
                         if new_book and current_genres and not item.get('_manual_trigger') and (md_raw.get('ladders') or new_genres_list) \
                                 and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data):
                             # F666 A (user 2026-12-13): a NEW book's genres from ABS's own match / the file tags that the VERIFIED Audible
@@ -12898,8 +12926,13 @@ def process_queue(work_queue, history, failed, recheck):
                                 | {_gk(c_) for l_ in (md_raw.get('ladders') or []) for n_ in (l_ or []) if (c_ := _cg666(str(n_ or '')))}
                             gone666_ = [g_ for g_ in current_genres if isinstance(g_, str) and _gk(g_) not in aud_g666_
                                         and _gk(g_) not in __import__('abs_series').PLACEHOLDER_GENRES643]  # 'Audiobook': the rebuild drops it anyway
+                            if gone666_ and (hcok666b_ := hc_confirmed_genres666b(gone666_, (HC_CACHE.get(key) or {}).get('gva'))):
+                                # F666b: Hardcover's readers (cross-checked book of an earlier fetch) confirm them -> existing genres again
+                                logging.info(f"        ℹ️ Genres {hcok666b_} of the import kept: Hardcover's readers confirm them")
+                                gone666_ = [g_ for g_ in gone666_ if g_ not in hcok666b_]
                             if gone666_:
                                 logging.info(f"        ℹ️ Genres {gone666_} of the import are not taken over: Audible's verified edition does not give them")
+                                _TL.gone666b = {key: list(gone666_)}  # F666b: the Hardcover step below re-checks them
                                 cur_h_ = hint_g_ + [g_ for g_ in current_genres if g_ not in gone666_]
                         new_genres_list = list(dict.fromkeys(hint_g_ + new_genres_list))  # AUD_GENRES: never 'rare'; added below without ladders
                         if lads_:
@@ -14304,6 +14337,16 @@ def process_queue(work_queue, history, failed, recheck):
                     # user 2026-11-16: fewer than GENRE_MAX genres / 6 tags after Audible -> filled up with Hardcover's (voted genres only:
                     # >= 2 votes and >= 20 % of the top genre's; single votes are often junk like '["Fantasy"' or 'Calibre Import')
                     g_now = [g for g in (meta.get('genres') or []) if isinstance(g, str)]  # F201: what ABS has now (meta follows the written values)
+                    gone666b_ = (getattr(_TL, 'gone666b', None) or {}).pop(key, None) or []
+                    if gone666b_ and new_book and 'lock_genres' not in tags:
+                        # F666b: import genres F666 dropped above (no cached votes / not confirmed there) that THIS run's cross-checked
+                        # Hardcover votes confirm come back (never beyond GENRE_MAX, never one you removed on the review list)
+                        from abs_series import genre_key as _gk666b
+                        back666b_ = [g_ for g_ in hc_confirmed_genres666b(gone666b_, hc_data.get('genre_votes'))
+                                     if _gk666b(g_) not in {_gk666b(x) for x in g_now} | user_dropped(key, 'genres')][:max(0, (GENRE_MAX or 6) - len(g_now))]
+                        if back666b_:
+                            logging.info(f"        ℹ️ Genres {back666b_} of the import kept: Hardcover's readers confirm them")
+                            upd_['genres'] = g_now + back666b_; g_now = list(upd_['genres'])
                     if g_empty_ and 'lock_genres' not in tags and (fx464_ := hc_main_genre_fix(g_now, hc_data.get('genre_votes'), user_dropped(key, 'genres'))):
                         # F464 (shadow test 2026-12-03 P6): Audible's only genre of a new book is an odd category of its listing (Steelheart
                         # 'Romance' from the Gollancz listing, Outcast of Redwall 'Contemporary Fiction') while Hardcover's readers vote Fantasy /
