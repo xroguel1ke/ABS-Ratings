@@ -11682,6 +11682,7 @@ def process_queue(work_queue, history, failed, recheck):
                 from abs_series import expand_locks
                 tags = expand_locks(item_tags(item_data))
                 meta = item_data['media']['metadata']
+                sub_start669_ = str(meta.get('subtitle') or '')  # F669b: the subtitle at the start of this book's run (meta is updated in place)
                 title = meta.get('title')
                 # also for lock_cover / lock_all (spin-up chat 2026-11-19): the image stays byte for byte the same, only where ABS keeps it changes
                 cover_job = (iid, key, title, (item_data.get('media') or {}).get('coverPath'))
@@ -14779,7 +14780,7 @@ def process_queue(work_queue, history, failed, recheck):
                             and (hs_ := hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                                  or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) \
                             and not sub_repeats667(hs_, meta.get('title') or title) \
-                            and normalize_title_text(hs_) != normalize_title_text(((item_data.get('media') or {}).get('metadata') or {}).get('subtitle') or '') \
+                            and normalize_title_text(hs_) != normalize_title_text(locals().get('sub_start669_') or '') \
                             and abs_update(iid, key, title, {'subtitle': hs_}, meta, 'hardcover_subtitle'):
                         # F669b (live reruns f667-f669: 'Hannibal' 'Movie Tie In', 'The Miniaturist' 'A Collection of Favorite Quotations'
                         # removed by a subtitle rule and written back here in the same run, every run): the fill never restores the subtitle

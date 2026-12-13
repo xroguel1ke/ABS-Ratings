@@ -9,5 +9,6 @@ def test_fill_skips_the_subtitle_dropped_this_run():
     src = open(A.__file__, encoding='utf-8').read()
     i = src.index("and not sub_repeats667(hs_, meta.get('title') or title)")
     blk = src[i:i + 600]
-    assert "normalize_title_text(hs_) != normalize_title_text(((item_data.get('media') or {}).get('metadata') or {}).get('subtitle') or '')" in blk
+    assert "normalize_title_text(hs_) != normalize_title_text(locals().get('sub_start669_') or '')" in blk
+    assert "sub_start669_ = str(meta.get('subtitle') or '')" in src
     assert blk.index('normalize_title_text(hs_) !=') < blk.index("'hardcover_subtitle'")
