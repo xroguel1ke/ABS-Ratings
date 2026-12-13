@@ -2849,7 +2849,16 @@ def bare_fic_root668(genre, text='', summary='', other_ladders=()):
     if any(_nodes661(l_) and _nodes661(l_)[0] == 'Biographies & Memoirs' or set(_nodes661(l_)) & HOWTO_LEAF661 for l_ in L): return False
     if RE_TRUE661.search(t) or RE_TRUE661.search(sm) or RE_HOWTO662.search(t) \
             or re.search(r"(?i)\b(?:ratgeber|guide|tipps|tips|how\s+to|workbook|handbook|self-help|step[- ]by[- ]step)\b", f"{t} | {sm}"): return False
-    if re.search(rf"(?i)\b(?:{_ROOT_WORDS668[g]})\b", f"{t} | {sm}") or RE_FICW662.search(t) or _SUM_NOVEL662.search(sm) or _SUM_FIC661.search(sm): return True
+    # F669 (review300_g30 B0HMTPHT38 'Familiarity VS Compatibility: The Patterns I Learned in Childhood Followed Me Into Love', ladders
+    # Personal Development / Abuse / bare 'Romance' -> 'Romance' only): a first-person title (I / Me / My) is the author's own story and a
+    # 'Relationships, Parenting & Personal Development' ladder a self-help shelf - there only a novel / genre word in the text keeps the root
+    fp_ = bool(re.search(r"\b(?:I|Me|My|Ich|Mich|Mir|Mein\w*)\b", t.partition(' | ')[0]))
+    rp_ = any(_nodes661(l_) and _nodes661(l_)[0] in ('Relationships, Parenting & Personal Development', 'Beziehungen, Elternschaft & persönliche Entwicklung',
+                                                     ) for l_ in L)
+    if RE_FICW662.search(t) or _SUM_NOVEL662.search(sm) or _SUM_FIC661.search(sm): return True
+    if fp_: return False
+    if re.search(rf"(?i)\b(?:{_ROOT_WORDS668[g]})\b", f"{t} | {sm}"): return True
+    if rp_: return False
     # a told story - not the author's own life ('Karibik mit Affe': 'Die Autorin lebte drei Jahre …' is a travel memoir, B0DGWL5NYR)
     return len(sm.split()) >= 15 and not re.search(r"\b(?:[Yy]ou|[Yy]our|[Dd]u|[Dd]ein\w*|[Dd]ich|[Dd]ir|I|[Mm]y|[Ii]ch|[Mm]ein\w*|[Ww]e|[Ww]ir)\b", sm) \
         and not re.search(r"(?i)\b(?:the\s+author|authors?'s?|autor(?:in)?|erinnerung\w*|memories|reise\w*|travel\w*|journey)\b", sm) and '?' not in sm[:300]
@@ -3150,9 +3159,24 @@ def series_genre_fill(ctx, records):
     # F659: a publisher's collection ('Very Short Introductions': Cosmology, Ecology ... got 'Philosophy' from the collection's majority) is no
     # series whose volumes share genres
     by_series = defaultdict(list)
+    # F669 (review300_g31 #191 B0HHPN7DTZ: Felicia Jedlicka's alien romance 'Destiny Series' got 'LitRPG' from Yrsillar's 'Destiny Cycle' -
+    # both normalise to 'destiny'; series_merge refuses the pair, 'no shared author'): a volume counts for another one only when they share
+    # an author or carry the SAME series name (up to case / punctuation: shared worlds 'A Jack Ryan Novel', 'Pern' by several writers)
+    snames669 = defaultdict(set)
+    _strict669 = lambda n_: re.sub(r'[^a-z0-9]', '', fold_accents(str(n_ or '')).lower())
     for r in records:
         for x in r['series']:
-            if x.get('name') and not RE_PUB_COLLECTION659.match(str(x['name'])): by_series[(r['lib'], series_key(x['name']))].append(r)
+            if x.get('name') and not RE_PUB_COLLECTION659.match(str(x['name'])):
+                by_series[(r['lib'], series_key(x['name']))].append(r); snames669[(id(r), series_key(x['name']))].add(_strict669(x['name']))
+    _auk669 = lambda r_: {author_key(a_) for a_ in r_.get('authors') or [] if isinstance(a_, str) and a_.strip()}
+    def sib_ok669(r_, o_, sk_):
+        # gated (library check 2026-12-13: 1 existing book would lose a genre - The Awakened Kingdom 'Young Adult' from Paolini's
+        # 'The Inheritance Cycle'): only books added within NEW_BOOK_DAYS - existing books keep the old fill until the user decides
+        # (NEW_RULES_LIBRARY does not switch this one on)
+        try:
+            if (time.time() - float(r_.get('added') or 0) / 1000) > float(ctx.get('new_book_days') or 30) * 86400: return True
+        except (TypeError, ValueError): return True
+        return bool(_auk669(r_) & _auk669(o_)) or bool(snames669.get((id(r_), sk_), set()) & snames669.get((id(o_), sk_), set()))
     changed, orig = 0, {id(r): list(r['genres']) if isinstance(r.get('genres'), list) else None for r in records}
     lads_all = ctx.get('genre_ladders') or {}
     # F667 (6): genres below a 'Language Learning' node of any ladder here (Slavic Languages, Hebrew, Danish ...) - never from the series
@@ -3177,7 +3201,7 @@ def series_genre_fill(ctx, records):
         """returns True when it removed something (re-run after each fill round: a book that just got 'LitRPG' from its series judges
         its 'Science Fiction > Post-Apocalyptic' as a LitRPG stand-in now - Saviors needed a second run before)"""
         moved_ = False
-        for grp in by_series.values():
+        for (_, sk_), grp in by_series.items():
             grp = list({id(o): o for o in grp}.values())
             if len(grp) < 3: continue
             for big, subs in (('fantasy', FANTASY_SUBGENRES), ('sciencefiction', SF_SUBGENRES)):
@@ -3185,7 +3209,7 @@ def series_genre_fill(ctx, records):
                     if not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue
                     if key_(r) not in lads_all: continue  # 2026-11-17: Audible's ladders of this book unknown -> nothing removed (partial runs flipped books)
                     # only volumes Audible files under Fantasy or Science Fiction at all count (German Eragon: only the umbrella category)
-                    oth = [lads_all[key_(o)] for o in grp if o is not r and key_(o) in lads_all
+                    oth = [lads_all[key_(o)] for o in grp if o is not r and key_(o) in lads_all and sib_ok669(r, o, sk_)
                            and (big_named(lads_all[key_(o)], 'fantasy') or big_named(lads_all[key_(o)], 'sciencefiction'))]
                     lit_ = 'litrpg' in {genre_key(g) for g in r['genres'] if isinstance(g, str)}
                     if len(oth) < 2 or sum(1 for l in oth if big_named(l, big)) / len(oth) > 1 / 3 or big_evidence(lads_all.get(key_(r)), big, lit_): continue
@@ -3211,13 +3235,13 @@ def series_genre_fill(ctx, records):
                     if new_ and new_ != r['genres']: r['genres'] = new_; moved_ = True  # never leave a book without any genre
         # 'Classics' from old data that the series does not share (the LitRPG Castle of the Noobs): gone when Audible does not name it for
         # this book and at most a third of the other volumes with real genres have it (only ever removes - cannot flip)
-        for grp in by_series.values():
+        for (_, sk_), grp in by_series.items():
             grp = list({id(o): o for o in grp}.values())
             if len(grp) < 3: continue
             for r in grp:
                 if not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue
                 if key_(r) not in lads_all: continue  # 2026-11-17: unknown whether Audible names 'Classics' for it -> kept
-                oth = [o for o in grp if o is not r and isinstance(o.get('genres'), list)
+                oth = [o for o in grp if o is not r and isinstance(o.get('genres'), list) and sib_ok669(r, o, sk_)
                        and any(isinstance(x, str) and canonical_genre(x) == x for x in o['genres'])]  # volumes with real genres only
                 if len(oth) < 2: continue
                 for g in list(r['genres']):
@@ -3238,7 +3262,8 @@ def series_genre_fill(ctx, records):
     def fill_one(r):
         """2) up to GENRE_MAX from the genres most other volumes of the series have."""
         if not isinstance(r.get('genres'), list) or len(r['genres']) >= gmax or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: return False
-        sib = {id(o): o for x in r['series'] if x.get('name') for o in by_series[(r['lib'], series_key(x['name']))] if o is not r}
+        sib = {id(o): o for x in r['series'] if x.get('name') for o in by_series[(r['lib'], series_key(x['name']))]
+               if o is not r and sib_ok669(r, o, series_key(x['name']))}  # F669
         if len(sib) < 2: return False
         cnt = Counter(genre_key(g) for o in sib.values() for g in dict.fromkeys(o['genres']) if isinstance(g, str))
         names = {}

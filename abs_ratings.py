@@ -1330,6 +1330,35 @@ def audible_authors666(cur, aud_authors):
     return [a_ for a_ in cur_ if not on_(a_)]
 
 
+def first_compat669(a, b):
+    """F669: the first name words of two names agree - equal after accents / case / dots, or one is the other's initial ('R. Rowe' /
+    'Rob Rowe'); titles (Dr, Sir ...) skipped. A one-word name (pen name) is compatible with anything."""
+    tk_ = lambda n_: [t_ for t_ in re.findall(r'[a-z0-9]+', fold_accents(str(n_ or '')).lower()) if t_ not in _NAME_SUFFIX_TOK]
+    a_, b_ = tk_(a), tk_(b)
+    if len(a_) < 2 or len(b_) < 2: return True
+    return a_[0] == b_[0] or (len(a_[0]) == 1 and b_[0].startswith(a_[0])) or (len(b_[0]) == 1 and a_[0].startswith(b_[0])) \
+        or (len(a_[0]) <= 3 and len(b_[0]) <= 3 and ((a_[0] + a_[1]).startswith(b_[0]) or (b_[0] + b_[1]).startswith(a_[0])))
+
+
+def author_map669(cands, targets):
+    """F669 (review300_g29 B0HDJPCSHY: 'London / Grace / Maria / Ari Gemach DAO' all became 'London Gemach DAO' - match_author shares the
+    words 'Gemach DAO', the first loose hit won): for every target (Audible) name the import spelling of the SAME person - the same name
+    key first, then a loose match whose first name agrees (first_compat669), then a still unused loose match (the old behaviour: 'Bob Smith'
+    for 'Robert Smith'), else the target itself. Never two targets on one import name; the result has no duplicates."""
+    cands = [c_ for c_ in cands or [] if isinstance(c_, str) and c_.strip()]
+    out, used = {}, set()
+    for i_, b_ in enumerate(targets):
+        c_ = next((c_ for c_ in cands if c_ not in used and name_key(c_) == name_key(b_)), None) \
+            or next((c_ for c_ in cands if c_ not in used and match_author([c_], b_) and first_compat669(c_, b_)), None)
+        if c_: out[i_] = c_; used.add(c_)
+    for i_, b_ in enumerate(targets):
+        if i_ in out: continue
+        c_ = next((c_ for c_ in cands if c_ not in used and match_author([c_], b_)), None)
+        out[i_] = c_ or b_
+        if c_: used.add(c_)
+    return list(dict.fromkeys(out[i_] for i_ in range(len(targets))))
+
+
 # F653 (corpus batch 8, review300_g5): more tails of Audible's title - (#165) an edition bracket made only of edition words of any length
 # ('(The Original Unabridged and Complete Edition)'), (#101) an audio-line word after '.' / ':' ('Astrid Lindgrens Märchen. Hörbuchklassiker'),
 # (#161) a trailing bracket that repeats the part before ': ' exactly ('Rogue Squadron: Star Wars Legends (Rogue Squadron)' -> 'Rogue
@@ -5287,6 +5316,23 @@ RE_PROMO667 = re.compile(r"^(?:A|The)\s+BRAND[\s-]+NEW\b"
                          r"|(?i:\bvom\s+feinsten\b)")
 
 
+# F669 (review300_g29 D, g30 D, g31 D): more promo subtitles of new books - a contest line ('Amazon Storyteller Finalist'), a press list
+# ('A Financial Times Best Book of 2026'), reader address ('… that will have you laughing out loud', '… which will keep you guessing'),
+# a quoted press phrase with its source ("'Best Book on the Housing Crisis' – The Guardian"), a subtitle wholly in quotes ending a sentence,
+# 'BRAND NEW for Autumn 2026', '(Your|The) Perfect Summer Beach Read', an anniversary edition line with a foreword credit, German
+# '<praise> und <praise> – das Hörbuch zur …-Serie'
+RE_PROMO669 = re.compile(r"(?i)^\W*(?:[\w'’&.-]+\s+){0,4}finalist\W*$"
+                         r"|^\W*(?:an?|the)\s+(?:[\w'’&.-]+\s+){1,5}best\s+books?\s+of\s+(?:the\s+year\s+)?(?:19|20)\d\d\W*$"
+                         r"|\b(?:that|which)\s+will\s+(?:have|keep|leave)\s+you\b"
+                         r"|^\W*['‘“\"].{3,120}['’”\"]\s*[-–—]\s*(?-i:(?:[Tt]he\s+)?[A-Z][\w&.'’-]*(?:\s+[A-Z][\w&.'’-]*){0,4})\W*$"
+                         r"|^[\"“].{20,}[.!?][\"”]$"
+                         r"|\bbrand[\s-]+new\s+for\s+(?:(?:spring|summer|autumn|fall|winter|christmas|easter)\s+)?(?:19|20)\d\d\b"
+                         r"|^\W*(?:your|the)\s+perfect\s+(?:(?:spring|summer|autumn|fall|winter|holiday|christmas|beach|cosy|cozy)\s+){1,2}read\W*$"
+                         r"|^\W*\d{1,3}(?:st|nd|rd|th)\s+anniversary\s+(?:deluxe\s+|special\s+)?edition\b.{0,120}\bforeword\s+by\b"
+                         r"|^\W*[\wäöüß]+\s+und\s+[\wäöüß]+\s+[-–—]\s+das\s+h(?:ö|oe)rbuch\s+zu[rm]\s+.{2,60}$")
+RE_PROMO_TAIL669 = re.compile(r"(?i)(?:(?<=[.!])|\s+[-–—])\s*die\s+fortsetzung\s+des\s+(?:welt|spiegel-?)?bestsellers?\b.{0,60}$")
+
+
 def promo_sub667(sub, authors=None):
     """F667 (3): '' = the subtitle is a promo / credit line ('A BRAND NEW chilling thriller … from Saskia Sarginson', 'The CHILLING new
     serial killer thriller …', '… for fans of …', '… a perfect mindful gift!', 'Gesprochen von Ilja Richter', 'von MooEntertainment',
@@ -5297,6 +5343,8 @@ def promo_sub667(sub, authors=None):
     if not s: return None
     if re.fullmatch(r'(?i)(?:gesprochen|gelesen|erz(?:ä|ae)hlt|read|narrated)\s+(?:von|by)\s+(?:[A-ZÄÖÜ][\w.\'’-]*\s*){1,4}', s): return ''
     if re.fullmatch(r'von\s+[A-ZÄÖÜ][\w.’\'-]{2,}', s): return ''
+    if RE_PROMO669.search(s): return ''  # F669
+    if (mt_ := RE_PROMO_TAIL669.search(s)) and len(s[:mt_.start()].strip(' .!-–—')) >= 10: return s[:mt_.start()].strip(' -–—')  # F669
     m = RE_PROMO667.search(s)
     if m:
         if re.match(r'(?i)(?:the|an?)\s', m.group(0)) and 'BRAND' not in m.group(0).upper() \
@@ -5381,7 +5429,10 @@ def own_label667(sub, series):
     if not s or not sers: return False
     seqs = {strip_lead0(q) for _, q in sers if q}
     if re.fullmatch(r'\d{1,4}', s) and strip_lead0(s) in seqs: return True
-    m = re.fullmatch(r"(?i)book\s+#?\s*(" + _RE_NUMW667 + r")\s+of\s+(?:the\s+)?[\"“']?(.{3,80}?)[\"”']?(?:\s+series)?", s)
+    # F669 (review300_g30 B0HJ7YKP5R 'Band 4 der Asien-Saga' on 'Asian Saga' #4): '(Band|Folge|Teil) N der|des <name>' with N = the series number
+    if (mb_ := re.fullmatch(r'(?i)(?:band|folge|teil)\s+(\d{1,4})\s+(?:der|des|aus\s+der)\s+\S.{2,60}', s)) and strip_lead0(mb_.group(1)) in seqs: return True
+    # F669 (review300_g30 #138 B0H2J9S3TC 'Book #3 in the Dallin Series'): 'in the' like 'of the'
+    m = re.fullmatch(r"(?i)book\s+#?\s*(" + _RE_NUMW667 + r")\s+(?:of|in)\s+(?:the\s+)?[\"“']?(.{3,80}?)[\"”']?(?:\s+series)?", s)
     if m and num_word667(m.group(1)) in seqs and any((lw_ := {w_ for w_ in _serw667(m.group(2)) if not genre_only667(w_)}) and lw_ <= _serw667(n_) and strip_lead0(q) == num_word667(m.group(1)) for n_, q in sers):
         return True
     fw = lambda t: [w for w in re.findall(r"[^\W\d_][\w'’!-]*", fold_accents(t).lower()) if w not in ('the', 'der', 'die', 'das')][:2]
@@ -12390,11 +12441,14 @@ def process_queue(work_queue, history, failed, recheck):
                                 and (s666_ := audible_subtitle666(meta['subtitle'], aud_data.get('title_raw'), aud_data.get('subtitle_raw'), nb_s_)) is not None \
                                 and s666_ != meta['subtitle'] and normalize_title_text(s666_) != normalize_title_text(abs_updates.get('title', title)) \
                                 and not (s666_ == '' and _sl(abs_updates.get('title', title) or '', aud_ser_)):  # F617: a label title ('Black Summoner: Volume 2') keeps the volume's name
-                            if s666_ == '' and not str(aud_data.get('subtitle_raw') or '').strip():
+                            if s666_ == '':
                                 # follow-up 2026-12-13 (Tesla 'Man Out of Time', The End of Faith: Audible has no subtitle at all): decided after
-                                # Hardcover - kept when its cross-checked title / subtitle holds it, else removed then
+                                # Hardcover - kept when its cross-checked title / subtitle holds it, else removed then.
+                                # F669 (live run f668 'Sad Cypress' 'Hercule Poirot Investigates', 'The Exchange' 'After The Firm'): also when
+                                # Audible's own subtitle is cleaned away (a label / ad line) - the early removal was undone by the Hardcover
+                                # subtitle fill in the same run (two writes every run, the log said 'removed')
                                 sub666_pending_ = meta['subtitle']
-                                logging.info(f"        ℹ️ Subtitle '{meta['subtitle']}': Audible's verified edition has none - decided after Hardcover")
+                                logging.info(f"        ℹ️ Subtitle '{meta['subtitle']}': Audible's verified edition has {'only a label / ad line' if str(aud_data.get('subtitle_raw') or '').strip() else 'none'} - decided after Hardcover")
                             else:
                                 abs_updates['subtitle'] = s666_
                                 log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
@@ -14080,7 +14134,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 and all(len(a_.split()) >= 2 for a_ in authors):  # F387 (round 28): the 'Lucifer's Hammer' rule (co_close_) here too  # Towers of Midnight + Brandon Sanderson (another recording, 2026-11-28)
                             order_ = [a_ for a_ in aud_auth if a_ in co_ or match_author(authors, a_)]
                             lead_ = editor_lead(authors, order_, aud_data.get('authors_raw')) if lib_ok_ else []
-                            new_a = lead_ + [next((a_ for a_ in authors if match_author([a_], b_)), b_) for b_ in order_] \
+                            new_a = lead_ + author_map669(authors, order_) \
                                 + [a_ for a_ in authors if a_ not in lead_ and not any(match_author([a_], b_) for b_ in order_)]
                             abs_updates['authors'] = [{'name': n_} for n_ in dict.fromkeys(new_a)]
                             log_updates.append(f"Authors: {authors} -> {list(dict.fromkeys(new_a))} (co-author on Audible, writes own books in the library)")
@@ -14111,7 +14165,7 @@ def process_queue(work_queue, history, failed, recheck):
                             # Christopher Hopper, co-author of all 12 other Ruins of the Galaxy books) - only file-tag illustrators / translators go
                             # quick run 2026-11-15: file tags add the illustrator / translator ('Shirabii', 'Roman Lempert - translator',
                             # 'Taishi - Translator - translator') - every Audible author is there, the extra names are no author of this recording
-                            abs_updates['authors'] = [{'name': next((a_ for a_ in authors if match_author([a_], b_)), b_)} for b_ in aud_auth]
+                            abs_updates['authors'] = [{'name': n_} for n_ in author_map669(authors, aud_auth)]  # F669: no 4 x 'London Gemach DAO'
                             log_updates.append(f"Authors: {authors} -> {[x['name'] for x in abs_updates['authors']]} (new book: names Audible does not list as authors of this recording)")
                         if 'authors' not in abs_updates and aud_auth and not match_author(authors, ', '.join(aud_auth)) and not any(re.search(r'[^\x00-ɏ]', a_) for a_ in aud_auth) \
                                 and 'lock_authors' not in tags and same_recording(abs_dur, meta.get('narrators'), aud_data):
@@ -14743,8 +14797,16 @@ def process_queue(work_queue, history, failed, recheck):
                 sst_record(key, 'hardcover', 'found' if hc_data else hc_status, LOOKUP_HITS['hardcover'])
                 if sub666_pending_ and str(meta.get('subtitle') or '').strip() == sub666_pending_ and not ({'lock_subtitle', 'lock_title'} & set(tags)):
                     # F666 A + follow-up: the subtitle Audible's verified edition lacks stays only when the cross-checked Hardcover entry has it
-                    if hc_has_subtitle666(sub666_pending_, hc_data):
-                        logging.info(f"        ℹ️ Subtitle '{sub666_pending_}' kept: Audible has none, the cross-checked Hardcover entry has it")
+                    # F669: the Hardcover subtitle fill (above, only for an EMPTY subtitle) would give exactly this subtitle back -> kept too
+                    hs669_ = (hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
+                              or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) if hc_data else None
+                    if hc_has_subtitle666(sub666_pending_, hc_data) or (hs669_ and normalize_title_text(hs669_) == normalize_title_text(sub666_pending_)):
+                        logging.info(f"        ℹ️ Subtitle '{sub666_pending_}' kept: not on Audible's verified edition, the cross-checked Hardcover entry has it")
+                    elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title) and not file_tag_subtitle(item_data) \
+                            and abs_update(iid, key, title, {'subtitle': hs669_}, meta, 'hardcover_subtitle'):
+                        # F669: the subtitle the fill would have written after the removal (one write instead of two)
+                        logging.info(f"        📚 Subtitle: '{sub666_pending_}' -> '{hs669_}' (from Hardcover; not on Audible's verified edition){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                        meta['subtitle'] = hs669_
                     elif abs_update(iid, key, title, {'subtitle': ''}, meta, 'audible_meta'):
                         logging.info(f"        🧹 Subtitle: '{sub666_pending_}' -> '' (new book; Audible's verified edition has none, Hardcover does not back it){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = ''
@@ -14778,7 +14840,7 @@ def process_queue(work_queue, history, failed, recheck):
                     if add_:
                         order_ = [b_ for b_ in co_late[0] if b_ in add_ or match_author(base_, b_)]
                         lead_ = editor_lead(base_, order_, (aud_data or {}).get('authors_raw')) if lib_ok_ else []
-                        new_a = lead_ + [next((a_ for a_ in base_ if match_author([a_], b_)), b_) for b_ in order_] \
+                        new_a = lead_ + author_map669(base_, order_) \
                             + [a_ for a_ in base_ if a_ not in lead_ and not any(match_author([a_], b_) for b_ in order_)]
                         new_a = list(dict.fromkeys(new_a))
                         if new_a != base_ and abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new_a]}, {'authors': [{'name': n_} for n_ in base_]}, 'audible_meta'):

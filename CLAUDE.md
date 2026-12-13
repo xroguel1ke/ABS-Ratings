@@ -758,6 +758,38 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F669 (batch 24, reviews review300_g29 / g30 / g31 + the live run f668 of 2026-12-13). (P1) author_map669 (the three places that map
+  Audible's credits onto the import spellings - F666 'names Audible does not list', the co-author add, the late Hardcover co-author add):
+  the same name key first, then a loose match_author hit whose first name agrees (first_compat669: equal after accents / case / titles,
+  or an initial), then an unused loose hit (old behaviour), else Audible's name; never two credits on one import name, no duplicates
+  (B0HDJPCSHY 'London / Grace / Maria / Ari Gemach DAO' became 4 x 'London Gemach DAO'). Live journal (91k entries): no author change
+  ever collapsed two people (the only first-name changes are pen-name splits 'JF Brink Thefirstdefier', 'By:' prefixes and the user's
+  Dragonsblood fix); find_author_fixes works on author_key equality - not affected. (P2) series_genre_fill (fill + series_check): a
+  volume counts for another one only when they share an author or carry the same series name up to case / punctuation (sib_ok669:
+  'Destiny Series' (Jedlicka, alien romance) got 'LitRPG' from Yrsillar's 'Destiny Cycle', same series_key). GATED to books added within
+  NEW_BOOK_DAYS (NEW_RULES_LIBRARY does not switch it on): on the live library (ABS DB copy 2026-12-13) it would remove ONE genre -
+  'The Awakened Kingdom' (N.K. Jemisin, 'Inheritance Trilogy') 'Young Adult' that came from Paolini's 'The Inheritance Cycle'; other
+  cross-author same-key groups (Jack Ryan, Pern, Cormoran Strike, Very Short Introductions, Vampire Hunter D) share the exact name and
+  keep their fill. Open for the user: un-gate (1 book). (P3) bare_fic_root668: a first-person title (I / Me / My / Ich / Mein…) or a
+  'Relationships, Parenting & Personal Development' ladder needs a genre / novel word in the text (no told-story guess; root words in a
+  first-person title do not count) - B0HMTPHT38 'Familiarity VS Compatibility: The Patterns I Learned …' keeps Personal Development /
+  Abuse instead of 'Romance'. (P4) live f668 'Sad Cypress' / 'The Exchange': the F666 subtitle step wrote '' at once when Audible HAS a
+  subtitle that the cleaning drops, and the Hardcover subtitle fill (hc_subtitle_fill666) wrote it back in the same run - two journal
+  entries per run (audible_meta '' + hardcover_subtitle back), the log only showed the removal. Now every F666 '' waits for Hardcover
+  (sub666_pending_, log 'Audible's verified edition has only a label / ad line - decided after Hardcover'): kept when the cross-checked
+  entry holds it or the fill would give it back (hs669_), replaced by a different Hardcover fill value in ONE write, else removed.
+  Offline replays (Hardcover off) unchanged. (5) promo_sub667 + RE_PROMO669: '… Finalist', 'A <paper> Best Book of <year>', '(that|which)
+  will (have|keep|leave) you', quoted phrase + '– The <Publication>', a subtitle wholly in quotes ending a sentence, 'BRAND NEW for
+  <season> <year>', '(Your|The) Perfect Summer Beach Read', 'NNth Anniversary … Edition … Foreword by', '<praise> und <praise> – das
+  Hörbuch zur …'; RE_PROMO_TAIL669 cuts 'Die Fortsetzung des Weltbestsellers'. (6) own_label667: 'Book #N in the <series> Series' and
+  '(Band|Folge|Teil) N der|des <name>' with N = the series number (B0H2J9S3TC Dallin, B0HJ7YKP5R 'Band 4 der Asien-Saga').
+  Not done (next batch): 'Ein Fall für' / ordinal labels, season.episode labels (Be My Match, Coffeeshop), name variants (Benny /
+  Bennie), '(Revised Edition)' / 'Volume N | Part M' volume labels, 'Chicago 45' year labels, '1X', duplicate Audible series entries,
+  title tagline promotion ('Tradwife for the Fae King'), '(US ONLY)', '[Dragon Riders of Lon]-', escaped bytes on unchanged lists,
+  'Verlag' / 'e.K.' credits, caps majority, Erotica / Children's / theme-only genre rescues, 'Charming' in _MARKETING (library-wide).
+  Library check (snapshot 20261116e + live ABS DB copy 2026-12-13; libdiff22 + am669 field, lib_check snapshot + live, series_genre_fill
+  with authors): 0 changes (ungated P2: 1, listed above). Corpus fresh29 / 30 / 31 vs HEAD: 0 new findings, 22 books changed (all targeted;
+  1 lost fiction genre = 'Romance' on B0HMTPHT38, intended). tests/test_f669_batch24.py.
   F668 (batch 23, reviews review300_g25 / g26 / g28 + live imports 2026-12-13 (scratchpad imp2b) + the f667 rerun). (0) LIVE REGRESSION
   f667 rerun 'The War of the Worlds' B002V0KHZA: the foreign import subtitle 'Death And The King's Horseman' became the title via
   series_name_title601 ('the volume name was the subtitle'). sub_to_title_blocked668: neither F601 nor F652 (series_num_title652) moves the

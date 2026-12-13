@@ -160,6 +160,6 @@ def test_subtitle_hardcover_backing():
     assert A.hc_subtitle_fill666({'_cc_ok': False, 'title': 'Tesla', 'subtitle': 'Man Out of Time'}, 'Tesla') is None
     assert A.hc_subtitle_fill666({'_cc_ok': True, 'title': 'Other Book', 'subtitle': 'Man Out of Time'}, 'Tesla') is None
     # wiring: Audible lacks a subtitle -> decided after Hardcover; Audible's own (cleaned) one is written at once
-    assert "sub666_pending_ = meta['subtitle']" in SRC and 'if hc_has_subtitle666(sub666_pending_, hc_data):' in SRC
+    assert "sub666_pending_ = meta['subtitle']" in SRC and 'if hc_has_subtitle666(sub666_pending_, hc_data) or' in SRC  # F669: or the fill's value
     assert "or hc_subtitle_fill666(hc_data, meta.get('title') or title" in SRC
     assert SRC.index("sub666_pending_ and str(meta.get('subtitle')") > SRC.index("sst_record(key, 'hardcover'")

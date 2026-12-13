@@ -56,7 +56,7 @@ def test_editor_first_stays_first_and_narrators_are_no_authors():
     assert f(['Shawn Speakman', 'Brandon Sanderson'], ['Brandon Sanderson'], ['Shawn Speakman - editor', 'Brandon Sanderson']) == ['Shawn Speakman']
     assert f(['Shawn Speakman', 'Brandon Sanderson'], ['Brandon Sanderson'], ['Brandon Sanderson']) == []  # not an editor on Audible
     assert f(['Margaret Weis'], ['Margaret Weis', 'Tracy Hickman'], ['Margaret Weis', 'Tracy Hickman']) == [] and f([], [], []) == []
-    assert SRC.count("lead_ = editor_lead(") == 2 and SRC.count("new_a = lead_ + [") == 2
+    assert SRC.count("lead_ = editor_lead(") == 2 and SRC.count("new_a = lead_ + author_map669(") == 2  # F669
     i = SRC.index("are this book's narrators, not its authors")
     blk = SRC[SRC.rindex("elif lib_ok_ and a_auth and a_narr and authors and meta.get('narrators')", 0, i):i]
     assert "set(_nk(meta.get('narrators'))) == set(_nk(a_narr))" in blk and "k_[0] not in set(_nk(a_auth))" in blk
