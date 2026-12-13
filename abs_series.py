@@ -115,13 +115,14 @@ _PITCH642 = re.compile(r"(?i)^\s*[»„“\"]|[«“\"]\s*[(–-]?\s*(?-i:[A-ZÄ
                        r"verfilm\w*|kinofilm|im\s+kino|prime\s+video|netflix|jetzt\s+auf|auftakt\s+der|neuausgabe|vom\s+autor|von\s+der\s+autorin|"
                        r"liest\s+sich\s+wie|guilty\s+pleasure|perfect\s+(?:christmas\s+)?gift|perfekte\s+geschenk)\b|^\s*\+?\s*bonus\s*:")
 _ED_WORD642 = (r"(?:\d+(?:st|nd|rd|th|\.)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twentieth|[\w-]+\s+anniversary|revised|"
-               r"[\w-]*anniversary|centenary|bicentenary|jubilee|dramati[sz]ed|audio|full[-\s]cast|"  # F660A: '20th-Anniversary', 'Centenary', 'Fully Dramatized Audio'
+               r"[\w-]*anniversary|centenary|bicentenary|jubilee|dramati[sz]ed|audio|full[-\s]cast|encore|"  # F664: 'Encore Edition' (B0H6NP6HK6)
+               # F660A: '20th-Anniversary', 'Centenary', 'Fully Dramatized Audio'
                r"updated|expanded|new|complete|definitive|special|deluxe|collector'?s|classic\s+tales|\d{4}|deutsche|german|english|"
                r"(?:ü|ue)berarbeitete|erweiterte|aktualisierte|neue|fully|completely|thoroughly)")  # F644: 'Fully Revised and Updated Edition'
 _ED_RUN642 = rf"(?:the\s+)?(?:{_ED_WORD642}[\s,&]*(?:(?:and|und)\s+)?)+(?:edition|ausgabe|auflage)"
 RE_EDITION_ONLY642 = re.compile(rf"(?i)^\W*{_ED_RUN642}\W*$")
 RE_EDITION_TAIL642 = re.compile(rf"(?i)(?:\s*[,:(]\s*|\s+[-–/]\s+|\s+(?=\d+(?:st|nd|rd|th)\s))\(?\s*{_ED_RUN642}\s*\)?\s*$"
-                                r"|\s*\(\s*(?:revised|updated|expanded|unabridged|ungek(?:ü|ue)rzt|annotated|illustrated)(?:\s*(?:and|&|,)\s*(?:revised|updated|expanded|unabridged|ungek(?:ü|ue)rzt|annotated|illustrated))*\s*\)\s*$")  # F656: also "(Unabridged)" / "(Annotated)" at the end of a subtitle
+                                r"|\s*\(\s*(?:re-?issued|re-?issue|revised|updated|expanded|unabridged|ungek(?:ü|ue)rzt|annotated|illustrated)(?:\s*(?:and|&|,)\s*(?:revised|updated|expanded|unabridged|ungek(?:ü|ue)rzt|annotated|illustrated))*\s*\)\s*$")  # F656: also "(Unabridged)" / "(Annotated)" at the end of a subtitle
 _DE_FUNC642 = re.compile(r"(?i)\b(?:der|die|das|und|ein|eine|einer|mit|f(?:ü|ue)r|von|zu|zum|zur|im|ist|nicht|auf|den|dem|des|wie|band|teil|folge)\b|[äöüß]")
 
 
@@ -226,6 +227,12 @@ _AD_ADJ660A = re.compile(r"(?i)\b(?:uplifting|heart-?warming|heart-?breaking|unf
                          r"charming|utterly|brilliant|stunning|captivating|enchanting|hilarious|thrilling|twisty|addictive|delightful|unputdownable|"
                          r"page-?turning|gritty|spellbinding|riveting|breathtaking|sweeping|poignant|dazzling|irresistible|compelling|shocking|chilling|"
                          r"heart-?stopping|explosive|epic|sizzling|steamy|swoon-?worthy|unmissable|highly\s+acclaimed|acclaimed|bestselling)\b")
+# F664 (review300_g24 #35, B0H4P2P5JT, B0H8YG24VS): a nameless blurb - 'from the <praise> author / novelist / bestseller / queen of … /
+# national treasure' at the END of a line that also says 'new', a year or a praise word ('The new 2027 crime thriller from the
+# multi-million selling author'); real 'from the' subtitles ('Life Lessons from the Wilderness', 'Notes from the Author's Garden') stay
+RE_FROM_THE664 = re.compile(r"(?i)\bfrom\s+the\s+(?:[\w,'’&-]+\s+){0,6}?(?:author|writer|novelist|storyteller|bestseller|"
+                            r"(?:queen|king|master|mistress|godmother|godfather|doyenne)\s+of\s+(?:[\w'’-]+\s+){0,3}[\w'’-]+|national\s+treasure)[\s.!]*$")
+RE_NEW_YEAR664 = re.compile(r"(?i)\b(?:(?:brand[- ])?new|latest|(?:19|20)\d\d|multi-?million|million-?copy|beloved|best-?loved|much-?loved|best-?selling|no\.?\s*1)\b")
 # tails / heads that go while a real front / rest stays: an award line ('… - Non-Fiction Book of the Year 2025, An Post Irish Book Awards',
 # '… Dunnes Stores SHORTLISTED FOR THE IRISH BOOK AWARDS 2025'), 'as Seen on BookTok' / 'Featured on Channel 4's …', '… vom Autor der
 # "Sternstunden der Menschheit"', a German 'Neuausgabe' line ('… wird. Überarbeitete und erweiterte Neuausgabe'), 'Radio 4 Book of the Week, …'
@@ -371,6 +378,7 @@ def blurb660a(p, authors=None):
     if not p: return False
     if (mq_ := RE_QUOTE_CREDIT660A.match(p)) and (len(mq_.group('q').split()) >= 4 or re.search(r'[.!?…]$', mq_.group('q')) or mq_.group('br')): return True
     if RE_BLURB660A.search(p) or RE_AWARD_PART660A.match(p): return True  # ('"A Christmas Carol" Continues' is a real subtitle: a quote of 3 words or less without end mark)
+    if RE_FROM_THE664.search(p) and (RE_NEW_YEAR664.search(p) or _AD_ADJ660A.search(p)): return True  # F664 nameless 'from the … author'
     if (m := RE_FROM_NAME660A.search(p)):
         nm, au_ = _fold651(m.group('name')), [_fold651(a) for a in authors or [] if isinstance(a, str) and _fold651(a)]
         if m.group('auth') or _AD_ADJ660A.search(m.group('adj')) or any(nm == a or nm.split()[-1] == a.split()[-1] for a in au_ if nm):
@@ -620,14 +628,45 @@ def noseries_name657(sub):
     return m.group('n')
 
 
+# F664 (review300_g24 5.3, books WITHOUT any series): '<Name> – Book N', '<Name>: Book N', '<Name> — Volume 3-6', '<Name>, Folgen 96-100',
+# '<Name> - Hörspiel 7', 'Book #16 of The Great Nations Series', 'Book #11 of the "GREAT NATIONS" series'
+RE_NOSER664 = re.compile(r"^(?P<name>[A-ZÄÖÜ][^:–—()\[\]|]{2,60}?)\s*(?:\s[-–—]\s|:\s|,\s)\s*(?i:book|volume|vol\.|folgen?|teil|band|buch|h(?:ö|oe)rspiel)"
+                         r"\s*#?\s*(?P<n>\d{1,4}(?:\s*-\s*\d{1,4})?)$")
+RE_NOSER_OF664 = re.compile(r"^(?i:book)\s*#\s*(?P<n>\d{1,4})\s+(?i:of)\s+(?i:the\s+)?[\"“']?(?P<name>[A-Z][^\"“”()]{2,50}?)[\"”']?\s+(?i:series)$")
+
+
+_COMMON664 = frozenset('''present day days part parts volume volumes season seasons book books series story stories the and new old time times life
+    world year years week weeks month today tonight past future history collection edition chapter chapters episode episodes short true real
+    best one two three first second third last final end beginning special bonus classic classics complete selected essential official
+    original extended unabridged abridged part volume level stage phase round session lesson lessons unit units module modules guide guides
+    folge folgen teil band staffel heute gestern morgen zeit tag tage jahr jahre leben welt neue neuer neues alte alter erste zweite letzte
+    geschichte geschichten buch reihe serie sammlung ausgabe kapitel'''.split())
+
+
+def noser_label664(s):
+    """F664: ('', name, number) for the label forms above, else None (a name of 1-8 words, no kind word / description / numbered name)."""
+    m = RE_NOSER664.match(s) or RE_NOSER_OF664.match(s)
+    if not m: return None
+    name, n = m.group('name').strip(' ,:;-–—'), re.sub(r'\s+', '', m.group('n'))
+    if m.re is RE_NOSER_OF664 and name.isupper(): name = name.title()
+    # a series-like name: one capitalised content word that is no common time / kind / filler word ('Present Day: Volume 3' on
+    # 'Strange Disappearances' is no series; 'Fourfold', 'Great Nations', 'Kottan ermittelt' are)
+    if not any(w[:1].isupper() and fold_accents(w).lower() not in _COMMON664 for w in re.findall(r"[^\W\d_][\w'’-]{2,}", name)): return None
+    if not re.search(r'[^\W\d_]{3}', name) or len(name.split()) > 8 or _NOSER_KIND649.match(name) or desc_series650(name) or re.search(r'\d', name) \
+            or (re.fullmatch(r'\d+-\d+', n) and int(n.split('-')[1]) <= int(n.split('-')[0])):
+        return None
+    return '', name, n
+
+
 def noseries_label644(sub, _br=True):
     """F644: for a book WITHOUT any series - the subtitle is a series / imprint label: returns (rest, name, number) with rest = what is
     left of the subtitle ('' when nothing), name / number = the label's series (number None for a bare label or a 'Part' split), else
     None. The name must be capitalised; a numbered label needs a kind word or ', Book N' / 'Book N' after a name.
     F649: also 'X Vol 4 of 6', 'Book N of the X Series', 'A X Collection', a series pitch after a dash and a label bracket at the end.
-    F650: '<Name> N', '<Name> #N', ' - <Name> Serie' (_noser650)."""
+    F650: '<Name> N', '<Name> #N', ' - <Name> Serie' (_noser650). F664: noser_label664's separator / range forms."""
     s = re.sub(r'\s+', ' ', str(sub or '')).strip()
     if not s: return None
+    if (r664_ := noser_label664(s)): return r664_
     # F658 (corpus batch 13, review300_g10 outside the sample, KILLER SECRET: 'A Whisper Island Mystery Novel - Book 3 (Whisper Island
     # Mysteries)'): the series tagline + 'Book N' + the series name in brackets -> that series + N
     if (mk_ := re.fullmatch(r"(?i:an?)\s+(?:[A-Z][\w'’&-]*\s+){1,5}(?i:novel|mystery|thriller|romance|story)\s*[-–:,]\s*(?i:book)\s+(?P<n>\d{1,3})\s*"
@@ -2004,9 +2043,12 @@ _GENRE_SYN = {
     '-': ['Exploration & Discoveries', 'adult', 'Amazon', 'Book Club', 'smut', 'Large type books', 'Unfinished', 'Science Fiction & Fantasy', 'Sci-Fi & Fantasy', 'Literature & Fiction',
           'Fiction', 'Novels', 'Literature', 'Fiction & Literature', 'Genre Fiction', 'Social & Life Skills', 'Growing Up & Facts of Life', 'Death & Dying',
           'Physical & Emotional Abuse', 'Difficult Situations', 'Family Life', 'Emotions & Feelings', 'Explore the World', 'Self Esteem & Self Image',
-          'Clean & Wholesome', 'Small Town & Rural', 'Asian American & Pacific Islander', 'Words, Language & Grammar', 'Arts & Entertainment',
+          'Clean & Wholesome', 'Small Town & Rural', 'Asian American & Pacific Islander', 'Arts & Entertainment',
           'Metaphysical & Visionary', 'Family', 'Bullying', 'Belletristik', 'Literatur & Belletristik', 'Mystery, Thriller & Suspense', 'Holidays', 'Modern', 'Dark', 'second chance', 'Multicultural', 'European', 'Southern',
-          'Literary History & Criticism', 'Writing & Publishing', 'Politics & Government', 'Roman',
+          'Literary History & Criticism', 'Politics & Government', 'Roman',
+          # F664 (review300_g24 #128 B0HR9K8463): 'Writing & Publishing' / 'Words, Language & Grammar' (Education & Learning) are genres of
+          # non-fiction books again (0 of 18 kept); on a novel the non-fiction topic rule removes them, beside a Language Learning ladder
+          # 'Words, Language & Grammar' goes (writing_ladders664)
           # genre loop 2026-11-16: origin / format / audience topics are no genres ('German literature' on Tad Williams)
           'Japanese literature', 'German literature', 'World Literature', 'Asian', 'African American', 'Indigenous', 'Japan', 'Novella', 'Web',
           'Adaptations', 'Violence',  # audit 2026-11-16: no fiction genres ('History': F646 history_ok646 - only on books Audible files under History)
@@ -2410,8 +2452,10 @@ def light_novel_rule(genres):
 def rebuild_genres(cur, ladders, gmax=6, extra_drop=None, hc=None):
     """See _rebuild_genres_core. F643: plus the 'nothing left' fallback (keep_dropped_genre643)."""
     res = _rebuild_genres_core(cur, ladders, gmax, extra_drop, hc)
+    res = glued_genres664(res, ladders)  # F664: a glued entry the rebuild kept next to the genres Audible gave
+    if any(g in _SENT664_BACK for g in res or [] if isinstance(g, str)): res = [_SENT664_BACK.get(g, g) if isinstance(g, str) else g for g in res]
     if not [g for g in res or [] if not (isinstance(g, str) and genre_key(g) in PLACEHOLDER_GENRES643)]:
-        fb_ = keep_dropped_genre643(ladders, extra_drop)
+        fb_ = keep_dropped_genre643(writing_ladders664(ladders), extra_drop)  # F664: the writing leaves as the core saw them
         if fb_: return [fb_]
     return res
 
@@ -2803,6 +2847,72 @@ def comedy_memoir658(ladders):
     return rest + [['Arts & Entertainment', 'Performing Arts']]
 
 
+# F664: Audible's real category names with a comma (categories_com.json / categories_de.json of the corpus, 2026-12) - no glued genre
+AUDIBLE_COMMA_CATS664 = frozenset([
+    'Abenteurer, Entdecker & Survival', 'Adventurers, Explorers & Survival', 'Ancient, Classical & Medieval',
+    'Ancient, Classical & Medieval Literature', 'Andere Religionen, Praktiken & heilige Texte', 'Antike, Klassik & Mittelalter',
+    'Artists, Architects & Photographers', 'Australia, New Zealand & Oceania', 'Australien, Neuseeland & Ozeanien',
+    'Beauty, Grooming & Style', 'Beauty, Pflege & Styling', 'Beziehungen, Elternschaft & persönliche Entwicklung',
+    'Con Artists, Hoaxes & Deceptions', 'Diets, Nutrition & Healthy Eating', 'Diäten, Ernährung & gesunde Ernährung',
+    'Erinnerungen, Tagebücher & Korrespondenzen', 'Fairy Tales, Folk Tales & Myths', 'Fitness, Diet & Nutrition',
+    'Fitness, Diät & Ernährung', 'Health, Lifestyle & Relationships', 'Journalisten, Redakteure & Verleger',
+    'Journalists, Editors & Publishers', 'Künstler, Architekten & Fotografen', 'Liebe, Partnersuche & Attraktivität',
+    'Love, Dating & Attraction', 'Memoirs, Diaries & Correspondence', 'Mit Videospiel-, Film- & Fernsehbezug',
+    'Movie, TV & Video Game Tie-Ins', 'Movie, TV & Video Game Tie-ins', 'Mystery, Thriller & Suspense', 'Nord-, Mittel- & Südamerika',
+    'Other Religions, Practices & Sacred Texts', 'Politics, Society & Current Events', 'Politik, Gesellschaft & Zeitgeschehen',
+    'Relationships, Parenting & Personal Development', 'Sprache, Vokabeln & Grammatik', 'Trickbetrüger, Hoaxes & Betrugsfälle',
+    'Words, Language & Grammar',])
+
+
+def glued_genres664(cur, ladders=None):
+    """F664 (import check: 'Suspense, Family Life, Literature & Fiction' stayed beside the real genres Audible added - it is no Audible
+    category name): a comma list in ONE genre entry that is no known genre name ('Adventurers, Explorers & Survival' is one) -> its parts
+    when every part is a known name (each judged by canonical_genre: 'Family Life' / 'Literature & Fiction' go), else dropped when the
+    book has other genres (normalize_genres' F499 rule, now also in the per-book rebuild - it kept the entry), else kept. Only a list with
+    2+ known parts is glued: a name of the book's own ladders or one whose parts are no genres ('Revolutions, Uprisings & Rebellions',
+    'Death, Grief & Loss') is Audible's."""
+    known_ = set(_GENRE_CANON) | set(_THEME_KEYS) | set(_GENRE_SYN_KEYS) | {genre_key(x) for x in UMBRELLA_NODES} \
+        | {genre_key(x) for pair_ in GENRE_CTX for x in pair_ if isinstance(x, str)} \
+        | {genre_key(x) for set_ in (MAIN_GENRES, FANTASY_SUBGENRES, SF_SUBGENRES, GENERIC_GENRES, BROAD_GENRES) for x in set_ if isinstance(x, str)}
+    real_ = {genre_key(x) for x in AUDIBLE_COMMA_CATS664} | {genre_key(x) for l_ in ladders or [] for x in l_ or [] if isinstance(x, str)}
+    out = []
+    for g in cur or []:
+        ps_ = [p.strip() for p in g.split(', ') if p.strip()] if isinstance(g, str) else []
+        if len(ps_) < 2 or genre_key(g) in known_ | real_ or sum(1 for p in ps_ if genre_key(p) in known_) < 2:
+            out.append(g); continue
+        if ps_ and all(genre_key(p) in known_ for p in ps_):
+            out += [c for c in (canonical_genre(p) for p in ps_) if c]
+        elif not any(isinstance(o, str) and o is not g and genre_key(o) not in ('audiobook', 'audiobooks', 'general', 'unknown') for o in cur):
+            out.append(g)
+    return list(dict.fromkeys(out)) if out != list(cur or []) else cur
+
+
+_WRITING664 = ('Writing & Publishing', 'Words, Language & Grammar', 'Schreiben & Veröffentlichen', 'Sprache, Vokabeln & Grammatik')  # + audible.de
+# the leaf of a book NOT about writing becomes a stand-in that is no genre ('-') and a how-to leaf - every rule sees it as before F664,
+# when both names were '-' (the German classics 'Der Untertan' / 'Die Panne' keep their old 'Education & Learning')
+_SENT664 = {'Writing & Publishing': 'Writing & Publishing (no genre here)', 'Words, Language & Grammar': 'Words, Language & Grammar (no genre here)',
+            'Schreiben & Veröffentlichen': 'Schreiben & Veröffentlichen (no genre here)', 'Sprache, Vokabeln & Grammatik': 'Sprache, Vokabeln & Grammatik (no genre here)'}
+_GENRE_CANON.update({genre_key(v_): '-' for v_ in _SENT664.values()})
+HOWTO_LEAF661 = HOWTO_LEAF661 | frozenset(_SENT664.values())
+_SENT664_BACK = {v_: k_ for k_, v_ in _SENT664.items()}  # a last-resort leaf (keep_dropped_genre643) under its real name
+
+
+def writing_ladders664(ladders):
+    """F664: the Education & Learning writing leaves ('Writing & Publishing', 'Words, Language & Grammar') are genres only of a book ABOUT
+    writing: at least half of its ladders are such leaves, no fiction ladder (Literature & Fiction / Klassiker / any fiction_ladder646), no
+    'Language Learning', no History and no Biographies & Memoirs ladder other than 'Authors' / 'Journalists, Editors & Publishers' ('Make
+    your Words Count', 'How to Write Best-Selling Fiction', screenwriting guides). Elsewhere the leaf is the stand-in _SENT664 (old result)."""
+    L = [[str(x).strip() for x in l] for l in ladders or [] if l]
+    w = sum(1 for l in L if l[-1] in _WRITING664)
+    if not w: return ladders
+    if w * 2 >= len(L) and not any('Language Learning' in l or 'Sprachen lernen' in l for l in L) \
+            and not any(l[0] in ('Literature & Fiction', 'Literatur & Belletristik') or fiction_ladder646(l) for l in L if l[-1] not in _WRITING664) \
+            and not any(l[0] in ('History', 'Geschichte') or l[0] in ('Biographies & Memoirs', 'Biografien & Erinnerungen')
+                        and l[-1] not in ('Authors', 'Journalists, Editors & Publishers', 'Autoren', 'Journalisten, Redakteure & Verleger') for l in L):
+        return ladders
+    return [(list(l[:-1]) + [_SENT664[str(l[-1]).strip()]] if l and str(l[-1]).strip() in _WRITING664 else l) for l in ladders or []]
+
+
 def _rebuild_genres_core(cur, ladders, gmax=6, extra_drop=None, hc=None):
     """The book's genres from a VERIFIED Audible product: Audible's main genres (others go - 'Science Fiction' on a fantasy book came
     from old data), Audible's specific genres with context, then the existing specific genres (LitRPG, Dark Fantasy, Light Novel ... from
@@ -2810,11 +2920,13 @@ def _rebuild_genres_core(cur, ladders, gmax=6, extra_drop=None, hc=None):
     no genres. Idempotent: rebuild_genres(rebuild_genres(x)) == rebuild_genres(x) (no ping-pong with the series task)."""
     ladders = memoir_majority650(ladders)  # F650
     ladders = comedy_memoir658(ladders)  # F658
+    ladders = writing_ladders664(ladders)  # F664
     # F421: LitRPG / Light Novel from Hardcover's votes ('gv' keeps them) join first - a LitRPG book then judges Audible's 'Science Fiction >
     # Cyberpunk' as the stand-in it is; a genre you removed (extra_drop) never comes back
     hint_ = [g for g in genre_hints(hc=hc, ladders=ladders, cur=cur)
              if genre_key(g) not in {genre_key(x) for x in cur or [] if isinstance(x, str)} | {str(x).lower() for x in extra_drop or ()}]
     if hint_: cur = hint_ + list(cur or [])
+    cur = glued_genres664(cur, ladders)  # F664
     # F626 (user 2026-12-08): an audience genre stays only where THIS product's Audible ladders name that audience (its root) - the
     # 356 'Young Adult' / 'New adult' and Robots and Empire / Metro 2035 / Axiom / Dragonsong 'Children's Audiobooks' came from the
     # legacy series majority (F366). Covers F622 (a) (Children's next to a Teen & Young Adult root only). Without ladders nothing goes

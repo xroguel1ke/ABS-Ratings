@@ -758,6 +758,50 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F664 (corpus batch 19, review review300_g24 = 2,814 never-seen imports, code 5a673f0; NEW books unless noted). (1) blurb660a: a nameless
+  blurb 'from the <praise> author / writer / novelist / bestseller / queen | king | master of … / national treasure' at the END of a line
+  that also says 'new', a year or a praise word (RE_FROM_THE664 + RE_NEW_YEAR664: 'The new 2027 crime thriller from the multi-million
+  selling author', B0GM22SQMY / B0H4P2P5JT / B0H8YG24VS); 'Life Lessons from the Wilderness', 'Notes from the Author's Garden' stay.
+  (2) Titles: bracket_bal664 - the F411 tagline split never cuts at a ':' inside an open bracket and no title rule may leave an
+  unbalanced bracket in the title / tagline (B0HVSPBPSY 'Fantasy Princess Simulator: Book 1 (Royalty Isekai'); title_tagline579 takes a
+  bracket tagline with a short genre head ('(Royalty Isekai: An Otome Romance LitRPG)' -> subtitle, every book); title_series_tail
+  (new650): the own-series bracket compared without a leading The / A / An / Der / Die / Das ('(The Rosecraddick Chronicles)', '(An
+  Officer of the Union Space Fleet)') and, article / plural free, after a ': <series> Book N' tail ('Murder by Malmsey: A Redmond and Haze
+  Mystery Book 19 (Redmond and Haze Mysteries)' -> 'Murder by Malmsey'); series_num_title652 reads '<name> — <genre tagline>'
+  (RE_TAGLINE664) as <name> and label_title_siblings(skip_new) ignores siblings added in the last NEW_BOOK_DAYS ('Heartache Rekindled
+  Book 1 / 3 / 5' + 'The Collision — A Second Chance … Historical Romance Novel' -> 'The Collision', all three imported together);
+  title_edition_cut639: a bare ordinal edition / ' - Unabridged' tail (RE_TITLE_EDTAIL664, 2+ words stay: 'Take the Slow Road: Scotland
+  2nd edition', 'TV Writing Tool Kit: 2nd Edition'); subtitles: 'Encore Edition' (_ED_WORD642) and a '(reissued)' / '(Reissue)' tail
+  (RE_EDITION_TAIL642: Omnivore's Dilemma 'The Search for a Perfect Meal in a Fast-Food World (reissued)'); caps_title654 keeps 'US'
+  before an edition / state word or after 'THE' ('Ready in 30 Days US Edition'; 'SAVE US' -> 'Save Us'). (3) Labels / series:
+  label_variants663 also without a one-word bracket and with 'Buch #N' / 'Buch N' / ' - Folgen N-M' as the label word ('FC Bayern Team
+  Campus (Fußball) - Folgen 39-40', 'Außenseiter Buch #8'); an own label in such a form in a subtitle's end bracket goes ('Eine
+  Dystopische LitRPG-Serie (Disgardium Buch #13)' -> the tagline); noseries_label644 -> noser_label664 (books WITHOUT any series): '<Name>
+  – Book N', '<Name>: Book N', '<Name> — Volume 3-6', '<Name>, Folgen 96-100', '<Name> - Hörspiel 7', 'Book #16 of The Great Nations
+  Series' (capitals title-cased, 'the' dropped) -> series + number, label dropped - only for a series-like name (a capitalised word that
+  is no common time / kind word, _COMMON664: 'Present Day: Volume 3' on 'Strange Disappearances' makes no series); noseq_label664: Audible's series without a number +
+  the subtitle label '<front of the series name> N' with N inside the name's range ('Perry Rhodan NEO 200' on 'Perry Rhodan NEO 151 -
+  200', 'Perry Rhodan 3014' on 'Perry Rhodan 3000-3049', 'Perry Rhodan 1871' on 'Perry Rhodan - Thoregon-Zyklus') -> #N, label gone;
+  swap_label664: an own label whose number another volume holds while that volume's label names THIS number (or that volume is new
+  without a subtitle yet) is not dropped by F570 (B0F677MC93 / B0F676THTJ, Audible swapped the numbers - the g21 'conflicts stay'
+  policy). '(gekürzt)' in series names stays (F179). (4) Source data: garbled_authors664 (no Audible author ASIN): initials only ('G B')
+  beside another author -> the ONE full name with those initials in the summary ('Grant Blackwood', B0HN58H5RN), the surname doubled
+  ('Singer Theresia Singer' -> 'Theresia Singer', B01N0QH2AO); foreign_series664: Audible's series with an empty / range number that
+  names nothing of the title / subtitle / summary is dropped only when its other books are KNOWN (library volumes, Audible data of books
+  already matched - no extra request), 2+ of them, all by ONE other author, none shared - B0HN791KWB's axolotl series is the author's own catch-all
+  series (her highland-cow / hedgehog books carry it: kept), B0H8HWWF88 'The Nevermore Murder Club …' is unknown offline (kept); a
+  publisher line of several authors ('MIT Press Essential Knowledge') stays. (5) Genres (every book): 'Writing & Publishing' / 'Words,
+  Language & Grammar' are no '-' names any more; writing_ladders664 keeps them only on a book ABOUT writing (half its ladders, no
+  fiction / Literature & Fiction / Klassiker ladder, no Language Learning, no History, no Biographies & Memoirs ladder except Authors /
+  Journalists), elsewhere the leaf becomes the stand-in _SENT664 ('-', a how-to leaf: every rule sees it like the old '-' name - the
+  German classics 'Der Untertan' / 'Die Panne' keep 'Education & Learning'; 'Make your Words Count' -> + both); glued_genres664 (rebuild_genres, before and after):
+  a comma list with 2+ known genre parts that is no Audible category name (AUDIBLE_COMMA_CATS664 from categories_com / _de.json) and no
+  ladder name of the book -> its parts when all are known, else dropped next to other genres ('Suspense, Family Life, Literature &
+  Fiction' is no Audible category: the live book kept it beside the real genres); 'Adventurers, Explorers & Survival', 'Revolutions,
+  Uprisings & Rebellions' stay. (6) tests/private/import_check/imp3.py (private, not in the repo): proposed patch
+  /mnt/dl_cache/abs_corpus/patch_b19_imp3.diff - the 'glued genre' check whitelists the real Audible comma names. Not done: German
+  '-Serie' / Virtual Voice regency taglines (F579 / F644: genre taglines are kept subtitles), B0HN791KWB 'Architecture' only ladder.
+  Corpus / library numbers: see the F664 report (scratchpad b19). tests/test_f664_batch19.py.
   F663 (corpus batch 18, reviews review300_g21 / g22 / g23 = 900 never-seen imports, code 99e146f; NEW books unless noted). (1) series_merge
   (library task, every series): abs_series.word_diff663 - a 'similar' (name_relation) / loosely 'spelling' (loosely_similar) pair is NOT one
   series when the differing words are only numbers / volume words with another number ('KIBU – Staffel 2' vs 'KIBU – Staffel 1', B0HT9BCDBN /

@@ -23,7 +23,7 @@ def test_f570_own_label_with_another_number_goes():
     assert f('Legends & Lattes, Book 2', S(('Legends & Lattes', '0')))
     assert not f('Legends & Lattes, Book 0', S(('Legends & Lattes', '0')))  # own number: the older rules
     i = SRC.index("new_s, sub_why_ = '', 'own label + the title'")
-    assert "if new_s and _onl570(new_s, abs_updates.get('series') or meta.get('series') or []):" in SRC[i:i + 400]
+    assert "if new_s and _onl570(new_s, abs_updates.get('series') or meta.get('series') or [])" in SRC[i:i + 400]  # F664: + the swapped-label exception (swap_label664)
 
 
 def test_f570_sub_series_other_series_and_bare_numbers_stay():

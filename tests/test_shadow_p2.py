@@ -83,8 +83,8 @@ def test_no_genre_book_and_german_roots():
     assert "Children's Audiobooks" not in S.rebuild_genres([], lads)  # F316: bare next to a real ladder = no audience
     assert S.rebuild_genres([], L("Children's Audiobooks > Science Fiction & Fantasy")) == ["Children's Audiobooks"]  # alone: better than none
     assert "Children's Audiobooks" in S.rebuild_genres([], L('Kinder-Hörbücher > Action & Adventure'))
-    assert S.rebuild_genres([], L('Education & Learning > Writing & Publishing')) == ['Education & Learning']  # On Writing, empty
-    assert S.rebuild_genres(['Audiobook'], L('Education & Learning > Writing & Publishing')) == ['Education & Learning']  # F54 unchanged
+    assert S.rebuild_genres([], L('Education & Learning > Writing & Publishing')) == ['Writing & Publishing']  # On Writing, empty (F664: a writing guide keeps Audible's leaf)
+    assert S.rebuild_genres(['Audiobook'], L('Education & Learning > Writing & Publishing')) == ['Writing & Publishing', 'Audiobook']  # F54 (F664: Audible's leaf, the placeholder stays like on every book)
 
 
 def test_magic_is_no_tag():
