@@ -758,6 +758,35 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F668 (batch 23, reviews review300_g25 / g26 / g28 + live imports 2026-12-13 (scratchpad imp2b) + the f667 rerun). (0) LIVE REGRESSION
+  f667 rerun 'The War of the Worlds' B002V0KHZA: the foreign import subtitle 'Death And The King's Horseman' became the title via
+  series_name_title601 ('the volume name was the subtitle'). sub_to_title_blocked668: neither F601 nor F652 (series_num_title652) moves the
+  subtitle into the title when Audible's title equals the current title, or when the subtitle is the import subtitle F666 is about to
+  drop (sub666_pending_). Not changed (F666 as decided): real subtitles Audible lacks and Hardcover does not back still go ('After The Firm').
+  (1) Hardcover duplicates (RECENT books only - get_hardcover_data(recent=recent_), HC_CTX['recent']): among accepted search hits an
+  unrated entry never beats a rated one (hc_rated668: ratings_count or users_count); an unrated hit with <= 1 dated edition (hc_thin668)
+  makes the lookup try the remaining queries for a rated entry and stays the fallback when none is found (a brand-new book has only
+  that entry); a cached thin entry is searched again the same way. hc_stub668 (unrated, <= 1 edition, first-release year not that
+  edition's: 'the-thirty-nine-steps-8a88f551…' 1915 / 2008): its year neither decides nor blocks ('fits none of its editions' gone).
+  Library: 134 results.json books have an unrated Hardcover match, 69 of them added after 2026-11-05; only those still within
+  NEW_BOOK_DAYS can change on a re-run, and only to a rated entry that passed every check (or no year step from a stub).
+  (2) Genres (audible_result, every book): genre_fix668 - a title that IS a biography (RE_BIO_TITLE668: 'The Biography of …', 'The Life
+  (and Times) of …', '… Die Biografie') with a B&M ladder loses its ONE fiction ladder (B0HL77GCG5 Stephen King -> 'Biographies & Memoirs;
+  Authors', not 'Horror; Occult'); bare_fic_root668 - a bare fiction root (Romance / Mystery / Thriller / Horror / Fantasy / SF) on a book
+  without a fiction ladder stays when title / subtitle / summary names it or calls it a novel, or the summary tells a story (no you / I /
+  we, no author / memories / travel words, no how-to / memoir / true text or ladder) (B0HQDQ2VN6 Horsepower, B0HNNDM5P7, 'Touch My Soul',
+  'Royal Race 2' -> Romance; 'Karibik mit Affe' travel memoir stays Caribbean); writing_ladders664: a 'Words, Language & Grammar' leaf
+  next to as many Money & Finance / Business ladders is no writing book (B0HPHB8HXL TPT Marketing -> E-Commerce).
+  (3) Labels / series: own_label668 in new_book_subtitle - '<series name> Book|Buch|Band|Teil <number word>' (German eins..zwölf too) on a
+  series whose name ends with a kind word ('Dark Fae FBI Book') and the subtitle equal to a number-less '… Series / Tie-In / Collection'
+  series name ('Encyclopocalypse Movie Tie-In Series', B0HG8J2DJ1); label_num659 fills the number from it (label_word668: Dark Fae FBI #1 /
+  #2); RE_NOSER_OFQ668 (noser_label664) takes 'Book N of "The Great Nations" series' (a QUOTED name right after 'of', '#'
+  optional - unquoted names keep the older F649 form). Not done: series from title-tail labels without an Audible series ('… Mystery - Book 5',
+  'Trilogy (Book 1)', ', Book 5', '-Book One' - name guard too weak for K-9 / tagline names).
+  (4) Names: unesc668 - an escaped byte '\xed' / 'í' that decodes to a letter is decoded in author_names667 (written value) AND in
+  both fold_accents (every name key), so 'Javier Stac\xedo' and 'Javier Stacío' are one author. Not done: 'Capt. … (Retd.)' narrators (nit).
+  Library check (snapshot + 20261116e, libdiff22, lib_check merges / authors, series_genre_fill with aud_products ladders): 0 changes.
+  Corpus fresh25 / 26 / 28 vs HEAD: 0 new findings, 12 books changed (all targeted fixes; 1 lost fiction genre = Horror on the Stephen King biography, intended). tests/test_f668_batch23.py.
   F667 (batch 22, reviews review300_g25 / g26 / g28 + live imports 2026-12-13 (scratchpad imp2b); NEW books unless noted). (1) F666
   regression B0HSQSPP4Z: the Audible part '1&2' is a range like '1-2' (rng_ also takes '&' -> '#1-2' on a bundle) and the F666 authority
   step never narrows a range / list number to one number (seq_narrows667). (2) Titles - title_junk667, in the new-book title branch

@@ -632,6 +632,8 @@ def noseries_name657(sub):
 # '<Name> - Hörspiel 7', 'Book #16 of The Great Nations Series', 'Book #11 of the "GREAT NATIONS" series'
 RE_NOSER664 = re.compile(r"^(?P<name>[A-ZÄÖÜ][^:–—()\[\]|]{2,60}?)\s*(?:\s[-–—]\s|:\s|,\s)\s*(?i:book|volume|vol\.|folgen?|teil|band|buch|h(?:ö|oe)rspiel)"
                          r"\s*#?\s*(?P<n>\d{1,4}(?:\s*-\s*\d{1,4})?)$")
+# F668 (review300_g25 B0HRNFF1TW 'Book 7 of "The Great Nations" series'): a QUOTED name, the '#' optional, 'The' inside the quotes
+RE_NOSER_OFQ668 = re.compile(r"^(?i:book)\s*#?\s*(?P<n>\d{1,4})\s+(?i:of)\s+(?i:the\s+)?[\"“](?i:the\s+)?(?P<name>[A-Z][^\"“”()]{2,50}?)[\"”]\s+(?i:series)$")
 RE_NOSER_OF664 = re.compile(r"^(?i:book)\s*#\s*(?P<n>\d{1,4})\s+(?i:of)\s+(?i:the\s+)?[\"“']?(?P<name>[A-Z][^\"“”()]{2,50}?)[\"”']?\s+(?i:series)$")
 
 
@@ -645,10 +647,10 @@ _COMMON664 = frozenset('''present day days part parts volume volumes season seas
 
 def noser_label664(s):
     """F664: ('', name, number) for the label forms above, else None (a name of 1-8 words, no kind word / description / numbered name)."""
-    m = RE_NOSER664.match(s) or RE_NOSER_OF664.match(s)
+    m = RE_NOSER664.match(s) or RE_NOSER_OF664.match(s) or RE_NOSER_OFQ668.match(s)
     if not m: return None
     name, n = m.group('name').strip(' ,:;-–—'), re.sub(r'\s+', '', m.group('n'))
-    if m.re is RE_NOSER_OF664 and name.isupper(): name = name.title()
+    if m.re is not RE_NOSER664 and name.isupper(): name = name.title()
     # a series-like name: one capitalised content word that is no common time / kind / filler word ('Present Day: Volume 3' on
     # 'Strange Disappearances' is no series; 'Fourfold', 'Great Nations', 'Kottan ermittelt' are)
     if not any(w[:1].isupper() and fold_accents(w).lower() not in _COMMON664 for w in re.findall(r"[^\W\d_][\w'’-]{2,}", name)): return None
@@ -1197,9 +1199,18 @@ def is_role_credit(name): return bool(name and ROLE_CREDIT_RE.search(name))
 _FOLD_EXTRA = str.maketrans({'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'ß': 'ss', 'æ': 'ae', 'Æ': 'Ae', 'œ': 'oe', 'Œ': 'Oe', 'đ': 'd', 'Đ': 'D', 'þ': 'th', 'Þ': 'Th'})  # F208: letters NFKD does not split ('Nesbø', 'Lem' with ł, 'Strauß')
 
 
+def unesc668(s):
+    """F668 (review300_g25 B0HNKKYNB5 'Javier Stac\\xedo'): a literal escaped byte in a name ('\\xed', '\\u00ed') -> the letter. Only
+    escapes that decode to a letter; any other text unchanged."""
+    s = str(s or '')
+    if '\\' not in s: return s
+    dec_ = lambda m: (c_ if (c_ := chr(int(m.group(1) or m.group(2), 16))).isalpha() else m.group(0))
+    return re.sub(r'\\x([0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})', dec_, s)
+
+
 def fold_accents(s):
-    """'Kurmaić' -> 'Kurmaic'"""
-    return "".join(c for c in unicodedata.normalize("NFKD", (s or "").translate(_FOLD_EXTRA)) if not unicodedata.combining(c))
+    """'Kurmaić' -> 'Kurmaic' (F668: an escaped byte '\\xed' first decoded - both spellings of a name fold alike)"""
+    return "".join(c for c in unicodedata.normalize("NFKD", unesc668(s).translate(_FOLD_EXTRA)) if not unicodedata.combining(c))
 
 
 def name_key(x):
@@ -2799,6 +2810,51 @@ def genre_fix663(ladders, text='', summary=''):
     return ladders
 
 
+# F668 (review300_g26 #117 B0HL77GCG5 'The Biography of Stephen King': 'Biographies & Memoirs > Art & Literature > Authors' + 'Literature &
+# Fiction > Horror > Occult' ended as 'Horror; Occult'): a title that IS a biography ('The Biography of …', 'The Life of …', 'The Life and Times
+# of …', '… Die Biografie', 'Biografie von …') - the subject's own genre is no genre of the book
+RE_BIO_TITLE668 = re.compile(r"(?i)^\s*(?:the\s+)?(?:(?:unauthori[sz]ed|illustrated|definitive|complete)\s+)?(?:biography|life(?:\s+and\s+(?:times|work|works|death))?)\s+of\s+\S"
+                             r"|^\s*(?:die\s+)?biogra(?:f|ph)ie\s+(?:von|über)\s+\S|[.:–—-]\s*(?:die|eine|the|a)\s+biogra(?:f|ph)(?:ie|y)\s*$")
+
+
+def genre_fix668(ladders, text=''):
+    """F668 -> the ladders without the ONE fiction ladder of a biography whose TITLE says biography (RE_BIO_TITLE668) and that has a
+    'Biographies & Memoirs' ladder; no novel / fiction word in title / subtitle ('The Life of Pi' has no B&M ladder anyway). Else as given."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    fic = [l_ for l_ in lads if fiction_ladder646(l_)]
+    bio_ = [l_ for l_ in lads if not fiction_ladder646(l_) and _nodes661(l_) and _nodes661(l_)[0] == 'Biographies & Memoirs']
+    t = str(text or '')
+    if bio_ and len(fic) == 1 and RE_BIO_TITLE668.search(t.partition(' | ')[0]) and not RE_FICTEXT661.search(t) and not RE_FICW662.search(t):
+        return [l_ for l_ in ladders if l_ is not fic[0]]
+    return ladders
+
+
+# F668 (review300_g26 H b: B0HQDQ2VN6 'Horsepower' - 'a gripping equestrian romance', ladders Pets & Animal Care / bare 'Romance' / Equestrian
+# Sports; B0HNNDM5P7 'The Winter Market Promise' - Love, Dating & Attraction / bare 'Romance'): the bare fiction root was skipped (F643 / F646
+# keep it only next to a fiction ladder or when nothing else gives a genre), only the non-fiction leaves were left
+_ROOT_WORDS668 = {'romance': r"romances?|love\s+story|liebesroman\w*", 'mystery': r"myster(?:y|ies)|krimis?|whodunn?it|sleuth", 'thriller': r"thrillers?",
+                  'horror': r"horror", 'fantasy': r"fantasy", 'sciencefiction': r"science\s+fiction|sci-fi"}
+
+
+def bare_fic_root668(genre, text='', summary='', other_ladders=()):
+    """F668: a bare FICTION main root (Romance, Mystery, Thriller, Horror, Fantasy, Science Fiction) on a book with no fiction ladder stays when
+    the title / subtitle / summary names it ('a gripping equestrian romance') or calls the book a novel / romance, or the summary tells a story
+    (15+ words, no 'you' / 'your', no question at the start, no how-to word); never next to a memoir / how-to ladder or with a memoir / true /
+    how-to text."""
+    g = genre_key(canonical_genre(genre) or genre or '')
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or ''))
+    if g not in _ROOT_WORDS668 or not fiction_ladder646([genre]): return False
+    L = [l_ for l_ in other_ladders or [] if l_]
+    if any(_nodes661(l_) and _nodes661(l_)[0] == 'Biographies & Memoirs' or set(_nodes661(l_)) & HOWTO_LEAF661 for l_ in L): return False
+    if RE_TRUE661.search(t) or RE_TRUE661.search(sm) or RE_HOWTO662.search(t) \
+            or re.search(r"(?i)\b(?:ratgeber|guide|tipps|tips|how\s+to|workbook|handbook|self-help|step[- ]by[- ]step)\b", f"{t} | {sm}"): return False
+    if re.search(rf"(?i)\b(?:{_ROOT_WORDS668[g]})\b", f"{t} | {sm}") or RE_FICW662.search(t) or _SUM_NOVEL662.search(sm) or _SUM_FIC661.search(sm): return True
+    # a told story - not the author's own life ('Karibik mit Affe': 'Die Autorin lebte drei Jahre …' is a travel memoir, B0DGWL5NYR)
+    return len(sm.split()) >= 15 and not re.search(r"\b(?:[Yy]ou|[Yy]our|[Dd]u|[Dd]ein\w*|[Dd]ich|[Dd]ir|I|[Mm]y|[Ii]ch|[Mm]ein\w*|[Ww]e|[Ww]ir)\b", sm) \
+        and not re.search(r"(?i)\b(?:the\s+author|authors?'s?|autor(?:in)?|erinnerung\w*|memories|reise\w*|travel\w*|journey)\b", sm) and '?' not in sm[:300]
+
+
 # 'this riveting thriller' anywhere; 'novel' only as the summary's opening ('A novel inspired by ...') - 'this unparalleled novel' in a study guide is about another book
 _SUM_FIC661 = re.compile(r"(?i)\b(?:a|an|this)\s+(?:[\w'’-]+\s+){0,3}?thriller\b|^\W*(?:an?)\s+(?:[\w'’-]+\s+){0,3}?novel(?:la)?\b")
 
@@ -2927,7 +2983,11 @@ def writing_ladders664(ladders):
     L = [[str(x).strip() for x in l] for l in ladders or [] if l]
     w = sum(1 for l in L if l[-1] in _WRITING664)
     if not w: return ladders
-    if w * 2 >= len(L) and not any('Language Learning' in l or 'Sprachen lernen' in l for l in L) \
+    # F668 (review300_g25 B0HPHB8HXL 'Teachers Pay Teachers Marketing': Words, Language & Grammar + Money & Finance > E-Commerce): a grammar
+    # leaf (not 'Writing & Publishing') beside as many money / business ladders is a marketing book, no writing book
+    biz668_ = sum(1 for l in L if l[-1] not in _WRITING664 and l[0] in ('Money & Finance', 'Business & Careers', 'Geld & Finanzen', 'Wirtschaft & Karriere'))
+    gram668_ = all(l[-1] in ('Words, Language & Grammar', 'Sprache, Vokabeln & Grammatik') for l in L if l[-1] in _WRITING664)
+    if w * 2 >= len(L) and not (gram668_ and biz668_ >= w) and not any('Language Learning' in l or 'Sprachen lernen' in l for l in L) \
             and not any(l[0] in ('Literature & Fiction', 'Literatur & Belletristik') or fiction_ladder646(l) for l in L if l[-1] not in _WRITING664) \
             and not any(l[0] in ('History', 'Geschichte') or l[0] in ('Biographies & Memoirs', 'Biografien & Erinnerungen')
                         and l[-1] not in ('Authors', 'Journalists, Editors & Publishers', 'Autoren', 'Journalisten, Redakteure & Verleger') for l in L):
