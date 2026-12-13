@@ -758,6 +758,43 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F665 (batch 20, REAL live imports 2026-12-12/13 - review imp24: 288 imports, 23 clear errors; paths the Audible-only corpus never takes:
+  Hardcover, import titles / series, ABS's own records). Rules act on NEW books, or (marked 'recent') on books added within NEW_BOOK_DAYS
+  so a re-run repairs the first run; the whole live library (results.json, 4,169 books) has exactly the reviewed books as candidates.
+  (1) Titles: RE_TITLE_PROMO639 also '(… Award / Prize Finalist | Nominee | Longlisted | Shortlisted)' ('Pachinko (National Book Award
+  Finalist)'); RE_CLUB_TAIL665 - a book-club note as the title's tail after ':' / ' - ' ("Big Little Truths: Reese's Book Club"), both in
+  title_edition_cut639 and (recent) as a repair when the cut title is Audible's cut title. other_edition_title665 (recent, the recording
+  the same within 2 % + a shared narrator - verified_recording wants 2 min): import title = Audible's title + a kind / other-edition tail
+  ('Parable of the Talents: A Graphic Novel Adaptation', 'The Likeness: A Novel', '- The Graphic Novel', movie tie-in, club note) ->
+  Audible's title. sibling_head_split665 (recent): another volume's title of the same series (one WITH a subtitle) + this volume's name
+  glued on ('Genghis Lords of The Bow', Audible's title too) -> 'Genghis' + 'Lords of the Bow'; never when the rest starts with a small
+  word ('Artemis Fowl and the Time Paradox'). dup665_ (recent): a bare title equal to another volume's ('Genghis' #1 / #3) takes the
+  subtitle of its cross-checked Hardcover title ('Genghis: Bones of the Hills') also without the strict new-book title rule (F416).
+  (2) Subtitles (new_book_subtitle + recent repair): a version number alone ('2.0', 'v3.1') and a sequel / prequel / follow-up note,
+  optionally after 'A Novel:' ('A Novel: The Sequel to Big Little Lies') are no subtitle. 'A Companion to the Hobbit' stays.
+  (3) Series: unverified_series665 (recent, audible_meta series block) - an UNNUMBERED series Audible does not list for the recording,
+  beside a numbered one it does, with no other library volume and not named by the title, goes ('Drama-Poirot 01', 'Genghis' next to
+  'Conqueror' #5; The Cosmere / Solar Cycle / Riyria Universe have other volumes and stay). hc_series_verified665: a Hardcover-only
+  series on a NEW book whose Audible product lists no series and files it under NON-FICTION only (fiction_ladder646) needs another library
+  volume by the same author or its words in the title ('Ancestors' + 'ABC Death' #1 not taken; fiction keeps Hardcover's series - Godkiller
+  = Fallen Gods #1, Blindsight = Firefall #1 are right and Audible lacks them). No removal of a series already written.
+  (4) Credits: narrator_coauthor665 - an Audible co-author of a NEW book without an Audible author page, own books here or an 'Author'
+  credit on the book's cross-checked Hardcover entry is not added when a narrator of the book, a narrator in the library, or not named at
+  all on Hardcover's role-aware entry (Tesla + Cassandra Campbell, Long Walk to Freedom + Sharon Gelman; author-narrators credited on
+  Hardcover such as Kelly + Zach Weinersmith stay). Authors already in ABS are never removed by it (a removal variant would have hit
+  co-author couples - dropped). narr_degree665 (recent): 'Paul M. Sutter PhD' -> 'Paul M. Sutter' for Audible's narrator list and as a
+  repair of an earlier write (corpus fresh24: 3 more new books, 'Tom Crawford PhD' ...). 'Chris HadField' (inner-capital typo of an
+  existing ABS author record) is NOT renamed - needs the user's OK.
+  (5) Years: hc_early_year665 (NEW books only, while the year is still Audible's or empty; also hc_fill_year(recent=new_book)): a
+  Hardcover year more than a year before Audible's release (2005+) of this recording needs its editions: 2+ editions within a year of it,
+  or 3+ editions before the recording's time; one stray early edition while 3+ (and 3x) editions sit at the recording's time -> their year
+  (most editions, earlier on a tie); otherwise / no dated editions -> not taken, Audible's year stays (skip665_ blocks the main, the F623
+  relaxed and the skip-reason branches). The 6 books (The Year of the Locust, Lamentation, Fall of Giants, Livewired, The Book of Humans,
+  Our Mathematical Universe) keep the year an earlier run wrote: Hardcover's edition lists are not cached, so a repair could not be listed
+  book by book - a one-off fix needs the user's OK.
+  (6) Open: '1984' B004PLVY78 has NO product image on any Audible store - the cover needs a fallback source (not built).
+  Not done: Tinker, Tailor, Soldier, Spy subtitle 'The Karla Trilogy, Book 1' (a sub-series mention F373 / F374 keep on purpose), Jo's Boys
+  'Little Women #5', John le Carré as co-author via an afterword, The Exorcist narrator - notes only. tests/test_f665_live.py.
   F664 (corpus batch 19, review review300_g24 = 2,814 never-seen imports, code 5a673f0; NEW books unless noted). (1) blurb660a: a nameless
   blurb 'from the <praise> author / writer / novelist / bestseller / queen | king | master of … / national treasure' at the END of a line
   that also says 'new', a year or a praise word (RE_FROM_THE664 + RE_NEW_YEAR664: 'The new 2027 crime thriller from the multi-million
