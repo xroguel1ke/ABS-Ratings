@@ -758,6 +758,39 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F666 (batch 21, USER DECISION 2026-12-13 for NEW imports; the existing library unchanged except the year guard C). A: once the Audible
+  edition is VERIFIED (audible_verified666: runtime +-2 min AND a shared narrator - no narrator = not verified) Audible is authoritative
+  for a NEW book (no lock_ tag, no manual-update trigger): (1) subtitle (audible_subtitle666, in the new-book title branch after the F644
+  label checks): a file-tag / ABS-match subtitle that differs takes Audible's cleaned one (nb_s_ = new_book_subtitle), '' when Audible has
+  none or the cleaning drops it; kept: the same text, a subtitle that is part of Audible's title ('Title: Subtitle' as one title), a genre
+  tagline when Audible has none (F579 / F644: title_tagline579 / 647, RE_RETELLING644). NOTE: real subtitles Audible lacks go too (Audible
+  has none for Tesla B00OZ8JMLG 'Man Out of Time', The End of Faith, Ensel und Krete): follow-up 2026-12-13 - when Audible has NO
+  subtitle the removal waits for Hardcover (sub666_pending_, after the Hardcover step): kept when the CROSS-CHECKED Hardcover title /
+  subtitle holds it (hc_has_subtitle666), else removed; Hardcover's subtitle FIELD also fills an empty new-book subtitle (hc_subtitle_fill666,
+  hc_result 'subtitle', same checks as hc_title_tail, next to the F416 title-tail fill).
+  (2) series (audible_series666, after unverified_series665): a series Audible does not list for the recording goes unless backed
+  (hc_series_verified665: another library volume by the same author, or its words in the title - own umbrella / sub-series conventions);
+  when none of Audible's series is on the book only an unnumbered one goes, a numbered one -> review list. A tag number against Audible's
+  ('ABS kept' branch) -> Audible's when the book folder has no 'NN - ' number and the number is free in the library; the folder number is a
+  cross-check only: not among Audible's numbers -> review list (no silent pick; folder_number666). (3) authors (audible_authors666, after
+  the co-author step): an import author Audible does not credit goes - only next to one it does and when every Audible credit is matched
+  (fresh24 The Sorcerer's Veil: Audible "Steve Berry" + "G B" = Grant Blackwood stays; a sole author / pen name is never
+  touched). (4) genres: import genres the verified edition does not give (categories, ladder nodes) are no 'existing specific genres' for
+  rebuild_genres. Title: the F416 new-book title rule already takes Audible's title; not changed. B: Hardcover only fills. A Hardcover-only
+  series on a NEW book (fiction too, F665 had non-fiction only) needs hc_series_verified665, else not taken + review list (Godkiller =
+  Fallen Gods #1 stays when its other volume is here). An earlier Hardcover year needs edition backing (hc_year_backed666 = F665's
+  hc_early_year665) on a new book whatever its current year. C: the Hardcover year step (main / F623 relaxed / skip-reason branches via
+  skip665_, the two 'fits none of its editions' repairs via uy666_) never overwrites a year written by hand: user_year666 = the latest
+  journaled write of exactly the current value is a 'manual...' entry (changes.jsonl + changes_manual_*.jsonl, read once per run:
+  year_writes666) or the change watch saw the year changed outside the script to a value that is not the one before our write
+  (item['_user_year666']). And the edition backing runs on EVERY book (no new-book / 'still Audible's year' gate): a library book only loses the PLAIN step's move (main666_; F623's series-neighbour evidence, r124 'Secrets of the Deep', still decides) and
+  never gets the recording-time year from it. Cached Hardcover answers WITH editions are normal live; a run without
+  edition data takes no Hardcover year > 1 year before Audible's (2005+) on any book. Live: the f665 rerun's 5 reverts (Year of the Locust
+  2023, Lamentation 2014, Fall of Giants 2010, Our Mathematical Universe 2014, The Book of Humans 2018) are all user_year666 = True;
+  15 library books in all have a manual year now protected (Mirror Gate, Of Shadow and Sea, Baru Cormorant, Gemina, The Remaining: Trust,
+  Shield Hero 15, Malice, The Last Ditch, For the Emperor + the 6 of 2026-12-13). Not done: genre_hc (Hardcover readers decide Fantasy vs
+  SF) and F464 (Hardcover's main genre over Audible's only odd genre) still override Audible - existing deliberate rules. Tinker, Tailor:
+  subtitle cleared by hand + lock_subtitle. tests/test_f666_batch21.py.
   F665 (batch 20, REAL live imports 2026-12-12/13 - review imp24: 288 imports, 23 clear errors; paths the Audible-only corpus never takes:
   Hardcover, import titles / series, ABS's own records). Rules act on NEW books, or (marked 'recent') on books added within NEW_BOOK_DAYS
   so a re-run repairs the first run; the whole live library (results.json, 4,169 books) has exactly the reviewed books as candidates.

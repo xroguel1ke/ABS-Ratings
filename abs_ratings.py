@@ -1181,6 +1181,141 @@ def hc_series_verified665(name, title, authors, lib_id, key):
     return _series_verified665(name, title, None, key) if not vols else False
 
 
+
+# F666 (batch 21, user decision 2026-12-13 - live imports + the f665 rerun that reverted 5 manual year fixes): helpers.
+_YEAR_WRITES666 = {}
+
+
+def year_writes666():
+    """F666 C: {item id: [(ts, new year, manual?)]} of every publishedYear write - changes.jsonl and the one-off journals beside it
+    (changes_manual_*.jsonl: the user's / a review's manual fixes, source 'manual...'). Read once per run; undone writes and DRY_RUN
+    entries do not count."""
+    with IO_LOCK:
+        if '_' in _YEAR_WRITES666: return _YEAR_WRITES666
+        _YEAR_WRITES666['_'] = True
+        d_ = os.path.dirname(CHANGES_FILE) or '.'
+        try: extra_ = sorted(f for f in os.listdir(d_) if f.startswith('changes_manual') and f.endswith('.jsonl'))
+        except OSError: extra_ = []
+        for fn_ in [CHANGES_FILE] + [os.path.join(d_, f) for f in extra_]:
+            try:
+                for line in open(fn_, encoding='utf-8', errors='replace'):
+                    if '"publishedYear"' not in line: continue
+                    try: e = json.loads(line)
+                    except ValueError: continue
+                    if not isinstance(e, dict) or e.get('dry_run') or e.get('field') != 'publishedYear' or not e.get('item'): continue
+                    src_ = str(e.get('source') or '')
+                    if 'undo' in src_: continue
+                    _YEAR_WRITES666.setdefault(e['item'], []).append((str(e.get('ts') or '')[:19], str(e.get('new') or '').strip(), src_.startswith('manual')))
+            except OSError: continue
+    return _YEAR_WRITES666
+
+
+def user_year666(key, cur_year, outside=False):
+    """F666 C: the book's current year was written by hand - the latest journaled write of exactly this value is a 'manual...' entry
+    (changes.jsonl or changes_manual_*.jsonl), or the change watch saw the year changed outside the script this run (outside=True).
+    Such a year is never overwritten by a Hardcover year step (the f665 rerun turned 5 manual fixes back: 2023 -> 2018, 2014 -> 2000 ...)."""
+    cur_ = str(cur_year or '').strip()
+    if not cur_: return False
+    if outside: return True
+    ws_ = [w for w in year_writes666().get(str(key or '').split('_')[-1]) or [] if w[1] == cur_]
+    return bool(ws_) and max(ws_, key=lambda w: w[0])[2]
+
+
+def hc_year_backed666(hy, cur_year, aud_year, edition_years, new_book):
+    """F666 B/C: F665's edition backing (hc_early_year665) for EVERY Hardcover year more than a year before Audible's release of the recording
+    (2005+), not only on a new book whose year is still Audible's. Returns None (rule does not apply / backed: taken as before),
+    (year, why) for a NEW book (the recording-time editions' year) or (None, why) = not taken. A library book never gets the
+    recording-time year from it (only the block), so an earlier run's year is never moved later by this rule."""
+    if not str(hy or '').strip() or str(hy).strip() == str(cur_year or '').strip(): return None
+    r_ = hc_early_year665(hy, edition_years, aud_year)
+    if r_ is None or new_book: return r_
+    return (None, r_[1]) if not r_[0] else (None, f"{r_[1]}; a library book keeps its year")
+
+
+def audible_verified666(abs_dur, narrators, aud):
+    """F666 A: the Audible edition is VERIFIED as this recording - runtime within 2 min AND a shared narrator (user 2026-12-13)."""
+    rt_ = (aud or {}).get('runtime_sec')
+    return bool(abs_dur and rt_ and abs(abs_dur - rt_) <= 120 and narr_keys(narrators) & narr_keys((aud or {}).get('narrators_raw')))
+
+
+def folder_number666(item_data):
+    """F666 A: the 'NN - ' number of the book folder ('05 - Jo's Boys {C. M. Hébert}' -> '5'), else None."""
+    base_ = str((item_data or {}).get('relPath') or '').replace('\\', '/').rstrip('/').split('/')[-1]
+    m_ = re.match(r'(?i)^(?:book\s*)?(\d+(?:\.\d+)?)\s+-\s+', base_)
+    return strip_lead0(m_.group(1)) if m_ else None
+
+
+RE_ED_BRACKET666 = re.compile(r'(?i)\s*[(\[][^()\[\]]*\b(?:edition|ausgabe|version)\b[^()\[\]]*[)\]]\s*$')  # F666: '(German Edition)', '[Deutsche Ausgabe]'
+
+def audible_series666(cur, aud_names, title, authors, lib_id, key, same=None):
+    """F666 A (user 2026-12-13): series of a NEW book with a VERIFIED Audible edition. A series Audible does not list for the recording goes,
+    unless the library backs it (another volume of it by the same author, or its words in the title: own umbrella / sub-series
+    conventions, The Cosmere). When none of Audible's series is on the book (Audible lists none, or the existing rules did not take
+    them), only an UNNUMBERED unbacked series goes; a numbered one stays and goes to the review list.
+    Returns (drop, review): lists of entries."""
+    same = same or (lambda a, b: plain_key(a) == plain_key(b))
+    # corpus fresh24: 'Animus (German Edition)' #8 = Audible.de's 'Animus [German Edition]' - compared without the edition bracket too
+    ed_ = lambda n_: plain_key(RE_ED_BRACKET666.sub('', str(n_ or '')))
+    on_aud = lambda x: any(same(str(x.get('name') or ''), n_) or (ed_(n_) and ed_(n_) == ed_(x.get('name'))) for n_ in aud_names or [] if n_)
+    sers = [x for x in cur or [] if isinstance(x, dict) and str(x.get('name') or '').strip()]
+    aud_on_book = any(on_aud(x) for x in sers)
+    drop, review = [], []
+    for x in sers:
+        if on_aud(x) or hc_series_verified665(x['name'], title, authors, lib_id, key): continue
+        if aud_on_book or not str(x.get('sequence') or '').strip(): drop.append(x)
+        else: review.append(x)
+    return drop, review
+
+
+def audible_subtitle666(cur_sub, aud_title, aud_sub, nb_sub):
+    """F666 A: a NEW book's existing subtitle (file tag / ABS's own match) against the VERIFIED Audible edition. Returns the subtitle to write
+    or None (keep): Audible's cleaned subtitle (nb_sub, new_book_subtitle) when it differs; '' when Audible has none / the cleaning rules
+    drop it. Kept: the same text as Audible's (raw or cleaned), a subtitle that is part of Audible's title ('Title: Subtitle' as one
+    title on Audible), and a genre tagline (F579 / F644: 'A LitRPG Adventure', 'A Rapunzel retelling') when Audible has no subtitle."""
+    c_ = str(cur_sub or '').strip()
+    if not c_: return None
+    n_ = normalize_title_text
+    nc_ = n_(c_)
+    if nc_ in {n_(aud_sub or ''), n_(nb_sub or '')} - {''}: return None
+    if nc_ and (' ' + nc_ + ' ') in (' ' + n_(aud_title or '') + ' '): return None
+    if nb_sub: return nb_sub
+    if not str(aud_sub or '').strip() and (RE_RETELLING644.match(f"Book Title: {c_}") or title_tagline647(f"Book Title: {c_}") or title_tagline579(f"Book Title: {c_}")): return None
+    return ''
+
+
+def hc_has_subtitle666(sub, hc):
+    """F666 follow-up (Tesla 'Man Out of Time'): a subtitle Audible lacks is backed when the CROSS-CHECKED Hardcover entry's title or
+    subtitle holds it (normalised, whole words)."""
+    n_ = normalize_title_text(sub or '')
+    if len(n_) < 3 or not (hc or {}).get('_cc_ok'): return False
+    hay_ = ' ' + normalize_title_text(f"{hc.get('title') or ''} {hc.get('subtitle') or ''}") + ' '
+    return (' ' + n_ + ' ') in hay_
+
+
+def hc_subtitle_fill666(hc, title, series=None, lang=None):
+    """F666 follow-up (B: Hardcover only fills): the subtitle FIELD of the cross-checked Hardcover entry whose title is the book's title,
+    with the same checks as a title tail (hc_title_tail: labels, marketing, kind lines, other volumes). None otherwise."""
+    hs_ = str((hc or {}).get('subtitle') or '').strip()
+    if not hs_ or not (hc or {}).get('_cc_ok') or normalize_title_text(hc.get('title') or '') != normalize_title_text(title or ''): return None
+    return hc_title_tail(f"{title}: {hs_}", title, series, lang)
+
+
+def audible_authors666(cur, aud_authors):
+    """F666 A: authors of a NEW book (file tag / ABS's own match) that the VERIFIED Audible edition does not credit. Only while another of the
+    book's authors IS on Audible's list (a sole author in another spelling / pen name is never touched - the existing author rules
+    decide), and only when every Audible credit is matched by an import author (an unmatched one may be the extra name in another
+    form). Returns the names to remove."""
+    aud_ = [a_ for a_ in aud_authors or [] if str(a_ or '').strip()]
+    cur_ = [str(a_ or '').strip() for a_ in cur or [] if str(a_ or '').strip()]
+    if not aud_ or len(cur_) < 2: return []
+    on_ = lambda a_: any(match_author([a_], b_) or name_key(a_) == name_key(b_) for b_ in aud_)
+    if not any(on_(a_) for a_ in cur_): return []
+    # corpus fresh24 (The Sorcerer's Veil B0HN58H5RN: Audible credits "Steve Berry" + "G B" = Grant Blackwood): an Audible credit no import
+    # author matches may be the extra name in another form - then nothing goes
+    if any(not any(match_author([a_], b_) or name_key(a_) == name_key(b_) for a_ in cur_) for b_ in aud_): return []
+    return [a_ for a_ in cur_ if not on_(a_)]
+
+
 # F653 (corpus batch 8, review300_g5): more tails of Audible's title - (#165) an edition bracket made only of edition words of any length
 # ('(The Original Unabridged and Complete Edition)'), (#101) an audio-line word after '.' / ':' ('Astrid Lindgrens Märchen. Hörbuchklassiker'),
 # (#161) a trailing bracket that repeats the part before ': ' exactly ('Rogue Squadron: Star Wars Legends (Rogue Squadron)' -> 'Rogue
@@ -8059,6 +8194,7 @@ def hc_result(book, source):
     return {'gr_ids': hc_goodreads_ids(book), 'id': book.get('id'), 'slug': book.get('slug'), 'url': f"https://hardcover.app/books/{book.get('slug')}",
             'val': book.get('rating'), 'count': int(book.get('ratings_count') or 0), 'source': source, 'title': book.get('title'),
             'authors': [a for a in hc_authors(book) if a], 'contributions': book.get('contributions') or [], 'year': book.get('release_year'),
+            'subtitle': str(book.get('subtitle') or '').strip(),  # F666: a cross-checked Hardcover subtitle backs / fills a new book's subtitle
             'edition_years': sorted(int(e['release_date'][:4]) for e in (book.get('editions') or []) if re.match(r'\d{4}', str((e or {}).get('release_date') or ''))),
             'alts': [t for t in (book.get('alternative_titles') or []) if t],
             'description': str(book.get('description') or '').strip(),
@@ -11111,6 +11247,12 @@ def process_queue(work_queue, history, failed, recheck):
         lib_id = item['_lib']
         if (ours_now_ := item.pop('_ours_now', None)):  # F394: the re-check runs now - the listing value is the new reference (pop: not again in the 2nd pass)
             with IO_LOCK:
+                # F666 C: the year changed outside the script to a value that is not the one before our write (an ABS rescan restores
+                # that one) - the user's year; no Hardcover year step overwrites it (kept on the item for the 2nd pass)
+                lw666_ = (LAST_WRITTEN.get(f"{lib_id}_{item['id']}") or {}).get('publishedYear')
+                if 'publishedYear' in ours_now_ and isinstance(lw666_, dict) \
+                        and str(ours_now_['publishedYear'] or '').strip() not in ('', str(lw666_.get('old') or '').strip()):
+                    item['_user_year666'] = True
                 for f_, v_ in ours_now_.items():
                     if isinstance((LAST_WRITTEN.get(f"{lib_id}_{item['id']}") or {}).get(f_), dict): LAST_WRITTEN[f"{lib_id}_{item['id']}"][f_]['ours'] = v_
         
@@ -11691,6 +11833,7 @@ def process_queue(work_queue, history, failed, recheck):
                 ch_dup_ = dup_settled_ = False  # F638: audio twice in the file / the length check settled that it is not
                 auth_wr_ = False  # the co-author step wrote the authors in this run (the order step then waits for the next run)
                 co_late = None  # co-authors to add once Hardcover had its say on roles (see 'user 2026-11-24' below)
+                sub666_pending_ = None  # F666: a new book's subtitle Audible lacks - kept when the cross-checked Hardcover entry has it
                 nb_sub_ = False  # F416: the new-book title rule ran (verified recording) - an empty subtitle may come from Hardcover
                 g_empty_ = False  # F464: the genre field was empty before this run's Audible genres
                 if aud_data and aud_data.get('meta_raw') and not skip_meta:
@@ -11899,6 +12042,24 @@ def process_queue(work_queue, history, failed, recheck):
                                 abs_updates['subtitle'] = n644_
                                 log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
                                 log_updates.append(f"Subtitle: '{meta['subtitle']}' -> '{n644_}' (a series label, new book)")
+                        # F666 A (user 2026-12-13): with the VERIFIED Audible edition (runtime ±2 min + narrator) a NEW book's subtitle from the
+                        # file tag / ABS's own match that Audible does not have goes, one that differs takes Audible's (cleaned: nb_s_); a genre
+                        # tagline (F579 / F644) and a subtitle that is part of Audible's title stay
+                        if new_book and meta.get('subtitle') and 'subtitle' not in abs_updates and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
+                                and not item.get('_manual_trigger') \
+                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data) \
+                                and (s666_ := audible_subtitle666(meta['subtitle'], aud_data.get('title_raw'), aud_data.get('subtitle_raw'), nb_s_)) is not None \
+                                and s666_ != meta['subtitle'] and normalize_title_text(s666_) != normalize_title_text(abs_updates.get('title', title)) \
+                                and not (s666_ == '' and _sl(abs_updates.get('title', title) or '', aud_ser_)):  # F617: a label title ('Black Summoner: Volume 2') keeps the volume's name
+                            if s666_ == '' and not str(aud_data.get('subtitle_raw') or '').strip():
+                                # follow-up 2026-12-13 (Tesla 'Man Out of Time', The End of Faith: Audible has no subtitle at all): decided after
+                                # Hardcover - kept when its cross-checked title / subtitle holds it, else removed then
+                                sub666_pending_ = meta['subtitle']
+                                logging.info(f"        ℹ️ Subtitle '{meta['subtitle']}': Audible's verified edition has none - decided after Hardcover")
+                            else:
+                                abs_updates['subtitle'] = s666_
+                                log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
+                                log_updates.append(f"Subtitle: '{meta['subtitle']}' -> '{s666_}' (new book; Audible's {'subtitle' if s666_ else 'edition has none'} - verified recording)")
                         # F644: the label of a book without any series names its series and number ('The Neville Collection, Book 2',
                         # 'Nonprofit Law Series, Book 1') - it goes into the empty series field (a 'Part' split or a bare label: no number, no series)
                         bw647_ = bookword_title647(abs_updates.get('title', title)) if no_ser644_ and not ({'lock_title', 'lock_series', 'lock_all'} & set(tags)) else None
@@ -12728,6 +12889,18 @@ def process_queue(work_queue, history, failed, recheck):
                                                         GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv'), lads_, current_genres, numbered=bool(md_raw.get('series')))
                                    if _gk(g_) not in {_gk(x) for x in current_genres if isinstance(x, str)} | user_dropped(key, 'genres')]
                         cur_h_ = hint_g_ + list(current_genres)
+                        if new_book and current_genres and not item.get('_manual_trigger') and (md_raw.get('ladders') or new_genres_list) \
+                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data):
+                            # F666 A (user 2026-12-13): a NEW book's genres from ABS's own match / the file tags that the VERIFIED Audible
+                            # edition does not give are no 'existing specific genres' - only Audible's (ladders, categories, hints) count
+                            from abs_series import canonical_genre as _cg666
+                            aud_g666_ = {_gk(x) for x in new_genres_list if isinstance(x, str)} \
+                                | {_gk(c_) for l_ in (md_raw.get('ladders') or []) for n_ in (l_ or []) if (c_ := _cg666(str(n_ or '')))}
+                            gone666_ = [g_ for g_ in current_genres if isinstance(g_, str) and _gk(g_) not in aud_g666_
+                                        and _gk(g_) not in __import__('abs_series').PLACEHOLDER_GENRES643]  # 'Audiobook': the rebuild drops it anyway
+                            if gone666_:
+                                logging.info(f"        ℹ️ Genres {gone666_} of the import are not taken over: Audible's verified edition does not give them")
+                                cur_h_ = hint_g_ + [g_ for g_ in current_genres if g_ not in gone666_]
                         new_genres_list = list(dict.fromkeys(hint_g_ + new_genres_list))  # AUD_GENRES: never 'rare'; added below without ladders
                         if lads_:
                             # genre rework 2026-11-16: Audible's ladders with context decide the main genres; existing specific genres stay
@@ -12990,6 +13163,13 @@ def process_queue(work_queue, history, failed, recheck):
                                             # the series' other volumes use Audible's part numbering - this one follows (the number is free)
                                             logging.info(f"        🔢 Series '{canon}': ABS #{existing['sequence']} -> #{s_seq} (the series' other volumes use Audible's numbering #{sub_.group(1)}.x)")
                                             existing['sequence'] = s_seq
+                                        elif new_book and s_seq and 'lock_series' not in tags and not item.get('_manual_trigger') and not folder_number666(item_data) \
+                                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data) \
+                                                and not {t_.split('|')[0] for t_ in SEQ_TITLES.get((lib_id, str(existing['name']).strip().lower(), str(s_seq).strip()), ())} - {normalize_title_text(title)}:
+                                            # F666 A (user 2026-12-13): a NEW book's number from the file tags / ABS's match against the VERIFIED Audible
+                                            # edition (no folder number to cross-check, the number is free in the library) -> Audible's
+                                            logging.info(f"        🔢 Series '{canon}': ABS #{existing['sequence']} -> #{s_seq} (new book, Audible's verified edition)")
+                                            existing['sequence'] = s_seq
                                         else:
                                             logging.info(f"        ℹ️ Series '{canon}': ABS #{existing['sequence']} vs Audible #{s_seq} (ABS kept)")
                                 elif not base_list and publisher_line643(s_name, s_seq, (md_raw.get('publisher') or {}).get('name') or meta.get('publisher'), authors) \
@@ -13079,6 +13259,26 @@ def process_queue(work_queue, history, failed, recheck):
                                 # #5): an unnumbered series from the import that Audible does not list, beside a numbered one Audible does
                                 new_list = [x for x in new_list if x not in ux665_]
                                 logging.info(f"        🧹 Series {', '.join(repr(x['name']) for x in ux665_)} removed (no number, not on Audible, no other volume here, not in the title; Audible's numbered series is there)")
+                            if new_book and 'lock_series' not in tags and not item.get('_manual_trigger') \
+                                    and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data):
+                                # F666 A (user 2026-12-13): the VERIFIED Audible edition decides a NEW book's series - one Audible does not list
+                                # and nothing in the library backs goes (a numbered one only next to Audible's own; else the review list)
+                                d666_, r666_ = audible_series666(new_list, aud_names, abs_updates.get('title', title), authors, lib_id, key, same)
+                                if d666_:
+                                    new_list = [x for x in new_list if x not in d666_]
+                                    logging.info(f"        🧹 Series {', '.join(repr(x['name']) + (' #' + str(x['sequence']) if x.get('sequence') else '') for x in d666_)} removed "
+                                                 f"(not on Audible's verified edition, no other volume here, not in the title)")
+                                for x in r666_:
+                                    logging.info(f"        ⚠️ Series '{x['name']}' #{x.get('sequence')}: not on Audible's verified edition and nothing here backs it - review list")
+                                    add_review(key, title, 'series', f"{x['name']} #{x.get('sequence')}", "series from the file tags / ABS's match: Audible's verified edition lists no series and no other library volume backs it")
+                                # the book folder's 'NN - ' number is a cross-check only: another number than Audible's -> review list
+                                fq666_ = folder_number666(item_data)
+                                aq666_ = {strip_lead0(m_.group(1)) for s_ in series_list if isinstance(s_, dict) and s_.get('part')
+                                          and (m_ := re.search(r'(\d+(?:\.\d+)?)', str(s_.get('part'))))}
+                                if fq666_ and aq666_ and fq666_ not in aq666_ and not any('-' in str(x.get('sequence') or '') for x in new_list):
+                                    logging.info(f"        ⚠️ Book folder number {fq666_} differs from Audible's #{', #'.join(sorted(aq666_))}: review list")
+                                    add_review(key, title, 'series', f"folder {fq666_} / Audible #{', #'.join(sorted(aq666_))}",
+                                               "the book folder's number differs from Audible's series number of the verified recording - which one is right?")
                             if same_book and aud_data.get('subtitle_raw'):
                                 # round 5 (2026-11-09): Audible's subtitle names the book's series and number ('Legend of Drizzt: Companions Codex,
                                 # Book 3') while ABS has another number nobody else holds there (#100): the subtitle's number
@@ -13994,15 +14194,25 @@ def process_queue(work_queue, history, failed, recheck):
                         # no backing -> not taken (Audible's year stays). Only while the year is still Audible's (or empty): a year an earlier run
                         # wrote stays (its edition data are not kept - no library change without a list of the books it would touch)
                         skip665_ = False
-                        if new_book and hy_ and ay_ and not is_light_novel(meta.get('genres')) and 'lock_year' not in tags \
-                                and (cy665_ := str(meta.get('publishedYear') or '').strip()) in ('', str(ay_)) \
-                                and (r665_ := hc_early_year665(hy_, hc_data.get('edition_years'), ay_)) is not None:
+                        # F666 C (user 2026-12-13: the f665 rerun turned 5 manual year fixes back - 2023 -> 2018, 2014 -> 2000, 2010 -> 2005,
+                        # 2014 -> 2012, 2018 -> 2016): a year written by hand (journal 'manual...' entry, or changed outside the script) is never
+                        # overwritten by any Hardcover year step; F666 B/C: the edition backing applies to EVERY book, not only a new one whose
+                        # year is still Audible's (a library book only loses the move, never gets another year from it)
+                        main666_ = False
+                        uy666_ = 'lock_year' not in tags and user_year666(key, meta.get('publishedYear'), bool(item.get('_user_year666')))
+                        if uy666_:
+                            if hy_ and str(hy_).strip() != str(meta.get('publishedYear') or '').strip():
+                                logging.info(f"        ⏭️ Hardcover's year {hy_} not taken: the year {meta.get('publishedYear')} was set by hand")
+                            skip665_ = True
+                        elif hy_ and ay_ and not is_light_novel(meta.get('genres')) and 'lock_year' not in tags \
+                                and (r665_ := hc_year_backed666(hy_, meta.get('publishedYear'), ay_, hc_data.get('edition_years'), new_book)) is not None:
                             if r665_[0]:
                                 logging.info(f"        ℹ️ Hardcover's first release {r665_[1]}: {r665_[0]} taken")
                                 hy_ = r665_[0]
                             else:
-                                logging.info(f"        ⏭️ Hardcover's year {hy_} not taken: {r665_[1]}")
-                                skip665_ = True
+                                logging.info(f"        ⏭️ Hardcover's year {hy_} not taken{'' if new_book else ' on its own'}: {r665_[1]}")
+                                if new_book: skip665_ = True
+                                else: main666_ = True  # a library book: only the plain step is blocked - F623's series-neighbour evidence still decides
                         # check after the first real run 2026-11-15: a title search can land on another book that lists this title as an
                         # alternative ('Dragonsblood' -> Dragon's Kin 2003, 'Bog Standard Isekai: Scarred' -> 'Scarred' 2007): the year is only
                         # taken from an ASIN / ISBN match or a close title (translations keep their year)
@@ -14015,7 +14225,7 @@ def process_queue(work_queue, history, failed, recheck):
                         ln457_ = is_light_novel(meta.get('genres'), hc_data, titles=(title, (aud_data or {}).get('title_raw')), publisher=meta.get('publisher'))
                         # F131: a light novel's year never moves LATER - Hardcover often lists only the English translation ('Reign of the Seven
                         # Spellblades' 2: 2019 in ABS, Hardcover's only edition the English one of 2021); the original is earlier
-                        if not skip665_ and hy_ and hy_ok and str(hy_).isdigit() and 1400 < int(hy_) <= datetime.now().year and (not ay_ or int(hy_) <= int(ay_)) \
+                        if not skip665_ and not main666_ and hy_ and hy_ok and str(hy_).isdigit() and 1400 < int(hy_) <= datetime.now().year and (not ay_ or int(hy_) <= int(ay_)) \
                                 and hc_year_plausible(hy_, hc_data.get('edition_years'), ln457_) \
                                 and not (ln457_ and str(meta.get('publishedYear') or '').strip().isdigit()
                                          and int(hy_) > int(str(meta.get('publishedYear')).strip())) \
@@ -14023,14 +14233,14 @@ def process_queue(work_queue, history, failed, recheck):
                                 and hc_year_language_ok(hc_data, hy_, map_language(meta.get('language') or lang), is_light_novel(meta.get('genres'))) \
                                 and abs_update(iid, key, title, {'publishedYear': str(hy_)}, meta, 'book_year'):
                             logging.info(f"        📅 Year: '{meta.get('publishedYear')}' -> '{hy_}' (first release of the book, Hardcover){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
-                        elif lib_ok_ and hy_ and hy_ok and str(hy_) == str(meta.get('publishedYear') or '').strip() and 'lock_year' not in tags and not skip_meta \
+                        elif not uy666_ and lib_ok_ and hy_ and hy_ok and str(hy_) == str(meta.get('publishedYear') or '').strip() and 'lock_year' not in tags and not skip_meta \
                                 and not hc_year_plausible(hy_, hc_data.get('edition_years')) and not is_light_novel(meta.get('genres')) \
                                 and (fy_ := hc_plausible_year(hy_, hc_data.get('edition_years'), ay_)) \
                                 and abs_update(iid, key, title, {'publishedYear': str(fy_)}, meta, 'book_year'):
                             # loop 2026-11-29 (The Traitor 1998, every edition 2023; Skull Road 1990 / BuyMort: Closing Time 2016 from ONE stray
                             # edition): the year in ABS is Hardcover's implausible one, taken before the edition check - repaired
                             logging.info(f"        📅 Year: '{hy_}' -> '{fy_}' (Hardcover's {hy_} fits none of its editions){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
-                        elif lib_ok_ and hy_ and hy_ok and ay_ and str(meta.get('publishedYear') or '').strip() == str(ay_) and 'lock_year' not in tags and not skip_meta \
+                        elif not uy666_ and lib_ok_ and hy_ and hy_ok and ay_ and str(meta.get('publishedYear') or '').strip() == str(ay_) and 'lock_year' not in tags and not skip_meta \
                                 and str(hy_).isdigit() and not hc_year_plausible(hy_, hc_data.get('edition_years')) \
                                 and (fy_ := hc_plausible_year(hy_ if int(hy_) > 1400 else 1, hc_data.get('edition_years'), ay_)) and str(fy_) != str(ay_) \
                                 and abs_update(iid, key, title, {'publishedYear': str(fy_)}, meta, 'book_year'):
@@ -14067,6 +14277,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # non-fiction only and lists no series - a Hardcover-only series on a NEW book needs backing (hc_series_verified665). Fiction
                     # keeps Hardcover's series (Godkiller = Fallen Gods #1, Blindsight = Firefall #1: Audible lacks them, nothing else is here)
                     lads665_ = ((aud_data or {}).get('meta_raw') or {}).get('ladders') or []
+                    hcok666_ = False  # F666 B: Hardcover's series would be taken but nothing backs it on a new book
                     if new_book and hs_name and hs_pos is not None and not meta.get('series') and not hc_aud_ser and aud_data and aud_data.get('meta_raw') \
                             and 'lock_series' not in tags and lads665_ and not any(__import__('abs_series').fiction_ladder646(l_) for l_ in lads665_) \
                             and not hc_series_verified665(hs_name, meta.get('title') or title, authors, lib_id, key):
@@ -14074,7 +14285,8 @@ def process_queue(work_queue, history, failed, recheck):
                     elif not meta.get('series') and not hc_aud_ser and hs_name and hs_pos is not None and 'lock_series' not in tags \
                             and not RE_PUBLISHER_SERIES640.search(hs_name) and not own_title_series644(hs_name, title) \
                             and not hc_series_foreign(hs_name, hc_data, title, (aud_data or {}).get('title_raw'), meta.get('language') or lang) \
-                            and normalize_title_text(title) not in {normalize_title_text(p_) for p_ in [hs_name] + re.split(r'\s+[/&]\s+', hs_name)[:1]}:  # 'The Tatami Galaxy' #1 on The Tatami Galaxy: noise; F315 'Cujo / Rattlesnakes' too; F453
+                            and normalize_title_text(title) not in {normalize_title_text(p_) for p_ in [hs_name] + re.split(r'\s+[/&]\s+', hs_name)[:1]} \
+                            and (hcok666_ := True) and not (new_book and not hc_series_verified665(hs_name, meta.get('title') or title, authors, lib_id, key)):  # 'The Tatami Galaxy' #1 on The Tatami Galaxy: noise; F315 'Cujo / Rattlesnakes' too; F453
                         q_ = str(hs_pos).rstrip('0').rstrip('.') if '.' in str(hs_pos) else str(hs_pos)
                         if re.fullmatch(r'\d+(\.\d+)?', q_): upd_['series'] = [{'name': hs_name, 'sequence': q_}]
                     elif len(meta.get('series') or []) == 1 and str((meta['series'][0] or {}).get('name') or '') == 'Very Short Introductions' \
@@ -14084,6 +14296,11 @@ def process_queue(work_queue, history, failed, recheck):
                     elif not meta.get('series') and not hc_aud_ser and hs_name and hs_pos is not None and 'lock_series' not in tags \
                             and hc_series_foreign(hs_name, hc_data, title, (aud_data or {}).get('title_raw'), meta.get('language') or lang):
                         logging.info(f"        ⏭️ Hardcover's series '{hs_name}' not taken: Hardcover's own title / another language's work")  # F453
+                    if hcok666_ and 'series' not in upd_ and new_book:
+                        # F666 B (user 2026-12-13): a Hardcover-only series on a NEW book (fiction too) needs the title or the author's other
+                        # library volumes - else the review list decides (Godkiller = Fallen Gods #1 stays when its other volumes are here)
+                        logging.info(f"        ⏭️ Hardcover's series '{hs_name}' #{hs_pos} not taken: nothing here backs it (title, the author's other volumes) - review list")
+                        add_review(key, title, 'series', f"{hs_name} #{hs_pos}", "Hardcover lists this series, Audible has none for the recording and no other library volume / the title backs it - add it by hand if right")
                     # user 2026-11-16: fewer than GENRE_MAX genres / 6 tags after Audible -> filled up with Hardcover's (voted genres only:
                     # >= 2 votes and >= 20 % of the top genre's; single votes are often junk like '["Fantasy"' or 'Calibre Import')
                     g_now = [g for g in (meta.get('genres') or []) if isinstance(g, str)]  # F201: what ABS has now (meta follows the written values)
@@ -14141,7 +14358,8 @@ def process_queue(work_queue, history, failed, recheck):
                     dup665_ = bool(recent_ and not nb_sub_ and hc_data.get('_cc_ok') and normalize_title_text(meta.get('title') or title)
                                    and any(normalize_title_text(t_) == normalize_title_text(meta.get('title') or title) for t_, _s in series_siblings665(lib_id, key, meta.get('series'))))
                     if (nb_sub_ or dup665_) and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data) \
-                            and (hs_ := hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) \
+                            and (hs_ := hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
+                                 or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) \
                             and abs_update(iid, key, title, {'subtitle': hs_}, meta, 'hardcover_subtitle'):
                         # F416 (shadow test 2026-12-03): a new book (folder data only) whose subtitle is still empty after every rule - the
                         # subtitle of its verified Hardcover title ('Babel' + 'Or the Necessity of Violence: ...'); labels / marketing never
@@ -14159,6 +14377,13 @@ def process_queue(work_queue, history, failed, recheck):
                         if key in HC_CACHE and not DRY_RUN: HC_CACHE[key]['gv'] = gv_  # for the genre step of the next run (it runs before Hardcover)
                 if HARDCOVER_ENABLED and hc_status != 'fresh': stats['hc_found' if hc_data else 'hc_missing'] += 1
                 sst_record(key, 'hardcover', 'found' if hc_data else hc_status, LOOKUP_HITS['hardcover'])
+                if sub666_pending_ and str(meta.get('subtitle') or '').strip() == sub666_pending_ and not ({'lock_subtitle', 'lock_title'} & set(tags)):
+                    # F666 A + follow-up: the subtitle Audible's verified edition lacks stays only when the cross-checked Hardcover entry has it
+                    if hc_has_subtitle666(sub666_pending_, hc_data):
+                        logging.info(f"        ℹ️ Subtitle '{sub666_pending_}' kept: Audible has none, the cross-checked Hardcover entry has it")
+                    elif abs_update(iid, key, title, {'subtitle': ''}, meta, 'audible_meta'):
+                        logging.info(f"        🧹 Subtitle: '{sub666_pending_}' -> '' (new book; Audible's verified edition has none, Hardcover does not back it){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                        meta['subtitle'] = ''
                 if co_late and 'lock_authors' not in tags:
                     # user 2026-11-24: Audible's co-authors of this recording are added - unless this book's Hardcover entry (cross-checked
                     # above) credits them with another role ('Illustrator', 'Translator', 'Editor', ...)
@@ -14195,6 +14420,17 @@ def process_queue(work_queue, history, failed, recheck):
                         if new_a != base_ and abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new_a]}, {'authors': [{'name': n_} for n_ in base_]}, 'audible_meta'):
                             auth_wr_ = True
                             logging.info(f"        👥 Authors: {base_} -> {new_a} (co-author on Audible for this recording){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                if new_book and not auth_wr_ and aud_data and aud_data.get('meta_raw') and not skip_meta and not aud_data.get('related_edition') \
+                        and 'lock_authors' not in tags and not item.get('_manual_trigger') \
+                        and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data):
+                    # F666 A (user 2026-12-13): a NEW book's extra author from the file tags / ABS's match that the VERIFIED Audible edition
+                    # does not credit goes (only next to an author Audible does credit)
+                    base666_ = [x.get('name') if isinstance(x, dict) else x for x in (meta.get('authors') or [])]
+                    if (x666_ := audible_authors666(base666_, aud_data.get('authors_raw'))):
+                        new666_ = [a_ for a_ in base666_ if a_ not in x666_]
+                        if abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new666_]}, {'authors': [{'name': n_} for n_ in base666_]}, 'audible_meta'):
+                            auth_wr_ = True
+                            logging.info(f"        👥 Authors: {base666_} -> {new666_} (not credited on Audible's verified edition){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                 if lib_ok_ and not auth_wr_ and aud_data and aud_data.get('meta_raw') and not skip_meta and not aud_data.get('related_edition') \
                         and 'authors' not in abs_updates and 'lock_authors' not in tags \
                         and not folder_lead659(item_data, list(authors)) \

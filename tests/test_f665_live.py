@@ -163,9 +163,9 @@ def test_years():
     # not the rule's case: Audible before 2005, Hardcover's year within a year / later
     assert A.hc_early_year665(1990, [1990], 2003) is None and A.hc_early_year665(2023, [2023], 2024) is None
     assert A.hc_early_year665(None, [2020], 2024) is None
-    # the year step: new books only (first sync), never a year an earlier run wrote; the fill path too
-    blk = SRC[SRC.index('skip665_ = False'):][:900]
-    assert 'new_book and hy_ and ay_' in blk and "in ('', str(ay_))" in blk and 'str(hy_))' not in blk[:700]
+    # the year step: F666 generalised it (every book, a library book only loses the move - tests/test_f666_batch21.py); the fill path too
+    blk = SRC[SRC.index('skip665_ = False'):][:2400]
+    assert 'hc_year_backed666(hy_' in blk and 'user_year666(' in blk
     assert SRC.count('not skip665_') == 3
     hc = {'year': 2018, 'edition_years': [2018, 2023, 2023, 2023, 2024], 'id': 1}
     assert A.hc_fill_year(hc, 2024, True, False, 'German', recent=True) == 2023
