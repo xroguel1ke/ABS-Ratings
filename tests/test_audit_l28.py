@@ -411,7 +411,7 @@ def test_audiobook_word_at_the_title_end_goes():
 
 def test_series_coauthor_added_for_another_recording():
     assert "SERIES_AUTHORS.setdefault((lib_id, sn_.lower()), set()).update(" in SRC
-    assert "(same_recording(abs_dur, meta.get('narrators'), aud_data) or co_series_ or co_close_)" in SRC
+    assert "(same_recording(abs_dur, meta.get('narrators'), aud_data) or co_series_ or co_close_" in SRC  # F671: + runtime_title671
     assert "(same_recording(abs_dur, meta.get('narrators'), aud_data) or co_ser_ok(co_) or co_close_)" in SRC  # F387
     assert "and title_sim_head(title, aud_data.get('title_raw') or '') >= 0.9)" in SRC  # F433: the folder title's head too
 
@@ -565,13 +565,13 @@ def test_partial_narrator_list_completed_only_with_the_folder():
 
 
 def test_co_author_with_same_narrator_and_title_within_5_min():
-    assert "or co_series_ or co_close_):" in SRC and "abs(abs_dur - aud_data['runtime_sec']) <= 300" in SRC
+    assert "or co_series_ or co_close_" in SRC and "abs(abs_dur - aud_data['runtime_sec']) <= 300" in SRC
 
 
 def test_chapter_check_list_of_the_same_chapters_is_not_overwritten():
     assert "same_chapters(new_chs, abs_chs, tol=30.0) and str((journal_last(key, 'chapters') or {}).get('source') or '') == 'chapter_check')" in SRC
     import chapter_audio as CA
-    assert "if sil is None and cache_only(): return None" in open(CA.__file__, encoding='utf-8').read()
+    assert "if sil is None and cache_only() and not rp: return None" in open(CA.__file__, encoding='utf-8').read()
 
 
 def test_journal_last_knows_who_wrote_the_chapters(tmp_path, monkeypatch):

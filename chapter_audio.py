@@ -39,6 +39,37 @@ def cache_only(now=None):
     if CACHE_ONLY: return True
     if NIGHT_ONLY: return not audio_window_open(now)
     return False
+# F671 (user 2026-12-13): fresh imports sit on the cache pool until the mover (02:00) - reading them by day spins up no array disk.
+# The host's cache copy of the library (/mnt/dl_cache/data/media/books, mounted read-only at CACHE_BOOKS_ROOT) is read at ANY time for a
+# file that is there under the same relative path; every other file keeps the 02:00-06:00 rule. The /data path is never touched for it.
+CACHE_BOOKS_ROOT = os.getenv('CACHE_BOOKS_ROOT', '/cache_books') or '/cache_books'
+DATA_BOOKS_ROOT = os.getenv('DATA_BOOKS_ROOT', '/data/media/books') or '/data/media/books'
+
+
+def cache_path(path):
+    """F671: the cache-pool copy of an ABS audio path (/data/media/books/<rel> -> CACHE_BOOKS_ROOT/<rel>) when it exists, else None
+    (mount missing, file already moved to the array, path outside the library root)."""
+    p_, root_ = str(path or ''), DATA_BOOKS_ROOT.rstrip('/') + '/'
+    if not p_.startswith(root_) or not os.path.isdir(CACHE_BOOKS_ROOT): return None
+    rel_ = os.path.normpath(p_[len(root_):])
+    if rel_.startswith('..') or os.path.isabs(rel_): return None
+    c_ = os.path.join(CACHE_BOOKS_ROOT, rel_)
+    return c_ if os.path.isfile(c_) else None
+
+
+def read_path(path):
+    """F671: the path to read / stat for an audio file - the cache copy when there is one, else the ABS path."""
+    return cache_path(path) or path
+
+
+def audio_blocked(item_data, now=None):
+    """F671: True when the book's audio may NOT be read now - outside the window (cache_only) and not every playable file is on the
+    cache pool. Per file: a book whose files all sit on the cache is read at any time."""
+    if not cache_only(now): return False
+    afs = [a for a in ((item_data or {}).get('media') or {}).get('audioFiles') or [] if not a.get('exclude')]
+    return not afs or not all(cache_path((a.get('metadata') or {}).get('path')) for a in afs)
+
+
 FILE_TIMEOUT = int(os.getenv('CHAPTER_AUDIO_TIMEOUT', 1800) or 1800)  # seconds per audio file (a 40 h m4b takes ~2 min)
 RE_GENERIC = re.compile(r'(?i)^\s*(?:(?:chapter|kapitel|track|part|teil|cd|disc|section|file|titel)\s*)?[\divxlc]+(?:\s*[-:.]\s*\d+)?\s*$|^\s*$')
 # F378 (2nd pre-deploy review): Audible front-matter sections - never the name of a book's first real chapter
@@ -109,7 +140,7 @@ def audio_files(item_data):
     out = []
     for a in afs:
         p = (a.get('metadata') or {}).get('path')
-        if not p or not os.path.isfile(p): return None
+        if not p or not (cache_path(p) or os.path.isfile(p)): return None  # F671: a cache copy is checked there, never on /data
         out.append((p, float(a.get('duration') or 0)))
     return out or None
 
@@ -149,16 +180,17 @@ def book_silences(item_data, cache_dir):
     for path, dur in files:
         # code loop 2026-12-01 (F140): a file moved away under the run (in-place swap by the chain, nightly m4b conversion: ABS still lists
         # the old parts) raised here - a book error + strike instead of 'no pause evidence now' (asked again next time)
-        try: st = os.stat(path)
+        rp = cache_path(path)  # F671: the cache-pool copy (read at any time); the pause-cache key stays the ABS path + size + mtime
+        try: st = os.stat(rp or path)
         except OSError: return None
         ck = os.path.join(cache_dir, hashlib.sha1(f"{path}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest() + '.json')
         sil = None
         try:
             with open(ck, encoding='utf-8') as f: sil = [tuple(x) for x in json.load(f)]
         except (OSError, ValueError): pass
-        if sil is None and cache_only(): return None  # (daytime checks: no audio is read, only the pauses measured before)
+        if sil is None and cache_only() and not rp: return None  # (daytime checks: no audio is read, only the pauses measured before)
         if sil is None:
-            sil = file_silences(path)
+            sil = file_silences(rp or path)
             if sil is None: return None
             if len(sil) < 3 and dur > 1800:
                 # audit 2026-11-28 ('White Wolf': 17 h, 0 pauses cached): no measurable pauses in a long file (noise floor above the

@@ -1239,10 +1239,33 @@ def seq_narrows667(cur, new):
     return len(nums_(cur)) >= 2 and len(nums_(new)) < 2
 
 
-def audible_verified666(abs_dur, narrators, aud):
-    """F666 A: the Audible edition is VERIFIED as this recording - runtime within 2 min AND a shared narrator (user 2026-12-13)."""
+def audible_verified666(abs_dur, narrators, aud, title=None, asin=None):
+    """F666 A: the Audible edition is VERIFIED as this recording - runtime within 2 min AND a shared narrator (user 2026-12-13);
+    F671: or runtime to the minute + the title + the import's own ASIN / a cast list (runtime_title671)."""
     rt_ = (aud or {}).get('runtime_sec')
-    return bool(abs_dur and rt_ and abs(abs_dur - rt_) <= 120 and narr_keys(narrators) & narr_keys((aud or {}).get('narrators_raw')))
+    if bool(abs_dur and rt_ and abs(abs_dur - rt_) <= 120 and narr_keys(narrators) & narr_keys((aud or {}).get('narrators_raw'))): return True
+    return runtime_title671(abs_dur, narrators, aud, title, asin)
+
+
+RE_ETAL671 = re.compile(r'(?i)\s*,?\s*\b(?:et\s+al\.?|and\s+others|u\.\s*a\.)\s*$')
+RE_TITLE_TAIL671 = re.compile(r'(?i)\s*[(\[]\s*(?:anthology|audio|audio\s+edition|unabridged(?:\s+edition)?)\s*[)\]]\s*$')
+
+
+def runtime_title671(abs_dur, narrators, aud, title, asin):
+    """F671 (live 2026-12-13 'Unfettered [anthology]', B00HJCEGKM: import narrators 'Scott Brick, … Jonathan Davis et al.', Audible's
+    recording Peter Ganim, Marc Vietor …, runtime +0.0 s): the Audible edition is also VERIFIED without a shared narrator when
+    - the runtime agrees to Audible's minute (Audible gives whole minutes: within 60 s),
+    - the title is Audible's (normalised, an '[anthology]' / '(audio)' tail and a ': subtitle' ignored), and
+    - the ASIN came with the import (= Audible's product) or the import's narrator list is a cast / 'et al.' list.
+    Same-length other editions of one title by other readers are what the narrator rule guards against - here the import itself
+    named this product, or its narrator list says it is incomplete."""
+    rt_ = (aud or {}).get('runtime_sec')
+    if not (abs_dur and rt_ and abs(abs_dur - rt_) <= 60 and title and (aud or {}).get('title_raw')): return False
+    t_ = lambda x_: normalize_title_text(RE_TITLE_TAIL671.sub('', str(x_ or '')).split(':')[0])
+    if not t_(title) or t_(title) != t_(aud.get('title_raw')): return False
+    nl_ = [str(n_) for n_ in narrators or [] if n_]
+    cast_ = any(RE_ETAL671.search(n_) or name_key(n_) in ('fullcast', 'afullcast', 'various') for n_ in nl_)
+    return bool(cast_ or (asin and str(asin).strip().upper() == str(aud.get('asin') or '').strip().upper()))
 
 
 def folder_number666(item_data):
@@ -2376,6 +2399,66 @@ def verified_recording(abs_dur, abs_narrators, abs_authors, aud):
     if any(n for n in (abs_narrators or [])): return False
     n = lambda xs: {_k_ for x in (xs or []) if x and (_k_ := name_key(x))}
     return bool(abs_authors and (match_author(abs_authors, ', '.join(aud.get('authors_raw') or [])) or n(abs_authors) & n(aud.get('narrators_raw'))))
+
+def series_fix671(sers, title, subtitle):
+    """F671 (live Unfettered II / III, NEW books): (1) a series without number whose name + ' <N>' / ' <roman N>' is the whole title
+    takes N ('Unfettered II' -> 'Unfettered' #2); (2) with 2+ series, one whose name is the whole subtitle (a leading 'New' / '(New)'
+    ignored) goes - Audible's 'Tales by Masters of Fantasy' #3 beside 'Unfettered' #3. Returns (new list, log lines)."""
+    out, why = [], []
+    t_ = re.sub(r'\s+', ' ', str(title or '')).strip()
+    for x in sers or []:
+        if isinstance(x, dict) and str(x.get('name') or '').strip() and not str(x.get('sequence') or '').strip():
+            m_ = re.fullmatch(re.escape(str(x['name']).strip()) + r'(?:\s*[,:]\s*|\s+)(?:(?:book|vol\.?|volume|#)\s*)?(\d{1,3}|[IVXLCivxlc]{1,6})', t_, re.I)
+            if m_:
+                n_ = strip_lead0(m_.group(1)) if m_.group(1).isdigit() else roman_int(m_.group(1).upper())
+                if n_:
+                    x = dict(x, sequence=str(n_)); why.append(f"Series '{x['name']}': #{n_} from the title '{t_}'")
+        out.append(x)
+    sk_ = re.sub(r'^(?:\(?new\)?\s+)', '', normalize_title_text(subtitle or '')) if subtitle else ''
+    if sk_ and len(out) >= 2:
+        rep_ = [x for x in out if isinstance(x, dict) and normalize_title_text(x.get('name')) == sk_]
+        if rep_ and len(rep_) < len(out):
+            out = [x for x in out if x not in rep_]
+            why += [f"Series '{x['name']}' removed: it only repeats the subtitle" for x in rep_]
+    return out, why
+
+
+_LBL671 = r"(?:novella|novelette|novel|short\s+story|side\s+story|story|book|volume|vol\.?|part|prequel|companion|bonus|episode|folge|band|teil|buch|#)"
+
+
+def sub_series_label671(sub, sers):
+    """F671: (series entry, number or None) when the subtitle is only a series name of the book + label words / numbers
+    ('Masked Men Novella' on 'Masked Men', 'New Beginnings M/M Sci-Fi Fantasy Universe 2.5 and 2.6' -> '2.5-2.6', 'The Eburosi Chronicles, 16',
+    'Maarten S. Sneijder und Sabine Nemez 5' on a series sharing the name's words); else None. A subtitle that IS the bare series name
+    or keeps other words is no label here."""
+    s_ = re.sub(r'\s+', ' ', str(sub or '')).strip()
+    m_ = re.fullmatch(r"(?i)(?P<h>.+?)(?P<t>(?:[\s,:#–—-]+(?:" + _LBL671 + r"|\d{1,4}(?:\.\d{1,2})?(?:\s*(?:and|&|-|–|,)\s*\d{1,4}(?:\.\d{1,2})?)?))+)\s*", s_)
+    if not m_ or len(m_.group('h')) < 3 or re.search(r'[()\[\]]', m_.group('h')): return None  # an edition bracket: a real line (F472)
+    nums_ = re.findall(r'\d{1,4}(?:\.\d{1,2})?', m_.group('t'))
+    q_ = (strip_lead0(nums_[0]) + ('-' + strip_lead0(nums_[-1]) if len(nums_) > 1 else '')) if nums_ else None
+    hk_ = plain_key(re.sub(r'(?i)^an?\s+', '', m_.group('h')))  # 'A Masked Men Novella'
+    hw_ = {w_ for w_ in re.findall(r"[^\W\d_]{3,}", m_.group('h').lower()) if w_ not in ('the', 'and', 'und', 'der', 'die', 'das')}
+    for x in sers or []:
+        if not isinstance(x, dict) or not str(x.get('name') or '').strip(): continue
+        nk_ = plain_key(re.sub(r'(?i)\s+(?:series|saga|reihe|serie)$', '', str(x['name']).strip()))
+        nw_ = {w_ for w_ in re.findall(r"[^\W\d_]{3,}", str(x['name']).lower())}
+        same_ = hk_ == nk_ or hk_ == plain_key(x['name'])
+        # a person-pair label ('Maarten S. Sneijder und Sabine Nemez 5'): its number IS the series number and 2+ name words are in the series
+        pair_ = bool(nums_) and len(nums_) == 1 and strip_lead0(nums_[0]) == strip_lead0(str(x.get('sequence') or '').strip()) \
+            and len(hw_ & nw_) >= 2 and len(hw_ & nw_) >= len(nw_) - 1
+        if same_ or pair_: return x, q_
+    return None
+
+
+def punct_only671(cur, aud):
+    """F671: Audible's title has the same words in the same case and only ADDS punctuation (',' ';' ':' '!' '?' apostrophes) -
+    'So Long and Thanks for All the Fish' -> 'So Long, and Thanks for All the Fish'. Letters / '&' / spaces differing never count."""
+    pc_ = ",;:!?'’"
+    c_, a_ = str(cur or '').strip(), str(aud or '').strip()
+    if not c_ or not a_ or c_ == a_: return False
+    sq_ = lambda x_: re.sub(r'\s+', ' ', ''.join(ch for ch in x_ if ch not in pc_)).strip()
+    return sq_(c_) == sq_(a_) and sum(ch in pc_ for ch in a_) > sum(ch in pc_ for ch in c_)
+
 
 def new_book_title_ok(abs_t, aud_t, folder_t=None):
     """A NEW book takes Audible's title of the verified recording - except when Audible only appends marketing words without a number
@@ -5291,7 +5374,12 @@ def title_junk667(t, authors=None, series=None, lang=None):
             x = m.group(3).strip()
             x = re.sub(r'(?i)\s+:\s+(?:the|an?)\s+[^:()]{0,40}\b(?:thriller|romance|mystery|novel|suspense)\s*$', '', x).strip() or x
     if x != x0: x = re.sub(r'\s*[:,;–—-]+$', '', x).strip() or x  # 'Uniform Scandal: (… Series Book 2)' -> 'Uniform Scandal'
+    # F671 (g37 B0F67QS6QS): '- 10 Year Anniversary Edition' goes as one unit (with its dash)
+    x = re.sub(r'(?i)\s*[-–—:,]?\s*\(?\b\d{1,3}(?:st|nd|rd|th)?[\s-]+years?\s+anniversary\s+edition\)?\s*$', '', x).strip() or x
     x = re.sub(r'(?i)\s+\d{1,3}(?:st|nd|rd|th)\s+anniversary\s+edition\b', '', x).strip()
+    # F671 (live 'Unfettered [anthology]', g35 'The Secret Carp (audio)', B0FHJPH3KL '… Black and White Variant Cover Edition')
+    x = RE_TITLE_TAIL671.sub('', x).strip() or x
+    x = re.sub(r'(?i)\s+(?:(?:black\s+(?:and|&)\s+white|full[\s-]colou?r|alternate|alt\.?|special|limited)\s+)?variant\s+cover\s+edition\s*$', '', x).strip() or x
     x = re.sub(r'(?i)\s*\(illustrated(?:\s+[^\W\d_]+){0,3}\)\s*$', '', x).strip() or x
     if str(lang or '').lower().startswith(('german', 'deutsch', 'de')) and re.match(r'^[^:()]{2,}:\s', x):  # '<prefix>: <name> (Buch N): …' only
         x = re.sub(r'(?i)\s*\((?:buch|band|teil)\s+\d{1,4}\)\s*:\s*(?:eine?\s+)?[^:()]{0,60}\b(?:serie|reihe|saga)\s*$', '', x).strip() or x
@@ -11693,6 +11781,7 @@ def process_queue(work_queue, history, failed, recheck):
                 lbl651_t = None  # F651: the label title '<Name> N' written with a series filled from '#N' / 'Book N' (series_cleanup compares with it)
                 lib_ok_ = recent_ or NEW_RULES_LIBRARY  # rules of the library audit 2026-11-28 (see NEW_RULES_LIBRARY)
                 new_book = recent_ and (key not in history or key in NEW_PENDING)
+                asin671_ = str(((item_data.get('media') or {}).get('metadata') or {}).get('asin') or '').strip()  # F671: the ASIN the import came with
                 # new-books test 2026-11-16: a new book whose first run found no ASIN was no 'new book' in the run that found it (history
                 # entry): it stays new until its metadata were synced with a verified ASIN once
                 if new_book:
@@ -12271,7 +12360,8 @@ def process_queue(work_queue, history, failed, recheck):
                             # import 2026-11-28 (Shadow and Bone, tag title 'Alina Starkov Trilogy', 30 min of extras): the folder names exactly
                             # Audible's title, same narrator, runtime within 10 % - the folder title is the book's title
                             or (asin_by_folder_title and narr_keys(meta.get('narrators')) & narr_keys(aud_data.get('narrators_raw'))
-                                and abs_dur and aud_data.get('runtime_sec') and abs(abs_dur - aud_data['runtime_sec']) <= 0.10 * aud_data['runtime_sec'])):  # Bee Speaker: 3 narrators, file 5 min shorter
+                                and abs_dur and aud_data.get('runtime_sec') and abs(abs_dur - aud_data['runtime_sec']) <= 0.10 * aud_data['runtime_sec'])
+                            or runtime_title671(abs_dur, meta.get('narrators'), aud_data, title, asin671_)):  # F671 (Unfettered [anthology]); Bee Speaker: 3 narrators, file 5 min shorter
                         # user 2026-11-15: a NEW book's title comes from its file tags ('Book 20 - Volume 07 - Part 06 - Memory's Flame - The
                         # Wandering Inn Series', 'Crow's Fortune - Ramón de Ocampo', 'Zero Enigma'): the verified recording's Audible title.
                         # A format label goes ('(Unabridged)', '(Light Novel)'); a missing subtitle comes from Audible.
@@ -12302,6 +12392,10 @@ def process_queue(work_queue, history, failed, recheck):
                         # (brackets dropped) - the bracketed junk made it 'the same title' and it stayed
                         brj_ = not same_lbl and bracket_junk639(cur_, aud_nb_)
                         new_t = cur_ if same_lbl or (normalize_title_text(aud_nb_) == normalize_title_text(cur_) and not brj_) or not new_book_title_ok(cur_, aud_nb_, folder_book_title(item_data)) else aud_nb_
+                        if new_t == cur_ and not same_lbl and punct_only671(cur_, aud_nb_):
+                            # F671 (live 'So Long and Thanks for All the Fish', B002V1AGC8): the same words, Audible adds punctuation -> Audible's
+                            logging.info(f"        ✏️ Title '{cur_}': Audible's punctuation '{aud_nb_}'")
+                            new_t = aud_nb_
                         kp_ = series_prefix_title(new_t, cur_, aud_ser_) if new_t != cur_ else None
                         cur_c_ = cur_
                         if not kp_ and new_t != cur_ and (cur_c_ := audible_title_label_cut(cur_, aud_ser_)) != cur_:
@@ -12457,7 +12551,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # tagline (F579 / F644) and a subtitle that is part of Audible's title stay
                         if new_book and meta.get('subtitle') and 'subtitle' not in abs_updates and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
                                 and not item.get('_manual_trigger') \
-                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data) \
+                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_) \
                                 and (s666_ := audible_subtitle666(meta['subtitle'], aud_data.get('title_raw'), aud_data.get('subtitle_raw'), nb_s_)) is not None \
                                 and s666_ != meta['subtitle'] and normalize_title_text(s666_) != normalize_title_text(abs_updates.get('title', title)) \
                                 and not (s666_ == '' and _sl(abs_updates.get('title', title) or '', aud_ser_)):  # F617: a label title ('Black Summoner: Volume 2') keeps the volume's name
@@ -13308,7 +13402,7 @@ def process_queue(work_queue, history, failed, recheck):
                         cur_h_ = hint_g_ + list(current_genres)
                         _TL.gone666b = {}  # F666b (per thread = per book): no list of the previous book
                         if new_book and current_genres and not item.get('_manual_trigger') and (md_raw.get('ladders') or new_genres_list) \
-                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data):
+                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_):
                             # F666 A (user 2026-12-13): a NEW book's genres from ABS's own match / the file tags that the VERIFIED Audible
                             # edition does not give are no 'existing specific genres' - only Audible's (ladders, categories, hints) count
                             from abs_series import canonical_genre as _cg666
@@ -13588,7 +13682,7 @@ def process_queue(work_queue, history, failed, recheck):
                                             existing['sequence'] = s_seq
                                         elif new_book and s_seq and 'lock_series' not in tags and not item.get('_manual_trigger') and not folder_number666(item_data) \
                                                 and not seq_narrows667(existing['sequence'], s_seq) \
-                                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data) \
+                                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_) \
                                                 and not {t_.split('|')[0] for t_ in SEQ_TITLES.get((lib_id, str(existing['name']).strip().lower(), str(s_seq).strip()), ())} - {normalize_title_text(title)}:
                                             # F666 A (user 2026-12-13): a NEW book's number from the file tags / ABS's match against the VERIFIED Audible
                                             # edition (no folder number to cross-check, the number is free in the library) -> Audible's
@@ -13684,7 +13778,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 new_list = [x for x in new_list if x not in ux665_]
                                 logging.info(f"        🧹 Series {', '.join(repr(x['name']) for x in ux665_)} removed (no number, not on Audible, no other volume here, not in the title; Audible's numbered series is there)")
                             if new_book and 'lock_series' not in tags and not item.get('_manual_trigger') \
-                                    and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data):
+                                    and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_):
                                 # F666 A (user 2026-12-13): the VERIFIED Audible edition decides a NEW book's series - one Audible does not list
                                 # and nothing in the library backs goes (a numbered one only next to Audible's own; else the review list)
                                 d666_, r666_ = audible_series666(new_list, aud_names, abs_updates.get('title', title), authors, lib_id, key, same)
@@ -13703,6 +13797,13 @@ def process_queue(work_queue, history, failed, recheck):
                                     logging.info(f"        ⚠️ Book folder number {fq666_} differs from Audible's #{', #'.join(sorted(aq666_))}: review list")
                                     add_review(key, title, 'series', f"folder {fq666_} / Audible #{', #'.join(sorted(aq666_))}",
                                                "the book folder's number differs from Audible's series number of the verified recording - which one is right?")
+                            if new_book and new_list and not ({'lock_series', 'lock_all'} & set(tags)) and not item.get('_manual_trigger'):
+                                # F671 (live Unfettered II / III): Audible's series without a number + the title '<series> <N / roman N>' -> N;
+                                # a 2nd series that only repeats the subtitle ('Tales by Masters of Fantasy' #3 next to the subtitle
+                                # '(New) Tales by Masters of Fantasy') goes
+                                new_list, why671_ = series_fix671(new_list, abs_updates.get('title', title),
+                                                                  abs_updates.get('subtitle', meta.get('subtitle')) or aud_data.get('subtitle_raw'))
+                                for w_ in why671_: logging.info(f"        🔢 {w_}")
                             if same_book and aud_data.get('subtitle_raw'):
                                 # round 5 (2026-11-09): Audible's subtitle names the book's series and number ('Legend of Drizzt: Companions Codex,
                                 # Book 3') while ABS has another number nobody else holds there (#100): the subtitle's number
@@ -13735,6 +13836,19 @@ def process_queue(work_queue, history, failed, recheck):
                                 logging.info(f"        🔢 Series '{new_list[0]['name']}': #{q664_} (the subtitle label '{s664_}'; Audible gives no number)")
                                 abs_updates['subtitle'] = ''
                                 log_updates.append(f"Subtitle: '{s664_}' -> '' (the series label, its number went to the series)")
+                            # F671 (review300_g36 #198 'Masked Men Novella', #222 'New Beginnings … Universe 2.5 and 2.6', B0GMS1766B 'The Eburosi
+                            # Chronicles, 16'; live Todesmal 'Maarten S. Sneijder und Sabine Nemez 5'): a NEW book's subtitle that is only the
+                            # series name + label words / numbers goes; the numbers fill an empty series number
+                            if new_book and new_list and not ({'lock_series', 'lock_subtitle', 'lock_title', 'lock_all'} & set(tags)) \
+                                    and (s671_ := (abs_updates.get('subtitle', meta.get('subtitle')) or '').strip()) \
+                                    and (sl671_ := sub_series_label671(s671_, new_list)) is not None:
+                                x671_, q671_ = sl671_
+                                if q671_ and not str(x671_.get('sequence') or '').strip():
+                                    new_list = [dict(x, sequence=q671_) if x is x671_ else x for x in new_list]
+                                    logging.info(f"        🔢 Series '{x671_['name']}': #{q671_} (the subtitle label '{s671_}')")
+                                abs_updates['subtitle'] = ''
+                                log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
+                                log_updates.append(f"Subtitle: '{s671_}' -> '' (only the series name + label '{x671_['name']}')")
                             # a number that three or more DIFFERENT books share is rescan junk ('Mushoku Tensei Web Novel' #3 on 18 books):
                             # when Audible's series of the same recording was added, the junk series goes
                             junk = [x for x in new_list if x in base_list and x.get('sequence')
@@ -13905,6 +14019,18 @@ def process_queue(work_queue, history, failed, recheck):
                             and (nd665_ := list(dict.fromkeys(narr_degree665(n_) for n_ in meta['narrators'] if isinstance(n_, str)))) != list(meta['narrators']):
                         abs_updates['narrators'] = nd665_  # F665: an earlier run wrote Audible's 'PhD' form - the name without the degree
                         log_updates.append(f"Narrators: {meta['narrators']} -> {nd665_} (no degree after a name)")
+                    if new_book and meta.get('narrators') and 'lock_narrators' not in tags and 'narrators' not in abs_updates \
+                            and any(RE_ETAL671.search(str(n_ or '')) for n_ in meta['narrators']):
+                        # F671 (live 'Unfettered [anthology]': 'Scott Brick, Nick Podehl, Dina Pearlman, Jonathan Davis et al.'): an incomplete
+                        # import list - Audible's cast when its recording is verified by runtime + title, else the names without ' et al.'
+                        if aud_narr and runtime_title671(abs_dur, meta['narrators'], aud_data, title, asin671_):
+                            et671_ = list(aud_narr); why671_ = "the import's list was incomplete ('et al.'); Audible's cast of the same recording"
+                        else:
+                            et671_ = [y_ for y_ in dict.fromkeys(RE_ETAL671.sub('', str(n_ or '')).strip() for n_ in meta['narrators']) if y_]
+                            why671_ = "no ' et al.'"
+                        if et671_ and et671_ != list(meta['narrators']):
+                            abs_updates['narrators'] = et671_
+                            log_updates.append(f"Narrators: {meta['narrators']} -> {et671_} ({why671_})")
                     if aud_narr and not meta.get('narrators') and same_rec_fill_:  # F445
                         if 'lock_narrators' in tags: logging.info(f"        🔒 Narrators Update Skipped (Locked): {aud_narr}")
                         else:
@@ -14136,7 +14262,9 @@ def process_queue(work_queue, history, failed, recheck):
                         co_close_ = bool(lib_ok_ and abs_dur and aud_data.get('runtime_sec') and abs(abs_dur - aud_data['runtime_sec']) <= 300
                                          and _nn(meta.get('narrators')) & _nn(aud_data.get('narrators_raw'))
                                          and title_sim_head(title, aud_data.get('title_raw') or '') >= 0.9)
-                        if co_maybe and not co_ and 'lock_authors' not in tags and (same_recording(abs_dur, meta.get('narrators'), aud_data) or co_series_ or co_close_):
+                        if co_maybe and not co_ and 'lock_authors' not in tags and (same_recording(abs_dur, meta.get('narrators'), aud_data) or co_series_ or co_close_
+                                                                 or (new_book and runtime_title671(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_))):
+                            # F671 (live 'Unfettered [anthology]'): the recording verified by runtime + title + the import's ASIN / cast list
                             # import 2026-11-28 ('Dragons of Autumn Twilight': Weis only, Audible 'Margaret Weis, Tracy Hickman', file 26 min off):
                             # authors belong to the BOOK - another recording of it still names them when the co-author is already credited on
                             # another book of the same series in the library (Dragons of Spring Dawning)
@@ -14418,7 +14546,7 @@ def process_queue(work_queue, history, failed, recheck):
                             a_ok_, a_why_ = audio_chapters(iid, key, title, item_data, chs0_, abs_dur, ach_)
                             if a_ok_: stats['chapters'] += 1; ch_done_ = True
                             else: logging.info(f"        ℹ️ Audible's chapters not taken: recording not verified; pauses: {a_why_}")
-                        if not a_ok_ and a_why_ == 'the audio file cannot be read here' and __import__('chapter_audio').cache_only():
+                        if not a_ok_ and a_why_ == 'the audio file cannot be read here' and __import__('chapter_audio').audio_blocked(item_data):  # F671: per file
                             # F409 (F404 review): by day the pauses are not read (cache only) - the night run decides; no review entry (the
                             # chain reads a 'chapters' entry of a book with ASIN as a download order)
                             logging.info("        ℹ️ Chapters: pauses are read at night only - decided by the next night run")
@@ -14525,7 +14653,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 ch_done_ = True
                             elif not new_chs:
                                 logging.info(f"        ℹ️ Audible's chapters not taken: {why_c}" + (f"; pauses: {au_[1]}" if 'lock_chapters' not in tags else ''))
-                                if poor in ('no chapters', 'a single chapter') and __import__('chapter_audio').cache_only() and 'lock_chapters' not in tags and au_[1] == 'the audio file cannot be read here':
+                                if poor in ('no chapters', 'a single chapter') and __import__('chapter_audio').audio_blocked(item_data) and 'lock_chapters' not in tags and au_[1] == 'the audio file cannot be read here':
                                     logging.info("        🌙 no entry: the file's pauses are measured only at night (02:00-06:00) - the night run decides")  # F505 (round 53, like F409)
                                 elif poor in ('no chapters', 'a single chapter') and why_c != 'Audible lists a single chapter too':  # user 2026-11-10: books WITHOUT chapters that cannot be matched go on the list
                                     add_review(key, title, 'chapters', poor, f"the book has no chapters and Audible's do not fit reliably ({why_c}) - add them in ABS (Edit > Chapters)")
@@ -14873,7 +15001,7 @@ def process_queue(work_queue, history, failed, recheck):
                             logging.info(f"        👥 Authors: {base_} -> {new_a} (co-author on Audible for this recording){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                 if new_book and not auth_wr_ and aud_data and aud_data.get('meta_raw') and not skip_meta and not aud_data.get('related_edition') \
                         and 'lock_authors' not in tags and not item.get('_manual_trigger') \
-                        and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data):
+                        and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_):
                     # F666 A (user 2026-12-13): a NEW book's extra author from the file tags / ABS's match that the VERIFIED Audible edition
                     # does not credit goes (only next to an author Audible does credit)
                     base666_ = [x.get('name') if isinstance(x, dict) else x for x in (meta.get('authors') or [])]

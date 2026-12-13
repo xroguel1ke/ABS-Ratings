@@ -126,7 +126,7 @@ def test_wiring():
     for frag in ('audible_subtitle666(meta[\'subtitle\']', 'audible_series666(new_list, aud_names', 'audible_authors666(base666_',
                  "Genres {gone666_} of the import are not taken over"):
         assert frag in SRC
-    assert SRC.count('audible_verified666(abs_dur, meta.get(\'narrators\') or folder_narrators(item_data), aud_data)') == 5
+    assert SRC.count('audible_verified666(abs_dur, meta.get(\'narrators\') or folder_narrators(item_data), aud_data, title, asin671_)') == 5  # F671: + title / import ASIN
     # B: a Hardcover-only series on a new book needs backing, else the review list
     assert 'and (hcok666_ := True) and not (new_book and not hc_series_verified665(' in SRC
     assert "if hcok666_ and 'series' not in upd_ and new_book:" in SRC

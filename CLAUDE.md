@@ -758,6 +758,49 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F671 (batch 26, live import 'Unfettered' 2026-12-13 + reviews review300_g35 / g36 / g37; NEW books in practice). (P1) runtime_title671:
+  audible_verified666 (all five F666 sites), the new-book title step and the co-author add also accept the Audible edition WITHOUT a shared
+  narrator when the runtime agrees to Audible's minute (<= 60 s; the API gives whole minutes), the title is Audible's (normalised, an
+  '[anthology]' / '(audio)' tail and a ': subtitle' ignored) and the import came with exactly this ASIN (asin671_ = the item's ASIN before
+  this run) or its narrator list is a cast / ' et al.' list (live 'Unfettered [anthology]' B00HJCEGKM: import narrators 'Scott Brick … Jonathan
+  Davis et al.', Audible Peter Ganim / Marc Vietor …, +0.0 s - nothing was taken). Narrators with ' et al.' on a new book: Audible's cast when
+  runtime_title671 holds, else the names without ' et al.' (RE_ETAL671). title_junk667 cuts ' [anthology]' / '(audio)' / '(Audio Edition)' /
+  '(Unabridged)' tails, '… (Black and White) Variant Cover Edition', '- N Year Anniversary Edition' as one unit (also _ED_WORD642: B0F67QS6QS
+  '… - 5 Year'). series_fix671 (new books, series step): a series without number + title '<series> <N / roman N>' -> N (Unfettered II / III);
+  with 2+ series one whose name is the whole subtitle (a leading 'New' ignored) goes ('Tales by Masters of Fantasy' #3). punct_only671: a new
+  book's title takes Audible's punctuation when Audible only ADDS ',;:!?'' to the same words (So Long, and Thanks for All the Fish; lock_title
+  respected; '&' / case never). sub_series_label671 (series step): a subtitle that is only a series name of the book + label words / numbers
+  goes, the numbers fill an EMPTY number ('Masked Men Novella', '… Universe 2.5 and 2.6' -> '2.5-2.6', 'The Eburosi Chronicles, 16', Todesmal
+  'Maarten S. Sneijder und Sabine Nemez 5' on 'Sneijder & Nemez' #5 - 2+ name words + the own number). (P2) chapter_audio.cache_path /
+  read_path / audio_blocked: CACHE_BOOKS_ROOT (default /cache_books = host /mnt/dl_cache/data/media/books, read-only) - a file under
+  DATA_BOOKS_ROOT (/data/media/books) whose relative path exists there is read at ANY time from the cache path (the /data path is not touched
+  for it); every other file keeps the 02:00-06:00 rule; no mount -> old behaviour. The pause cache key stays '<ABS path>|size|mtime' (size /
+  mtime of the copy actually read - the mover keeps both). abs_ratings' 'pauses are read at night only' messages (F409 / F505) use the
+  per-book audio_blocked(item_data). (P3) genre_fix670: (a) also a Criminology / Violence in Society / Forensic Science ladder when the text
+  names real cases (RE_TC670 + 'unsolved homicides', "missing persons' cases"; B0HCDC3PVS, B0DSCJTF3F); (d) ONE fiction ladder, a 2+ level
+  ladder of a study root (History, Religion & Spirituality, Politics & Social Sciences, Arts & Entertainment, Money & Finance, Computers,
+  Science, Business), a study word (RE_STUDY671: 'Comprehensive Account / Investigation', 'an exploration', 'Investigation into', 'Unraveling
+  the Legend', 'An Account of', 'study', '<X> explores / investigates one of / the history …', 'reflections', 'A Quick Read', 'Essay on',
+  'Exploring', 'conspiracy theories', 'Top N Films', 'A History of') in the title / subtitle (or the summary opening - not for a
+  historical / biographical fiction ladder), no novel / mystery / thriller / tale word, not Poetry / Essays / Drama / Classics / Comedy ->
+  the fiction ladder goes (g36 B0GHS4YQMZ, B0H7XDMXYL, B0CY8JNVQ8; g37 Bell Witch, Enfield, Oxfordshire UFO, Ancient Egypt, Dyatlov,
+  Tartaria, Pyramid 137, Deep State Real Estate, My Journey's End; 'Justifying the Means' stays Thriller). 'Literature & Fiction > African
+  American / Latino American' as the only fiction ladder + a fiction / novel word, no biography / criticism / essays ladder -> 'Literary
+  Fiction' added (B0GX7S2PKR). AUDIENCE_NF648 + 'Education & Learning' (Teen > Education & Learning is no fiction, B0GW7BKJX4). (P4)
+  noseries_name657: 'The <Name> Series' (with 'of' / 'and' inside) -> series 'The <Name>' (The River, The Herbal Path, The Last
+  Revolutionary, The Canon of Daoist Magic) and a '(<Name> Collection)' bracket -> that unnumbered series (B0GNN9QXWQ); kind / box-set /
+  prequel names never. noseries_label644: no trailing '.' on a built name ('Pete & Tom Series.', 'Frederick Courteney Selous.'; 'Vol.' /
+  'St.' / initials stay). (P5) RE_EDITION_ONLY642: '(annotated)' / 'Illustrated Edition' alone is an edition line (B0H72CRWLT subtitle
+  goes). find_author_fixes: on a count tie a word like 'PAul' (two capitals + lower case) loses to the normal form (B0HHYQJGMT /
+  B0HHYFK7TH 'Marlowe Paul').
+  Not done: 'The Prequel to X' kept when nothing is built (B0H7K3B9LG), 'Book N' -> title-prefix series (B0F5B9JWKF), 'Vol. N' from the
+  title as the number of a label series (B0H6RGZT7B gets the series, no number), '(Voices for Justice Series, Book 1)' (B0GJ79DXQF),
+  Forensic Mysteries 2 (B0H5Q65ZZ4, no real-case word), 2-fiction-ladder study books (Pope Joan, An Account of Egypt), Songs of Ulster.
+  Library check (snapshot 20261116e + live ABS DB copy 2026-12-13 23:37; libdiff22, gchk / series_genre_fill, lib_check snapshot + live):
+  0 changes on live writes; libdiff: title_junk667 would cut '(Unabridged)' from 1 live title (The Antiquarian's Object of Desire) - the
+  step runs on new books only. Corpus vs HEAD (g35b / g36b / g37b, b26_fresh32-34_base): fresh35 4 books changed, fresh36 11, fresh37 15,
+  fresh32 2, fresh33 1, fresh34 0 - all targeted; fiction genres lost only on the study / true-crime books above. The runtime_title671 path
+  changed no corpus book (narrators agree there). tests/test_f671_batch26.py.
   F670 (batch 25, reviews review300_g32 / g33 / g34; NEW books in practice - the paths act on Audible answers / new-book subtitle and
   title steps). (P1) abs_series.genre_fix670 (called after genre_fix668 in audible_result): a non-fiction book left with ONE fiction
   genre - Audible's bare 'Literature & Fiction' root counted as a 2nd fiction ladder, so F661B / F662B never fired. (a) a 'True Crime'

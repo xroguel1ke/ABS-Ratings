@@ -114,13 +114,13 @@ _PITCH642 = re.compile(r"(?i)^\s*[»„“\"]|[«“\"]\s*[(–-]?\s*(?-i:[A-ZÄ
                        r"gewinner(?:in)?|award|nominiert|f(?:ü|ue)r\s+fans\s+von|for\s+fans\s+of|tiktok\w*|booktok\w*|[\w-]*hype|endlich\s+auf\s+deutsch|"
                        r"verfilm\w*|kinofilm|im\s+kino|prime\s+video|netflix|jetzt\s+auf|auftakt\s+der|neuausgabe|vom\s+autor|von\s+der\s+autorin|"
                        r"liest\s+sich\s+wie|guilty\s+pleasure|perfect\s+(?:christmas\s+)?gift|perfekte\s+geschenk)\b|^\s*\+?\s*bonus\s*:")
-_ED_WORD642 = (r"(?:\d+(?:st|nd|rd|th|\.)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twentieth|[\w-]+\s+anniversary|revised|"
+_ED_WORD642 = (r"(?:\d{1,3}[\s-]+years?\s+anniversary|\d+(?:st|nd|rd|th|\.)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twentieth|[\w-]+\s+anniversary|revised|"
                r"[\w-]*anniversary|centenary|bicentenary|jubilee|dramati[sz]ed|audio|full[-\s]cast|encore|"  # F664: 'Encore Edition' (B0H6NP6HK6)
                # F660A: '20th-Anniversary', 'Centenary', 'Fully Dramatized Audio'
                r"updated|expanded|new|complete|definitive|special|deluxe|collector'?s|classic\s+tales|\d{4}|deutsche|german|english|"
                r"(?:ü|ue)berarbeitete|erweiterte|aktualisierte|neue|fully|completely|thoroughly)")  # F644: 'Fully Revised and Updated Edition'
 _ED_RUN642 = rf"(?:the\s+)?(?:{_ED_WORD642}[\s,&]*(?:(?:and|und)\s+)?)+(?:edition|ausgabe|auflage)"
-RE_EDITION_ONLY642 = re.compile(rf"(?i)^\W*{_ED_RUN642}\W*$")
+RE_EDITION_ONLY642 = re.compile(rf"(?i)^\W*{_ED_RUN642}\W*$|^\W*(?:annotated|illustrated)(?:\s+(?:edition|version))?\W*$")  # F671: "(annotated)" (review300_g36 B0H72CRWLT)
 RE_EDITION_TAIL642 = re.compile(rf"(?i)(?:\s*[,:(]\s*|\s+[-–/]\s+|\s+(?=\d+(?:st|nd|rd|th)\s))\(?\s*{_ED_RUN642}\s*\)?\s*$"
                                 r"|\s*\(\s*(?:re-?issued|re-?issue|revised|updated|expanded|unabridged|ungek(?:ü|ue)rzt|annotated|illustrated)(?:\s*(?:and|&|,)\s*(?:revised|updated|expanded|unabridged|ungek(?:ü|ue)rzt|annotated|illustrated))*\s*\)\s*$")  # F656: also "(Unabridged)" / "(Annotated)" at the end of a subtitle
 _DE_FUNC642 = re.compile(r"(?i)\b(?:der|die|das|und|ein|eine|einer|mit|f(?:ü|ue)r|von|zu|zum|zur|im|ist|nicht|auf|den|dem|des|wie|band|teil|folge)\b|[äöüß]")
@@ -621,6 +621,17 @@ def noseries_name657(sub):
     2-6 words, every word capitalised, no article in front, no kind line ('Cozy Mystery Series', desc_series650, 'EMP Apocalyptic Fiction
     Series') or imprint line ('New Classics Series'), no digit; else None."""
     s = re.sub(r'\s+', ' ', str(sub or '')).strip()
+    # F671 (review300_g36 B0GRC4GCND 'The River Series', g37 'The Herbal Path Series', 'The Canon of Daoist Magic Series', g35 B0GNN9QXWQ
+    # '(Women Missionaries Collection)'): 'The' in front and 'of' / 'and' inside a capitalised name; a '(<Name> Collection)' bracket
+    if (mc_ := re.fullmatch(r"(?:.*\S\s+)?\((?P<n>(?:[A-Z][\w'’&.-]*\s+){1,4}Collection)\)", s)) and not re.search(r'\d', mc_.group('n')) \
+            and not desc_series650(mc_.group('n')) and not re.match(r'(?i)(?:the\s+)?(?:complete|classic|short|story|stories|essential|best)\b', mc_.group('n')):
+        return mc_.group('n')
+    if (mt_ := re.fullmatch(r"The\s+(?P<n>[A-Z][\w'’&.-]*(?:\s+(?:of|and|the|[A-Z][\w'’&.-]*)){0,4})\s+Series", s)) and not re.search(r'\d', s) \
+            and not re.search(r'(?i)\b(?:of|and|the)$', mt_.group('n')) and not desc_series650(s) and not desc_series650(mt_.group('n')) \
+            and not _NOSER_KIND649.match(mt_.group('n')) and len(re.sub(r'\W', '', mt_.group('n'))) >= 4 \
+            and not re.search(r'(?i)\b(?:box\s*sets?|boxsets?|bundles?|omnibus|collection|prequel|sequel)\b', mt_.group('n')) \
+            and not re.search(r'(?i)\b(?:fiction|nonfiction|non-fiction|classics|library|press|editions?|publishing|mystery|mysteries|romance|thriller)$', mt_.group('n')):
+        return 'The ' + mt_.group('n')
     m = re.fullmatch(r"(?P<n>(?:[A-Z][\w'’&.-]*\s+){1,5}[A-Z][\w'’&.-]*)\s+Series", s)
     if not m or re.match(r'(?i)(?:an?|the)\s', s) or re.search(r'\d', s) or desc_series650(s) or desc_series650(m.group('n')) \
             or _NOSER_KIND649.match(m.group('n')) or len(re.sub(r'\W', '', m.group('n'))) < 6 \
@@ -678,6 +689,8 @@ def noseries_label644(sub, _br=True):
     r = _noseries_label644(sub, _br)
     if not r or not r[1]: return r
     name = re.sub(r'[\s,:;&–—-]+$', '', r[1]).strip()
+    # F671 (review300_g37 B0H4SCJRB5 'Book 1 in the Pete & Tom Series.'): no '.' at the end (an abbreviation like 'Vol.' / 'St.' stays)
+    if name.endswith('.') and not re.search(r"(?:^|\s)[A-Za-z]{1,3}\.$|\.\.$|(?:[A-Z]\.){2,}$", name): name = name[:-1].rstrip()
     if len(name) < 3 or re.match(r'(?i)books?\s+\d', name) or _genre_only667(name): return None
     return (r[0], name, r[2])
 
@@ -1878,7 +1891,11 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
         # ('Thefirstdefier' = the same word with the inner capitals lost) - the capitals are information like accents
         flat_ = lambda sp: not re.search(r'[a-z][A-Z]', sp) and any(o_ != sp and o_.lower() == sp.lower() and re.search(r'[a-z][A-Z]', o_) and sum(c.isupper() for c in o_) > sum(c.isupper() for c in sp)
                                for o_ in spellings)
-        canon = sorted(spellings.items(), key=lambda x: (1 if esc_(x[0]) else 0, 0 if fold_accents(x[0]) != x[0] else 1, 1 if flat_(x[0]) else 0, -x[1], x[0]))[0][0]
+        # F671 (review300_g36 B0HHYQJGMT 'Marlowe Paul' -> 'Marlowe PAul', 1:1): on a count tie a word with two capitals before its lower-case
+        # rest ('PAul') loses to the normal capitalisation (acronym-like starts 'TJ', 'DeVito', 'McCabe', 'MacDonald' are no such typo)
+        typo_ = lambda sp: any(re.fullmatch(r"[A-Z]{2}[a-z]{2,}", w_) for w_ in re.split(r"[\s.'’-]+", sp))
+        canon = sorted(spellings.items(), key=lambda x: (1 if esc_(x[0]) else 0, 0 if fold_accents(x[0]) != x[0] else 1, 1 if flat_(x[0]) else 0, -x[1],
+                                                         1 if typo_(x[0]) else 0, x[0]))[0][0]
         for sp in spellings:
             if sp != canon and sp not in fixes and not kept_apart(decisions, 'author', '', sp, canon):
                 fixes[sp] = canon
@@ -2323,7 +2340,8 @@ THEME_NF657 = frozenset({'Biographies & Memoirs', 'LGBTQ+ Studies', 'Parenting &
 # F648 (review h2 #119, 'A Children's History of India': 'Children's Audiobooks > Science & Technology > Mystery & Wonders' counted as
 # FICTION, so History was no main genre): the non-fiction shelves under Audible's audience roots that are no NF_ROOTS name
 AUDIENCE_NF648 = {'Biographies', 'Geography & Cultures', 'Science & Technology', 'Religions', 'History & Culture', 'Politics, Society & Current Events',
-                  'Health, Lifestyle & Relationships', 'Religion & Spirituality'}
+                  'Health, Lifestyle & Relationships', 'Religion & Spirituality',
+                  'Education & Learning'}  # F671 (review300_g37): 'Teen & Young Adult > Education & Learning' is no fiction
 
 
 def fiction_ladder646(lad):
@@ -2941,7 +2959,21 @@ def bare_fic_root668(genre, text='', summary='', other_ladders=()):
 #     'Health & Wellness' ladders, the title / subtitle says essays / self-therapy / motivation / self-help / advice and names no novel /
 #     romance / story -> the fiction ladders go ('WHY … LOVE ITSELF IS SO ILLOGICAL?!: abstract motivation / essays. self-therapy sessions').
 RE_TC670 = re.compile(r"(?i)\btrue[- ]crime\b|\bunsolved\s+(?:and\s+unexplained|myster(?:y|ies)|cases?|crimes?|murders?|killings?)\b|\bhypothes[ie]s\b"
-                      r"|\breal[- ]life\s+(?:cases?|crimes?|murders?|killers?|stories)\b|\bactual\s+cases\b|\bcase\s+files?\b")
+                      r"|\breal[- ]life\s+(?:cases?|crimes?|murders?|killers?|stories)\b|\bactual\s+cases\b|\bcase\s+files?\b"
+                      r"|\bunsolved\s+homicides?\b|\bmissing\s+persons?['’]?\s+cases?\b")  # F671 (review300_g35 #103 B0HCDC3PVS)
+# F671 (review300_g35 #103, g37 5.2 Forensic Mysteries): a criminology / forensic science / violence-in-society ladder counts like 'True
+# Crime' when the text describes real cases (RE_TC670 / true-crime words - never the plain 'true stories' of (a))
+_TC_LIKE671 = frozenset({'Criminology', 'Violence in Society', 'Forensic Science'})
+# F671 (review300_g36 5.2, g37 H2 - 16 books): (d) a study / essay / investigation of a real subject with ONE stray fiction ladder
+_STUDY_ROOTS671 = frozenset({'History', 'Religion & Spirituality', 'Politics & Social Sciences', 'Arts & Entertainment', 'Money & Finance',
+                             'Computers & Technology', 'Science & Engineering', 'Business & Careers'})
+RE_STUDY671 = re.compile(r"(?i)\b(?:comprehensive\s+(?:account|investigation|study|history|analysis)|(?:historical|psychological|scholarly|in[- ]depth)\s+exploration"
+                         r"|an?\s+exploration|investigation\s+into|unrav(?:e)?ll?ing\s+the\s+(?:legend|myth|history|truth|mystery)|an?\s+account\s+of"
+                         r"|(?:this|a|an|the)\s+(?:[\w'’-]+\s+){0,2}?study\b|this\s+(?:book|work|volume)\s+(?:explores|investigates|examines)"
+                         r"|\b(?:explores|investigates|examines)\s+(?:one\s+of|the\s+(?:history|truth|origins?|question|legend|role|evidence)|who|why|how)\b"
+                         r"|(?:reflections|meditations)\b|a\s+quick\s+read|essays?\s+on|exploring\s+(?:the\s+)?\w+|conspiracy\s+theor(?:y|ies)"
+                         r"|top\s+\d+\s+(?:films|movies)|(?:a|the)\s+(?:brief\s+|short\s+|concise\s+)?history\s+of)")
+_AA_LEAF671 = frozenset({'African American', 'Latino American'})
 RE_TC_NOVEL670 = re.compile(r"(?i)\b(?:cozy|cosy|thrillers?|krimis?|detective|whodunn?it|murder\s+mystery|(?:a|an|the)\s+(?:[\w'’-]+\s+){0,3}?mystery)\b")
 RE_SELFHELP670 = re.compile(r"(?i)\b(?:essays?|self[- ](?:therapy|help|care|love|worth|esteem)|motivation(?:al)?|advice|affirmations?|workbook|guide|how\s+to)\b")
 _SELFHELP_ROOTS670 = frozenset({'Relationships, Parenting & Personal Development', 'Health & Wellness'})
@@ -2957,12 +2989,21 @@ def genre_fix670(ladders, text='', summary=''):
     nf2 = [l_ for l_ in nf if len(_nodes661(l_)) >= 2]
     if not fic or not nf: return ladders
     t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or ''))
-    if any({'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(l_)) for l_ in fic): return ladders
     novel_ = bool(RE_FICW662.search(t) or RE_FICTEXT661.search(t) or _SUM_NOVEL662.search(sm) or _SUM_FIC661.search(sm))
     drop_ = lambda: [l_ for l_ in ladders if not (l_ and fiction_ladder646(l_))]
+    # (d) F671: a study / essay / account with ONE fiction ladder - the study word in the title / subtitle (a historical / biographical
+    # fiction ladder: only there) or the summary's opening, a 2+ level ladder of a study root, no novel / mystery / thriller / horror word
+    st_t_ = RE_STUDY671.search(t)
+    if len(fic) == 1 and not novel_ and any(_nodes661(l_)[0] in _STUDY_ROOTS671 for l_ in nf2) \
+            and (st_t_ or (RE_STUDY671.search(sm[:300]) and not {'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(fic[0])))) \
+            and not RE_TC_NOVEL670.search(t) and not re.search(r"(?i)\b(?:novel(?:la)?|roman|romance|fiction|thriller|a\s+tale\b|stories\s+of\s+(?:love|horror))", t) \
+            and _nodes661(fic[0])[0] != 'Comedy & Humor' and not {'Poetry', 'Essays', 'Drama & Plays', 'Classics'} & set(_nodes661(fic[0])):
+        return drop_()
+    if any({'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(l_)) for l_ in fic): return ladders
     crime_ = lambda l_: _nodes661(l_)[0] == 'Mystery, Thriller & Suspense' or bool(set(_nodes661(l_)) & {'Crime Fiction', 'Crime', 'Legal', 'Police Procedurals', 'Noir'})
-    # (a)
-    if any('True Crime' in _nodes661(l_) for l_ in nf2) and len(fic) <= 2 and all(crime_(l_) for l_ in fic) and not novel_ \
+    # (a) (F671: or a criminology / forensic / violence ladder with a real-cases text)
+    tc_like_ = any(set(_nodes661(l_)) & _TC_LIKE671 for l_ in nf2) and bool(RE_TC670.search(f"{t} | {sm}") or RE_TRUECR663S.search(sm))
+    if (any('True Crime' in _nodes661(l_) for l_ in nf2) or tc_like_) and len(fic) <= 2 and all(crime_(l_) for l_ in fic) and not novel_ \
             and not RE_TC_NOVEL670.search(t) and not re.search(r'(?i)\b(?:horror|scary|creepy|spooky)\b', t) \
             and (RE_NF662.search(t) or RE_TRUECR662.search(f"{t} | {sm}") or RE_TRUECR663T.search(t) or RE_TC670.search(f"{t} | {sm}")
                  or RE_TRUECR663S.search(sm)):
@@ -2978,6 +3019,13 @@ def genre_fix670(ladders, text='', summary=''):
     if len(fic) == 1 and len(nf2) >= 3 and all(_nodes661(l_)[0] in _SELFHELP_ROOTS670 for l_ in nf2) and not novel_ \
             and RE_SELFHELP670.search(t) and not re.search(r"(?i)\b(?:story|stories|tale|saga)\b", t):
         return drop_()
+    # F671 (review300_g36 B0GX7S2PKR 'What Love Leaves Behind', summary 'AFRICAN AMERICAN FICTION'): Audible's only fiction ladder is the
+    # origin shelf 'Literature & Fiction > African American / Latino American' (no genre) - Audible's general fiction shelf is added
+    # (only with a fiction / novel word in the text, no biography / criticism / essays ladder: 'The Sisterhood', 'The Devil Finds Work')
+    if fic and all(_nodes661(l_)[0] == 'Literature & Fiction' and len(_nodes661(l_)) == 2 and _nodes661(l_)[1] in _AA_LEAF671 for l_ in fic) \
+            and re.search(r"(?i)(?<![\w-])(?:fiction|novel)\b", f"{t} | {sm}") and not re.search(r"(?i)\bnon-?fiction\b", f"{t} | {sm}") \
+            and not any(_nodes661(l_)[0] == 'Biographies & Memoirs' or set(_nodes661(l_)) & (NF_SHELF648 | {'Essays'}) for l_ in lads):
+        return list(ladders) + [['Literature & Fiction', 'Literary Fiction']]
     return ladders
 
 
