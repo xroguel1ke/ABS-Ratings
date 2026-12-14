@@ -1298,6 +1298,7 @@ def folder_number666(item_data):
 
 
 RE_ED_BRACKET666 = re.compile(r'(?i)\s*[(\[][^()\[\]]*\b(?:edition|ausgabe|version)\b[^()\[\]]*[)\]]\s*$')  # F666: '(German Edition)', '[Deutsche Ausgabe]'
+RE_MARKET_ED683 = re.compile(r'(?i)\s*[(\[](?:german|english|deutsche|englische)\s+(?:edition|ausgabe)[)\]]\s*$')  # F683: '(German edition)' (preferred_twin query)
 
 def audible_series666(cur, aud_names, title, authors, lib_id, key, same=None):
     """F666 A (user 2026-12-13): series of a NEW book with a VERIFIED Audible edition. A series Audible does not list for the recording goes,
@@ -3646,6 +3647,21 @@ def mid_initial_key(name):
     t = re.findall(r'[a-z0-9]+', fold_accents(name or '').lower())
     if len(t) < 2 or len(t[0]) < 2 or len(t[-1]) < 2: return ''
     return ''.join([t[0]] + [w for w in t[1:-1] if len(w) >= 2] + [t[-1]])
+
+
+def author_typo683(abs_authors, cand_authors):
+    """F683: an ABS author whose name is a candidate author's with ONE word one letter apart (_one_edit; word >= 5 letters, same first letter,
+    every other word equal) - a respelled import ('Ken Follettt', 'Oliver Plaschkas'). Two people never: the other words must be identical."""
+    toks = lambda s: re.findall(r'[a-z0-9]+', fold_accents(str(s or '')).lower())
+    for a in abs_authors or []:
+        ta = toks(a)
+        if len(ta) < 2: continue
+        for c in cand_authors or []:
+            tc = toks(c)
+            if len(tc) != len(ta): continue
+            d = [(x, y) for x, y in zip(ta, tc) if x != y]
+            if len(d) == 1 and min(len(d[0][0]), len(d[0][1])) >= 5 and d[0][0][0] == d[0][1][0] and _one_edit(*d[0]): return True
+    return False
 
 
 def _one_edit(x, y):
@@ -7318,11 +7334,14 @@ def preferred_twin(lang, key):
     want_pub = bool(not m.get('pub_year') and SEARCH_CTX.get('pub') and SEARCH_CTX.get('year'))
     if not (other_store or want_pub): return None
     domain = pref if other_store else m.get('domain')
+    # F683 (batch 37, pop3 'Dark Angels (German edition)' B07Y5GG818 on .com): the market bracket of the other store's listing is no part
+    # of the title in the preferred store (Audible.de: 'Dark Angels') - the twin query goes without it (the checks still compare the full titles)
+    q_title = (RE_MARKET_ED683.sub('', m['title']).strip() or m['title']) if other_store else m['title']
     norm = lambda xs: {_k_ for x in xs if x and (_k_ := name_key(x))}
     throttle('audible_api', AUDIBLE_API_HOSTS[domain])
     try:
         r = requests.get(f"https://{AUDIBLE_API_HOSTS[domain]}/1.0/catalog/products",
-                         params={"num_results": 20, "title": m['title'], "author": m['authors'][0], "narrator": m['narrators'][0], "response_groups": "product_attrs"},
+                         params={"num_results": 20, "title": q_title, "author": m['authors'][0], "narrator": m['narrators'][0], "response_groups": "product_attrs"},
                          headers={"User-Agent": FIXED_USER_AGENT, "Accept": "application/json"}, timeout=15)
         prods = (r.json().get('products') or []) if r.status_code == 200 else []
     except (requests.RequestException, ValueError): return None
@@ -7360,7 +7379,7 @@ def preferred_twin(lang, key):
         soup_, page_ = None, ''
         throttle('audible_web')
         try:
-            r_ = requests.get(f"https://{domain}/search", params={"keywords": f"{m['title']} {m['authors'][0]}", "ipRedirectOverride": "true", "overrideBaseCountry": "true"},
+            r_ = requests.get(f"https://{domain}/search", params={"keywords": f"{q_title} {m['authors'][0]}", "ipRedirectOverride": "true", "overrideBaseCountry": "true"},
                               headers={"User-Agent": FIXED_USER_AGENT_WEB, "Accept-Language": get_headers(domain)['Accept-Language']}, timeout=20)
             if r_.status_code == 200: page_ = r_.text; soup_ = True
         except requests.RequestException: pass
@@ -7741,6 +7760,13 @@ def search_audible_api(title, authors_list, duration, lang, raw_title=None, requ
                 if re.search(r'[^\x00-ɏ]', cand_auth) and not any(re.search(r'[^\x00-ɏ]', a) for a in authors_list):
                     auth_ok = True
                     logging.info(f"        ℹ️ Author '{cand_auth}' is written in another script; narrator and runtime agree, so it is not treated as a mismatch")
+            # F683 (batch 37, pop3 messy: 'Ken Follettt' / 'Oliver Plaschkas' found 'A Column of Fire' with title, runtime, narrator and series
+            # number but stayed 'weak evidence'): an ABS author ONE letter away from a candidate author (author_typo683) is no contradiction when the
+            # title is (nearly) exact and narrator + runtime (+-2 min) agree - F621 then takes Audible's spelling
+            if not auth_ok and t_score >= 0.95 and a_narr and c_narr and a_narr & c_narr and duration and p.get('runtime_sec') \
+                    and abs(duration - p['runtime_sec']) <= 120 and author_typo683(authors_list, p.get('authors_raw')):
+                auth_ok = True
+                logging.info(f"        ℹ️ Author '{', '.join(authors_list or [])}' is one letter away from '{', '.join(p.get('authors_raw') or [])}'; title, narrator and runtime agree")
             # author and narrator swapped in ABS (file tags: Overlord 13 had the narrator as author and the author as narrator, round 5):
             # the ABS narrator is the candidate's author AND the ABS author its narrator -> one recording, roles crossed
             swapped_ = bool(a_narr and c_narr and narr_keys(p.get('authors_raw')) & a_narr and narr_keys(authors_list) & c_narr)

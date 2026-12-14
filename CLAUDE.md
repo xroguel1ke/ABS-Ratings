@@ -758,6 +758,17 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F683 (batch 37, new popular corpus pop3 (1000 EN + 300 DE), messy seed 4 23 / clean 15 books with an error). (1) author_typo683: in
+  the ASIN search an ABS author ONE letter away from a candidate author (one word >= 5 letters, same first letter, every other word equal)
+  is no contradiction when the title score is >= 0.95 and narrator + runtime (+-2 min) agree ('Ken Follettt' / A Column of Fire, 'Oliver
+  Plaschkas' / Marco Polo stayed 'weak evidence'); F621 then takes Audible's spelling. (2) preferred_twin: the twin query in the
+  preferred store drops the other store's market bracket (RE_MARKET_ED683: '(German edition)', '[Deutsche Ausgabe]'; .com 'Dark Angels
+  (German edition)' was searched on .de under that title). Not changed (by design / scorer): series-label / series-name titles take
+  the volume name or Audible's subtitle (Ghostsitter 11, Temptation, Der Traumpalast, Minen der Macht, Tom Clancy ...), label-title form
+  '<Name> N' (Gifted Connections 1, The Hunter's Code 14), F373 sub-series label subtitle (Rage), 'Various' -> 'Full Cast', library series
+  merge ('The After Series'), Audible series not added when ABS has one (Star Wars: The High Republic), XFM Vault title+author+runtime
+  only stays weak. Replay limits: the other 3 'other product' ASINs (Bob der Streuner, Corpus delicti, Nothing more) and Dire Bound are
+  unrecorded .de / .com API searches (need --fill-misses). tests/test_f683_batch37.py.
   F682 (batch 36, new popular messy corpus pop2 seed 3 (1000 EN + 300 DE), --auto 27 -> 23 books with an error). Audible's
   '<name> (abridged)' series of the SAME recording whose format is abridged (abridged_fmt682) counts as this edition (series_variant
   'abridged' was only read from the titles: the series was dropped as 'other edition'); only on a book without series (realimp:
