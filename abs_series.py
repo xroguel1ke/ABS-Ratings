@@ -724,8 +724,15 @@ def noseries_label644(sub, _br=True):
     """F667 (4): _noseries_label644 with a clean series name - no trailing ' -' / '&' ('This Artificial Life - 1'), no 'Books 1 &' name, no
     name of genre words only ('Psychological Suspense Thriller - Book 2'): such a label makes no series (None, the subtitle is judged as before)."""
     r = _noseries_label644(sub, _br)
+    # F676 (review300_g48 B0GWKDH6M2 '… sweet romance (Seasons of Sugar Creek: The Fletcher Family, Book 6' - Audible lost the closing ')'):
+    # a label bracket left open at the end is read as if closed
+    if (not r or not r[1]) and isinstance(sub, str) and sub.count('(') == sub.count(')') + 1 and re.search(r'\([^()]{3,}$', sub.rstrip()):
+        r2_ = _noseries_label644(sub.rstrip() + ')', _br)
+        if r2_ and r2_[1]: r = r2_
     if not r or not r[1]: return r
     name = re.sub(r'[\s,:;&–—-]+$', '', r[1]).strip()
+    # F676 (review300_g47 B0FPDS4WSS '(Sweethearts Series Book #1)' -> 'Sweethearts Series Book'): no label word at the end of the name
+    name = re.sub(r'(?i)(?<=\w)\s+(?:book|vol\.?|volume|part)$', '', name).strip() or name
     # F671 (review300_g37 B0H4SCJRB5 'Book 1 in the Pete & Tom Series.'): no '.' at the end (an abbreviation like 'Vol.' / 'St.' stays)
     if name.endswith('.') and not re.search(r"(?:^|\s)[A-Za-z]{1,3}\.$|\.\.$|(?:[A-Z]\.){2,}$", name): name = name[:-1].rstrip()
     if len(name) < 3 or re.match(r'(?i)books?\s+\d', name) or _genre_only667(name): return None
@@ -1926,6 +1933,38 @@ def record_merge(ctx, kind, lib, target, members, target_books, target_info=None
 
 # ================= AUTHORS =================
 
+RE_CORP676 = re.compile(r"(?i)(?:ltd|limited|inc|incorporated|llc|l\.l\.c|co|corp|corporation|plc|gmbh|ag|pty(?:\s+ltd)?|s\.?a|b\.?v)\.?")
+
+
+def corp_join676(names):
+    """F676 (review300_g47 B0D7M56G1L: Audible's authors 'Cottage Door Press', 'Ltd.' -> the book's only author became 'Ltd.'): a bare
+    company suffix ('Ltd.', 'Inc.', 'LLC', 'Co.', 'GmbH') is no name of its own - it joins the name before it ('Cottage Door Press, Ltd.')."""
+    out = []
+    for n_ in names or []:
+        if isinstance(n_, str) and out and RE_CORP676.fullmatch(n_.strip()): out[-1] = f"{out[-1]}, {n_.strip()}"
+        else: out.append(n_)
+    return out
+
+
+def letter_variant676(a, b):
+    """F676 (review300_g49 B002V0PWC8 'The Snow Queen': 'Hans Christian Andersen' -> 'Hans Christian Anderson' after Audible's misspelt
+    credit on 'Thumbelina' behind the same author record): two spellings whose letters differ (not only dots, spacing, case or accents)
+    by one or two letters in the same words - a typo on one side, and which side is unknown."""
+    wa, wb = (re.findall(r"[a-z0-9]+", fold_accents(str(x or '')).lower()) for x in (a, b))
+    if ''.join(wa) == ''.join(wb) or len(wa) != len(wb) or not wa: return False
+    d_ = 0
+    for x, y in zip(wa, wb):
+        if x == y: continue
+        if abs(len(x) - len(y)) > 1 or len(x) < 3 or len(y) < 3: return False
+        p_ = list(range(len(y) + 1))
+        for i, cx in enumerate(x, 1):
+            c_ = [i]
+            for j, cy in enumerate(y, 1): c_.append(min(p_[j] + 1, c_[j - 1] + 1, p_[j - 1] + (cx != cy)))
+            p_ = c_
+        d_ += p_[-1]
+    return 0 < d_ <= 2
+
+
 def find_author_fixes(records, decisions=None, links=None, role_names=(), initials=False):
     """Spelling variants of the same author ('R. A. Salvatore' / 'R.A. Salvatore'): a spelling with accents wins over the same name
     without them, otherwise the spelling used by more books (tie: alphabetical). Returns ({variant: canonical}, counts, review list).
@@ -1976,6 +2015,9 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
         canon = max(present, key=lambda n: (not esc_(n), fold_accents(n) != n, sum(count[author_key(n)].values()) if author_key(n) in count else 0, n))  # F662B
         roles = {author_key(x) for x in role_names or ()}
         for n in present:
+            if letter_variant676(n, canon):  # F676: 'Andersen' / 'Anderson' - which one is the typo is unknown, each book keeps its own
+                logging.info(f"   Audible author record {asin} behind '{n}' and '{canon}', but they differ by a letter (a misspelt credit?): not merged")
+                continue
             if not plausible_same_person(n, canon) or author_key(n) in roles or author_key(canon) in roles:
                 logging.info(f"   Audible author record {asin} behind '{n}' and '{canon}', but they do not look like one person (translator?): not merged")
                 continue
@@ -3095,6 +3137,7 @@ def genre_fix670(ladders, text='', summary=''):
     if len(fic) == 1 and not novel_ and any(study_lad673(l_) for l_ in nf2) \
             and (st_t_ or cred_ or ((RE_STUDY671.search(sm[:300]) or RE_STUDY_S673.search(sm[:300])) and not {'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(fic[0])))) \
             and not RE_TC_NOVEL670.search(t) and not re.search(r"(?i)\b(?:novel(?:la)?|roman|romance|fiction|thriller|terror|a\s+tale\b|stories\s+of\s+(?:love|horror))", t) \
+            and not RE_NAMED676.search(sm[:400]) \
             and _nodes661(fic[0])[0] != 'Comedy & Humor' and not {'Poetry', 'Essays', 'Drama & Plays', 'Classics'} & set(_nodes661(fic[0])):
         return drop_()
     # (e) F673 (review300_g38 B0FMQKLJ6B, g39 #171 / #184 + B0F7FGP74Y / B0H4WCBBVY): ONE genre-shelf fiction ladder WITHOUT a sub-genre
@@ -3164,6 +3207,9 @@ def genre_fix673(ladders, text='', summary=''):
         or re.search(r"(?i)\binstall?ment\b", sm) \
         or re.search(rf"(?i)(?:^|\|\s*)(?:an?\s+)(?:[\w'’-]+,?\s+){{0,3}}?{story_}", t) \
         or re.search(rf"(?i)^\W*(?:an?|this)\s+(?:[\w'’-]+,?\s+){{0,4}}?{story_}", sm)
+    # F676 (review300_g48 B0GC91GCM9 'Discovering Diamonds: A Story of Compassionate Divorce'): ONE theme shelf against 3+ non-fiction
+    # ladders - a bare 'A Story of' subtitle is no novel signal there
+    if len(fic) == 1 and sum(1 for l_ in nf if len(_nodes661(l_)) >= 2) >= 3 and not novel_strong676(t, sm): return ladders
     if not sig_: return ladders
     return fic + [['Literature & Fiction', 'Literary Fiction']]
 
@@ -3265,7 +3311,8 @@ def nf_rescue674(ladders, text='', summary=''):
     if not fic or not nf2: return ladders
     t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
     if RE_FICW662.search(t) or _SUM_NOVEL662.search(sm) or _SUM_FIC661.search(sm) or _SUM_NOVEL673.search(sm) or RE_NOVELW673.search(f"{t} | {sm}") \
-            or RE_TC_NOVEL670.search(t) or any({'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(l_)) for l_ in fic): return ladders
+            or RE_TC_NOVEL670.search(t) or any({'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(l_)) for l_ in fic) \
+            or RE_FUTURE676.search(sm[:200]): return ladders  # F676: 'In a future city, …' (B0HKTZDF9J)
     drop_ = lambda: [l_ for l_ in ladders if not (l_ and fiction_ladder646(l_))] or ladders
     crime_ = lambda l_: _nodes661(l_)[0] == 'Mystery, Thriller & Suspense' or bool(set(_nodes661(l_)) & {'Crime Fiction', 'Crime', 'Legal', 'Noir'})
     if len(fic) == 1 and crime_(fic[0]) and not top_(fic[0]) and any('True Crime' in _nodes661(l_) for l_ in nf2) and len(nf2) >= 3: return drop_()  # (A)
@@ -3362,11 +3409,99 @@ def genre_fix675(ladders, text='', summary=''):
     if len(nf) > len(fic) or nf_sign674(lads, text, summary): return ladders
     t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
     # as many non-fiction as fiction ladders: the summary must tell a story ('He loved them all. He told them all a different story.')
-    if len(nf) == len(fic) and not (novel_sig675(t, sm) or told_story674(sm)): return ladders
-    if (RE_NFSIG675.search(t) or RE_NFSIG675.search(sm[:500]) or RE_NFQ675.search(sm[:300])) and not novel_sig675(t, sm): return ladders
+    if len(nf) == len(fic) and not (novel_sig675(t, sm) or RE_NAMED676.search(sm[:400]) or told_story674(sm)): return ladders
+    if (RE_NFSIG675.search(t) or RE_NFSIG675.search(sm[:500]) or RE_NFQ675.search(sm[:300])) and not (novel_sig675(t, sm) or RE_NAMED676.search(sm[:400])): return ladders
     if re.search(r"\b(?:I|Me|My)\b", t.partition(' | ')[0]) and not novel_sig675(t, sm): return ladders
     return list(ladders) + [['Literature & Fiction', 'Literary Fiction']]
 
+
+
+# F676 (batch 30, review300_g47 / g48 / g49 H2: 'The Truth about Tall Tales' (Great Courses), 'Thonis-Heracleion', 'Discovering Diamonds',
+# 'Socialism: The Walking Dead', 'Survival Uses For Toilet Paper', 'The Taos Hum', 'The Way to Wealth', 'UFOs: UAPs', 'Italian: Learn
+# Italian for Beginners', 'The Whale Warriors', 'Terrorist Attack'): the lone fiction ladder still won against a non-fiction majority -
+# nf_rescue675 needs a non-fiction signal and equally deep ladders. Here (no strong novel signal: 'a novel', a named character, a
+# blurb word, a series note): 3+ non-fiction ladders, or 2+ DEEPER ones, beat ONE fiction ladder without any signal; one equally deep
+# non-fiction ladder is enough with a title signal ('Unraveling', 'Investigations', 'Why You Should', 'True Documented', 'Learn Italian')
+# or a first-person sighting opening ('I had seen a UFO'); fiction FORM shelves only (Poetry, Classics, Anthologies, World Literature)
+# fall to 2+ non-fiction ladders with a signal ('this essay audiobook', 'Learn Italian'). The weak novel words ('Tales', 'The Mystery')
+# do not count when the text carries a non-fiction signal. A historical / biographical fiction ladder needs a signal and 2+ deeper ones.
+RE_NFSIG676 = re.compile(r"(?i)\b(?:examines?|examining|explores?|exploring|unravel+ing|investigations?|lectures?|presenter|essays?"
+                         r"|uncovers?\s+the\s+(?:[\w'’-]+\s+){0,3}?(?:story|history)\s+of|true\s+documented|the\s+true\s+story|why\s+you\s+should"
+                         r"|learn\s+(?:to\s+speak\s+)?(?:italian|spanish|french|german|japanese|chinese|mandarin|korean|portuguese|russian|arabic|greek"
+                         r"|hebrew|latin|dutch|swedish|norwegian|polish|turkish|hindi|english)|language\s+learning)\b")
+RE_LANG676 = re.compile(r"\b[Ll]earn\s+(?:to\s+[Ss]peak\s+)?(?!The\b|How\b|To\b)[A-Z][a-z]+\b|\b[Ll]anguage\s+[Ll]earning\b|\b[Ff]or\s+[Bb]eginners\b")
+RE_ACCOUNT676 = re.compile(r"^\W*I\s+(?:had|have)\s+(?:seen|witnessed)\b|^\W*I\s+(?:saw|witnessed)\s+(?:an?|the|my|it|them|something)\b")
+# a named character's story with more verbs than RE_NAMED674 ('Misti loves her life', 'In White Oblivion Netty wakes up', ', Dani must now
+# lead his elite unit')
+RE_NAMED676 = re.compile(rf"(?:^|[.!?…|]\s+|,\s+|\b(?:In|When|After|As)\s+(?:[A-Z][\w'’-]*\s+){{1,3}})(?!{_NAME_STOP674}\b)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"
+                         r"(?:['’]s\s+(?:[\w-]+\s+){0,2}(?:life|world|heart|family|marriage|son|daughter|husband|wife|plans?|dreams?)\b|"
+                         r"\s+(?:loves|adores|wakes|awakens|learns|faces|hopes|dreams|wants|needs|believes|hates|owns|meets|decides|struggles"
+                         r"|must|has\s+always|can['’]t|doesn['’]t|didn['’]t|isn['’]t|wasn['’]t)\b)")
+RE_FUTURE676 = re.compile(r"(?i)^\W*in\s+(?:a|the)\s+(?:near[- ]|distant[- ]|not[- ]too[- ]distant[- ])?future\b")
+# 'a work of fiction and satire' (Utopia), 'The extraordinary novel', 'The stories in … explore' - a fiction word anywhere in the opening
+RE_FICSUM676 = re.compile(r"(?i)\b(?:novels?|novellas?|poems?|poetry|verses|(?<!non-)(?<!non)fiction(?:al)?|satire|short\s+stories|stories\s+(?:in|take)\b|(?:these|nine|ten|\w+teen)\s+stories)\b")
+# a German summary: the English signals above do not read it ('Edith und Ashley sind schon immer beste Freundinnen')
+RE_DE676 = re.compile(r"(?i)\b(?:und|der|die|das|ist|sind|nicht|eine?|mit|sich|auf)\b")
+_FORM676 = frozenset({'Poetry', 'Classics', 'Anthologies & Short Stories', 'Anthologies', 'Short Stories', 'World Literature', 'Essays', 'Drama & Plays'})
+
+
+def novel_strong676(text, summary):
+    """F676: a novel signal that outweighs a non-fiction majority - 'a novel', a named character's story, a blurb word, a series note."""
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
+    return bool(RE_FICW662.search(t) or _SUM_NOVEL662.search(sm) or _SUM_FIC661.search(sm) or _SUM_NOVEL673.search(sm)
+                or RE_FOLLOWS674.search(sm[:400]) or RE_NAMED674.search(sm[:400]) or RE_NAMED676.search(sm[:400]) or RE_FUTURE676.search(sm[:200])
+                or _FICSIG675.search(f"{t} | {sm[:600]}") or RE_SERNOTE674.search(f"{t} | {sm[:400]}")
+                or re.search(r"(?i)\b(?:prequel|sequel|series|saga|fiction|thriller|horror|romance|poems?|poetry)\b", t)
+                or RE_FICSUM676.search(sm[:600]))
+
+
+def nf_rescue676(ladders, text='', summary=''):
+    """F676 -> the ladders without the fiction cross-listing(s) in the shapes above, else as given (never with an audience root)."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    fic = [l_ for l_ in lads if fiction_ladder646(l_) and _nodes661(l_) != ['Literature & Fiction'] and _nodes661(l_)[0] != 'Comedy & Humor']
+    if not fic or len(fic) < sum(1 for l_ in lads if fiction_ladder646(l_) and _nodes661(l_) != ['Literature & Fiction']): return ladders
+    nf = [l_ for l_ in lads if not fiction_ladder646(l_) and len(_nodes661(l_)) >= 2]
+    if not nf: return ladders
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
+    if novel_strong676(t, sm): return ladders
+    if len(RE_DE676.findall(sm[:300])) >= 4 or len(RE_DE676.findall(t)) >= 2: return ladders
+    sig_t = bool(RE_NFSIG676.search(t) or RE_NFSIG675.search(t))
+    sig = sig_t or bool(RE_NFSIG676.search(sm[:500]) or RE_NFSIG675.search(sm[:500]) or RE_ACCOUNT676.search(sm))
+    if not sig and (RE_NOVELW673.search(f"{t} | {sm}") or RE_TC_NOVEL670.search(t)): return ladders
+    drop_ = lambda: [l_ for l_ in ladders if not (l_ and fiction_ladder646(l_))] or ladders
+    form_ = all(_nodes661(l_)[0] == 'Literature & Fiction' and set(_nodes661(l_)[1:2]) & _FORM676 for l_ in fic)
+    if len(fic) > 1:
+        poem_ = any('Poetry' in _nodes661(l_) for l_ in fic)  # a poetry shelf falls only to a language course (Gibran's poems + essays stay)
+        return drop_() if form_ and sig and len(nf) >= 2 and (not poem_ or RE_LANG676.search(t) or any('Language Learning' in _nodes661(l_) for l_ in nf)) else ladders
+    fn_ = _nodes661(fic[0])
+    dep_ = len(fn_)
+    deeper_ = [l_ for l_ in nf if len(_nodes661(l_)) > dep_]
+    geq_ = [l_ for l_ in nf if len(_nodes661(l_)) >= dep_]
+    if {'Historical Fiction', 'Biographical Fiction'} & set(fn_):
+        return drop_() if sig and len(deeper_) >= 2 else ladders
+    if len(nf) >= 3 or len(deeper_) >= 2: return drop_()
+    if (form_ and sig and len(nf) >= 2 and ('Poetry' not in fn_ or RE_LANG676.search(t) or any('Language Learning' in _nodes661(l_) for l_ in nf))) or (geq_ and sig_t) or (len(nf) >= 2 and RE_ACCOUNT676.search(sm)): return drop_()
+    return ladders
+
+
+_THEME_G676 = frozenset({'citylife', 'urban', 'urbanlife', 'familylife', 'friendship', 'smalltownrural', 'holidays', 'medical', 'comingofage'})
+
+
+def genre_fix676(ladders, text='', summary=''):
+    """F676 (review300_g49 B0C46TGWHX 'The Memory of You: An uplifting novel' -> 'City Life' only): a novel whose fiction ladders are all
+    theme shelves and give only theme genres (City Life, Urban, Family Life ...) gets 'Literature & Fiction > Literary Fiction' - with a
+    novel word in the title / subtitle or a named character's story, never with a memoir / how-to / true sign."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    fic = [l_ for l_ in lads if fiction_ladder646(l_) and _nodes661(l_) != ['Literature & Fiction']]
+    if not fic or not all(theme_shelf674(l_) for l_ in fic) or any(_nodes661(l_)[:2] == ['Literature & Fiction', 'Literary Fiction'] for l_ in lads): return ladders
+    nfk_ = {genre_key(canonical_genre(x) or x) for l_ in lads if not fiction_ladder646(l_) for x in l_ if str(x or "").strip()}
+    fg_ = [genre_key(g) for g in rebuild_genres(["Audiobook"], lads, 6, None) if isinstance(g, str) and genre_key(g) not in PLACEHOLDER_GENRES643]
+    if not fg_ or any(g not in _THEME_G676 and g not in nfk_ for g in fg_) or not any(g in _THEME_G676 for g in fg_): return ladders
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
+    if nf_sign674(lads, t, sm) or not (RE_FICW662.search(t) or RE_NAMED674.search(sm[:400]) or RE_NAMED676.search(sm[:400])): return ladders
+    return list(ladders) + [['Literature & Fiction', 'Literary Fiction']]
 
 def bare_romance674(genre, text, summary, other_ladders):
     """F674 (review300_g41 B0F3PQHWGQ / B0F65ZC33L, g42 B0DS1D97PY): a bare 'Romance' root on a book without a fiction ladder stays when the
@@ -3376,7 +3511,7 @@ def bare_romance674(genre, text, summary, other_ladders):
     if genre_key(canonical_genre(genre) or genre or '') != 'romance': return False
     t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
     if nf_sign674(other_ladders, t, sm) or re.search(r"\b(?:I|Me|My)\b", t.partition(' | ')[0]): return False
-    return bool(RE_NAMED674.search(sm[:400]) or RE_FOLLOWS674.search(sm[:400]))
+    return bool(RE_NAMED674.search(sm[:400]) or RE_FOLLOWS674.search(sm[:400]) or RE_NAMED676.search(sm[:400]))  # F676: 'Misti loves her life'
 
 
 # 'this riveting thriller' anywhere; 'novel' only as the summary's opening ('A novel inspired by ...') - 'this unparalleled novel' in a study guide is about another book
@@ -3996,6 +4131,7 @@ def strip_series_format(name):
     n = re.sub(r'(?i)\s*\(\d{1,3}[\s-]+books?[\s-]+series\)', '', n)  # F661B (review300_g16 #69): 'Beasts of the Kindred (12 book series)'
     n = RE_MARKET_EDITION643.sub('', n)  # F643: Audible.de's 'Gabriel Allon (German Edition)' = the series 'Gabriel Allon'
     n = strip_marketing_tail(n)  # F127: 'The Ten Realms: A Military Portal Fantasy LitRPG Series' -> 'The Ten Realms'
+    n = re.sub(r'\s*[,;]+\s*$', '', n) or n  # F676 (review300_g48 B0D4W8B3NG 'The Legacy of the Mercenary King,'): no trailing ',' / ';'
     # F644 (corpus batch 2): shop marks of Audible's series names - a trademark sign ("Earth's Children®"), an open range Audible.de keeps
     # after its series of a numbered run ('Bibi und Tina 101-' = the volumes from 101 on) and the German ' - Reihe' word tail ('Die Heavenly
     # Bodies - Reihe'; a hyphenated 'Nightingales-Reihe' is the name). '(Abridged)' / '(gekürzt)' stay (F179: an edition)
@@ -5571,7 +5707,12 @@ def remove_role_credits(ctx, records, known_roles=()):
                 logging.info(f"   🎨 AUTHOR NOTE{' (DRY_RUN)' if dry else ''}: '{r['title']}': {r['authors']} -> {clean}")
                 r['authors'] = clean  # F253: later steps (review lists, report) used the old names
             continue
-        drop = [a for i, a in enumerate(r['authors']) if is_role_credit(a) or (i > 0 and author_key(a) in roles and author_key(a) not in first)]
+        # F676 (review300_g49 B00NVRM7BY 'Rise of ISIS': David French, Sapkowski's translator elsewhere, is a real co-author here): a name
+        # THIS book's Audible record lists as a plain author (no role suffix) is never a cross-book role credit
+        aud_ = str((ctx.get('aud_authors') or {}).get(f"{r.get('lib')}_{r.get('id')}") or '')
+        plain_ = {author_key(x.strip()) for x in aud_.split(',') if x.strip() and not is_role_credit(x.strip())}
+        drop = [a for i, a in enumerate(r['authors']) if is_role_credit(a) or (i > 0 and author_key(a) in roles and author_key(a) not in first
+                                                                      and author_key(a) not in plain_)]
         keep = [a for a in r['authors'] if a not in drop]
         if drop and not keep and all(EDITOR_ROLE_RE.search(a) for a in drop) and new_rule_ok(ctx, r):
             # audit 2026-11-28 ('Ellen Datlow - author/editor', the only name of an anthology): the editor IS the book's author - the name

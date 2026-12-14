@@ -758,6 +758,38 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F676 (batch 30, reviews review300_g47 / g48 / g49; NEW books in practice). (P1 genres, abs_series, audible_result after nf_rescue675)
+  nf_rescue676: ONE fiction ladder against 3+ non-fiction ladders (2+ levels) or 2+ DEEPER ones goes without any signal; one equally deep
+  non-fiction ladder is enough with a title signal (RE_NFSIG676: examines / explores / Unraveling / Investigations / lecture / presenter /
+  essay / 'uncovers the … story of' / True Documented / 'Why You Should' / 'Learn <Language>' / Language Learning) or a first-person sighting
+  opening (RE_ACCOUNT676 'I had seen'); fiction FORM shelves only (Poetry / Classics / Anthologies / World Literature) fall to 2+ non-fiction
+  ladders with a signal (Poetry only to a language course); a Historical / Biographical Fiction ladder only with a signal + 2+ deeper ones.
+  Never with a strong novel signal (novel_strong676: 'a novel', named character RE_NAMED674 / RE_NAMED676, RE_FOLLOWS674, 'In a (near)
+  future', _FICSIG675, series note, fiction / poetry / satire / 'short stories' words RE_FICSUM676), never on a German summary (RE_DE676),
+  never with an audience root; the weak words ('Tales', 'The Mystery') block only without a non-fiction signal. Lazaris 'True Documented
+  Terror' set (31 books) unchanged (2 fiction ladders vs 1 stay). genre_fix673: one theme shelf against 3+ non-fiction ladders needs a
+  strong novel signal ('A Story of Compassionate Divorce' no longer one). nf_rescue674: 'In a future city …' opening keeps the SF ladder
+  (B0HKTZDF9J). (P1b) RE_NAMED676 (more verbs: loves / adores / wakes / must …, after ',' / 'In <Title>', possessive + 0-2 words + life /
+  world / son …) in bare_romance674 ('Misti loves her life' keeps 'Romance'), genre_fix675 (tie / reader-question gates: 'In White Oblivion
+  Netty wakes up') and genre_fix670 (d) ('…, Dani must now lead' keeps Venom of the Viper fiction). genre_fix676 (last ladder step): theme
+  shelves that give only theme genres (City Life / Urban / Family Life / Small Town / Medical …) + 'novel' in title / subtitle or a named
+  character, no nf_sign674 -> + Literary Fiction ('The Memory of You: An uplifting novel', 'blame: a novel'). (P2 names) remove_role_credits
+  never drops a name THIS book's Audible record lists as a plain author (ctx 'aud_authors' from RESULTS compare 'Autor' column; David French
+  on 'Rise of ISIS'); find_author_fixes Proof 1 (same Audible author record) never merges letter-level variants (letter_variant676: 1-2
+  letters in the same words - 'Andersen' / 'Anderson'; dots / spacing / case / accents still merge); corp_join676 on Audible's authors_raw:
+  a bare 'Ltd.' / 'Inc.' / 'LLC' / 'Co.' / 'GmbH' joins the name before it (B0D7M56G1L keeps 'Cottage Door Press'); caps_title654: a '"'
+  typed as an apostrophe inside a word keeps '"s' lower case ('HEMINGWAY"S'). (P3 series) noseries_label644: no trailing 'Book' / 'Vol.' /
+  'Part' word in a built name ('(Sweethearts Series Book #1)' -> 'Sweethearts Series' #1), a label bracket Audible left open at the end is
+  read as closed ('… (Seasons of Sugar Creek: The Fletcher Family, Book 6' -> series #6); title_series_bracket649 builds no series named
+  only 'Volume / Book / Part N' ('(Volume 1, Book 4)' stays in the title); strip_series_format drops a trailing ',' / ';'; own_prefix_sub676
+  in new_book_subtitle: '<series>[ Series], Book N: <rest>' -> <rest> (3+ words, no 'Parts N' rest) on the own number, the whole label on a box-set range ('Star Legend
+  Series, Book 2' on 'Star Legend' #4-6; 'Murderbot Diaries, Book 8' on #7 stays, F570); noseq_label664: a leading article + a kind
+  descriptor between name and number (an article alone: no - 'The Foo 2' on 'Foo') ('A Will Cannon, Bounty Hunter, Western Adventure Novel, Book 60' -> #60); own_prefix_title574: a
+  '<adjective> (True) Stories / Tales / Accounts / Cases of …' rest is no volume name (B072F79NSX keeps 'Vanished: Chilling True Stories …').
+  Not done: B0H5D6S61M (Lazaris, 2 fiction vs 1 non-fiction - stays by design), B0D1P29LSB Terrorist Attack (1 deeper ladder only),
+  B0D79T99J7 Dark Shadow of the Sea (genre_fix662 true-crime drop of a 'Swashbuckling Tale'), children's animal leaf (P4: the Children's
+  'Animals & Nature' ladder counts as fiction in fiction_ladder646 - needs its own rule), batch-29 leftovers (long subtitle + ', Volume N',
+  '(A <Name> Mystery)'). Library check (libdiff, gchk, lib_check snapshot + live, lt.py): no write change (libdiff: only noseq_label664 now also reads 'Discworld Novel 1 / 33' - numbers the books already hold). tests/test_f676_batch30.py.
   F675 (batch 29, reviews review300_g44 / g45 / g46 + batch-28 leftovers; NEW books in practice). (P1) Split parts of one volume keep
   Audible's number: SEQ_WORKS stores the title without a trailing split label (abs_series.split_part_raw675: 'Sie suchen Menschen, Teil 3',
   'Victory Conditions (1 of 2)'; distinct_works also folds the normalized form, split_part_stem675 - lib_check's junk_number too), so the

@@ -992,6 +992,10 @@ def title_series_bracket649(t):
     if re.search(r'(?i)\b(?:vol\.?|volume|book|band|teil|part|no\.)\s*\d+', m.group('h')): return None
     if re.fullmatch(r"The(?:\s+[A-Z][\w'’-]*){2,5}\s+System", b): return m.group('h').strip(' ,:;-–'), None, None
     r_ = _nl(b, _br=False)
+    # F676 (review300_g48 B08F2YKH4D '(Volume 1, Book 4)' -> series 'Volume 1' #4): a name that is only a volume word + number is no series
+    # (the bracket stays in the title - no series could be built from it)
+    if r_ is not None and r_[1] and re.fullmatch(r'(?i)(?:part|volume|vol\.?|book|season|episode|teil|band|buch|folge|staffel)\s*#?\s*[\dIVX]{1,4}', r_[1].strip()):
+        return None
     return (m.group('h').strip(' ,:;-–'), r_[1], r_[2]) if r_ is not None and not r_[0] else None
 
 
@@ -1607,8 +1611,10 @@ def caps_title654(t, lang=None, min_words=3):
         if (mx_ := next((x_ for x_ in _MIXED654 if x_.lower() == lw), None)) and core.lower() == lw: return w.replace(core, mx_)
         if not first and lw in _SMALL654: return w.lower()
         # F655: a small word after a hyphen stays lower case ('Coming-of-Age', 'Mother-in-Law')
-        return re.sub(r"[^\W\d_]+", lambda m: m.group(0)[:1].upper() + m.group(0)[1:].lower() if m.start() == 0 or w[m.start() - 1] not in "'’´`-"
-                      or (w[m.start() - 1] == '-' and m.group(0).lower() not in _SMALL654) else m.group(0).lower(), w)
+        # F676 (review300_g48 B0HL7LZCBF 'HEMINGWAY"S' -> not 'Hemingway"S'): a '"' typed for an apostrophe inside a word ('"s', '"t')
+        q_ = lambda m: m.start() >= 2 and w[m.start() - 1] == '"' and w[m.start() - 2].isalpha() and m.group(0).lower() in ('s', 't', 'd', 'll', 're', 've', 'm')
+        return re.sub(r"[^\W\d_]+", lambda m: m.group(0)[:1].upper() + m.group(0)[1:].lower() if (m.start() == 0 or w[m.start() - 1] not in "'’´`-"
+                      or (w[m.start() - 1] == '-' and m.group(0).lower() not in _SMALL654)) and not q_(m) else m.group(0).lower(), w)
     out, first = [], True
     ws_ = x.split(' ')
     for i_, w in enumerate(ws_):
@@ -4226,6 +4232,9 @@ def own_prefix_title574(title, series):
         if re.search(r"(?i)\bh(?:ö|oe)r(?:buch|spiel)\b|\b(?:zum|zur)\s+(?:\w+\s+){0,2}(?:film|kinofilm|serie)\b|\bthe\s+(?:official\s+)?(?:movie|film)\b", rest): continue
         # F675 (review300_g45 B0953RT7KZ 'Good Things Come: A Slow-Burn Horse Racing Drama'): a genre descriptor is no volume name
         if re.fullmatch(r"(?i)an?\s+(?:[\w'’-]+\s+){0,5}(?:drama|novel(?:la)?|romance|thriller|mystery|story|saga|tale|adventure|fantasy|comedy|western|rom-?com)", rest.strip(' .!')): continue
+        # F676 (review300_g49 B072F79NSX 'Vanished: Chilling True Stories of Missing Persons'): a '<adjective(s)> (True) Stories / Tales /
+        # Accounts / Cases of …' line describes the book - no volume name
+        if re.match(r"(?i)(?:[\w'’-]+\s+){0,3}(?:true\s+)?(?:stories|tales|accounts|cases|encounters)\s+(?:of|from|about)\b", rest.strip()): continue
         if len(normalize_title_text(rest)) < 3 or re.search(r'\d|:|\s[-–]\s', rest_) or _GENERIC574.fullmatch(rest.strip(' .!?')) \
                 or re.search(r"(?i)\b(?:vol\.?|volumes?|books?|parts?|band|teil|publisher'?s pack|pack|bundle|box(?:ed)?\s*set|omnibus|collection|"
                              r"complete|anthology|series|edition|light novel|sammelband|gesamtausgabe|sammlung)\b", rest) \
@@ -6712,7 +6721,8 @@ def audible_result(p, asin, domain):
     """Catalog product -> result dict (same shape as the web scraper)."""
     p = _unescape647(p)
     res = {'domain': domain, 'source': 'API', 'page_ok': True, 'title_raw': (p.get('title') or '').strip() or p.get('title'), 'asin': p.get('asin') or asin,
-           'authors_raw': [a['name'].strip() for a in (p.get('authors') or []) if str(a.get('name') or '').strip()],
+           # F676: a bare company suffix ('Cottage Door Press', 'Ltd.') joins the name before it (abs_series.corp_join676)
+           'authors_raw': __import__('abs_series').corp_join676([a['name'].strip() for a in (p.get('authors') or []) if str(a.get('name') or '').strip()]),
            'authors_asin': [{'name': a.get('name'), 'asin': a.get('asin')} for a in (p.get('authors') or []) if a.get('name') and a.get('asin')],
            'runtime_sec': int(p.get('runtime_length_min') or 0) * 60}
     if str(p.get('subtitle') or '').strip(): res['subtitle_raw'] = p['subtitle'].strip()  # Audible's values can carry spaces (audit 2026-11-28)
@@ -6847,11 +6857,17 @@ def audible_result(p, asin, domain):
     # F675: one fiction ladder / only theme shelves against 2+ equally deep non-fiction ladders + a non-fiction signal (abs_series.nf_rescue675)
     res['meta_raw']['ladders'] = __import__('abs_series').nf_rescue675(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                                                         f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
+    # F676: ONE fiction ladder against 3+ / 2+ deeper non-fiction ladders without a novel signal (abs_series.nf_rescue676)
+    res['meta_raw']['ladders'] = __import__('abs_series').nf_rescue676(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                                                                        f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
     # F674: a novel on theme shelves only (also ones an earlier step dropped) keeps a fiction genre (abs_series.genre_fix674)
     res['meta_raw']['ladders'] = __import__('abs_series').genre_fix674(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                                                         f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}", raw674_)
     # F675: a book on theme fiction shelves only (no genre of their own, fiction at least as many as non-fiction) -> Literary Fiction
     res['meta_raw']['ladders'] = __import__('abs_series').genre_fix675(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                                                                        f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
+    # F676: a novel whose theme shelves give only theme genres ('City Life') -> + Literary Fiction (abs_series.genre_fix676)
+    res['meta_raw']['ladders'] = __import__('abs_series').genre_fix676(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                                                         f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
     note_series(p.get('series'))
     return res
@@ -10378,6 +10394,12 @@ def noseq_label664(name, label):
     m = re.fullmatch(r'(?P<f>[^\d()\[\]:]{3,}?)\s*,?\s*(?:#|nr\.?\s*|band\s+|folge\s+|book\s+)?(?P<n>\d{1,4})', str(label or '').strip(), re.I)
     if not m or not name or len(f := k(m.group('f'))) < 3 or not re.search(r'[a-z]{3}', f): return None
     nm = k(name)
+    # F676 (review300_g47 #210 B07H7VZXVD 'A Will Cannon, Bounty Hunter, Western Adventure Novel, Book 60' on the unnumbered 'Will Cannon,
+    # Bounty Hunter'): a leading article and a trailing kind descriptor around the series name
+    if not (nm == f or nm.startswith(f + ' ')):
+        f2_ = re.sub(r'^(?:a|an|the)\s+', '', f) if not re.match(r'(?:a|an|the)\s', nm) else f
+        if f2_.startswith(nm + ' ') and re.fullmatch(r'(?:(?:western|adventure|action|novel|mystery|thriller|romance|fantasy|cozy|story|tale|book|series)\s*)+', f2_[len(nm):].strip()):
+            f = nm
     if not (nm == f or nm.startswith(f + ' ')): return None
     n, d = int(m.group('n')), [int(x) for x in re.findall(r'\d+', nm[len(f):])]
     if d and not (len(d) == 2 and d[0] <= n <= d[1]): return None
@@ -10501,6 +10523,31 @@ def sub_new647(sub, series, authors=None, publisher=None, title=None):
 RE_QUOTE_SUB675 = re.compile(r"""['‘"“][^'‘’"“”]{5,200}[!.?]?['’"”]\s*[-–—,]?\s*(?-i:[A-ZÄÖÜ][A-ZÄÖÜ'’.-]+(?:\s+[A-ZÄÖÜ][A-ZÄÖÜ'’.-]+){0,3})""")
 
 
+RE_PREFIX_SUB676 = re.compile(r"^(?P<n>[^:()|]{3,80}?)\s*,?\s+(?:Book|Volume|Vol\.|Part)\s+(?P<q>\d{1,4}|[A-Za-z]{3,9})\s*(?::\s*(?P<r>\S.*))?$")
+
+
+def own_prefix_sub676(sub, series):
+    """F676 (review300_g48 #243 B0F3Y5VDDF 'The Grace Chronicles, Book 1: A Coming of Age Fantasy Adventure' on The Grace Chronicles #1,
+    g49 #39 B0BHFCPHQK 'Star Legend Series, Book 2' on the box set 'Star Legend' #4-6): a NEW book's subtitle that opens with its own
+    series label - the series name (± 'Series') and the series' own number (or any number on a box-set range) - keeps only the text after
+    the ':' ('' when nothing follows). None = no such label."""
+    from abs_series import _same_series_name as _ssn, _WORD_NUM as _wn
+    m = RE_PREFIX_SUB676.match(str(sub or '').strip())
+    if not m: return None
+    q_ = m.group('q'); q_ = str(_wn[q_.lower()]) if q_.lower() in _wn else q_
+    if not q_.isdigit(): return None
+    nm_ = re.sub(r'(?i)\s+series$', '', m.group('n').strip())
+    for x in series or []:
+        if not isinstance(x, dict) or not x.get('name'): continue
+        if not (_ssn(nm_, x['name']) or _ssn(m.group('n').strip(), x['name'])): continue
+        sq_ = str(x.get('sequence') or '').strip()
+        if (re.fullmatch(r'\d+(?:\.\d+)?', sq_) and float(sq_) == float(q_)) or re.fullmatch(r'\d+\s*-\s*\d+', sq_):
+            r_ = (m.group('r') or '').strip()
+            # a short rest ('Volume 1: Eragon', 'Book 2: Parts 1 and 2') is the older rules' business
+            return r_ if not r_ or len(re.findall(r"[^\W\d_]{2,}", r_)) >= 3 and not re.match(r"(?i)parts?\s+\d", r_) else None
+    return None
+
+
 def new_book_subtitle(sub, folder_series, aud_series, lang=None, title=None, _cut642=True, authors=None, publisher=None):
     """F450 (shadow test 2026-12-03 P5): the subtitle a NEW book takes from Audible, judged with the folder series AND Audible's series of
     the verified recording. The label checks knew only the folder series: Mort / Hogfather in the folder series 'Death' got 'Discworld,
@@ -10518,6 +10565,9 @@ def new_book_subtitle(sub, folder_series, aud_series, lang=None, title=None, _cu
     if isinstance(sub, str) and (RE_VERSION_SUB665.fullmatch(sub) or RE_SEQUEL_SUB665.fullmatch(sub)): return ''  # F665: '2.0', 'A Novel: The Sequel to …'
     # F675 (review300_g46 B0DTKTQGMS "'A treat for book lovers everywhere!' HEIDI SWAIN"): a review quote + the reviewer's name in capitals
     if isinstance(sub, str) and RE_QUOTE_SUB675.fullmatch(sub.strip()): return ''
+    if _cut642 and isinstance(sub, str) and (p676_ := own_prefix_sub676(sub, list(folder_series or []) + list(aud_series or []))) is not None:
+        if not p676_: return ''
+        sub = p676_
     if isinstance(sub, str) and (pr667_ := promo_sub667(sub, authors)) is not None:  # F667 (3): promo / credit line, promo tail
         if not pr667_: return ''
         sub = pr667_
@@ -15946,7 +15996,8 @@ def main():
                 'review_file': os.path.join(SCRIPT_DIR, 'merge_review.json'), 'shared_desc_file': SHARED_DESC_FILE, 'summary_index': SUMMARY_INDEX,
                 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
                 'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_de_en': de_genre_en, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
-                'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'journal': journal_change,
+                'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'aud_authors': {k_: v_['compare']['Autor'][1] for k_, v_ in list(RESULTS.items()) if isinstance(v_, dict) and isinstance(v_.get('compare'), dict) and isinstance(v_['compare'].get('Autor'), list) and len(v_['compare']['Autor']) > 1 and v_['compare']['Autor'][1]},  # F676: each book's Audible author list (remove_role_credits)
+                'journal': journal_change,
                 'audible_series_names': set(SERIES_ASINS),
                 'new_book_days': NEW_BOOK_DAYS,
                 'extra': {'author_notes': AUTHOR_NOTES, 'unmapped_genres': UNMAPPED_GENRES},

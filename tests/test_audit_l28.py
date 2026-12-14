@@ -237,7 +237,7 @@ def test_first_release_year_only_from_a_translation_is_not_taken(monkeypatch):
 def test_audible_values_without_surrounding_spaces():
     assert "'publisher': {'name': p['publisher_name'].strip()} if str(p.get('publisher_name') or '').strip() else None" in SRC
     assert "res['narrators_raw'] = [n['name'].strip() for n in (p.get('narrators') or []) if str(n.get('name') or '').strip()]" in SRC
-    assert "'authors_raw': [a['name'].strip() for a in (p.get('authors') or []) if str(a.get('name') or '').strip()]" in SRC
+    assert "'authors_raw': __import__('abs_series').corp_join676([a['name'].strip() for a in (p.get('authors') or []) if str(a.get('name') or '').strip()])" in SRC  # F676
     assert "elif lib_ok_ and meta.get('publisher') and meta['publisher'] != meta['publisher'].strip():" in SRC
 
 
