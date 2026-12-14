@@ -758,6 +758,47 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F678 (batch 32, reviews review300_g53 / g54 / g55 + g50 leftovers; NEW books in practice). (P1 genres) nf_rescue676: an author's
+  initials ('Orthodoxy by G.K. Chesterton is a book …') are no named-character sentence start (RE_INITIALS678); RE_NFSIG678 signals
+  ('explores the reasoning', 'is a book from the', 'a short / practical guide', 'tips and advice', 'real advice', 'paranormal
+  investigator', 'his / her true story', 'help you become familiar with', 'Welcome to the … realm of <lower-case topic>' - never 'realm
+  of Eldoria', "One Man's Journey"); with one of them TWO equally deep non-fiction ladders drop the one fiction ladder (B01C3B6LNI,
+  B0GL4ZM1TC). RE_NFTITLE678 in nf_title677 ('Mythology:' at the start, 'Folklore and', 'The Dark World of', 'The Mystery of … Revealed':
+  B083F6CZ6C, B0F496YX94, B0H5KV47KZ - its Poetry > Epic shelf goes against 3 History ladders). genre_fix678 (after nf_title677): (a)
+  'This is his / her true story' + 3+ non-fiction ladders (more than fiction) and no fiction word drops all fiction incl. Satire
+  (B0881LXLPD); (b) a Comedy & Humor > Satire leaf as the only fiction vote on a tips / advice / 'a … guide' book goes - not with
+  'satirical' / 'parody' / 'should not count' in title or summary, not on the bare 'Comedy & Humor > Literature & Fiction' shelf
+  (B016QT40B8, B017JB8P5Y; 'Revelations' humour novel, 'Gaslighting for God: A Satirical Guide' keep it); (c) a book ABOUT theatre -
+  Drama / World Literature shelves next to Theater / Acting, with a 'Biographies & Memoirs > Entertainment & Celebrities' ladder or an
+  about-theatre word (theater studies, actress, actor, discusses, examines, On Tour) and no play cue (a play, plays, full-cast,
+  dramatized, comedy, tragedy, 'is a story of', episode, script) - keeps Theater / biography (B0178NAQ8C, B00886RDV2; Sam Shepard 'True
+  West' stays 'Drama'); (d) World Literature as the only fiction ladder + 'historical fiction' / an 'A … novel' opening -> + L&F >
+  Historical Fiction (else Literary Fiction), stray RPPD ladders go (B0HSVCDQ8H); (e) 'this story is about' + a numbered series in the
+  subtitle: of 2+ Biographies ladders only one (no True Crime) stays, so memoir_majority650 keeps the genre shelf (B01848OJ6A).
+  kids_adult678 (after kids_adult660): Children's ladders go on an adult title cue ('for Women / Men / Adults', keto, weight loss,
+  "Beginner's Guide", menopause) with as many adult non-fiction ladders, or a lone Children's > Animals & Nature shelf next to Home &
+  Garden > Pets & Animal Care with no child word in title / summary (B07ZL217H3, B01NAO6P5G, B074KGT3SW; 'Puppy Training for Kids' stays).
+  nf_rescue661 reads the summary: 'is a short story / novel' keeps the fiction shelves; 'a short story / novel by <Name>' (no language
+  title / 'reader') drops the Education ladders and adds Literary Fiction (B01CIJ8FNE Verne); ONE Philosophy ladder beats a classical
+  'Collections' shelf (+ Classics) when title / summary name Plato / Aristotle / Socrates / philosophy / dialogue (B075GZLNP2).
+  (P1b) nf_rescue674 shape (A): a 'True Crime > Espionage' ladder is no crime case, and never on a series cue with a couple / 'characters'
+  blurb (B0CSGBSRFS 'London Bridge Is Falling Down'). (P2 names) _EDQ678: a qualifier before the role ('poetry / series / general /
+  consulting / contributing … editor') is a role credit; EDITOR_ROLE_RE / RE_EDITOR661 take only poetry / fiction / guest / volume /
+  contributing (a series editor stays no book editor: F645 William Irwin) -> anthology editors kept (B00AU40QPU). AUTHOR_NOTE_RE + the
+  reversed 'editor/author' note and 'revised by' / 'updated by' (co-author, B0D6X4KHT2); leading_editors takes an 'X - editor/author'
+  credit after a leading editor (B003U7N26Y). slash_split_ok673 refuses a '/' after ' - ' and role words / short all-caps / bracketed
+  parts (B0FHWSQNQ3, B003U7N26Y 'author'); author_names667 + a NEW book's folder credits drop a ' - AdvCD/BDT/PDT(DONA)' credential list
+  (RE_CRED678); a NEW book whose credits are Audible's names + role / note suffixes gets Audible's cleaned names. (P3) own_prefix_title574:
+  RE_LABELREST678 ('The First Five Episodes', 'The Early / Later Years') is no volume name (B0D63JFRBF, B0D9PFQQ67, B0D9PBRD6T);
+  title_junk667 keeps 'by <Author>' after a bare form word (RE_FORMHEAD678 'Short Stories', 'Poems', 'Essays' …: B00ARKHPF6) and cuts
+  '(Classic Reprint)'; _MARKETING 'riotous' only before romp / comedy / rom-com / read / tale / novel (1549161199); clean_series_label_subtitle
+  cuts only a ': Winner / Finalist … Award' tail (1472976096); noser_label670: '| <Name> Book N' after a pipe -> series (B0H7TDVZSL,
+  B0H7V9S586); without any series a 'Vol. N' / '<Name> Series' subtitle stays (RE_KEEPSUB678, not '… Editions Series': B0CSQBHLPZ /
+  B0CSSP79XL / B0CXGYSSVT / B0CSR6BRYK, B0FQWNJGY9, B0CY8SMNSJ); bad_range678: '<Name> 1 & 2' (a name ending in a number, no Books /
+  Volumes) builds no series (B0H9BQHYG6). Ladder-only check (45,527 books, sets 36-55, old vs new): 19 books change, all reviewed targets;
+  library check (libdiff, gchk / series_genre_fill, lib_check snapshot + live, lt.py): no change. Corpus fresh50-55 vs own HEAD: 41 books
+  change, all intended (Keener / Dozois suffixes in FAKE_WRITE=0 replays are start-value artifacts; FAKE_WRITE=1 gives the right
+  credits). Not done: Telling Lies (B0F48LR35K, source), '(Book 3)' title tail, Kwabena OWUSU / Nuanxed. tests/test_f678_batch32.py.
   F677 (batch 31, reviews review300_g50 / g51 / g52; NEW books in practice). (P0 regressions of F675 / F676) nf_rescue676's no-signal
   branch (3+ non-fiction ladders / 2+ deeper) no longer fires on a series cue (RE_SERCUE677: series / saga / sequel / book N / volume N /
   part N - 'part 2 of this … series', B0CXD4GQJT 'The Elijah Mandate'), on a couple opening (RE_PAIR677 'Ethan and Daisy have …',
