@@ -142,7 +142,7 @@ def test_f436_language_of_the_authors_other_books(monkeypatch):
     assert A.author_language_sure('lib', ['Nobody']) is None and A.author_language_sure('lib', []) is None
     assert A.author_language('lib', ['Mixed']) == 'English'  # F390's search language unchanged
     i = SRC.index('# F436 (user decision 2026-12-03)')
-    blk = SRC[i:i + 1600]
+    blk = SRC[i:i + 2400]  # F682: one more branch
     assert "'lock_language' not in tags" in blk and "abs_update(iid, key, title, {'language': al_}, meta, 'author_language')" in blk and 'rl_ != al_' in blk
 
 

@@ -126,13 +126,27 @@ RE_EDITION_TAIL642 = re.compile(rf"(?i)(?:\s*[,:(]\s*|\s+[-–/]\s+|\s+(?=\d+(?:
 _DE_FUNC642 = re.compile(r"(?i)\b(?:der|die|das|und|ein|eine|einer|mit|f(?:ü|ue)r|von|zu|zum|zur|im|ist|nicht|auf|den|dem|des|wie|band|teil|folge)\b|[äöüß]")
 
 
+# F682 (corpus pop2 B09G3GGLBD "Die Höhle des Teufels [The Devil's Den]" kept): 'den' / 'die' / 'band' are English words too - next to
+# an English function word they don't make the bracket German
+_EN_FUNC682 = re.compile(r"\b(?:[Tt]he|[Oo]f|[Aa]nd|[Aa]n?|[Tt]o|[Ii]n|[Oo]n|[Ff]or|[Ww]ith|[Mm]y|[Yy]our)\b")
+
+
+def de_bracket682(b):
+    """F682: the bracket text has a German function word / umlaut (_DE_FUNC642) that is not only an English homograph next to an English
+    function word."""
+    hits_ = [h_.lower() for h_ in _DE_FUNC642.findall(str(b or ''))]
+    if not hits_: return False
+    if _EN_FUNC682.search(str(b or '')) and set(hits_) <= {'den', 'die', 'band'}: return False
+    return True
+
+
 def en_bracket642(text, lang):
     """F642: Audible.de's English translation in square brackets at the end ('Hunters Entscheidung [Hunter's Decision]', 'Die letzten
     Menschen 1 [The Last People, Book 1]') of a GERMAN book -> the text without it, else None. Not when the bracket is German (umlaut /
     German function word: '[Kopfhörer-Hörspiel]') or carries a number the text lacks ('[Originaltonaufnahmen 1949/1952]', '[9-in-1]')."""
     if not str(lang or '').lower().startswith(('german', 'deutsch', 'ger', 'de')): return en_bracket652(text)
     m = re.match(r'^(.*\S)\s*\[([^\[\]]+)\]\s*$', str(text or '').strip())
-    if not m or not re.search(r'[A-Za-z]{2}', m.group(2)) or _DE_FUNC642.search(m.group(2)) \
+    if not m or not re.search(r'[A-Za-z]{2}', m.group(2)) or de_bracket682(m.group(2)) \
             or not set(re.findall(r'\d+', m.group(2).split(': ')[0])) <= set(re.findall(r'\d+', m.group(1))) or len(m.group(1).strip()) < 2 \
             or m.group(1).count('[') != m.group(1).count(']'): return None
     return m.group(1).strip()

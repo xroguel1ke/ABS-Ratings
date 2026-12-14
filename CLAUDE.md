@@ -758,6 +758,18 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F682 (batch 36, new popular messy corpus pop2 seed 3 (1000 EN + 300 DE), --auto 27 -> 23 books with an error). Audible's
+  '<name> (abridged)' series of the SAME recording whose format is abridged (abridged_fmt682) counts as this edition (series_variant
+  'abridged' was only read from the titles: the series was dropped as 'other edition'); only on a book without series (realimp:
+  Erebos #1 must not become 'Erebos (gekürzt)'). The ASIN search store order of a book without
+  language / ASIN: a clear title / description language (search_lang_hint680) beats the author's library language (F390; 'Die Gilde der
+  schwarzen Magier 2 (Ungekürzt)' was searched as English); more German title words ('von', 'zu', 'vor', 'ohne', 'durch', 'gegen',
+  'zwischen'). F436 author-language fill: not when the title's clear language differs. en_bracket642: 'Den' / 'Die' / 'Band' next to
+  an English function word don't make the bracket German (de_bracket682: "Die Höhle des Teufels [The Devil's Den]"). Not changed
+  (by design / scorer): another series' label as subtitle (F373/F374 keeps the only mention of a sub-series), Audible's series-label
+  titles ('Fablehaven, Book 2', 'Tom Clancy …'), trademark / numeric author junk; tried and dropped: no future year into an empty year
+  (corpus preorders 2027 lost their year). Replay limit: the .de-first searches are not recorded for pop2 / t2messy1 (3 books lose a
+  .com-listing language in the replay). tests/test_f682_batch36.py.
   F681 (batch 35, real-import replay f680 -> b35 on the 630 fully recorded books; NEW books only, library unchanged). Replay validity:
   record run rec4 stopped at its Hardcover budget inside chunk_021 (chunks 022/023 never recorded) - those 70 books replayed on HTTP
   599 answers ('13th Paladin 05', Millennial Mage 'Book N', empty publishers were never-processed books). tools/realimp_eval.py

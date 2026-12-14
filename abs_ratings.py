@@ -9320,8 +9320,16 @@ def text_language(t):
     return l1 if n1 >= 3 and n1 >= 3 * max(n2, 0.67) else None
 
 _DE_TITLE_WORDS680 = frozenset(('der', 'die', 'das', 'und', 'ein', 'eine', 'einer', 'eines', 'des', 'dem', 'den', 'im', 'vom', 'zum', 'zur', 'mit',
-                                 'für', 'über', 'auf', 'nicht', 'ist', 'aus', 'wie', 'ich', 'nach', 'unter', 'bei', 'oder', 'kein', 'keine'))
+                                 'für', 'über', 'auf', 'nicht', 'ist', 'aus', 'wie', 'ich', 'nach', 'unter', 'bei', 'oder', 'kein', 'keine',
+                                 # F682 (messy corpus pop2 'Das Gewicht von Seifenblasen' searched on .com first)
+                                 'von', 'zu', 'vor', 'ohne', 'durch', 'gegen', 'zwischen'))
 _EN_TITLE_WORDS680 = frozenset(('the', 'and', 'of', 'a', 'an', 'to', 'in', 'on', 'for', 'with', 'is', 'my', 'your', 'how', 'what', 'from'))
+
+
+def abridged_fmt682(fmt):
+    """F682: Audible's product format names an abridged edition ('abridged', not 'unabridged')."""
+    f_ = str(fmt or '').lower()
+    return 'abridged' in f_ and 'unabridged' not in f_
 
 
 def search_lang_hint680(title, subtitle=None, description=None):
@@ -12395,7 +12403,9 @@ def process_queue(work_queue, history, failed, recheck):
                     # language - for the SEARCH only (pre-deploy review: not as the ABS language for the other checks)
                     slang_ = lang or (author_language(lib_id, authors) if not asin else None)
                     if slang_ and not lang: logging.info(f"      -> 🌐 No language in ABS: searching as {slang_} (your other books of {authors[0]})")
-                    if not slang_ and not asin and (hl680_ := search_lang_hint680(title, meta.get('subtitle'), meta.get('description'))):
+                    # F682 (messy corpus pop2 B004UXH2WC 'Die Gilde der schwarzen Magier 2 (Ungekürzt)' searched as English - Trudi Canavan's
+                    # other books): the clear title / description language beats the author's library language
+                    if not lang and not asin and (hl680_ := search_lang_hint680(title, meta.get('subtitle'), meta.get('description'))) and hl680_ != slang_:
                         # F680 (messy corpus pop1 / t2messy1: German books without language and ASIN searched on .com / .co.uk only): the
                         # title / description language - for the SEARCH store order only (the other store is still asked)
                         slang_ = hl680_
@@ -13985,6 +13995,10 @@ def process_queue(work_queue, history, failed, recheck):
                             base_list = [x for x in cur_list if x not in bad_nl and x not in bad_fd]
                             new_list = [dict(x) for x in base_list]
                             book_variant = _svar(f"{title} {aud_data.get('title_raw', '')} {aud_data.get('subtitle_raw', '')}")
+                            # F682 (messy corpus pop2 1549120735 / B002V8OE7E / B002VA9AVM, series missing at the start): Audible's
+                            # '<name> (abridged)' series of the SAME recording whose format is abridged is this edition, not another one
+                            # - only on a book WITHOUT series (realimp b36 Erebos: the library's 'Erebos' #1 must not become 'Erebos (gekürzt)')
+                            if same_rec_fill_ and not cur_list and abridged_fmt682(md_raw.get('format')): book_variant = book_variant | {'abridged'}
                             ignored = []
                             for s_obj in series_list:
                                 s_name = (s_obj.get('name') or '').strip()
@@ -15835,6 +15849,10 @@ def process_queue(work_queue, history, failed, recheck):
                         logging.info(f"        ℹ️ Language not set: the other edition is {rl_}, the author's other books are {al_}")
                     elif tl_ and map_language(tl_) and map_language(tl_) != al_:  # F438 (round 35): the book's own text says another language
                         logging.info(f"        ℹ️ Language not set: the book's text is {map_language(tl_)}, the author's other books are {al_}")
+                    elif (hl682_ := search_lang_hint680(title, meta.get('subtitle'), meta.get('description'))) and hl682_ != al_:
+                        # F682 (messy corpus pop2 'Die Gilde der schwarzen Magier 2 (Ungekürzt)' got 'English' from Trudi Canavan's other
+                        # books): the title's clear language (umlaut / German or English function words) says another language
+                        logging.info(f"        ℹ️ Language not set: the title is {hl682_}, the author's other books are {al_}")
                     elif abs_update(iid, key, title, {'language': al_}, meta, 'author_language'):
                         meta['language'] = al_
                         logging.info(f"        🛠️ Language: -> '{al_}' (all other books of {authors[0]} in the library){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
