@@ -2785,7 +2785,8 @@ def nf_majority656(ladders, text='', summary='', lang='', subtitle=None):
           and not (t_[0] in THEME_ROOTS657 and t_[1] == 'Parenting & Families')}
     nodes_ = lambda l_: [x for x in (str(y or '').strip() for y in l_) if x and x not in UMBRELLA_NODES and x != 'Literature & Fiction']
     named_ = lambda l_: any(re.search(rf"(?i)\b{re.escape(x)}\b", str(text or '')) for x in nodes_(l_)) \
-        or re.search(r"(?i)\b(?:novel|novella|romance|mystery|thriller|krimi|roman|liebesroman)\b", str(text or '')) is not None
+        or re.search(r"(?i)\b(?:novel|novella|romance|mystery|thriller|krimi|roman|liebesroman)\b", str(text or '')) is not None \
+        or ('Poetry' in nodes_(l_) and re.search(r"(?i)\bpoems?\b", str(text or '')) is not None)  # F677: 'Wild Currents: Poems on …' keeps Poetry
     if len(fic) == 1 and len(nf) >= 3 and len({l_[0] for l_ in nf}) >= 2 and str(fic[0][0] or '').strip() not in _AUD_ROOTS656 | _FIC_SHELF651 \
             and not {'Historical Fiction', 'Biographical Fiction'} & set(nodes_(fic[0])) and not named_(fic[0]) \
             and not novel_summary657(summary, lang) and not novel_shelf657(fic[0], nf, subtitle):
@@ -3262,6 +3263,10 @@ def nf_sign674(lads, text, summary):
                 or re.search(r"(?i)\b(?:memoir|autobiograph\w*|true\s+(?:story|stories|crime)|non-?fiction|self[- ]help|workbook|guide|tips|how\s+to)\b", f"{t} | {sm}"))
 
 
+RE_DOCS677 = re.compile(r"(?i)\b(?:actual|original|historical|court|official)\s+(?:trial\s+|court\s+)?(?:documents|records|transcripts)\b|\bnews\s+reports\b"
+                        r"|\b(?:general|historical|narrative|creative)\s+non-?fiction\b")
+
+
 def genre_fix674(ladders, text='', summary='', raw=None):
     """F674 -> the ladders with the book's theme fiction shelves (also ones an earlier step dropped: `raw` = Audible's ladders before
     the steps) + 'Literature & Fiction > Literary Fiction' for a novel left without a fiction genre; else as given."""
@@ -3279,6 +3284,9 @@ def genre_fix674(ladders, text='', summary='', raw=None):
     sm = re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
     # the bare told-story summary only for the LGBTQ+ fiction shelf Audible kept (B0CY7CN1VW); a first-person title ('I Am Enough', a single
     # parents' self-help book on 'Genre Fiction > Family Life') needs a novel word
+    # F677 (review300_g50 B00N4DDNNG 'Pirate Trials' - 'from news reports of the day and actual trial documents'): a source-document line
+    # against 3+ non-fiction ladders is no novel
+    if RE_DOCS677.search(sm[:600]) and sum(1 for l_ in lads if not fiction_ladder646(l_) and len(_nodes661(l_)) >= 2) >= 3: return ladders
     lgb_ = all(l_ in lads and _nodes661(l_) == ['LGBTQ+', 'Literature & Fiction'] for l_ in th_)
     if re.search(r"\b(?:I|Me|My)\b", str(text or '').partition(' | ')[0]) and not (RE_FICW662.search(str(text or '')) or _SUM_NOVEL673.search(sm)): return ladders
     if not (novel_sig675(text, summary) or any(cls_(l_) for l_ in rfic_) or (lgb_ and told_story674(sm))): return ladders
@@ -3385,6 +3393,10 @@ def nf_rescue675(ladders, text='', summary=''):
     sig_s = bool(RE_NFSIG675.search(sm[:500]))  # a reader question alone is no signal - novel blurbs open with one too ('Do you love someone enough …?')
     theme_ = all(theme_shelf674(l_) for l_ in fic)
     if not (len(fic) == 1 or theme_) or not (sig_t or sig_s): return ladders
+    # F677: theme shelves fall only to at least as many deep non-fiction ladders, never on a told-story blurb ('A sweeping story …
+    # about a group of longtime friends … one dramatic summer' - 1528856155 'Swallowtail Summer')
+    if theme_ and len(fic) > 1 and len(deep_) < len(fic) and not sig_t: return ladders  # a title signal still decides ('Understanding a Theory of …')
+    if RE_STORY677.search(sm[:400]): return ladders
     many_ = len({x.lower() for x in RE_NFSIG675.findall(sm[:500])}) >= 2  # 'to learn, implement … strategies'
     if len(deep_) >= 2 or (deep_ and (sig_t or theme_ or tc_ or (many_ and len(nf) >= 2))) or (len(nf) >= 3 and len({_nodes661(l_)[0] for l_ in nf}) >= 2) \
             or (nf and sig_t and RE_HOWTO662.search(t)):  # 'A Writer's Complete Guide to the Fae'
@@ -3445,6 +3457,18 @@ RE_DE676 = re.compile(r"(?i)\b(?:und|der|die|das|ist|sind|nicht|eine?|mit|sich|a
 _FORM676 = frozenset({'Poetry', 'Classics', 'Anthologies & Short Stories', 'Anthologies', 'Short Stories', 'World Literature', 'Essays', 'Drama & Plays'})
 
 
+# F677 (batch 31, reviews review300_g50 / g51 / g52): guards for the F675 / F676 non-fiction rescues (see nf_rescue675 / nf_rescue676)
+RE_STORY677 = re.compile(r"(?i)\ba\s+(?:[\w'’-]+\s+){0,2}?(?:sweeping|moving|poignant|heart-?warming|captivating|enchanting|gripping|compelling)\s+(?:story|tale|saga)\b"
+                         r"|\babout\s+a\s+group\s+of\s+(?:[\w'’-]+\s+){0,2}?(?:friends|women|sisters|brothers|families|strangers|neighbo[u]?rs)\b")
+RE_SERCUE677 = re.compile(r"(?i)\b(?:prequel|sequel|series|saga|book\s+(?:one|two|three|four|five|\d+)|volume\s+\d+|part\s+(?:\d+|one|two|three|four|five))\b")
+RE_PAIR677 = re.compile(r"(?:^|[.!?…]\s+)[A-Z][a-z]+\s+and\s+[A-Z][a-z]+\s+(?:have|had|are|were|must|share|meet|met|face|find)\b")
+# a Romance shelf is a real genre vote ('Romance > Clean & Wholesome'); Mystery / Thriller / SF&F shelves stay cross-listings here - the
+# F676 targets 'Secret Military Bases Worldwide' (Mystery > Historical), 'How Star Wars Conquered the Universe' (Fantasy) carry them
+_GENRE_ROOT677 = frozenset({'Romance'})
+RE_STORIES677 = re.compile(r"(?i)(?<!true\s)(?<!real\s)(?<!real-life\s)\bstories\b")
+RE_BIO677 = re.compile(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+(?:was\s+(?:born|married|raised|orphaned|adopted|widowed)|grew\s+up)\b")
+
+
 def novel_strong676(text, summary):
     """F676: a novel signal that outweighs a non-fiction majority - 'a novel', a named character's story, a blurb word, a series note."""
     t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
@@ -3464,14 +3488,20 @@ def nf_rescue676(ladders, text='', summary=''):
     nf = [l_ for l_ in lads if not fiction_ladder646(l_) and len(_nodes661(l_)) >= 2]
     if not nf: return ladders
     t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
-    if novel_strong676(t, sm): return ladders
+    # F677 (review300_g51 B00FRILM70 'Pink Sari Revolution': 'Sampat Pal was married at twelve'): a named person with a biographical past
+    # verb is no novel signal against 4+ non-fiction ladders (present-tense character blurbs - 'Netty wakes up' - still are)
+    # F677 (review300_g50 B0DP6CR4VX 'finalist for General and Historical Nonfiction', B0HJ69K27H): the summary calls the book non-fiction
+    if len(fic) == 1 and RE_DOCS677.search(sm[:800]) and not RE_FICW662.search(t) and not RE_FICSUM676.search(sm[:800]): return [l_ for l_ in ladders if not (l_ and fiction_ladder646(l_))] or ladders
+    sm_ = RE_BIO677.sub(' ', sm) if len(nf) >= 4 and RE_BIO677.search(sm[:400]) and not RE_FICSUM676.search(sm[:600]) else sm
+    if novel_strong676(t, sm_): return ladders
     if len(RE_DE676.findall(sm[:300])) >= 4 or len(RE_DE676.findall(t)) >= 2: return ladders
     sig_t = bool(RE_NFSIG676.search(t) or RE_NFSIG675.search(t))
-    sig = sig_t or bool(RE_NFSIG676.search(sm[:500]) or RE_NFSIG675.search(sm[:500]) or RE_ACCOUNT676.search(sm))
+    sig = sig_t or bool(RE_NFSIG676.search(sm[:500]) or RE_NFSIG675.search(sm[:500]) or RE_ACCOUNT676.search(sm)) or sm_ is not sm  # F677: biographical opener
     if not sig and (RE_NOVELW673.search(f"{t} | {sm}") or RE_TC_NOVEL670.search(t)): return ladders
     drop_ = lambda: [l_ for l_ in ladders if not (l_ and fiction_ladder646(l_))] or ladders
     form_ = all(_nodes661(l_)[0] == 'Literature & Fiction' and set(_nodes661(l_)[1:2]) & _FORM676 for l_ in fic)
     if len(fic) > 1:
+        if RE_STORIES677.search(t) and any({'Short Stories', 'Anthologies & Short Stories'} & set(_nodes661(l_)) for l_ in fic): return ladders  # F677
         poem_ = any('Poetry' in _nodes661(l_) for l_ in fic)  # a poetry shelf falls only to a language course (Gibran's poems + essays stay)
         return drop_() if form_ and sig and len(nf) >= 2 and (not poem_ or RE_LANG676.search(t) or any('Language Learning' in _nodes661(l_) for l_ in nf)) else ladders
     fn_ = _nodes661(fic[0])
@@ -3480,12 +3510,51 @@ def nf_rescue676(ladders, text='', summary=''):
     geq_ = [l_ for l_ in nf if len(_nodes661(l_)) >= dep_]
     if {'Historical Fiction', 'Biographical Fiction'} & set(fn_):
         return drop_() if sig and len(deeper_) >= 2 else ladders
-    if len(nf) >= 3 or len(deeper_) >= 2: return drop_()
+    if len(nf) >= 3 or len(deeper_) >= 2:
+        # F677 (review300_g52 B0CXD4GQJT 'The Elijah Mandate: Part 2', B0DCGJFCRP 'Remember Beloved'): without a non-fiction signal never
+        # on a series cue ('part 2 of this … series') or a 'X and Y have …' couple opening; a Romance shelf (Thriller & Suspense,
+        # Mystery, SF&F stay droppable - see _GENRE_ROOT677) needs 4+ non-fiction ladders then
+        if sig or not (RE_SERCUE677.search(f"{t} | {sm[:400]}") or RE_PAIR677.search(sm[:300]) or (fn_[0] in _GENRE_ROOT677 and len(nf) < 4)):
+            return drop_()
+        return ladders
     if (form_ and sig and len(nf) >= 2 and ('Poetry' not in fn_ or RE_LANG676.search(t) or any('Language Learning' in _nodes661(l_) for l_ in nf))) or (geq_ and sig_t) or (len(nf) >= 2 and RE_ACCOUNT676.search(sm)): return drop_()
     return ladders
 
 
-_THEME_G676 = frozenset({'citylife', 'urban', 'urbanlife', 'familylife', 'friendship', 'smalltownrural', 'holidays', 'medical', 'comingofage'})
+# F677 (review300_g51 B00FBPGE86 'A Year in the South: 1865 - The True Story of Four Ordinary People …' (1 History vs 3 SF ladders),
+# B00B2T3KAU 'Priceless: The Case That Brought Down the Visa/MasterCard Bank Cartel'; g52 B0CJY8K9K6 'The Maya Book of Creation: The
+# Sacred Text of the Maya', B0HNZJPF52 'The Oni, a Japanese Reader'; g50 B0H6BBG2YD 'The Trojan War for Middle School Students'): a
+# strong non-fiction title / subtitle beats ANY number of fiction cross-listings when a non-fiction ladder of 2+ levels stands next to
+# them - never with a novel word, 'based on' / 'inspired by', a novel / thriller summary opening; 'Translation of' never on a fiction
+# form shelf (Classics / Poetry: 'The Iliad: A New Translation of …').
+_LANGS677 = (r"(?:italian|spanish|french|german|japanese|chinese|mandarin|korean|portuguese|russian|arabic|greek|hebrew|latin|dutch|swedish"
+             r"|norwegian|polish|turkish|hindi|english)")
+RE_NFTITLE677 = re.compile(r"(?i)\bthe\s+true\s+story\s+of\b|\bthe\s+case\s+that\b|\bsacred\s+texts?\b|\bfor\s+(?:middle|high|elementary)\s+school\s+(?:students|kids)\b"
+                           rf"|\ban?\s+{_LANGS677}\s+reader\b(?!['’])|\blearn\s+(?:to\s+speak\s+)?{_LANGS677}\b")
+RE_TRANSL677 = re.compile(r"(?i)\btranslation\s+of\b")
+
+
+def nf_title677(ladders, text='', summary=''):
+    """F677 -> the ladders without their fiction ladders in the shape above, else as given (never with an audience root)."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    fic = [l_ for l_ in lads if fiction_ladder646(l_) and _nodes661(l_) != ['Literature & Fiction']]
+    nf = [l_ for l_ in lads if not fiction_ladder646(l_) and len(_nodes661(l_)) >= 2]
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
+    if not fic or not nf: return ladders
+    form_ = any(set(_nodes661(l_)[1:2]) & _FORM676 for l_ in fic)
+    if not (RE_NFTITLE677.search(t) or (RE_TRANSL677.search(t) and not form_)): return ladders
+    if RE_FICW662.search(t) or re.search(r"(?i)\b(?:based\s+on|inspired\s+by|true\s+documented)\b", f"{t} | {sm[:400]}") or _SUM_NOVEL662.search(sm) \
+            or re.search(r"(?i)\b(?:editorial\s+review|unputdownable|page[- ]turner)\b", sm[:600]) or RE_SERCUE677.search(sm[:400]) \
+            or _SUM_FIC661.search(sm) or RE_FICSUM676.search(sm[:600]): return ladders
+    return [l_ for l_ in ladders if not (l_ and fiction_ladder646(l_))] or ladders
+
+
+_THEME_G676 = frozenset({'citylife', 'urban', 'urbanlife', 'familylife', 'friendship', 'smalltownrural', 'holidays', 'medical', 'comingofage', 'mashups', 'epistolary', 'latinoamerican'})  # F677: + Mash-Ups / Epistolary / Latino American
+# F677 (review300_g51 'The Personal Shopper: A laugh-out-loud romantic comedy', 'Wagging Tails …: The start of an uplifting series'; g50
+# 'Off Menu: A Novel', 'The Fire and the Vulture: A Novel of the Mexican Army'): more novel words for genre_fix676
+RE_NOVEL677 = re.compile(r"(?i)\bromantic\s+comed(?:y|ies)\b|\brom-?coms?\b|\buplifting\s+(?:series|story|novel|read)\b|\bfeel[- ]good\b"
+                         r"|\bdebut\s+novel\b|\b(?:an?|this)\s+(?:[\w'’,-]+\s+){0,4}?novel\b")
 
 
 def genre_fix676(ladders, text='', summary=''):
@@ -3495,12 +3564,16 @@ def genre_fix676(ladders, text='', summary=''):
     lads = [l_ for l_ in ladders or [] if l_]
     if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
     fic = [l_ for l_ in lads if fiction_ladder646(l_) and _nodes661(l_) != ['Literature & Fiction']]
-    if not fic or not all(theme_shelf674(l_) for l_ in fic) or any(_nodes661(l_)[:2] == ['Literature & Fiction', 'Literary Fiction'] for l_ in lads): return ladders
+    th_ = lambda l_: theme_shelf674(l_) or _nodes661(l_) == ['Comedy & Humor', 'Literature & Fiction'] \
+        or (_nodes661(l_)[0] == 'Literature & Fiction' and _nodes661(l_)[-1] in _AA_LEAF671)  # F677: World Lit > … > Latino American, humour shelf
+    if not fic or not all(th_(l_) for l_ in fic) or any(_nodes661(l_)[:2] == ['Literature & Fiction', 'Literary Fiction'] for l_ in lads): return ladders
     nfk_ = {genre_key(canonical_genre(x) or x) for l_ in lads if not fiction_ladder646(l_) for x in l_ if str(x or "").strip()}
     fg_ = [genre_key(g) for g in rebuild_genres(["Audiobook"], lads, 6, None) if isinstance(g, str) and genre_key(g) not in PLACEHOLDER_GENRES643]
     if not fg_ or any(g not in _THEME_G676 and g not in nfk_ for g in fg_) or not any(g in _THEME_G676 for g in fg_): return ladders
     t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
-    if nf_sign674(lads, t, sm) or not (RE_FICW662.search(t) or RE_NAMED674.search(sm[:400]) or RE_NAMED676.search(sm[:400])): return ladders
+    # F677: an explicit 'A Novel' subtitle outweighs a 'how to' in the blurb ('Off Menu: A Novel' - 'how to laminate pastry')
+    if (nf_sign674(lads, t, sm) and not re.search(r"(?i)\|\s*an?\s+(?:[\w'’-]+\s+){0,2}?novel\b", t)) or not (RE_FICW662.search(t) or RE_NAMED674.search(sm[:400]) or RE_NAMED676.search(sm[:400])
+                                       or RE_NOVEL677.search(f"{t} | {sm[:400]}")): return ladders
     return list(ladders) + [['Literature & Fiction', 'Literary Fiction']]
 
 def bare_romance674(genre, text, summary, other_ladders):

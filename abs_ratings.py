@@ -978,6 +978,13 @@ def hash_title651(t):
     return m.group('name').strip(' ,:;-–'), str(int(m.group('num')))
 
 
+def hash_room677(h651, summary):
+    """F677 (review300_g51 B0FXF1MKR5 'Unlucky Room #13', a cozy mystery - the room number IS the title): a '<Name> #N' title with N >= 10
+    and no series word in Audible's summary (series / book N / sequel …) is no series label - the title stays, no series is built."""
+    from abs_series import RE_SERCUE677 as _sc
+    return bool(h651) and int(h651[1]) >= 10 and not _sc.search(re.sub(r'<[^>]+>', ' ', str(summary or '')))
+
+
 def title_series_bracket649(t):
     """F649 (corpus batch 4, review300_f1 #99 'Hypnosis 8 Hour Sleep Cycle ... Booster (The Sleep Learning System)', #254 'Full of Grace and
     Truth: The Biblical Roots of Christmas (The Biblical Roots Library)'): a series label in brackets at the END of the title of a NEW book
@@ -4208,6 +4215,18 @@ def title_prefix675(title, series):
         if m: return m.group('r').strip()
     return None
 
+# F677 (review300_g52 B015QGV7B8 'Doctor Who: Time Lord Fairy Tales' on 'Time Lord Fairy Tales' #1 -> 'Doctor Who'): a franchise name in
+# front of the own series name is no volume name - the cut of the series tail would leave only the brand
+_FRANCHISE677 = frozenset({'doctor who', 'star wars', 'star trek', 'warhammer', 'warhammer 40000', 'warhammer 40k', 'marvel', 'dc comics', 'minecraft',
+                           'pokemon', 'disney', 'halo', 'dungeons and dragons', 'dungeons & dragons', 'torchwood', 'stargate', 'battletech',
+                           'the witcher', 'game of thrones', 'harry potter', 'transformers', 'lego', 'fortnite', 'roblox', 'sherlock holmes'})
+
+
+def franchise_head677(t):
+    """F677: the title is only a franchise name (see above)."""
+    return re.sub(r'\s+', ' ', fold_accents(str(t or '')).lower().replace(',', '')).strip(' :-') in _FRANCHISE677
+
+
 def own_prefix_title574(title, series):
     """F574 (user 2026-12-07, field loop titles round 4; reverses F466's sibling keep): the title is one of the book's OWN series names
     (the FULL name, normalized - also an Audible series name of the same product; a reading-order note in brackets is no part of it)
@@ -4236,6 +4255,7 @@ def own_prefix_title574(title, series):
         # Accounts / Cases of …' line describes the book - no volume name
         if re.match(r"(?i)(?:[\w'’-]+\s+){0,3}(?:true\s+)?(?:stories|tales|accounts|cases|encounters)\s+(?:of|from|about)\b", rest.strip()): continue
         if len(normalize_title_text(rest)) < 3 or re.search(r'\d|:|\s[-–]\s', rest_) or _GENERIC574.fullmatch(rest.strip(' .!?')) \
+                or re.search(r"(?i)\b(?:seasons?|episodes?)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|[IVX]+)\b", rest) \
                 or re.search(r"(?i)\b(?:vol\.?|volumes?|books?|parts?|band|teil|publisher'?s pack|pack|bundle|box(?:ed)?\s*set|omnibus|collection|"
                              r"complete|anthology|series|edition|light novel|sammelband|gesamtausgabe|sammlung)\b", rest) \
                 or RE_GENERIC_SUBTITLE.fullmatch(rest) or _GENRE567.match(rest) or _mks(rest) or _sbl(rest, series or []) or _st558(rest, series or []) \
@@ -6821,6 +6841,9 @@ def audible_result(p, asin, domain):
                    for s in (p.get('series') or []) if s.get('title')],
     }
     raw674_ = [list(l_) for l_ in res['meta_raw']['ladders']]  # F674: Audible's ladders before the steps below
+    # F677 (review300_g51 B00MQ5XO2S / B006ZC8MQ6 / B015TALQ30): 'Erotica > Sex Instruction' on an advice book becomes the advice shelf
+    # BEFORE the fiction cross-listing steps (nf_majority656 dropped it as a fiction ladder; abs_series.sex_instruction675)
+    res['meta_raw']['ladders'] = __import__('abs_series').sex_instruction675(res['meta_raw']['ladders'])
     # F651: a non-fiction imprint's single fiction cross-listing is no genre source (abs_series.nf_publisher651)
     res['meta_raw']['ladders'] = __import__('abs_series').nf_publisher651(res['meta_raw']['ladders'], res['meta_raw'].get('publisher'))
     # F656 (corpus batch 11, review300_g8 #83 / #56): a single fiction cross-listing next to a non-fiction majority, a genre shelf on poems
@@ -6860,6 +6883,9 @@ def audible_result(p, asin, domain):
     # F676: ONE fiction ladder against 3+ / 2+ deeper non-fiction ladders without a novel signal (abs_series.nf_rescue676)
     res['meta_raw']['ladders'] = __import__('abs_series').nf_rescue676(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                                                         f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
+    # F677: a strong non-fiction title ('The True Story of', 'The Case That', 'Sacred Text', 'a Japanese Reader') beats fiction cross-listings
+    res['meta_raw']['ladders'] = __import__('abs_series').nf_title677(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                                                                       f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
     # F674: a novel on theme shelves only (also ones an earlier step dropped) keeps a fiction genre (abs_series.genre_fix674)
     res['meta_raw']['ladders'] = __import__('abs_series').genre_fix674(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                                                         f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}", raw674_)
@@ -12807,7 +12833,8 @@ def process_queue(work_queue, history, failed, recheck):
                         # #180 'Terror Time' + a bare 'Book 2' subtitle (new_book_subtitle drops it): the same - series 'Terror Time' #2, title
                         # 'Terror Time 2' (only a plain title: no digit / bracket / colon, 1-8 words)
                         if no_ser644_ and not ({'lock_title', 'lock_series', 'lock_all'} & set(tags)) and (h651_ := hash_title651(abs_updates.get('title', title))) \
-                                and not memoir_hash662(aud_sub or meta.get('subtitle'), (aud_data.get('meta_raw') or {}).get('ladders')):
+                                and not memoir_hash662(aud_sub or meta.get('subtitle'), (aud_data.get('meta_raw') or {}).get('ladders')) \
+                                and not hash_room677(h651_, aud_data.get('summary')):
                             old651_ = abs_updates.get('title', title)
                             abs_updates['title'] = lbl651_t = f"{h651_[0]} {h651_[1]}"
                             abs_updates['series'] = [{'name': h651_[0], 'sequence': h651_[1]}]
@@ -13200,6 +13227,7 @@ def process_queue(work_queue, history, failed, recheck):
                             if (t661_ := own_tail661a(new_t, ser660_)): new_t = t661_
                             if (tr661_ := trope_tail661a(new_t)): new_t = tr661_
                         lbl_t = title_series_tail(new_t, ser_now, aud_title, new650=recent_) if lib_ok_ and new_t else None
+                        if lbl_t and franchise_head677(lbl_t): lbl_t = None  # F677: 'Doctor Who: Time Lord Fairy Tales' stays
                         if lbl_t:
                             new_t = lbl_t
                             # F663 (corpus g21 #77 B0HBY1BDYK 'Remote Command (deutsche Ausgabe): Band 5'): the edition bracket the label stood behind

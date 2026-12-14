@@ -758,6 +758,39 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F677 (batch 31, reviews review300_g50 / g51 / g52; NEW books in practice). (P0 regressions of F675 / F676) nf_rescue676's no-signal
+  branch (3+ non-fiction ladders / 2+ deeper) no longer fires on a series cue (RE_SERCUE677: series / saga / sequel / book N / volume N /
+  part N - 'part 2 of this … series', B0CXD4GQJT 'The Elijah Mandate'), on a couple opening (RE_PAIR677 'Ethan and Daisy have …',
+  B0DCGJFCRP 'Remember Beloved') or on a Romance shelf with fewer than 4 non-fiction ladders (_GENRE_ROOT677 = Romance only: Mystery /
+  Thriller / SF&F shelves stay droppable - F676 targets 'Secret Military Bases Worldwide', 'How Star Wars Conquered the Universe' carry
+  them); a form-shelf drop keeps the story shelves when the title says 'Stories' (RE_STORIES677, not 'true stories': 0655619984 'Salt:
+  Selected Stories and Essays'). nf_rescue675's theme branch: 2+ theme shelves need as many deep non-fiction ladders unless the TITLE
+  carries the signal ('Understanding a Theory of …' still drops), never on a told-story blurb (RE_STORY677 'A sweeping story', 'about a
+  group of longtime friends': 1528856155 'Swallowtail Summer'). sex_instruction675 runs FIRST in audible_result (before nf_majority656,
+  which dropped 'Erotica > Sex Instruction' as fiction: B00MQ5XO2S, B006ZC8MQ6, B015TALQ30 + 10 more keep 'Sex Instruction').
+  (P1) nf_title677 (after nf_rescue676): a strong non-fiction title / subtitle (RE_NFTITLE677: 'The True Story of', 'The Case That',
+  'Sacred Text', 'for Middle School Students', 'a <Language> Reader', 'Learn <Language>'; 'Translation of' only without a Classics /
+  Poetry form shelf) + a non-fiction ladder of 2+ levels drops ANY number of fiction ladders - never with a novel word, 'based on' /
+  'inspired by' / 'true documented' (Lazaris), a novel / thriller summary opening, a fiction word in the summary, 'editorial review' /
+  'unputdownable', a series cue in the summary (B00FBPGE86, B00B2T3KAU, B0CJY8K9K6 Popol Vuh, B0HNZJPF52 Oni reader -> 'Japanese',
+  B0H6BBG2YD Trojan War). nf_rescue676: a named person with a biographical past verb (RE_BIO677 'was born / married / raised', 'grew
+  up') is no novel signal but a non-fiction signal against 4+ non-fiction ladders (B00FRILM70 'Pink Sari Revolution'); a summary that
+  calls the book non-fiction (RE_DOCS677: 'General / Historical / Narrative / Creative Nonfiction', 'actual trial documents', 'news
+  reports') drops the lone fiction ladder - not with a fiction / poems word in the summary (B0DP6CR4VX; poetry 'narrative nonfiction
+  collection of poems' keeps Poetry); genre_fix674 never re-adds fiction on a RE_DOCS677 summary against 3+ non-fiction ladders
+  (B00N4DDNNG 'Pirate Trials'). nf_majority656: a Poetry ladder stays on a 'Poems' title (B0BM1P3JX1 'Wild Currents: Poems on …').
+  (P2) genre_fix676: + RE_NOVEL677 ('romantic comedy', 'rom-com', 'uplifting series / story', 'feel-good', 'debut novel', 'a … novel'),
+  _THEME_G676 + Mash-Ups / Epistolary / Latino American, 'World Lit > … > Latino American' and 'Comedy & Humor > Literature & Fiction'
+  count as theme shelves, an explicit '| A … Novel' subtitle outweighs a 'how to' in the blurb (B09T3T9MC9 / B0BTJ6QM2J / B0BL2L1FR2
+  Carmen Reid, B0C59GTZYW, B0G7M8CPV1 'Off Menu', B0H8M96QP2, 3 more 'A Novel' epistolary books). (P3) franchise_head677: the own-series
+  tail cut (title_series_tail) never leaves only a franchise name (_FRANCHISE677: Doctor Who / Star Wars / Star Trek / Warhammer …:
+  B015QGV7B8 keeps 'Doctor Who: Time Lord Fairy Tales'); own_prefix_title574: 'Season / Episode N' is no volume name (B099HK7XBC keeps
+  'Hitchhiker's Guide to Heaven and Hell: Compete Season One'); hash_room677: a '<Name> #N' title with N >= 10 and no series word in
+  the summary builds no series (B0FXF1MKR5 'Unlucky Room #13'). Not done: '(Book 3)' title tail (B0HPDQMTS7), P4 names (Kwabena OWUSU,
+  Nuanxed), g50 '/' in role / credential suffixes (B0FHWSQNQ3, B003U7N26Y), 'The Prophecy of Matthew 1 & 2' series (B0H9BQHYG6),
+  B0HJ69K27H (the corpus summary has no 'Nonfiction' line), B09S1DSWWP / B09HY4YRND (source). Ladder-only check (39,527 books, sets
+  36-52, old vs new): 37 books change, all listed in the batch-31 report; library check (libdiff, gchk / series_genre_fill, lib_check
+  snapshot + live, lt.py): no change. tests/test_f677_batch31.py.
   F676 (batch 30, reviews review300_g47 / g48 / g49; NEW books in practice). (P1 genres, abs_series, audible_result after nf_rescue675)
   nf_rescue676: ONE fiction ladder against 3+ non-fiction ladders (2+ levels) or 2+ DEEPER ones goes without any signal; one equally deep
   non-fiction ladder is enough with a title signal (RE_NFSIG676: examines / explores / Unraveling / Investigations / lecture / presenter /
