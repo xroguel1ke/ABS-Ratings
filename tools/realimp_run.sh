@@ -41,6 +41,10 @@ run_chunk() {
   local c=$1 d="$OUT/$1"; mkdir -p "$d/logs"; : > "$d/_misses.jsonl"
   [ -f /mnt/user/appdata/abs_scripts_test/series_index.json ] && cp /mnt/user/appdata/abs_scripts_test/series_index.json "$d/"
   [ -f $DEV/tests/private/audible_series.json ] && cp $DEV/tests/private/audible_series.json "$d/"
+  # F681 (replay b35: siblings had no Audible ladders, so the series genre steps never ran like live): the live genre_ladders.json
+  # (copied by hand next to snapshot_live.json, read only) without this chunk's books - their ladders come from the replay itself
+  local LAD="${LADDERS:-$RI/genre_ladders_live.json}"
+  [ -f "$LAD" ] && jq --rawfile ks "$OUT/${c}_keys.txt" '($ks | split("\n") | map(select(length > 0))) as $k | with_entries(select(.key as $x | ($k | index($x)) == null))' "$LAD" > "$d/genre_ladders.json"
   local NET=(--network none) REC=(-v "$RI/recordings":/rec:ro -v "$d/_misses.jsonl":/rec/_misses.jsonl -e REPLAY_DIR=/rec) HC=(-e HARDCOVER_TOKEN=replay) W=${WORKERS:-4}
   if [ "$MODE" = record ]; then
     local used; used=$(cat "$OUT/hc_used" 2>/dev/null || echo "$HC_USED")

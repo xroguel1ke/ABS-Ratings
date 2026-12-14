@@ -758,6 +758,23 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F681 (batch 35, real-import replay f680 -> b35 on the 630 fully recorded books; NEW books only, library unchanged). Replay validity:
+  record run rec4 stopped at its Hardcover budget inside chunk_021 (chunks 022/023 never recorded) - those 70 books replayed on HTTP
+  599 answers ('13th Paladin 05', Millennial Mage 'Book N', empty publishers were never-processed books). tools/realimp_eval.py
+  --max-chunk-misses N leaves books of chunks with more missed requests out of every count; tools/realimp_run.sh seeds each chunk with
+  the live genre_ladders.json ($RI/genre_ladders_live.json, LADDERS=, copied by hand read-only) minus the chunk's own books - the series
+  genre steps judged siblings without ladders ('Fantasy' kept on One Second After / Honor Harrington as a replay artifact). (1)
+  hc_sub_bad681 in hc_title_tail (Hardcover subtitle fill / tail): ad copy without a praise word ('The Brand New Blockbuster Lincoln
+  Lawyer Thriller', '<x>-filled story ...'), quotation books, 'Nueva Traducción', a bare genre word ('Horrorthriller'), a series label
+  with a genre tail ('Maarten S. Sneijder und Sabine Nemez 5 - Thriller'), a line holding the book's own title ('What Maisie Knew &
+  Atonement', 'The Year Of The Flood - Little Brown'), a short foreign line on an English book ('In de aanval': foreign article before a
+  lowercase word, <= 4 words). (2) classics_own681: F674's series-step block lets 'Classics' come back when the book's own ladders end in
+  'Classics' and its year is known and before 2000 (Call of the Wild, Wind in the Willows, Kim, Jo's Boys, White Fang, The Outsiders,
+  Cold Comfort Farm - the book step had judged them with the recording's year). (3) classics_standin681: when the series step brings
+  'Classics' back, the book step's 'Literary Fiction' stand-in goes unless an own ladder names Literary Fiction (Treasure Island,
+  Siddhartha, Schachnovelle, Little Women). Not changed: Hardcover-year cases are gold hand fixes (the replay does not carry the manual
+  journal), 'The Karla Trilogy, Book 1' (F373 sub-series label), 'Death And The King's Horseman' on War of the Worlds. Messy t2messy1 /
+  pop1 and clean fresh53-55 identical to b34; lib_check / libdiff22 / gchk / lt identical. tests/test_f681_batch35.py.
   F680 (batch 34, real-import replay + messy-start corpus pop1 seed 1; NEW books only, library unchanged). (1) blurb660a: a whole
   line '<the/an> <words> sensation / phenomenon / hit / blockbuster / bestseller' with a praise adjective is ad copy (RE_SENSATION680;
   replay B0FBSB7YMB Brimstone), and hc_title_tail (Hardcover subtitle fill / title tail) now rejects blurb660a lines too. (2)
@@ -2633,7 +2650,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
      (tools/round_entry.sh RUNS=N runs the script N times on the same fake ABS; a record run needs the same N). `record` (HC_USED=<live hardcover_usage
      today> required, HC_BUDGET, DEADLINE) = ONE sequential container per chunk under flock /mnt/dl_cache/abs_corpus/net.lock, RECORD_REUSE,
      entry tools/realimp_record.py (Audible API 0.8 s, web 3 s, Hardcover 1.2 s per host, Hardcover 429 = stop; ENTRY_PY of round_entry.sh);
-     newest imports first, continue later with a new run name (known answers are reused). 4. `tools/realimp_eval.py <run> --md --tsv --json
+     newest imports first, continue later with a new run name (known answers are reused). 4. `tools/realimp_eval.py <run> --md --tsv --json [--max-chunk-misses 0 = only fully recorded chunks, F681]
      [--complete-keys]`: per book + field replay vs expected, directions kept_original / replay_changed / both_differ, clusters with examples,
      gold separated. Every diff NEEDS REVIEW (replay bug OR a still-wrong live value). Limits: raw chain file tags are gone for embedded books,
      chain edition swaps / folder renames / library moves are not undone, books without full recordings replay with HTTP 599 answers,

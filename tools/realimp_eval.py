@@ -10,7 +10,10 @@ Usage (abs_ratings image, repo at /src, data at /r):
   python -I tools/realimp_eval.py /r/runs/<run> [--dataset /r/dataset.json] [--complete-keys keys.txt] [--md report.md] [--json out.json]
          [--tsv diffs.tsv] [--examples 3] [--top 40]
   --complete-keys  books whose Audible / Hardcover answers were fully recorded (the record run's chunks): counted separately, the other
-                   books replay with missing answers (HTTP 599 = source down) and mostly show replay limitations."""
+                   books replay with missing answers (HTTP 599 = source down) and mostly show replay limitations.
+  --max-chunk-misses N  F681 (f680: the record run stopped at its Hardcover budget in chunk_021, chunks 022/023 were never recorded -
+                   40 books replayed on HTTP 599 answers looked like 'never processed'): books of a chunk with more than N missed requests
+                   (chunk_NNN/_misses.jsonl) are left out of every count and listed as excluded."""
 import argparse, collections, glob, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +25,16 @@ def norm(f, v):
     if isinstance(v, str): return re.sub(r'\s+', ' ', v).strip() or None
     if isinstance(v, list): return [norm(f, x) if not isinstance(x, list) else [str(y).strip() if y is not None else None for y in x] for x in v]
     return v
+
+
+def excluded_keys(run, max_misses):
+    """F681: keys of the books in chunks whose replay missed more than max_misses recorded answers."""
+    out = set()
+    for kf in sorted(glob.glob(os.path.join(run, 'chunk_*_keys.txt'))):
+        mf = kf[:-len('_keys.txt')] + '/_misses.jsonl'
+        n = sum(1 for ln in open(mf, encoding='utf-8') if ln.strip()) if os.path.exists(mf) else 0
+        if n > max_misses: out.update(x for x in open(kf, encoding='utf-8').read().split() if x)
+    return out
 
 
 def load_replay(run):
@@ -132,9 +145,14 @@ def main():
     ap.add_argument('run'); ap.add_argument('--dataset', default=''); ap.add_argument('--complete-keys', default='')
     ap.add_argument('--md', default=''); ap.add_argument('--json', default=''); ap.add_argument('--tsv', default='')
     ap.add_argument('--examples', type=int, default=3); ap.add_argument('--top', type=int, default=40)
+    ap.add_argument('--max-chunk-misses', type=int, default=-1)
     a = ap.parse_args()
     ds = json.load(open(a.dataset or os.path.join(a.run, '..', '..', 'dataset.json'), encoding='utf-8'))
     rep, status = load_replay(a.run)
+    if a.max_chunk_misses >= 0:
+        bad_ = excluded_keys(a.run, a.max_chunk_misses)
+        rep = {k: v for k, v in rep.items() if k not in bad_}; status = {k: v for k, v in status.items() if k not in bad_}
+        print(f"excluded: {len(bad_)} books in chunks with > {a.max_chunk_misses} missed requests")
     complete = set(open(a.complete_keys).read().split()) if a.complete_keys else None
     diffs = evaluate(ds, rep, status, complete)
     rows = summary(ds, rep, diffs, complete)

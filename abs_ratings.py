@@ -9489,6 +9489,34 @@ def hc_sub_bad674(sub, lang):
     return bool(for_ and len(w_) >= 3 and (own_ == 0 or (for_ >= 2 and for_ > own_)))
 
 
+# F681 (real-import replay b35, Hardcover subtitle fills on NEW books): ad copy without a praise word ('The Brand New Blockbuster Lincoln
+# Lawyer Thriller', 'The hope-filled story of a world changed by global catastrophe'), a quotation book ('A Collection of Favorite
+# Quotations'), a Spanish edition note ('Nueva Traducción'), a bare genre word ('Horrorthriller'), a series label with a genre tail
+# ('Maarten S. Sneijder und Sabine Nemez 5 - Thriller'), the book's own title inside an omnibus / edition line ('What Maisie Knew &
+# Atonement', 'The Year Of The Flood - Little Brown'), a short line in another language ('In de aanval' on an English book)
+RE_HC_PROMO681 = re.compile(r"(?i)\b(?:brand[- ]new|blockbuster|bestsell\w*|unputdownable|page[- ]turn\w*)\b.*\b(?:thriller|novel|mystery|romance|story|series|saga)\W*$"
+                            r"|\b[^\W\d_]+-(?:filled|packed|fuell?ed|fueled)\b|\bquotations?\b|\btraducci[oó]n\b|\bnueva\s+edici[oó]n\b")
+RE_GENRE_WORD681 = re.compile(r"(?i)[^\W\d_]*(?:thriller|krimi|roman|novel|horror|fantasy|romance|mystery|saga)")
+RE_LABEL_GENRE681 = re.compile(r"(?i)\s\d+(?:\.\d+)?\s*[-–:]\s*(?:thriller|krimi(?:nalroman)?|roman|novel|mystery|fantasy)\s*$")
+RE_FOREIGN_ART681 = re.compile(r"\b(?:de|het|een|la|le|les|el|los|las|del|une|un|una)\s+[a-zäöüßéèàáíóúñç]")
+
+
+def hc_sub_bad681(sub, title, lang):
+    """F681: True for a Hardcover subtitle that is ad copy / a quotation book / an edition note, a bare genre word, a series label with a
+    genre tail, a line holding the book's own title (omnibus / edition line) or - on an English book - a short line (<= 4 words) whose
+    foreign article sits before a lowercase word and outweighs the English function words."""
+    s_ = str(sub or '').strip()
+    if not s_: return False
+    if RE_HC_PROMO681.search(s_) or RE_GENRE_WORD681.fullmatch(s_) or RE_LABEL_GENRE681.search(s_): return True
+    nt_ = normalize_title_text(title or '')
+    if len(nt_.replace(' ', '')) >= 6 and re.search(rf"(?:^|\s){re.escape(nt_)}(?:\s|$)", normalize_title_text(s_)): return True
+    if map_language(lang) == 'English':
+        w_ = re.findall(r"[^\W\d_]+", s_.lower())
+        fw_ = sum(x in _FOREIGN_FW674 - _OWN_EN674 for x in w_)
+        if w_ and len(w_) <= 4 and fw_ and fw_ >= sum(x in _OWN_EN674 for x in w_) and RE_FOREIGN_ART681.search(s_): return True
+    return False
+
+
 def hc_title_tail(hc_title, title, series=None, lang=None):
     """F416 (shadow test 2026-12-03): Hardcover's title = the book's title + ': ' + a subtitle ('Babel: Or the Necessity of Violence ...',
     'Konosuba ... (Light Novel), Vol. 12: <volume title>') -> that subtitle. None when it is a label of the book's own series, a series /
@@ -9506,7 +9534,7 @@ def hc_title_tail(hc_title, title, series=None, lang=None):
     if re.search(r'(?i)\b(?:light novel|unabridged|ungek(?:ü|ue)rzt|audiobook|h(?:ö|oe)rbuch|edition)\b', tail) or _ffb_(tail, lang): return None
     if re.match(r'(?i)^an?\s', tail) and re.search(r'(?i)\b(?:litrpg|gamelit|progression|cultivation|xianxia|wuxia|isekai|dungeon[- ]core)\b', tail): return None  # genre tagline
     if normalize_title_text(tail) in {normalize_title_text(x.get('name') or '') for x in series or []}: return None
-    if hc_sub_bad674(tail, lang): return None  # F674
+    if hc_sub_bad674(tail, lang) or hc_sub_bad681(tail, title, lang): return None  # F674, F681
     own = set()
     for x in series or []:
         try: own.add(float(str(x.get('sequence')).strip()))

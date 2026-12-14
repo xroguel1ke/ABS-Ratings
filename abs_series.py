@@ -4023,8 +4023,33 @@ def series_genre_bad674(old, new, lads, r, ctx):
     fic_ = lambda g_: isinstance(g_, str) and gk_(g_) in (MAIN_GENRES | _FICG674) - {'poetry', 'humorous'}  # poems / humour: formats ('London Baby' verse)
     if not any(fic_(g_) for g_ in old) and not any(fiction_ladder646(l_) for l_ in L) and any(fic_(g_) for g_ in new if g_ not in old): return True
     # 'Classics' (an earlier step's drop: modern release / lone cross-listing) never comes back by the series on a book without fiction
-    if not any(fic_(g_) for g_ in old) and any(gk_(g_) == 'classics' for g_ in new if g_ not in old): return True
+    if not any(fic_(g_) for g_ in old) and any(gk_(g_) == 'classics' for g_ in new if g_ not in old) and not classics_own681(L, r, ctx): return True
     return False
+
+
+def classics_standin681(old, new, lads):
+    """F681 (real-import replay b35: Treasure Island, Siddhartha, Schachnovelle - Audible's only ladder 'Literature & Fiction > Classics'):
+    the book step judged the book modern by the recording's year and wrote 'Literary Fiction' for the Classics ladder; when the series step
+    brings 'Classics' back, that stand-in goes again - only when none of the book's own ladders names 'Literary Fiction' and 'Classics' is
+    new here. Returns the new list, or None (nothing to do)."""
+    gk_ = lambda g_: genre_key(g_) if isinstance(g_, str) else ''
+    L = [l_ for l_ in ((lads.get('ladders') if isinstance(lads, dict) else lads) or []) if isinstance(l_, list) and l_]
+    if not L or not isinstance(new, list) or not isinstance(old, list) or any(gk_(g_) == 'classics' for g_ in old): return None
+    if 'classics' not in {gk_(g_) for g_ in new} or 'literaryfiction' not in {gk_(g_) for g_ in new}: return None
+    if any(genre_key(str(x_).strip()) == 'literaryfiction' for l_ in L for x_ in l_): return None
+    out_ = [g_ for g_ in new if gk_(g_) != 'literaryfiction']
+    return out_ if out_ != new else None
+
+
+def classics_own681(lads, r, ctx):
+    """F681 (real-import replay b35: The Call of the Wild 1903, The Wind in the Willows, Kim, Jo's Boys, White Fang, The Jungle Book, Cold
+    Comfort Farm lost 'Classics' - the book step judged it with the recording's year 2018 before Hardcover's first release was written, the
+    series step's rebuild brought it back and F674 blocked that on a book whose genres were only 'Children's Audiobooks' / 'Animal Fiction'
+    / 'Humorous'): 'Classics' coming back is no junk when the book's OWN Audible ladders file it under '... > Classics' and its year is
+    known and before CLASSICS_CUTOFF (the series step's F87 / F646 check runs before this and drops a modern one)."""
+    if not any(isinstance(l_, list) and l_ and genre_key(str(l_[-1]).strip()) == 'classics' for l_ in lads or []): return False
+    y_ = str((r or {}).get('year') or '').strip()
+    return bool(re.match(r'\d{4}', y_)) and not modern_book(y_)
 
 
 def series_genre_fill(ctx, records):
@@ -4238,6 +4263,8 @@ def series_genre_fill(ctx, records):
     for r in records:
         o = orig.get(id(r))
         if r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue  # F176: safety net
+        if o is not None and r['genres'] != o and (c681_ := classics_standin681(o, r['genres'], lads_all.get(key_(r)) if isinstance(lads_all, dict) else None)) is not None:
+            r['genres'] = c681_  # F681
         if o is not None and r['genres'] != o and series_genre_bad674(o, r['genres'], lads_all.get(key_(r)) if isinstance(lads_all, dict) else None, r, ctx):
             r['genres'] = list(o); continue  # F674
         if o is not None and r['genres'] != o and r['genres'] and sorted(map(str, r['genres'])) != sorted(map(str, o)) and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'genres': r['genres']}, {'genres': o}, 'genre_series'):  # F362: not for the order alone
