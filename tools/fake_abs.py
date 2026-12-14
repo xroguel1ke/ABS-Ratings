@@ -140,5 +140,10 @@ if __name__ == '__main__':
     if a.extra:  # synthetic books that are NOT in the real library
         ex = json.load(open(a.extra, encoding='utf-8'))
         SNAP['items'].update(ex['items'])
-        SNAP['lists'].setdefault(ex['library'], {'results': []})['results'] += ex['list']
+        # realimp (tools/realimp_items.py): {'lists': {library: [listing entries]}} - books of several libraries; an id that is already in the
+        # snapshot REPLACES that book (the real import replayed from its original state), it is not listed twice
+        for lib, lst in (ex.get('lists') or {ex['library']: ex['list']}).items():
+            res = SNAP['lists'].setdefault(lib, {'results': []})
+            ids = {x['id'] for x in lst}
+            res['results'] = [x for x in res['results'] if x['id'] not in ids] + lst
     app.run(host='0.0.0.0', port=a.port)

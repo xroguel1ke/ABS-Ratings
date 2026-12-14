@@ -81,7 +81,7 @@ def test_new_book_subtitle_uses_shop_cut():
     assert nb('Kommissarin Bernstein 2 [Inspector Bernstein, Book 2]', s, [{'name': 'Kommissarin Bernstein', 'part': '2'}], 'German') == ''
     assert nb('Roman | Österreichischer Buchpreis 2022', [], [], 'German') == ''
     assert nb('Entführung, Verrat und Geheimnisse', [], [], 'German') == 'Entführung, Verrat und Geheimnisse'
-    assert "(sc642_ := _sc642(meta['subtitle'], meta.get('language') or lang)) != meta['subtitle']" in SRC
+    assert "(sc642_ := _sc642(meta['subtitle'], lang679_)) != meta['subtitle']" in SRC
 
 
 def test_title_edition_and_translation_cut():
@@ -97,7 +97,7 @@ def test_title_edition_and_translation_cut():
               'Dunkle Psychologie Komplettset [9-in-1]', 'A Tale of Two Cities [Tantor]',
               'Defiance (Rewrite)', 'We Are Legion (We Are Bob)'):
         assert c(t, 'German' if '[' in t and 'Tantor' not in t else 'English') == t
-    assert 'title_edition_cut639(fmt0_(x), meta.get' in SRC
+    assert 'title_edition_cut639(fmt0_(x), lang679_' in SRC  # F679: verified Audible language when ABS has none
 
 
 def test_own_prefix_rest_must_be_a_volume_name():

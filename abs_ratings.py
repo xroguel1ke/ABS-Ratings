@@ -1602,6 +1602,18 @@ _MIXED654 = ('LinkedIn', 'YouTube', 'TikTok', 'iPhone', 'iPad', 'ChatGPT', 'PayP
 _SMALL654 = frozenset('a an the and or nor but of in on at to for by with from as vs vs. via'.split())
 
 
+RE_ODD_SER679 = re.compile(r"(?i)\s*(?:\((?:english|german|deutsch|englisch|unabridged|ungek(?:ü|ue)rzt|[^()]{0,30}edition)\)|"
+                           r"\[[^\[\]]{0,30}\border\]|\s(?:series|reihe|saga))\s*$")
+
+
+def odd_series_core679(name):
+    """F679: an import's series name without an odd tail ('X (English)', 'X [publication order]', 'X Series', 'X Reihe') - None when it has
+    none (or nothing would be left). The caller only uses it when the result IS Audible's name of the book's series."""
+    n = str(name or '').strip()
+    c = RE_ODD_SER679.sub('', n).strip()
+    return c if c != n and len(re.sub(r'\W', '', c)) >= 3 else None
+
+
 def caps_title654(t, lang=None, min_words=3):
     """F654: a NEW English book's title written all in capitals (3+ words, no lower-case letter at all) -> title case; acronyms (list
     above, vowel-less 2-5 letter words, Roman numerals, 'U.S.' forms, words with digits) stay; small words lower case inside. None = no
@@ -8379,7 +8391,7 @@ HC_CACHE, HC_PREFETCH = {}, {}  # key -> {'id', 'slug'} (persisted) | book id ->
 HC_DAILY_RESERVE = 25  # stop before the daily limit is used up completely
 HC_BOOK_FIELDS = "id title subtitle slug rating ratings_count compilation cached_featured_series contributions { author { name } } book_mappings(where:{platform_id:{_eq:1}}, limit:8){ external_id }"
 HC_EDITIONS_Q = "editions(where:{release_date:{_is_null:false}}, order_by:{release_date:asc}, limit:60){ release_date }"  # F446
-if not (recorder.RECORD_DIR or recorder.REPLAY_DIR):  # live: also the role of every contributor (illustrator, translator, ...); recordings keep the old query
+if not (recorder.RECORD_DIR or recorder.REPLAY_DIR) or os.getenv("HC_FULL_QUERY") == "1":  # HC_FULL_QUERY=1: realimp replay records/replays the live query. live: also the role of every contributor (illustrator, translator, ...); recordings keep the old query
     HC_BOOK_FIELDS = HC_BOOK_FIELDS.replace("contributions { author { name } }", "contributions { contribution author { name } }")
     # F446 (shadow test 2026-12-03, Small Gods 1992 -> 2022, Good Omens 1990 -> 2009): editions(limit:60) in Hardcover's own order were a
     # random sample of a big book - the first release was often not among them. The EARLIEST 60 dated editions now (HC_EDITIONS_Q)
@@ -9228,7 +9240,7 @@ def hc_replacement_isbn(hc, asin, abs_dur, abs_lang="English"):
     query; recordings keep the old one): only non-audio editions, the most read first (users_count); an ISBN-10 'asin' that is neither
     this book's nor another library book's ASIN counts as print; second stage: an edition WITHOUT a language whose ISBN group fits the
     book language (978-0/1, 979-8 English; 978-3 German)."""
-    if recorder.RECORD_DIR or recorder.REPLAY_DIR:
+    if (recorder.RECORD_DIR or recorder.REPLAY_DIR) and os.getenv("HC_FULL_QUERY") != "1":  # HC_FULL_QUERY: see HC_BOOK_FIELDS
         q_ = "query($id:Int!){ editions(where:{book_id:{_eq:$id}, isbn_13:{_is_null:false}}, limit:25){ isbn_13 asin audio_seconds language{ language } } }"
     else:
         q_ = ("query($id:Int!){ editions(where:{book_id:{_eq:$id}, isbn_13:{_is_null:false}, _or:[{audio_seconds:{_is_null:true}}, {audio_seconds:{_eq:0}}]}, "
@@ -12059,6 +12071,15 @@ def process_queue(work_queue, history, failed, recheck):
                     abs_update(iid, key, title, {'asin': ov['asin']}, {'asin': asin}, 'manual')
                     asin = ov['asin']
                 if ov.get('asin'): tags = tags | {'lock_asin'}
+                # F679 (messy corpus b33: B0CJFNCVK7 kept '9781853166723' as ASIN, B002VEF4MC matched another book): an ISBN-13 in the ASIN
+                # field is no ASIN (Audible ASINs are 10 characters) - it moves to the empty ISBN field and the book is searched like one
+                # without ASIN (the normal verification decides). ISBN-10 shapes stay: many Audible ASINs ARE ISBN-10s ('3257694083')
+                if asin and recent_ and 'lock_asin' not in tags and re.fullmatch(r'97[89]\d{10}', isbn679_ := re.sub(r'[\s-]', '', str(asin))):
+                    logging.info(f"      -> 🧹 ASIN field holds the ISBN {isbn679_}: {'moved to the ISBN field, ' if not meta.get('isbn') else ''}searching the ASIN")
+                    if abs_update(iid, key, title, {'asin': '', **({} if meta.get('isbn') else {'isbn': isbn679_})},
+                                  {'asin': asin, 'isbn': meta.get('isbn')}, 'asin_isbn679'):
+                        if not meta.get('isbn'): meta['isbn'] = isbn679_
+                        asin = meta['asin'] = None
                 
                 logging.info(f"-"*50)
                 needs_sleep = True
@@ -12435,6 +12456,12 @@ def process_queue(work_queue, history, failed, recheck):
                         add_review(key, title, 'asin', found, 'weak evidence for an ASIN change', LAST_MATCH.get('evidence'))
                         stats['review'] = stats.get('review', 0) + 1
                         found = None
+                    if found and found != asin and unreleased_ and LAST_MATCH.get('asin') == found and not int(LAST_MATCH.get('count') or 0):
+                        # F679 (messy corpus b33: B0H1PKWB5T 'Dein Geld in Deinen Händen', .de pre-order -> the .com listing B0H1P39MH8, also
+                        # without ratings, chosen while the language was empty): the 'released edition' search only pays when the hit HAS
+                        # ratings - another not-yet-rated listing never replaces the start ASIN
+                        logging.info(f"        ⏭️ {found} has no ratings either: {asin} stays")
+                        found = None
                     if found and found != asin and LAST_MATCH.get('asin') == found and 'lock_asin' not in tags:
                         tw = preferred_twin(lang_target or lang, key)  # same recording, better listing (preferred store / ABS publisher+year)
                         if tw:
@@ -12547,6 +12574,12 @@ def process_queue(work_queue, history, failed, recheck):
                 # and the edition's cover replaced the book's own): the cover of ANOTHER recording only fills an empty cover
                 other_rec659_ = bool(aud_data and abs_dur and aud_data.get('runtime_sec') and abs(abs_dur - aud_data['runtime_sec']) > EDITION_FILL_MIN * 60
                                      and not same_recording_loose(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data))
+                # F679 (messy corpus b33: language empty on 85 % of real imports): the language-gated title / subtitle cleanups (ALL-CAPS ->
+                # title case, '[English translation]' bracket of a German title, edition cuts) ran with an EMPTY language and did nothing. The
+                # language of the VERIFIED Audible product (not another edition, names confirmed) is used for them; the ABS value wins when set
+                lang679_ = meta.get('language') or lang or (map_language((aud_data.get('meta_raw') or {}).get('language'))
+                                                            if aud_data and not skip_meta and not unconf659_ and not aud_data.get('related_edition')
+                                                            and book_lang_allowed((aud_data.get('meta_raw') or {}).get('language')) else None)
 
                 # loop 2026-11-30 (F72): Audible's placeholder publisher ('ZZZ – Series Advisor Placeholder', Dragonsblood) is no publisher -
                 # cleared, also when the book is not on Audible (no other step touches it then); Audible's real one may follow below
@@ -12560,7 +12593,7 @@ def process_queue(work_queue, history, failed, recheck):
                 if lib_ok_ and (not aud_data or not aud_data.get('meta_raw') or skip_meta) and meta.get('subtitle') \
                         and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data):
                     from abs_series import clean_series_label_subtitle as _csl0
-                    s0_ = _csl0(meta.get('subtitle'), meta.get('series') or [], meta.get('language') or lang)
+                    s0_ = _csl0(meta.get('subtitle'), meta.get('series') or [], lang679_)
                     if RE_GENERIC_SUBTITLE.fullmatch((s0_ or '').strip()):
                         # F610 (field loop titles round 13): the kind-of-book drop ('A Novel', 'Roman', user 2026-11-28) also without a usable
                         # Audible product - only the Audible branch had it, so 'A Novel' stayed on a book whose product was skipped this run
@@ -12568,6 +12601,15 @@ def process_queue(work_queue, history, failed, recheck):
                     if s0_ != meta.get('subtitle') and abs_update(iid, key, title, {'subtitle': s0_}, {'subtitle': meta.get('subtitle')}, 'subtitle_cleanup'):
                         logging.info(f"        🧹 Subtitle: '{meta.get('subtitle')}' -> '{s0_}' (series label / other language / marketing / kind of book; no Audible data needed)")
                         meta['subtitle'] = s0_
+
+                # F679 (messy corpus b33: B09KLKZXPW kept 'Title (Ungekürzt)' - no Audible product found): the '(Unabridged)' / '(Ungekürzt)'
+                # tail of a new book's title also goes without Audible data (the Audible branch below already drops it)
+                if recent_ and (not aud_data or not aud_data.get('meta_raw') or skip_meta) and 'lock_title' not in tags and title \
+                        and (t679_ := re.sub(r'(?i)\s*[(\[]\s*(?:unabridged|ungek(?:ü|ue)rzt)\s*[)\]]\s*$', '', title).strip()) != title \
+                        and len(normalize_title_text(t679_)) >= 2 \
+                        and abs_update(iid, key, title, {'title': t679_}, {'title': title}, 'title_cleanup'):
+                    logging.info(f"        🧹 Title: '{title}' -> '{t679_}' (format tail; no Audible data needed)")
+                    title = meta['title'] = t679_
 
                 ch_done_ = False  # chapters written in this run (the review entry 'no chapters' is then obsolete)
                 ch_checked_ = ch_incomplete_ = False  # chapter/length checks ran / found the file incomplete (2026-11-26: stale 'incomplete' entries)
@@ -12619,7 +12661,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # Fiction)') and the edition note 'A Christmas Carol: A Signature Performance by Tim Curry'
                         fmt0_ = fmt_
                         # F642: an edition note in brackets, Audible.de's English translation of a German title
-                        fmt_ = lambda x: title_edition_cut639(fmt0_(x), meta.get('language') or lang) if x else fmt0_(x)
+                        fmt_ = lambda x: title_edition_cut639(fmt0_(x), lang679_) if x else fmt0_(x)
                         cur_ = fmt_(title)
                         from abs_series import series_label as _sl
                         ser_ = meta.get('series') or []
@@ -12682,7 +12724,7 @@ def process_queue(work_queue, history, failed, recheck):
                         junk_ = strip_title_junk(cur_)[0] != cur_ or '_' in cur_ or (len(cur_) >= 6 and (cur_.isupper() or cur_.islower()))
                         if junk_ and not same_lbl and normalize_title_text(strip_title_junk(cur_)[0]) == normalize_title_text(fmt_(aud_title)): new_t = fmt_(aud_title)
                         if new_t and (tj667_ := title_junk667(new_t, list(authors or []) + list(aud_data.get('authors_raw') or []),
-                                                              aud_ser_ + [x for x in (abs_updates.get('series') or []) if isinstance(x, dict)], meta.get('language') or lang)):
+                                                              aud_ser_ + [x for x in (abs_updates.get('series') or []) if isinstance(x, dict)], lang679_)):
                             tj667_ = re.sub(r'(?<=\w)[\s:;,–—-]+$', '', tj667_) or tj667_  # F670 (review300_g34 B0GD8N8STP 'Neither Wolf nor Dog:'): no separator left at the end
                             # F675 (review300_g45 B0HPMRNG23 '… (The Philosophical Series — J.J. Bartlett)'): a cut inside a bracket leaves no
                             # unclosed '(' - the open bracket rest goes too (2+ words stay)
@@ -12692,10 +12734,10 @@ def process_queue(work_queue, history, failed, recheck):
                             logging.info(f"        ✂️ Title '{new_t}' -> '{tj667_}' (author credit / own series label / edition junk)")
                             new_t = tj667_
                         caps655_ = False
-                        if new_t and (ct654_ := caps_title654(new_t, meta.get('language') or lang)
+                        if new_t and (ct654_ := caps_title654(new_t, lang679_)
                                       # F657 (review300_g9 F656 check, 'TWO FACE' + 'RAPE OF CASSANDRA'): a 2-word title in capitals when
                                       # Audible's subtitle is in capitals too (3+ words) - the whole book is written so, no acronym title
-                                      or (aud_sub and caps_title654(aud_sub, meta.get('language') or lang) and caps_title654(new_t, meta.get('language') or lang, min_words=2))):
+                                      or (aud_sub and caps_title654(aud_sub, lang679_) and caps_title654(new_t, lang679_, min_words=2))):
                             new_t, caps655_ = ct654_, True  # F654: a KDP title in capitals -> title case (English, 3+ words)
                         if new_t and new_t != title:
                             if 'lock_title' in tags: logging.info(f"        🔒 Title Update Skipped (Locked): '{new_t}'")
@@ -12712,7 +12754,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # F650 (corpus batch 5, review300_g2 #175 'Spark the Flames: A Romantasy' + Audible's subtitle 'Secret of the Syphon,
                         # Book 1'): Audible's subtitle that is only a series label (not taken below) leaves the subtitle empty too
                         lblsub650_ = bool(aud_sub) and not meta.get('subtitle') \
-                            and not new_book_subtitle(aud_sub, meta.get('series') or [], md_raw.get('series'), meta.get('language') or lang, t644_)
+                            and not new_book_subtitle(aud_sub, meta.get('series') or [], md_raw.get('series'), lang679_, t644_)
                         if (not aud_sub or lblsub650_) and not meta.get('subtitle') and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
                                 and ((rt644_ := RE_RETELLING644.match(t644_)) or (rt644_ := title_tagline647(t644_, (meta.get('series') or []) + _aud_series_list(md_raw.get('series'))))):
                             if isinstance(rt644_, tuple): lbl647_, rt644_ = rt644_[2], re.match(r'^(.*)\x00(.*)$', f"{rt644_[0]}\x00{rt644_[1]}", re.S)
@@ -12736,7 +12778,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 and (bt660_ := brand_title660a(abs_updates.get('title', title), aud_sub, (meta.get('series') or []) + list(md_raw.get('series') or []),
                                                                list(authors or []) + list(aud_data.get('authors_raw') or []))):
                             old660_ = abs_updates.get('title', title)
-                            new_t = abs_updates['title'] = title_edition_cut639(bt660_[0], meta.get('language') or lang)
+                            new_t = abs_updates['title'] = title_edition_cut639(bt660_[0], lang679_)
                             # F673 (review300_g38 #89 B0GZ8BY9H7 'Aurora Protocol' + 'Book Two - Quantum Dawn', Aurora Protocol #2): a 'Book N - '
                             # prefix whose N is the book's series number is the label, not part of the title
                             if (bp673_ := __import__('abs_series').book_prefix_cut673(new_t, [x_.get('sequence') if 'sequence' in x_ else x_.get('part')
@@ -12749,7 +12791,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 log_updates.append(f"Subtitle: '{meta['subtitle']}' -> '' (it is the title now)")
                             aud_sub = None
                         np647_ = (md_raw.get('publisher') or {}).get('name') if isinstance(md_raw.get('publisher'), dict) else md_raw.get('publisher')
-                        nb_s_ = new_book_subtitle(aud_sub, meta.get('series') or [], md_raw.get('series'), meta.get('language') or lang, new_t or title,
+                        nb_s_ = new_book_subtitle(aud_sub, meta.get('series') or [], md_raw.get('series'), lang679_, new_t or title,
                                                   authors=list(authors or []) + list(aud_data.get('authors_raw') or []), publisher=np647_)
                         # F678 (review300_g54 B0CXGYSSVT 'Vol. 4'): without any series a bare volume / '<Name> Series' label stays (RE_KEEPSUB678)
                         if aud_sub and not nb_s_ and RE_KEEPSUB678.fullmatch(str(aud_sub).strip()) and not (meta.get('series') or []) and not abs_updates.get('series') \
@@ -12760,7 +12802,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # the cased title (2+ words)
                         # F656 (review300_g8 F655 check, 'Botched Executions' + '10 EXECUTIONS THAT WENT HORRIBLY WRONG'): also under a normal title
                         # (3+ words, the same guards as the title)
-                        if nb_s_ and (cs655_ := caps_title654(nb_s_, meta.get('language') or lang, min_words=2 if caps655_ else 3)): nb_s_ = cs655_
+                        if nb_s_ and (cs655_ := caps_title654(nb_s_, lang679_, min_words=2 if caps655_ else 3)): nb_s_ = cs655_
                         if nb_s_ and not meta.get('subtitle') and 'lock_subtitle' not in tags and 'lock_title' not in tags \
                                 and normalize_title_text(nb_s_) != normalize_title_text(new_t or title) \
                                 and not re.match(rf"(?i){re.escape(nb_s_.strip())}\s*:\s+\S", (new_t or title or '').strip()) \
@@ -12771,7 +12813,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # Audible's ('Roman | Österreichischer Buchpreis 2022', 'X (Second Edition)', '... [English translation]')
                         from abs_series import shop_cut642 as _sc642
                         if meta.get('subtitle') and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
-                                and (sc642_ := _sc642(meta['subtitle'], meta.get('language') or lang)) != meta['subtitle']:
+                                and (sc642_ := _sc642(meta['subtitle'], lang679_)) != meta['subtitle']:
                             abs_updates['subtitle'] = sc642_
                             log_updates.append(f"Subtitle: '{meta['subtitle']}' -> '{sc642_}' (shop line / edition note, new book)")
                         # F644 (corpus batch 2): the subtitle the book has already (file tag = Audible's line) gets the new label checks too -
@@ -13051,7 +13093,7 @@ def process_queue(work_queue, history, failed, recheck):
                             log_updates.append(f"Title: '{title}' -> '{f410_}' (folder spelling, Audible's punctuation)")
                     elif recent_ and aud_title and not lang_conflict and 'lock_title' not in tags \
                             and same_recording_loose(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data) \
-                            and (oe665_ := other_edition_title665(title, aud_title, meta.get('language') or lang)):
+                            and (oe665_ := other_edition_title665(title, aud_title, lang679_)):
                         # F665 (live imports 2026-12-13: 'Parable of the Talents: A Graphic Novel Adaptation', 'The Likeness: A Novel'): Audible's
                         # title + a kind / other-edition tail, the recording the same within 2 % (the strict rule above wants 2 min)
                         abs_updates['title'] = oe665_
@@ -13064,8 +13106,8 @@ def process_queue(work_queue, history, failed, recheck):
                         abs_updates['title'], abs_updates['subtitle'] = sp665_
                     if recent_ and aud_title and 'title' not in abs_updates and 'lock_title' not in tags \
                             and (RE_TITLE_PROMO639.search(title) or RE_CLUB_TAIL665.search(title)) \
-                            and (tc665_ := title_edition_cut639(title, meta.get('language') or lang)) != title \
-                            and normalize_title_text(tc665_) == normalize_title_text(title_edition_cut639(aud_title, meta.get('language') or lang)):
+                            and (tc665_ := title_edition_cut639(title, lang679_)) != title \
+                            and normalize_title_text(tc665_) == normalize_title_text(title_edition_cut639(aud_title, lang679_)):
                         # F665 (live imports 2026-12-12/13 'Pachinko (National Book Award Finalist)', "Big Little Truths: Reese's Book Club"): a
                         # recently added book keeps Audible's award / book-club tail from its first run - the title without it (Audible's too)
                         abs_updates['title'] = tc665_
@@ -13083,7 +13125,7 @@ def process_queue(work_queue, history, failed, recheck):
                             abs_updates['title'] = fl_t
                             log_updates.append(f"Title: '{title}' -> '{fl_t}' (format label)")
                     from abs_series import foreign_for_book as _ffs
-                    if meta.get('subtitle') and 'lock_title' not in tags and 'subtitle' not in abs_updates and _ffs(meta['subtitle'], meta.get('language') or lang) \
+                    if meta.get('subtitle') and 'lock_title' not in tags and 'subtitle' not in abs_updates and _ffs(meta['subtitle'], lang679_) \
                             and not (aud_sub and normalize_title_text(aud_sub) == normalize_title_text(meta['subtitle'])):
                         # round 10: 'Le Livre des Terres Bannies 1' on the English Malice - a subtitle of a foreign edition
                         abs_updates['subtitle'] = aud_sub if (aud_sub and same_recording(abs_dur, meta.get('narrators'), aud_data)) else ''
@@ -13121,7 +13163,7 @@ def process_queue(work_queue, history, failed, recheck):
                     from abs_series import clean_series_label_subtitle as _csl587
                     if cur_s and own_nums and (bad_n := vol_nums(cur_s)) and not (set(bad_n) & own_nums) and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
                             and normalize_title_text(cur_s) != normalize_title_text(aud_sub or '') and same_recording(abs_dur, meta.get('narrators'), aud_data) \
-                            and normalize_title_text(cur_s) != normalize_title_text(_csl587(aud_sub or '', abs_updates.get('series') or meta.get('series') or [], meta.get('language') or lang)) \
+                            and normalize_title_text(cur_s) != normalize_title_text(_csl587(aud_sub or '', abs_updates.get('series') or meta.get('series') or [], lang679_)) \
                             and not (lib_ok_ and normalize_title_text(cur_s) == normalize_title_text(subseries_label594(
                                 lib_id, key, ser_now, abs_updates.get('title', title) or '', aud_title, aud_sub, md_raw.get('series')) or '')):
                         # F594 (confirmation round 8): nor when it is the sub-series label Audible gives this volume in its TITLE ('Sea of Swords:
@@ -13187,7 +13229,7 @@ def process_queue(work_queue, history, failed, recheck):
                         if lib_ok_ and not tag_s and 'lock_subtitle' not in tags and (tg579 := title_tagline579(new_t, ser_now)):
                             from abs_series import clean_series_label_subtitle as _csl579
                             cur_s_ = (abs_updates.get('subtitle', meta.get('subtitle')) or '').strip()
-                            if not cur_s_ or _sbl(cur_s_, ser_now) or not _csl579(cur_s_, ser_now, meta.get('language') or lang) \
+                            if not cur_s_ or _sbl(cur_s_, ser_now) or not _csl579(cur_s_, ser_now, lang679_) \
                                     or normalize_title_text(cur_s_) == normalize_title_text(tg579[1]):
                                 new_t, tag_s = tg579
                         # F642 (corpus test 2026-12-11): the title written twice ('Between the Lines: Between the Lines', Audible's own
@@ -13394,9 +13436,9 @@ def process_queue(work_queue, history, failed, recheck):
                             new_t = lbl_t = sn656_
                         # F656 (review300_g8 F655 check, 'THE FIX IS IN: A Frank Xavier Thriller Novella (...)' -> 'THE FIX IS IN'): a NEW English
                         # book's title that is in capitals only after a cut gets F654's casing; a tagline in capitals with it (2+ words)
-                        if recent_ and new_t and (ct656_ := caps_title654(new_t, meta.get('language') or lang)):
+                        if recent_ and new_t and (ct656_ := caps_title654(new_t, lang679_)):
                             new_t = ct656_
-                            if tag_s and (cs656_ := caps_title654(tag_s, meta.get('language') or lang, min_words=2)): tag_s = cs656_
+                            if tag_s and (cs656_ := caps_title654(tag_s, lang679_, min_words=2)): tag_s = cs656_
                         # F606: the series field's spelling of the name in a label title ('A Practical Guide To Evil II' -> 'to')
                         c606 = title_case606(lib_id, key, ser_now, new_t) if lib_ok_ and new_t else None
                         if c606: new_t = c606
@@ -13434,11 +13476,11 @@ def process_queue(work_queue, history, failed, recheck):
                     from abs_series import series_label as _sl617, _label_text as _lt617  # F617
                     ws_ = lambda t: {x for x in re.findall(r"[a-z]{4,}", fold_accents(re.sub(r'<[^>]+>', ' ', str(t or ''))).lower()) if x not in st_}
                     if cur_s and not ({'lock_subtitle', 'lock_title'} & set(tags)) and normalize_title_text(cur_s) != normalize_title_text(aud_sub or '') \
-                            and _csl(cur_s, ser_now, meta.get('language') or lang) == cur_s \
+                            and _csl(cur_s, ser_now, lang679_) == cur_s \
                             and not re.match(r'(?i)^an?\s.*\b(?:litrpg|gamelit|fantasy|sci-?fi|epic|adventure|isekai|cultivation|novel|saga)\b', cur_s) \
                             and same_recording(abs_dur, meta.get('narrators'), aud_data) and ws_(cur_s) \
                             and ((LAST_WRITTEN.get(key) or {}).get('subtitle') or {}).get('ours') != listing_value('subtitle', cur_s) \
-                            and not (lib_ok_ and not _csl(aud_sub or '', ser_now, meta.get('language') or lang)
+                            and not (lib_ok_ and not _csl(aud_sub or '', ser_now, lang679_)
                                      and _sl617(_lt617(abs_updates.get('title', title) or ''), ser_now)) \
                             and not (ws_(cur_s) & (ws_(abs_updates.get('title', title)) | ws_(' '.join(x_.get('name') or '' for x_ in ser_now)) | ws_(' '.join(authors or []))
                                                    | ws_(aud_data.get('title_raw')) | ws_(aud_sub) | ws_(meta.get('description')) | ws_(aud_data.get('summary')))):
@@ -13452,7 +13494,7 @@ def process_queue(work_queue, history, failed, recheck):
                     from abs_series import _GENRE567 as _g586
                     # F586: also the tagline at the end of Audible's title when the rest is the book's title ('The Primal Hunter 7 - A LitRPG Adventure')
                     if lib_ok_ and not cur_s and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
-                            and (a565 := genre_tagline586(lib_id, key, ser_now, abs_updates.get('title', title) or '', aud_title, aud_sub, meta.get('language') or lang)) \
+                            and (a565 := genre_tagline586(lib_id, key, ser_now, abs_updates.get('title', title) or '', aud_title, aud_sub, lang679_)) \
                             and same_recording(abs_dur, meta.get('narrators'), aud_data):
                         # F586 (field loop titles round 6): Audible's genre tagline, when the series' other volumes carry it ('A LitRPG Adventure')
                         abs_updates['subtitle'] = a565
@@ -13460,7 +13502,7 @@ def process_queue(work_queue, history, failed, recheck):
                         cur_s = a565
                     elif lib_ok_ and not cur_s and (a565 := (aud_sub or '').strip()) and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
                             and len(a565) <= 70 and not re.search(r'\d|[()\[\]]', a565) and not re.match(r'(?i)^an?\s', a565) \
-                            and _csl(a565, ser_now, meta.get('language') or lang) == a565 and not _sbl(a565, ser_now) and not RE_SERIES_LABEL_SUB.fullmatch(a565) \
+                            and _csl(a565, ser_now, lang679_) == a565 and not _sbl(a565, ser_now) and not RE_SERIES_LABEL_SUB.fullmatch(a565) \
                             and not RE_GENERIC_SUBTITLE.fullmatch(a565) and not _mk565.search(a565) \
                             and normalize_title_text(a565) not in normalize_title_text(abs_updates.get('title', title) or '') \
                             and same_recording(abs_dur, meta.get('narrators'), aud_data) and subtitle_siblings565(lib_id, key, ser_now):
@@ -13479,7 +13521,7 @@ def process_queue(work_queue, history, failed, recheck):
                         abs_updates['subtitle'] = a565
                         log_updates.append(f"Subtitle: '' -> '{a565}' (Audible's sub-series label, like another volume of it)")
                         cur_s = a565
-                    new_s = _csl(cur_s, abs_updates.get('series') or meta.get('series') or [], meta.get('language') or lang)
+                    new_s = _csl(cur_s, abs_updates.get('series') or meta.get('series') or [], lang679_)
                     sub_why_ = 'only the series name and number' if not new_s or new_s != cur_s.strip() else ''
                     from abs_series import _MARKETING as _mk_
                     if _mk_.search(cur_s or ''): sub_why_ = 'a marketing line'
@@ -13508,7 +13550,7 @@ def process_queue(work_queue, history, failed, recheck):
                             and len(normalize_title_text(m602.group(2))) >= 3:
                         # F602 (field loop titles round 11): the subtitle repeats the title before ': ' ('I Had That Same Dream Again: The Complete
                         # Manga Collection' on that title) -> the rest
-                        new_s, sub_why_ = _csl(m602.group(2).strip(), abs_updates.get('series') or meta.get('series') or [], meta.get('language') or lang), 'repeats the title'
+                        new_s, sub_why_ = _csl(m602.group(2).strip(), abs_updates.get('series') or meta.get('series') or [], lang679_), 'repeats the title'
                     from abs_series import fix_quotes604 as _fq604s
                     if lib_ok_ and new_s and (fq604_ := _fq604s(new_s)) != new_s:
                         new_s, sub_why_ = fq604_, 'broken quotes'  # F604 (field loop titles round 11): `Includes 'Duel"" and ""Throttle""`
@@ -13537,14 +13579,14 @@ def process_queue(work_queue, history, failed, recheck):
                     # F588 (run fl1-r6-20261207: Primal Hunter 7, Mage Tank 3 ... 19 books 'No metadata updates necessary'): the genre tagline the
                     # series' other volumes carry (F586) is the series' form, no marketing tail - F170 took back what F586 had just set
                     # F589: also the volume's own Audible tagline that genre_tagline586 takes (no library volume carries it yet: The Ten Realms)
-                    g589_ = (genre_tagline586(lib_id, key, ser_now, abs_updates.get('title', title) or '', aud_title, aud_sub, meta.get('language') or lang) or '') \
+                    g589_ = (genre_tagline586(lib_id, key, ser_now, abs_updates.get('title', title) or '', aud_title, aud_sub, lang679_) or '') \
                         if lib_ok_ and _g586.match(gen_s.strip()) else ''
                     keep586_ = lib_ok_ and bool(gen_s.strip()) and bool(_g586.match(gen_s.strip())) and (tagline_siblings586(lib_id, key, ser_now, gen_s.strip())
                                                                                                          or normalize_title_text(gen_s) == normalize_title_text(g589_)
                                                                                                          # F617: the book's OWN Audible tagline it carries already ('Mark of the Founder: A litRPG Saga' -> 'A litRPG Saga', Beastborne 1)
                                                                                                          or (bool(meta.get('subtitle')) and normalize_title_text(gen_s) == normalize_title_text(meta.get('subtitle'))
                                                                                                              and normalize_title_text(gen_s) == normalize_title_text(aud_genre_tagline589(
-                                                                                                                 abs_updates.get('title', title) or '', aud_title, aud_sub, ser_now, meta.get('language') or lang) or '')))
+                                                                                                                 abs_updates.get('title', title) or '', aud_title, aud_sub, ser_now, lang679_) or '')))
                     if keep586_ and g589_ and g589_ != gen_s.strip() and normalize_title_text(g589_) == normalize_title_text(gen_s) and not meta.get('subtitle') \
                             and not ({'lock_subtitle', 'lock_title'} & set(tags)):
                         # F589: a tagline this run adds takes the series' spelling ('A litRPG Adventure' -> 'A LitRPG Adventure', Rogue Dungeon 2 / 5)
@@ -13595,7 +13637,7 @@ def process_queue(work_queue, history, failed, recheck):
                             abs_updates['publisher'] = re.sub(r'\s+', ' ', meta['publisher']).strip()
                             log_updates.append(f"Publisher: '{meta['publisher']}' -> '{abs_updates['publisher']}' (spaces)")
                         elif new_pub and same_recording(abs_dur, meta.get('narrators'), aud_data) and new_pub != meta.get('publisher') \
-                                and (map_language(meta.get('language') or lang) or '').lower() in ('english', '') \
+                                and (map_language(lang679_) or '').lower() in ('english', '') \
                                 and FOREIGN_EDITION_PUB_RE.search(meta['publisher']) and not FOREIGN_EDITION_NEW_RE.search(new_pub):
                             # publisher loop 2026-11-15: an English recording with the publisher of a foreign or comic edition ("J'ai Lu" on
                             # The Sword of Shannara, 'S. Fischer Verlag', 'NORMA EDITORIAL', 'Marvel Comics Group') - the recording's publisher
@@ -13809,6 +13851,16 @@ def process_queue(work_queue, history, failed, recheck):
                                     if not any(x['name'].strip().lower() == n_.strip().lower() for x in cl0):
                                         cl0 = cl0 + [{'name': n_, 'sequence': q_}]
                                         cl0_notes.append(f"'{n_}' #{q_} added (Audible lists this book in that series' list)")
+                            if recent_ and same_b0 and cl0 and (m679_ := re.fullmatch(r"(.+?)(?:,\s*(?:Book|Band|Volume|Vol\.?|Teil|Folge|Buch)\s*|\s+)(\d+(?:\.\d+)?)",
+                                                                                     str(aud_data.get('subtitle_raw') or '').strip())):
+                                # F679 (messy corpus b33: 'Lamb of God Trilogy Series' #2, 'Guido Brunetti Series' #30 kept): Audible's product has no
+                                # series list but its subtitle is this book's series label ('Lamb of God Trilogy, Book 2') - an import series whose
+                                # name is that label's name plus an odd tail, with the label's number, takes Audible's name (new books only)
+                                for i679_, x in enumerate(cl0):
+                                    c679_ = odd_series_core679(x.get('name'))
+                                    if c679_ and plain_key(c679_) == plain_key(m679_.group(1)) and strip_lead0(str(x.get('sequence') or '')) == strip_lead0(m679_.group(2)):
+                                        cl0 = cl0[:i679_] + [{'name': m679_.group(1).strip(), 'sequence': x.get('sequence')}] + cl0[i679_ + 1:]
+                                        cl0_notes.append(f"'{x['name']}' -> '{m679_.group(1).strip()}' #{x.get('sequence')} (Audible's series label of this book, the import's name had an odd tail)")
                             if cl0 != cur0:
                                 for n_ in cl0_notes: logging.info(f"        🧹 Series {n_}")
                                 abs_updates['series'] = cl0
@@ -14075,6 +14127,21 @@ def process_queue(work_queue, history, failed, recheck):
                                        if (s_.get('name') or '').strip() and not (_svar(s_['name']) - book_variant)]
                             new_list, cl_notes = series_cleanup(lib_id, _title_item651(item_data, lbl651_t), new_list, aud_ser, authors, book_variant, same_book, abs_updates.get('language') or lang)
                             for n_ in cl_notes: logging.info(f"        🧹 Series {n_}")
+                            if recent_ and same_book and 'lock_series' not in tags and aud_ser:
+                                # F679 (messy corpus b33: 'Rachael O'Brien (English)' #7, '... [publication order]', 'X Series' kept next to Audible's
+                                # 'Rachael O'Brien' #7 - 11 of 20 odd names): on a new book with a verified edition, an import series whose name is
+                                # Audible's plus an odd tail (language / format / edition in brackets, '[... order]', ' Series' / ' Reihe' / ' Saga')
+                                # and the same (or no) number is Audible's series - Audible's name wins (Audible authority on new imports)
+                                for i679_, x in enumerate(list(new_list)):
+                                    if any(x['name'].strip().lower() == a_['name'].strip().lower() for a_ in aud_ser): continue
+                                    core679_ = odd_series_core679(x['name'])
+                                    a_ = next((a_ for a_ in aud_ser if core679_ and same(core679_, a_['name'])
+                                               and (not x.get('sequence') or not a_.get('sequence') or strip_lead0(str(x['sequence'])) == strip_lead0(str(a_['sequence'])))), None)
+                                    if not a_: continue
+                                    y679_ = {'name': a_['name'], 'sequence': x.get('sequence') or a_.get('sequence')}
+                                    new_list = [y for y in new_list if y is not x and not same(y['name'], a_['name'])]
+                                    new_list.insert(min(i679_, len(new_list)), y679_)
+                                    logging.info(f"        🧹 Series '{x['name']}' -> '{a_['name']}' #{y679_['sequence'] or '-'} (Audible's name of this series, the import's had an odd tail)")
                             if recent_ and 'lock_series' not in tags and (ux665_ := unverified_series665(new_list, aud_ser, abs_updates.get('title', title), lib_id, key, same)):
                                 # F665 (live imports 2026-12-12: 'Drama-Poirot 01' next to 'A Hercule Poirot Mystery' #20, 'Genghis' next to 'Conqueror'
                                 # #5): an unnumbered series from the import that Audible does not list, beside a numbered one Audible does
@@ -14482,6 +14549,18 @@ def process_queue(work_queue, history, failed, recheck):
                             # Audible 'Cixin Liu, Ken Liu - translator'); a real author stays and agrees with Audible
                             abs_updates['authors'] = [{'name': a_} for a_ in keep_]
                             log_updates.append(f"Authors: {authors} -> {keep_} (Audible lists {', '.join(a_ for a_ in authors if a_ not in keep_)} with a role)")
+                    # F679 (messy corpus b33: B0DK42MVZT 'Danielle J. Steele - editor' stayed an author, Audible does not credit her at all): on a
+                    # NEW book with a verified edition, an import author that came WITH a role text and that Audible's product does not name
+                    # in any form goes (a real author Audible confirms stays)
+                    if recent_ and not unconf659_ and 'lock_authors' not in tags and aud_data.get('authors_raw'):
+                        from abs_series import role_base as _rb679
+                        cur679_ = [x_['name'] for x_ in abs_updates['authors']] if abs_updates.get('authors') else list(authors or [])
+                        ak679_ = {_ak(_rb679(n)) for n in aud_data.get('authors_raw') or []} | {_ak(_rb679(n)) for n in aud_data.get('narrators_raw') or []}
+                        drop679_ = [a_ for a_ in cur679_ if is_role_credit(a_) and _ak(_rb679(a_)) not in ak679_]
+                        keep679_ = [a_ for a_ in cur679_ if a_ not in drop679_]
+                        if drop679_ and keep679_ and {_ak(_rb679(a_)) for a_ in keep679_} & ak679_:
+                            abs_updates['authors'] = [{'name': a_} for a_ in keep679_]
+                            log_updates.append(f"Authors: {cur679_} -> {keep679_} ({', '.join(drop679_)}: a role credit Audible's edition does not name)")
                     # F660B (corpus batch 15 part B, review300_g13 N7 'Ada Limon - editor introduction', 'Gertrude Bell - translator', g14
                     # 'Sebastian Lockwood - adaptation'): a NEW book whose ONLY author - here and on Audible - is a role credit keeps the person
                     # without the role text (nobody else is credited; an anthology with several role credits keeps the older rules)

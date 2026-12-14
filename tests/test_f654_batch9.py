@@ -103,4 +103,4 @@ def test_caps_titles():
     assert c('SACRIFICE: Let Him Sin (Book 7) FINALE', 'English') is None  # lower case letters
     assert c('THE SMUGGLER´S WIFE. THE UNTOLD STORY', 'English') == 'The Smuggler´s Wife. The Untold Story'
     assert A.title_edition_cut639('Peder Victorious : (Annotated)', 'English') == 'Peder Victorious'
-    assert 'caps_title654(new_t, meta.get' in SRC
+    assert 'caps_title654(new_t, lang679_' in SRC  # F679

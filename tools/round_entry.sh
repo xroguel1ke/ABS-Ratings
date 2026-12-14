@@ -13,4 +13,7 @@ done
 [ "$ok" = 1 ] || { echo "fake ABS did not start" >&2; exit 4; }
 # FAKE_WRITE=1: real writes, but ONLY into the fake ABS above (ABS_URL is forced to it) - to test the library task after per-book changes
 export ABS_URL="http://127.0.0.1:$PORT" API_TOKEN=fake DRY_RUN=$([ "${FAKE_WRITE:-0}" = 1 ] && echo false || echo true)
-exec python -u abs_ratings.py
+# ENTRY_PY: tools/realimp_record.py (record mode with stricter request spacing). RUNS=N (realimp): N script runs one after the other on the
+# same fake ABS + DATA_DIR (live: the import's quick run, then the next regular runs - some steps only act on a later run)
+n=1; while [ "$n" -lt "${RUNS:-1}" ]; do echo "=== round_entry: run $n of $RUNS"; python -u ${ENTRY_PY:-abs_ratings.py} || exit $?; n=$((n + 1)); done
+exec python -u ${ENTRY_PY:-abs_ratings.py}

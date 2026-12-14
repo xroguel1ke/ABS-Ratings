@@ -758,6 +758,21 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F679 (batch 33, messy-start corpus t2messy1 seed 1, real-import robustness; NEW books only). (P1) lang679_: the
+  language-gated title / subtitle cleanups (ALL-CAPS -> title case, '[English translation]' bracket of a German title, edition / shop
+  cuts, series-label subtitles; all former 'meta.get('language') or lang' uses in the Audible title / subtitle block) get the language of
+  the VERIFIED Audible product (not skip_meta / unconfirmed659 / related edition, book language allowed) when ABS has none (85 % of real
+  imports); a set ABS language still wins. An 'unreleased ASIN -> released edition' search hit WITHOUT ratings never replaces the start
+  ASIN (B0H1PKWB5T .de pre-order -> .com listing). (P3) an ISBN-13 (97[89] + 10 digits) in the ASIN field moves to the empty ISBN field
+  ('asin_isbn679', new books, not lock_asin) and the book is searched like one without ASIN; ISBN-10 shapes stay (real Audible ASINs).
+  '(Unabridged)' / '(Ungekürzt)' title tail also cut without Audible data. (P2) odd_series_core679: an import series 'X (English)' /
+  'X [publication order]' / 'X Series|Reihe|Saga' whose core IS Audible's series name of the verified edition (same or no number) takes
+  Audible's name; without an Audible series list the Audible subtitle label ('Lamb of God Trilogy, Book 2', 'Guido Brunetti 30') serves.
+  (P4) an import author that came with a role text and that Audible's product names in no form (author or narrator) goes when a
+  confirmed author remains. Not done: P5 (B0CB1T395J is a 3-novel collection - no number is right), ISBN/empty-ASIN searches that
+  find same-title episodes (B002VEF4MC) or miss in the replay. t2messy1 --auto: 2.8 % -> 1.4 % books with an error (title 1.24 -> 0.40,
+  subtitle 0.52 -> 0.08, series 0.52 -> 0.16, authors 0.16 -> 0.12 %); clean fresh53-55 + clean t2messy1: no change except 2 German
+  series-label subtitles fixed; lib_check identical. tests/test_f679_batch33.py.
   F678 (batch 32, reviews review300_g53 / g54 / g55 + g50 leftovers; NEW books in practice). (P1 genres) nf_rescue676: an author's
   initials ('Orthodoxy by G.K. Chesterton is a book …') are no named-character sentence start (RE_INITIALS678); RE_NFSIG678 signals
   ('explores the reasoning', 'is a book from the', 'a short / practical guide', 'tips and advice', 'real advice', 'paranormal
@@ -2591,6 +2606,25 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   --select-only --split any --popular --name popN` (most-rated first, <= --per-leaf-cap per leaf, --classics-frac from titles with
   several editions in the pool). corpus_fetch.py refuses to write corpus_<split>.json without an explicit --name.
   tests/test_corpus_messy.py.
+- **Real-import replay (2026-12-14, offline):** the corpus starts every book from CLEAN Audible data, real chain imports arrive messy (narrator
+  in authors, ISBN as ASIN, raw genres, full dates, Hardcover fills). This test replays every REAL import (Audiobooks + Non-Fiction, added since
+  2026-11-24) from its ORIGINAL state and compares with the current (known-good) state. Data in /mnt/dl_cache/abs_corpus/realimp.
+  1. `tools/realimp_extract.py` (READ ONLY, inside absRatings, busy gate first, never 02:30-05:30; docker cp snapshot.json/journal.json out
+     to snapshot_live.json/journal_live.json, then rm -rf /config/_realimp_tmp). 2. `tools/realimp_items.py --dir /r --dataset` -> dataset.json
+     (original = per field the 'old' of the FIRST journal entry, else current; expected = current; gold = manual journal / lock_* / manual_fields /
+     field changed outside the script; embedded books lose their raw file tags -> rebuilt from the original metadata). 3. `tools/realimp_run.sh
+     <run> [chunk=30] [jobs<=6] [replay|record]` (KEYS=<file>; replay with the SAME chunk size + keys as the record run, else misses): fake ABS = the CURRENT library with the chunk's books replaced by their original state,
+     FAKE_WRITE=1, Hardcover ON (replayed from the recordings like Audible; HC_FULL_QUERY=1 = the LIVE Hardcover queries with release_year /
+     editions / tags / roles - the only hook in abs_ratings.py, the regress recordings keep the old query), Goodreads/chapters off, RUNS=1
+     (tools/round_entry.sh RUNS=N runs the script N times on the same fake ABS; a record run needs the same N). `record` (HC_USED=<live hardcover_usage
+     today> required, HC_BUDGET, DEADLINE) = ONE sequential container per chunk under flock /mnt/dl_cache/abs_corpus/net.lock, RECORD_REUSE,
+     entry tools/realimp_record.py (Audible API 0.8 s, web 3 s, Hardcover 1.2 s per host, Hardcover 429 = stop; ENTRY_PY of round_entry.sh);
+     newest imports first, continue later with a new run name (known answers are reused). 4. `tools/realimp_eval.py <run> --md --tsv --json
+     [--complete-keys]`: per book + field replay vs expected, directions kept_original / replay_changed / both_differ, clusters with examples,
+     gold separated. Every diff NEEDS REVIEW (replay bug OR a still-wrong live value). Limits: raw chain file tags are gone for embedded books,
+     chain edition swaps / folder renames / library moves are not undone, books without full recordings replay with HTTP 599 answers,
+  Audible still uses the recording query (no product_extended_attrs: short descriptions), Goodreads (live background mode) is off,
+  later live runs / hand reviews are ONE replay run, and the replayed code is newer than the code that imported the book.
 - **Undefined names:** `tests/test_namecheck.py` runs `tools/namecheck.py` (symtable; XCHECK=1 = cross-module attributes / imports) over the main modules; a false positive goes to its WHITELIST with a reason.
 - **Regression gate (mandatory):** every change to matching, series or author logic runs `tools/regress.sh` before it is kept (12 s: syntax, synthetic unit tests `tests/test_authors.py`/`tests/test_series.py`,
   whole-library series+author decisions vs hand-verified baseline `tools/lib_check.py`, all golden rounds replayed from recordings). A deviation is judged by hand:
