@@ -372,6 +372,9 @@ def first_part662a(s, authors=None):
     return ''
 
 
+RE_SENSATION680 = re.compile(r"(?i)^(?:the|an?)\s+(?:[\w'’-]+\s+){1,7}(?:sensation|phenomenon|smash[- ]hit|hit|blockbuster|bestseller)\W*$")
+
+
 def blurb660a(p, authors=None):
     """F660A: the line / part is a publisher blurb, award / edition / credit note (see above) - True = no subtitle."""
     p = re.sub(r'\s+', ' ', str(p or '')).strip()
@@ -379,6 +382,9 @@ def blurb660a(p, authors=None):
     if (mq_ := RE_QUOTE_CREDIT660A.match(p)) and (len(mq_.group('q').split()) >= 4 or re.search(r'[.!?…]$', mq_.group('q')) or mq_.group('br')): return True
     if RE_BLURB660A.search(p) or RE_AWARD_PART660A.match(p): return True  # ('"A Christmas Carol" Continues' is a real subtitle: a quote of 3 words or less without end mark)
     if RE_FROM_THE664.search(p) and (RE_NEW_YEAR664.search(p) or _AD_ADJ660A.search(p)): return True  # F664 nameless 'from the … author'
+    # F680 (real-import replay B0FBSB7YMB Brimstone: 'The Utterly Addictive Enemies-To-Lovers Romantasy Sensation'): a whole line '<the/an>
+    # <praise words> … sensation / phenomenon / hit / blockbuster' with a praise adjective is ad copy
+    if RE_SENSATION680.match(p) and _AD_ADJ660A.search(p): return True
     if (m := RE_FROM_NAME660A.search(p)):
         nm, au_ = _fold651(m.group('name')), [_fold651(a) for a in authors or [] if isinstance(a, str) and _fold651(a)]
         if m.group('auth') or _AD_ADJ660A.search(m.group('adj')) or any(nm == a or nm.split()[-1] == a.split()[-1] for a in au_ if nm):

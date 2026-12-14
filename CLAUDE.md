@@ -758,6 +758,20 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F680 (batch 34, real-import replay + messy-start corpus pop1 seed 1; NEW books only, library unchanged). (1) blurb660a: a whole
+  line '<the/an> <words> sensation / phenomenon / hit / blockbuster / bestseller' with a praise adjective is ad copy (RE_SENSATION680;
+  replay B0FBSB7YMB Brimstone), and hc_title_tail (Hardcover subtitle fill / title tail) now rejects blurb660a lines too. (2)
+  hc_sub_edition_tail680: a new book's subtitle Audible lacks that is the cross-checked Hardcover subtitle plus only an edition note
+  ('... and Coping - Now Revised and Updated', B00ATSFD9G) -> the note is cut instead of the whole subtitle dropped (F666 path). (3)
+  search_lang_hint680: a book without language AND ASIN (no author_language either) is SEARCHED in its description / title language
+  (umlaut / 2+ German function words, no English one) - store order only, never written as the book language. (4)
+  folder_style_same_title680: 'Ringworld 01 - Ringworld' (folder style, title part = Audible's title) is not 'only the series name'
+  (F454 keep) -> Audible's title. Not changed (judged correct / single-run limits): B09JZPZQ78 author order = Audible's order; +Fantasy
+  (On Basilisk Station) / +Romance (Prinzessin Insomnia) are Audible ladders, Hardcover's SF/Fantasy votes act on the NEXT run;
+  Classics + classic original years need a later run / hand fix (Hardcover 1915 for Thirty-Nine Steps is an unrated 1-edition entry);
+  Livewired 2014 is Hardcover's (wrong) release_year. Replay b34: 35 -> 33 books with a diff (subtitle 9 -> 7); pop1 messy --auto
+  1.9 % -> 1.4 % (language 0.85 -> 0.54, year 0.62 -> 0.38, title 0.46 -> 0.23); t2messy1 messy 1.4 % = 1.4 % (+1 book: the .de
+  search is not in the recordings); clean fresh53-55 identical; libdiff22 / lt / gchk / lib_check identical. tests/test_f680_batch34.py.
   F679 (batch 33, messy-start corpus t2messy1 seed 1, real-import robustness; NEW books only). (P1) lang679_: the
   language-gated title / subtitle cleanups (ALL-CAPS -> title case, '[English translation]' bracket of a German title, edition / shop
   cuts, series-label subtitles; all former 'meta.get('language') or lang' uses in the Audible title / subtitle block) get the language of

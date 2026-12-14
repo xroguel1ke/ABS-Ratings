@@ -1344,6 +1344,24 @@ def hc_has_subtitle666(sub, hc):
     return (' ' + n_ + ' ') in hay_
 
 
+RE_ED_NOTE680 = re.compile(r"(?i)^\s*(?:[-–—:,;]\s*|\(\s*)?(?:now\s+)?(?:(?:fully|completely|newly)\s+)?(?:revised|updated|expanded)(?:\s*(?:,|and|&)\s*(?:revised|updated|expanded))*(?:\s+(?:edition|version))?\s*\)?\W*$")
+
+
+def hc_sub_edition_tail680(sub, hc):
+    """F680: Hardcover's subtitle (cross-checked entry) when `sub` is that subtitle plus only an edition note ('- Now Revised and Updated'), else None."""
+    hs_ = str((hc or {}).get('subtitle') or '').strip()
+    if not hs_ or not (hc or {}).get('_cc_ok') or len(normalize_title_text(hs_)) < 6: return None
+    s_ = str(sub or '').strip()
+    if not s_.lower().startswith(hs_.lower()): return None
+    return hs_ if RE_ED_NOTE680.match(s_[len(hs_):]) else None
+
+
+def folder_style_same_title680(cur, new):
+    """F680: `cur` is the folder-style 'Series NN - Title' (also 'Series Book NN - Title') and its title part equals `new` (normalised)."""
+    m_ = re.match(r'(?i)^(.+?)\s+(?:(?:book|band|vol\.?|volume|teil|folge)\s+)?#?\d{1,3}(?:\.\d)?\s+[-–—]\s+(.+)$', str(cur or '').strip())
+    return bool(m_) and normalize_title_text(m_.group(2)) == normalize_title_text(new or '') != ''
+
+
 def sub_repeats667(sub, title):
     """F667 (live import 2026-12-13 'The Lost Heir' = Wings of Fire #2 got the subtitle 'The Lost Heir' from Hardcover): a subtitle equal
     to the title (normalised) or only a part of it repeats the title - never written."""
@@ -9301,6 +9319,26 @@ def text_language(t):
     (n1, l1), (n2, _) = sc[0], sc[1]
     return l1 if n1 >= 3 and n1 >= 3 * max(n2, 0.67) else None
 
+_DE_TITLE_WORDS680 = frozenset(('der', 'die', 'das', 'und', 'ein', 'eine', 'einer', 'eines', 'des', 'dem', 'den', 'im', 'vom', 'zum', 'zur', 'mit',
+                                 'für', 'über', 'auf', 'nicht', 'ist', 'aus', 'wie', 'ich', 'nach', 'unter', 'bei', 'oder', 'kein', 'keine'))
+_EN_TITLE_WORDS680 = frozenset(('the', 'and', 'of', 'a', 'an', 'to', 'in', 'on', 'for', 'with', 'is', 'my', 'your', 'how', 'what', 'from'))
+
+
+def search_lang_hint680(title, subtitle=None, description=None):
+    """F680: 'German' / 'English' for the ASIN SEARCH store order of a book without language and ASIN - the description's clear language
+    (text_language), else the title + subtitle: German when it has an umlaut / ß or 2+ German function words and no English one, English
+    when it has 2+ English function words and no German one / umlaut. None when unclear (never written as the book language)."""
+    d_ = text_language(description or '') if description else None
+    if d_ in ('German', 'English'): return d_
+    t_ = f"{title or ''} {subtitle or ''}"
+    ws_ = re.findall(r"[a-zäöüß]+", t_.lower())
+    de_, en_ = sum(w in _DE_TITLE_WORDS680 for w in ws_), sum(w in _EN_TITLE_WORDS680 for w in ws_)
+    if re.search(r'[äöüßÄÖÜ]', t_) and not en_: return 'German'
+    if de_ >= 2 and not en_: return 'German'
+    if en_ >= 2 and not de_ and not re.search(r'[äöüßÄÖÜ]', t_): return 'English'
+    return None
+
+
 def desc_language_wrong(own, audible, book_lang):
     """The ABS text is clearly in another language than the book (English text on a German book, French / Spanish text on an English
     book) while Audible's summary is in the book's language."""
@@ -9462,8 +9500,9 @@ def hc_title_tail(hc_title, title, series=None, lang=None):
         if nt and normalize_title_text(hc_title[:m.start()]) == nt:
             tail = hc_title[m.end():].strip(); break
     if not tail or len(tail) < 3 or len(tail) > 120 or not re.search(r'[^\W\d_]', tail): return None
-    from abs_series import clean_series_label_subtitle as _csl_, marketing_subtitle as _mks_, foreign_for_book as _ffb_
-    if _csl_(tail, series or [], lang) != tail or _mks_(tail) or RE_GENERIC_SUBTITLE.fullmatch(tail) or RE_SERIES_LABEL_SUB.fullmatch(tail): return None
+    from abs_series import clean_series_label_subtitle as _csl_, marketing_subtitle as _mks_, foreign_for_book as _ffb_, blurb660a as _bl680_
+    if _csl_(tail, series or [], lang) != tail or _mks_(tail) or _bl680_(tail) or RE_GENERIC_SUBTITLE.fullmatch(tail) or RE_SERIES_LABEL_SUB.fullmatch(tail): return None
+    # F680 (real-import replay B0FBSB7YMB Brimstone: Hardcover's 'The Utterly Addictive Enemies-To-Lovers Romantasy Sensation'): blurb / ad lines (blurb660a) are no subtitle either
     if re.search(r'(?i)\b(?:light novel|unabridged|ungek(?:ü|ue)rzt|audiobook|h(?:ö|oe)rbuch|edition)\b', tail) or _ffb_(tail, lang): return None
     if re.match(r'(?i)^an?\s', tail) and re.search(r'(?i)\b(?:litrpg|gamelit|progression|cultivation|xianxia|wuxia|isekai|dungeon[- ]core)\b', tail): return None  # genre tagline
     if normalize_title_text(tail) in {normalize_title_text(x.get('name') or '') for x in series or []}: return None
@@ -12328,6 +12367,11 @@ def process_queue(work_queue, history, failed, recheck):
                     # language - for the SEARCH only (pre-deploy review: not as the ABS language for the other checks)
                     slang_ = lang or (author_language(lib_id, authors) if not asin else None)
                     if slang_ and not lang: logging.info(f"      -> 🌐 No language in ABS: searching as {slang_} (your other books of {authors[0]})")
+                    if not slang_ and not asin and (hl680_ := search_lang_hint680(title, meta.get('subtitle'), meta.get('description'))):
+                        # F680 (messy corpus pop1 / t2messy1: German books without language and ASIN searched on .com / .co.uk only): the
+                        # title / description language - for the SEARCH store order only (the other store is still asked)
+                        slang_ = hl680_
+                        logging.info(f"      -> 🌐 No language in ABS: searching as {slang_} (title / description language)")
                     target_is_german = str(check_lang or slang_).lower() in GERMAN_LANG_CODES
                     
                     if plaus == 'wrong' or num_conflict: pass  # F263: never the alternate listing of a product judged another book / volume
@@ -12710,7 +12754,9 @@ def process_queue(work_queue, history, failed, recheck):
                             # ('Sixth Realm Part 1' for The Ten Realms' 'The Sixth Realm, Part 1' - the series' form): no better title, kept
                             logging.info(f"        ⏭️ Title kept: Audible's '{new_t}' only drops the article of '{cur_}'")
                             new_t = cur_
-                        if new_t != cur_ and title_drops_volume(cur_, new_t, aud_ser_):
+                        if new_t != cur_ and title_drops_volume(cur_, new_t, aud_ser_) and not (folder_style_same_title680(cur_, new_t) or folder_style_same_title680(title, new_t)):
+                            # F680 (messy corpus pop1 'Ringworld 01 - Ringworld', 'Imperium 01 - Imperium'): a folder-style 'Series NN - Title'
+                            # whose title part IS Audible's title (book named like its series) keeps nothing - Audible's title is taken
                             # F454 (shadow test 2026-12-03 P5): 'Hell Mode - Volume 1' -> Audible's 'Hell Mode' (the bare series name) lost the volume
                             logging.info(f"        ⏭️ Title kept: Audible's '{new_t}' is only the series name, '{cur_}' has the volume number")
                             new_t = folder_series_spelling(cur_, _aud_series_list(md_raw.get('series'))) or cur_  # F461: like the sibling volumes
@@ -15363,6 +15409,11 @@ def process_queue(work_queue, history, failed, recheck):
                               or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) if hc_data else None
                     if hc_has_subtitle666(sub666_pending_, hc_data) or (hs669_ and normalize_title_text(hs669_) == normalize_title_text(sub666_pending_)):
                         logging.info(f"        ℹ️ Subtitle '{sub666_pending_}' kept: not on Audible's verified edition, the cross-checked Hardcover entry has it")
+                    elif (hs680_ := hc_sub_edition_tail680(sub666_pending_, hc_data)) and abs_update(iid, key, title, {'subtitle': hs680_}, meta, 'audible_meta'):
+                        # F680 (real-import replay B00ATSFD9G 'The Acclaimed Guide to Stress, … and Coping - Now Revised and Updated'): the
+                        # cross-checked Hardcover entry has the subtitle without the edition note -> only the note goes
+                        logging.info(f"        🧹 Subtitle: '{sub666_pending_}' -> '{hs680_}' (edition note cut; Hardcover has the rest){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                        meta['subtitle'] = hs680_
                     elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title) and not file_tag_subtitle(item_data) \
                             and abs_update(iid, key, title, {'subtitle': hs669_}, meta, 'hardcover_subtitle'):
                         # F669: the subtitle the fill would have written after the removal (one write instead of two)
