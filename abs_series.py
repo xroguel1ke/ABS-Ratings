@@ -584,7 +584,11 @@ RE_NOSER_N650 = re.compile(rf"^(?P<name>[A-ZÄÖÜ][\w'’.!&-]*(?:\s+[\w'’.!&
 RE_NOSER_NBAD650 = re.compile(r"(?i)\b(?:ab|at|after|over|under|to|bis|um|age|ages|alter|kids|kinder|formula|formel|section|module|modul|top|nr|no|"
                               r"number|nummer|chapter|kapitel|episode|staffel|season|teil|band|folge|book|volume|vol|part|bestseller|best|edition|"
                               r"level|stufe|klasse|grade|class|day|days|tag|tage|week|weeks|woche|wochen|step|steps|schritt|schritte|minute|minuten|"
-                              r"minutes|hour|hours|stunden|year|years|jahre|jahren|plus)\.?$")
+                              r"minutes|hour|hours|stunden|year|years|jahre|jahren|plus"
+                              # F673 (review300_g40 #187 'On the Front Lines with Station 8', B0F4BXFHBW 'Germany versus Russia in World War 2'):
+                              # a place / unit / event number ends a real subtitle - no series label
+                              r"|station|war|apollo|route|highway|flight|gate|terminal|zone|platform|sector|district|ward|room|floor|street|avenue"
+                              r"|road|exit|interstate|channel|track|pier|precinct|squad|company|battalion|regiment|division|unit|area|lane|hangar|bay)\.?$")
 RE_NOSER_HASH650 = re.compile(r"^(?P<name>[A-Z][^#\d:()\[\]]{3,90}?)\s*#\s?0*(?P<num>\d{1,3})$")
 RE_NOSER_DASH650 = re.compile(r"^(?P<h>.*[^\W_].*?)\s+[-–]\s+(?P<l>[A-ZÄÖÜ][^-–:()\[\]\d]{2,60}?\s(?:Serie|Series|Reihe))$")
 
@@ -616,7 +620,25 @@ def _noser650(s):
     return None
 
 
+# F673 (batch 27, review300_g39 B0F5KK7XDX 'The Complete Series', g40 B0F3KZLFKP 'The Completed Series' -> series 'The Complete' /
+# 'The Completed', batch 26 regression): a name made only of completeness / omnibus words is a pack note, never a series name
+_OMNI_W673 = frozenset('the a an complete completed entire full whole finished box boxed set sets boxset collected collection collections omnibus ultimate definitive and &'.split())
+
+
+def omni_only673(name):
+    """F673: True when the series name holds only completeness / omnibus words ('The Complete', 'The Completed', 'Box Set', 'Full')."""
+    ws = re.findall(r"[^\W\d_][\w'’-]*|&", str(name or '').lower())
+    return bool(ws) and all(w in _OMNI_W673 for w in ws)
+
+
 def noseries_name657(sub):
+    """F673: _noseries_name657 without a name of completeness / omnibus words only (omni_only673)."""
+    r = _noseries_name657(sub)
+    if r and re.match(r"(?i)part\s+of\s+\S", r): r = re.sub(r"(?i)^part\s+of\s+", "", r)  # 'Part of The Great States Series' (B0CY57K43K)
+    return None if r and omni_only673(r) else r
+
+
+def _noseries_name657(sub):
     """F657: the unnumbered series name of a bare '<Name> Series' subtitle ('Clean Sweep Cozy Mystery Series' -> 'Clean Sweep Cozy Mystery'):
     2-6 words, every word capitalised, no article in front, no kind line ('Cozy Mystery Series', desc_series650, 'EMP Apocalyptic Fiction
     Series') or imprint line ('New Classics Series'), no digit; else None."""
@@ -632,7 +654,16 @@ def noseries_name657(sub):
             and not re.search(r'(?i)\b(?:box\s*sets?|boxsets?|bundles?|omnibus|collection|prequel|sequel)\b', mt_.group('n')) \
             and not re.search(r'(?i)\b(?:fiction|nonfiction|non-fiction|classics|library|press|editions?|publishing|mystery|mysteries|romance|thriller)$', mt_.group('n')):
         return 'The ' + mt_.group('n')
-    m = re.fullmatch(r"(?P<n>(?:[A-Z][\w'’&.-]*\s+){1,5}[A-Z][\w'’&.-]*)\s+Series", s)
+    # F673 (review300_g39 B00RLWQTOQ '… (Magnetic Memory Series)', B0FW6N2BHK '(ELMM Career Navigation Series)', g40 #250 "(Deacon OMaley's
+    # How-To & Self-Help Series)"): a '(<Name> Series)' bracket at the end of a real subtitle (the rest stays the subtitle) -> that series
+    if (mb_ := re.fullmatch(r"(?:.*\S\s+)?\((?P<n>[A-Z][\w'’&.-]*(?:\s+(?:of|and|for|the|&|[A-Z][\w'’&.-]*)){0,5})\s+Series\)", s)) \
+            and not re.search(r'\d', mb_.group('n')) and len(re.sub(r'\W', '', mb_.group('n'))) >= 4 and not desc_series650(mb_.group('n')) \
+            and not desc_series650(mb_.group('n') + ' Series') and not _NOSER_KIND649.match(mb_.group('n')) and not _genre_only667(mb_.group('n')) \
+            and not re.search(r'(?i)\b(?:of|and|for|the)$', mb_.group('n')) \
+            and not re.search(r'(?i)\b(?:fiction|nonfiction|non-fiction|classics|library|press|editions?|publishing|stories|collections?)$', mb_.group('n')):
+        return mb_.group('n')
+    # F673 (review300_g38 B0DSCKB27S / B0DTW9NJPC 'Inspiring Stories of Great Minds Series'): 'of' / 'and' / 'for' / '&' inside the name
+    m = re.fullmatch(r"(?P<n>[A-Z][\w'’&.-]*(?:\s+(?:of|and|for|&|[A-Z][\w'’&.-]*)){0,4}\s+[A-Z][\w'’&.-]*)\s+Series", s)
     if not m or re.match(r'(?i)(?:an?|the)\s', s) or re.search(r'\d', s) or desc_series650(s) or desc_series650(m.group('n')) \
             or _NOSER_KIND649.match(m.group('n')) or len(re.sub(r'\W', '', m.group('n'))) < 6 \
             or re.search(r'(?i)\b(?:fiction|nonfiction|non-fiction|classics|library|press|editions?|publishing)$', m.group('n')): return None  # a kind / imprint line
@@ -760,9 +791,19 @@ def _noseries_label644(sub, _br=True):
     None. The name must be capitalised; a numbered label needs a kind word or ', Book N' / 'Book N' after a name.
     F649: also 'X Vol 4 of 6', 'Book N of the X Series', 'A X Collection', a series pitch after a dash and a label bracket at the end.
     F650: '<Name> N', '<Name> #N', ' - <Name> Serie' (_noser650). F664: noser_label664's separator / range forms."""
-    s = re.sub(r'\s+', ' ', str(sub or '')).strip()
+    # F673 (review300_g38 #5 B0H96G8PKD '(Correctness‑Preserving Economics, Book 1)'): the non-breaking hyphens U+2010 / U+2011 read as '-'
+    s = re.sub(r'\s+', ' ', str(sub or '').replace('‑', '-').replace('‐', '-')).strip()
     if not s: return None
     if (r664_ := noser_label664(s)): return r664_
+    # F673 (review300_g38 B0H4WDFD2C 'Book Two of The Starwrought Saga — An Epic Space Opera for Fans of James S.A. Corey, …'): a promo tail
+    # after ' — ' / ' – ' / ' - ' behind a 'Book N of (the) X' label - the label alone is parsed; a tail that is no promo stays as the rest
+    if (mp_ := re.match(r'^(?P<h>(?i:book|volume|vol\.?)\s+\S+\s+(?i:of|in)\s+.+?)\s+[-–—]\s+(?P<t>\S.*)$', s)) and _noser_num_re644() \
+            and (mo_ := RE_NOSER_OF649.match(mp_.group('h'))) and len(mo_.group('name').strip(' ,:;-–')) >= 3 \
+            and not _NOSER_KIND649.match(mo_.group('name').strip(' ,:;-–')):
+        w = mo_.group('num')
+        n_ = _WORD_NUM.get(w.lower()) if w.lower() in _WORD_NUM else (_roman(w) if re.fullmatch(r'(?i)[ivxlc]+', w) else w)
+        promo_ = re.search(r"(?i)\bfor\s+fans\s+of\b|^an?\s+(?:[\w'’-]+\s+){0,4}(?:novel(?:la)?|saga|opera|thriller|romance|fantasy|adventure|mystery|series|epic)\b", mp_.group('t'))
+        return ('' if promo_ else mp_.group('t').strip()), re.sub(r'(?i)\s+series$', '', mo_.group('name').strip(' ,:;-–')), str(n_)
     if (r670_ := noser_label670(s)): return r670_  # F670
     # F658 (corpus batch 13, review300_g10 outside the sample, KILLER SECRET: 'A Whisper Island Mystery Novel - Book 3 (Whisper Island
     # Mysteries)'): the series tagline + 'Book N' + the series name in brackets -> that series + N
@@ -2974,6 +3015,30 @@ RE_STUDY671 = re.compile(r"(?i)\b(?:comprehensive\s+(?:account|investigation|stu
                          r"|(?:reflections|meditations)\b|a\s+quick\s+read|essays?\s+on|exploring\s+(?:the\s+)?\w+|conspiracy\s+theor(?:y|ies)"
                          r"|top\s+\d+\s+(?:films|movies)|(?:a|the)\s+(?:brief\s+|short\s+|concise\s+)?history\s+of)")
 _AA_LEAF671 = frozenset({'African American', 'Latino American'})
+# F673 (batch 27, review300_g38 H2 / g39 H2a-c / g40 H2): more study shapes. Title / subtitle only: 'Explained', "(A Complete) Beginner's
+# Guide", 'The (Fabulous) Story of', 'The History of', a haunted-places guide ('Haunted Hotels and Forbidden Stays'); the summary's opening:
+# 'invites you into the heart of'. A Food & Wine and a Travel ladder count as study ladders ('The Fabioulous Story of Pizza' -> not
+# 'Historical Fiction'; 'The Forbidden City' -> not 'Thriller')
+RE_STUDY_T673 = re.compile(r"(?i)\bexplained\b|\bbeginner['’]?s['’]?\s+guide\b|\bcomplete\s+guide\b|\bthe\s+(?:[\w'’-]+\s+){0,2}?(?<!love\s)story\s+of\b"
+                           r"|\bthe\s+history\s+of\b|\bhaunted\s+(?:hotels?|places|sites|locations|castles|inns|pubs)\b")
+RE_STUDY_S673 = re.compile(r"(?i)\binvites\s+you\s+(?:in)?to\s+(?:explore|discover|the\s+heart\s+of)\b")
+# F673 (b): the summary's opening in the author's own voice ('… is part of my story') counts as a memoir word
+RE_MYSTORY673 = re.compile(r"(?i)\bmy\s+(?:own\s+)?(?:true\s+)?(?:life\s+)?story\b")
+# F673 (a): 'The Psychology of Serial Killers' - a forensic / criminology study by its title
+RE_TC_T673 = re.compile(r"(?i)\bserial\s+killers\b|\bpsychology\s+of\b")
+# F673 (e): a non-fiction voice in the title / subtitle / summary opening (questions to the reader, 'Discover the truth behind', myth / history)
+RE_NFVOICE673 = re.compile(r"(?i)\bhave\s+you\s+ever\s+(?:wondered|asked)\b|\bdiscover\s+the\b|\btruth\s+behind\b|\bmyths?\b|\bhistory\b|\bhistorians?\b"
+                           r"|\barchaeolog\w+|\bmy\s+(?:reality|life|journey|experiences?)\b|\bunsanitized\b|\breal\s+(?:viking|history|story)\b|\bthis\s+book\b")
+# F673 (e) / rescue: a novel signal beyond RE_FICW662 / _SUM_NOVEL662 - commas between the adjectives ('a soulful, empowering novel'),
+# a tale / saga / installment, a named series book
+_SUM_NOVEL673 = re.compile(r"(?i)\b(?:a|an|this)\s+(?:[\w'’-]+,?\s+){0,4}?(?:novel(?:la)?|love\s+story|romance)\b")
+RE_NOVELW673 = re.compile(r"(?i)\b(?:tales?|saga|novel(?:la)?s?|install?ments?|protagonist|heroine)\b")
+
+
+def study_lad673(l_):
+    """F673: a non-fiction ladder that names a study subject - a study root (F671) or Food & Wine / Travel."""
+    n_ = _nodes661(l_)
+    return bool(n_) and (n_[0] in _STUDY_ROOTS671 or n_[0] == 'Travel & Tourism' or (n_[0] == 'Home & Garden' and 'Food & Wine' in n_))
 RE_TC_NOVEL670 = re.compile(r"(?i)\b(?:cozy|cosy|thrillers?|krimis?|detective|whodunn?it|murder\s+mystery|(?:a|an|the)\s+(?:[\w'’-]+\s+){0,3}?mystery)\b")
 RE_SELFHELP670 = re.compile(r"(?i)\b(?:essays?|self[- ](?:therapy|help|care|love|worth|esteem)|motivation(?:al)?|advice|affirmations?|workbook|guide|how\s+to)\b")
 _SELFHELP_ROOTS670 = frozenset({'Relationships, Parenting & Personal Development', 'Health & Wellness'})
@@ -2993,26 +3058,44 @@ def genre_fix670(ladders, text='', summary=''):
     drop_ = lambda: [l_ for l_ in ladders if not (l_ and fiction_ladder646(l_))]
     # (d) F671: a study / essay / account with ONE fiction ladder - the study word in the title / subtitle (a historical / biographical
     # fiction ladder: only there) or the summary's opening, a 2+ level ladder of a study root, no novel / mystery / thriller / horror word
-    st_t_ = RE_STUDY671.search(t)
-    if len(fic) == 1 and not novel_ and any(_nodes661(l_)[0] in _STUDY_ROOTS671 for l_ in nf2) \
-            and (st_t_ or (RE_STUDY671.search(sm[:300]) and not {'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(fic[0])))) \
-            and not RE_TC_NOVEL670.search(t) and not re.search(r"(?i)\b(?:novel(?:la)?|roman|romance|fiction|thriller|a\s+tale\b|stories\s+of\s+(?:love|horror))", t) \
+    st_t_ = RE_STUDY671.search(t) or RE_STUDY_T673.search(t)  # F673: more title shapes
+    # F673 (review300_g38 B0FC87278M 'The Lost Voices of Pompeii': "ancient historian, archaeologist … re-creates"): a historian /
+    # archaeologist author in the summary's opening is a study signal even next to a historical-fiction ladder - with 3+ study ladders
+    cred_ = bool(re.search(r"(?i)\b(?:historian|archaeologist)\b", sm[:200])) and sum(1 for l_ in nf2 if study_lad673(l_)) >= 3 \
+        and not RE_NOVELW673.search(f"{t} | {sm}") and not _SUM_NOVEL673.search(sm)
+    if len(fic) == 1 and not novel_ and any(study_lad673(l_) for l_ in nf2) \
+            and (st_t_ or cred_ or ((RE_STUDY671.search(sm[:300]) or RE_STUDY_S673.search(sm[:300])) and not {'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(fic[0])))) \
+            and not RE_TC_NOVEL670.search(t) and not re.search(r"(?i)\b(?:novel(?:la)?|roman|romance|fiction|thriller|terror|a\s+tale\b|stories\s+of\s+(?:love|horror))", t) \
             and _nodes661(fic[0])[0] != 'Comedy & Humor' and not {'Poetry', 'Essays', 'Drama & Plays', 'Classics'} & set(_nodes661(fic[0])):
+        return drop_()
+    # (e) F673 (review300_g38 B0FMQKLJ6B, g39 #171 / #184 + B0F7FGP74Y / B0H4WCBBVY): ONE genre-shelf fiction ladder WITHOUT a sub-genre
+    # ('Mystery, Thriller & Suspense > Mystery', 'Science Fiction & Fantasy > Fantasy') against 2+ non-fiction ladders of 2+ levels (one of
+    # them 3+ levels, or 3 of them), a non-fiction voice in the title / subtitle / summary opening and no novel / tale / saga word -> the
+    # non-fiction ladders win ('Reincarnation: A Universal Gift …' -> not 'Fantasy'; 'Child of the Universe', "apocalyptic tale", stays)
+    fn_ = _nodes661(fic[0]) if len(fic) == 1 else []
+    if len(fn_) == 2 and fn_[0] in ('Mystery, Thriller & Suspense', 'Science Fiction & Fantasy') \
+            and fn_[1] in ('Mystery', 'Thriller & Suspense', 'Fantasy', 'Science Fiction') and not novel_ \
+            and len(nf2) >= 2 and (len(nf2) >= 3 or any(len(_nodes661(l_)) >= 3 for l_ in nf2)) \
+            and RE_NFVOICE673.search(f"{t} | {sm[:400]}") and not RE_NOVELW673.search(f"{t} | {sm}") and not _SUM_NOVEL673.search(sm) \
+            and not RE_TC_NOVEL670.search(t) and not re.search(r"(?i)\b(?:fiction|thriller|horror|romance)\b", t):
         return drop_()
     if any({'Historical Fiction', 'Biographical Fiction'} & set(_nodes661(l_)) for l_ in fic): return ladders
     crime_ = lambda l_: _nodes661(l_)[0] == 'Mystery, Thriller & Suspense' or bool(set(_nodes661(l_)) & {'Crime Fiction', 'Crime', 'Legal', 'Police Procedurals', 'Noir'})
     # (a) (F671: or a criminology / forensic / violence ladder with a real-cases text)
-    tc_like_ = any(set(_nodes661(l_)) & _TC_LIKE671 for l_ in nf2) and bool(RE_TC670.search(f"{t} | {sm}") or RE_TRUECR663S.search(sm))
+    tc_like_ = any(set(_nodes661(l_)) & _TC_LIKE671 for l_ in nf2) and bool(RE_TC670.search(f"{t} | {sm}") or RE_TRUECR663S.search(sm) or RE_TC_T673.search(t))
     if (any('True Crime' in _nodes661(l_) for l_ in nf2) or tc_like_) and len(fic) <= 2 and all(crime_(l_) for l_ in fic) and not novel_ \
             and not RE_TC_NOVEL670.search(t) and not re.search(r'(?i)\b(?:horror|scary|creepy|spooky)\b', t) \
             and (RE_NF662.search(t) or RE_TRUECR662.search(f"{t} | {sm}") or RE_TRUECR663T.search(t) or RE_TC670.search(f"{t} | {sm}")
-                 or RE_TRUECR663S.search(sm)):
+                 or RE_TRUECR663S.search(sm) or (tc_like_ and RE_TC_T673.search(t))):
         return drop_()
     # (b) - the bare 'Biographies & Memoirs' root was already skipped next to a fiction ladder: a memoir word in the title / subtitle / the
     # summary's opening ('the unforgettable memoir of …') counts as that ladder and brings it back
     bio_ = any(_nodes661(l_)[0] == 'Biographies & Memoirs' for l_ in nf)
-    memo_ = re.search(r"(?i)\b(?:(?:a|an|the|this|her|his|my|their)\s+(?:[\w'’-]+\s+){0,3}?memoir|autobiography)\b", f"{t} | {sm[:400]}")
-    if len(fic) == 1 and len(nf2) >= 2 and (bio_ or memo_) and not novel_ and (RE_TRUE661.search(t) or RE_TRUE661.search(sm) or memo_) \
+    memo_ = re.search(r"(?i)\b(?:(?:a|an|the|this|her|his|my|their)\s+(?:[\w'’-]+\s+){0,3}?memoir|autobiography)\b", f"{t} | {sm[:400]}") \
+        or (RE_MYSTORY673.search(sm[:200]) and not RE_NOVELW673.search(f"{t} | {sm}"))  # F673 (review300_g39 B0FSSTLY51 'part of my story')
+    # F673 (review300_g39 #44 'Visions: A Supernatural Memoir'): 'Memoir' in the title / subtitle is enough with ONE non-fiction ladder
+    memo_t_ = re.search(r"(?i)\bmemoir\b", t) and not RE_FICW662.search(t)
+    if len(fic) == 1 and (len(nf2) >= 2 or (memo_t_ and nf2)) and (bio_ or memo_) and not novel_ and (RE_TRUE661.search(t) or RE_TRUE661.search(sm) or memo_) \
             and _nodes661(fic[0])[0] != 'Comedy & Humor':
         return drop_() + ([] if bio_ else [['Biographies & Memoirs']])
     # (c)
@@ -3027,6 +3110,33 @@ def genre_fix670(ladders, text='', summary=''):
             and not any(_nodes661(l_)[0] == 'Biographies & Memoirs' or set(_nodes661(l_)) & (NF_SHELF648 | {'Essays'}) for l_ in lads):
         return list(ladders) + [['Literature & Fiction', 'Literary Fiction']]
     return ladders
+
+
+def genre_fix673(ladders, text='', summary=''):
+    """F673 (batch 27, review300_g39 #78 'Lost Illusion', B0F7XG39GJ 'Med school Teens – 2nd year', g40 H3 'Ruthie and the Quilt …', 'The
+    Stitch Witches of Maple Street', 'The Templar and the Mystic'): a novel whose fiction ladders are Audible's 'Literature & Fiction > Genre
+    Fiction > <theme>' shelves (Small Town & Rural, Friendship, Family Life, Metaphysical & Visionary, Medical - no genre of their own) ended
+    with non-fiction genres only. With a novel signal - 'a soulful, empowering novel' (commas), 'the second installment', 'A Cozy Story of
+    Friendship' / 'A Mystical Tale' in the title / subtitle, 'A cozy … quilting story' as the summary's opening - and no memoir / how-to
+    sign the fiction ladders stay and Audible's general fiction shelf 'Literature & Fiction > Literary Fiction' is added (the F662B (a)
+    rescue with a wider novel signal). Ladders as given otherwise."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    if not lads or any(str(l_[0] or '').strip() in GENRE_TOP for l_ in lads): return ladders
+    fic = [l_ for l_ in lads if fiction_ladder646(l_)]
+    nf = [l_ for l_ in lads if not fiction_ladder646(l_) and _nodes661(l_)]
+    gf_ = [l_ for l_ in fic if _nodes661(l_)[:2] == ['Literature & Fiction', 'Genre Fiction'] and len(_nodes661(l_)) >= 3]
+    if not gf_ or len(gf_) < len(fic) or not nf or _fic_genres662(lads): return ladders  # only theme shelves (no Short Stories shelf)
+    t, sm = str(text or ''), re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
+    if any('Biographies & Memoirs' in _nodes661(l_) for l_ in lads) or RE_HOWTO662.search(t) or any(set(_nodes661(l_)) & HOWTO_LEAF661 for l_ in nf) \
+            or re.search(r"(?i)\b(?:memoir|autobiograph\w*|true\s+(?:story|stories|crime)|non-?fiction|self[- ]help|workbook)\b", f"{t} | {sm}"):
+        return ladders
+    story_ = r"(?:story|tale)\b(?!\s+(?:of\s+)?(?:how|why)\b)"
+    sig_ = RE_FICW662.search(t) or _SUM_NOVEL673.search(sm) or _SUM_FIC661.search(sm) \
+        or re.search(r"(?i)\binstall?ment\b", sm) \
+        or re.search(rf"(?i)(?:^|\|\s*)(?:an?\s+)(?:[\w'’-]+,?\s+){{0,3}}?{story_}", t) \
+        or re.search(rf"(?i)^\W*(?:an?|this)\s+(?:[\w'’-]+,?\s+){{0,4}}?{story_}", sm)
+    if not sig_: return ladders
+    return fic + [['Literature & Fiction', 'Literary Fiction']]
 
 
 # 'this riveting thriller' anywhere; 'novel' only as the summary's opening ('A novel inspired by ...') - 'this unparalleled novel' in a study guide is about another book
@@ -5549,3 +5659,30 @@ def run(ctx):
                      f"(gaps: {len(rep['series_gaps'])}, duplicates: {len(rep['duplicate_asins'])}, "
                      f"author variants: {len(rep['author_variants_library'])})")
     return {'merges': len(merges), 'books_changed': changed, 'author_fixes': len(fixes), 'authors_changed': authors_changed}
+
+
+# F673 (review300_g38 #89 B0GZ8BY9H7 / B0GZPFGGJJ 'Aurora Protocol' + subtitle 'Book Two - Quantum Dawn' swapped in as the title, series #2):
+# the 'Book N - ' / 'Volume N: ' prefix whose N is the book's own series number is the label - the rest is the title
+RE_BOOK_PREFIX673 = re.compile(r"(?i)^(?:book|volume|vol\.|part)\s+(?P<n>\d{1,3}|[a-z]+)\s*[-–—:]\s+(?P<t>\S.{1,})$")
+
+
+def book_prefix_cut673(title, seqs):
+    """F673: the title without a 'Book N - ' prefix when N (digits / number word / roman) is one of the series numbers seqs, else None."""
+    m = RE_BOOK_PREFIX673.match(re.sub(r'\s+', ' ', str(title or '')).strip())
+    if not m: return None
+    w = m.group('n').lower()
+    n = w if w.isdigit() else (_WORD_NUM.get(w) or (_roman(w) if re.fullmatch(r'[ivxlc]+', w) else None))
+    if n is None or str(int(n)) not in {re.sub(r'^0+(?=\d)', '', str(q).strip()) for q in seqs or () if q is not None}: return None
+    t = m.group('t').strip()
+    return t if re.search(r'[^\W\d_]{3}', t) else None
+
+
+# F673 (review300_g40 B0DHCZ1TJ9 ['Cupido', 'LUST translators']): a translator TEAM credit ('<X> translators') is no author
+RE_TEAM_TRANSLATORS673 = re.compile(r"(?i)^\S.{0,40}?\s(?:translators|translation\s+team|übersetzer(?:team|innen)?)$")
+
+
+def slash_split_ok673(name):
+    """F673 (review300_g39 B0GXP3SQRS 'H/Dr Zafar Hussain Saeed' -> 'H' + 'Dr Zafar Hussain Saeed'): a '/' joins two names only when every
+    side is a real name - not a 1-2 letter fragment and not a bare title ('Dr', 'Prof', 'Mr' ...)."""
+    parts = [p.strip() for p in str(name or '').split('/')]
+    return all(len(re.sub(r'\W', '', p)) > 2 and not re.fullmatch(r'(?i)(?:dr|prof|mr|mrs|ms|sir|rev|hr|fr|frau|herr|st)\.?', p) for p in parts)

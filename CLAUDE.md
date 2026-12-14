@@ -758,6 +758,36 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F673 (batch 27, reviews review300_g38 / g39 / g40; NEW books in practice - Audible-answer ladders and new-book series / title /
+  author steps). (P1, batch 26 regression) noseries_name657 wraps _noseries_name657 and rejects names of completeness / omnibus words
+  only (omni_only673: Complete(d), Entire, Full, Whole, Box Set, Collected, Collection, Omnibus - 'The Complete Series' B0F5KK7XDX,
+  'The Completed Series' B0F3KZLFKP, B0HL7G7H9F no longer become series 'The Complete(d)'). (P2 genres, abs_series) genre_fix670:
+  (d) study words also from RE_STUDY_T673 in title / subtitle ('Explained', "Beginner's Guide", 'The <x> Story of', 'The History of',
+  'Haunted Hotels / Places / Sites') and RE_STUDY_S673 in the summary opening ('invites you into the heart of'); study ladders
+  (study_lad673) also Travel & Tourism and Home & Garden > Food & Wine; a 'historian' / 'archaeologist' in the summary opening with 3+
+  study ladders counts even next to a Historical Fiction ladder (Pompeii B0FC87278M); 'terror' in the title blocks (d) (Ted Lazaris
+  'Documented Terror' B0H79NHF6L stays Fantasy). (e) NEW: ONE fiction ladder without sub-genre (MTS > Mystery / Thriller & Suspense,
+  SF&F > Fantasy / Science Fiction) vs 2+ non-fiction ladders of 2+ levels (one 3+ or 3 of them) + a non-fiction voice (RE_NFVOICE673:
+  'Have you ever wondered', 'Discover the', myth / history / historian, 'my reality / life') + no novel / tale / saga / installment word
+  -> non-fiction (B0FMQKLJ6B, B0F56L9YZL, B0FQK4FDDQ, B0H4WCNFNV, B0F7FGP74Y, B0H4WCBBVY). (a) forensic: 'serial killers' / 'psychology
+  of' in the title with a Criminology / Forensic ladder (B0GHZ985ZJ). (b) memoir: 'my story' in the summary opening counts as a memoir
+  word (B0FSSTLY51); 'Memoir' in the title / subtitle needs only ONE non-fiction ladder (B0H3W7GBV9). genre_fix673 (called after
+  genre_fix670 in audible_result): fiction ladders that are ONLY 'Literature & Fiction > Genre Fiction > <theme>' shelves (Small Town &
+  Rural, Family Life, Metaphysical & Visionary, Medical ...) and give no fiction genre + a novel signal ('a soulful, empowering novel' -
+  commas allowed, 'installment', 'A Cozy Story of …' / 'A Mystical Tale' in title / subtitle, 'A cozy … story' summary opening), no
+  memoir / how-to / true-story sign -> the fiction ladders + 'Literature & Fiction > Literary Fiction' (B0G9W9FM8Z, B0G9XYBT2Q,
+  B0FJ4CXN9F, B0FX3172G3, B0F7XG39GJ; the Snowberry Quilters short-story siblings get Literary Fiction via the series fill).
+  (P3 series / labels) '<words> N' ending in a place / unit / event word (Station 8, World War 2, Route, Flight ...) is no label
+  (RE_NOSER_NBAD650); '<series> N <plural noun>' is a count, never a number of Audible's unnumbered series (B0H772K1R3); 'Volume N' read
+  from the subtitle, also on a box-set title ('Luna Wilder Collections' #15 kept, B0DJDV2R9Y); U+2010/U+2011 read as '-' before label
+  parsing (B0H96G8PKD); 'Book N of (the) X — <promo>' -> X #N (B0H4WDFD2C); a trailing '(<Name> Series)' bracket -> unnumbered series
+  (B00RLWQTOQ, B0FW6N2BHK, B0FQ6M765N); 'of' / 'and' / 'for' / '&' inside a bare '<Name> Series' (B0DSCKB27S, B0DTW9NJPC); a NEW
+  book's series named like its title is kept when its number is >= 2 (B0F7XH9Q8W '(Living With Thyroid Cancer - Book 2)'); '<Series> -
+  <Title>' + bare 'Book N' (N > 1) -> series <Series> #N, title <Title> (B0D2N659TL); 'Book N - ' title prefix cut when N is the
+  book's series number (book_prefix_cut673, B0GZ8BY9H7). (P4 authors) translator team credits ('LUST translators',
+  RE_TEAM_TRANSLATORS673) removed on new books (B0DHCZ1TJ9); no split on '/' when a side is 1-2 letters or a bare title ('H/Dr',
+  slash_split_ok673, B0GXP3SQRS). Not done: B0FWRLLSD7 'Broken Cowboy' / B0BK98R9DG 'Home Sweet Home' (no fiction ladder in the
+  Audible answer at all). Library check + corpus compare: see the batch 27 report (fresh29-40 vs HEAD). tests/test_f673_batch27.py.
   F672 (live rerun f671 2026-12-14): the Hardcover subtitle fill wrote back subtitles an EARLIER run had removed ('Hannibal' 'Movie Tie In', 'The Miniaturist', 'Year One' 'Chapter 1', 'Todesmal' '<label> - Thriller') - ping-pong across runs that F669b (same run only) did not stop. sub_dropped672(key, sub, start_sub): journal_last's single pass also collects every subtitle our runs removed (old set, new empty, not undone) in _SUB_DROPPED672; the fill skips a subtitle that equals or contains one of them or the run's start subtitle. tests/test_f672_sub_pingpong.py.
   F671 (batch 26, live import 'Unfettered' 2026-12-13 + reviews review300_g35 / g36 / g37; NEW books in practice). (P1) runtime_title671:
   audible_verified666 (all five F666 sites), the new-book title step and the co-author add also accept the Audible edition WITHOUT a shared
