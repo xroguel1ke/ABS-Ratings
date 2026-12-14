@@ -15487,6 +15487,10 @@ def process_queue(work_queue, history, failed, recheck):
                         # F669: the subtitle the fill would have written after the removal (one write instead of two)
                         logging.info(f"        📚 Subtitle: '{sub666_pending_}' -> '{hs669_}' (from Hardcover; not on Audible's verified edition){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = hs669_
+                    elif not (hc_data or locals().get('hc_status') == 'not_found'):
+                        # F684 (2026-12-14 live: 25 real subtitles - 'Man Out of Time', 'Adventures of a Curious Character' - removed while
+                        # Hardcover was blocked by its source check): no Hardcover answer is no evidence -> decide in a run where Hardcover answers
+                        logging.info(f"        ℹ️ Subtitle '{sub666_pending_}' kept for now: Hardcover gave no answer ({locals().get('hc_status')})")
                     elif abs_update(iid, key, title, {'subtitle': ''}, meta, 'audible_meta'):
                         logging.info(f"        🧹 Subtitle: '{sub666_pending_}' -> '' (new book; Audible's verified edition has none, Hardcover does not back it){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = ''

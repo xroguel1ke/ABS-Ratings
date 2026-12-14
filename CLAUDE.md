@@ -758,6 +758,10 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F684 (live fix 2026-12-14): the deferred F666 subtitle removal ('Audible's verified edition has none, Hardcover does not back it')
+  needs a Hardcover ANSWER (hc_data or hc_status 'not_found'); blocked / disabled / fresh Hardcover keeps the subtitle for a later run. Cause:
+  a rerun while the Hardcover source check was blocked removed 25 subtitles (13 real ones restored by hand, lock_subtitle).
+  tests/test_f684_hc_blocked_sub.py.
   F683 (batch 37, new popular corpus pop3 (1000 EN + 300 DE), messy seed 4 23 / clean 15 books with an error). (1) author_typo683: in
   the ASIN search an ABS author ONE letter away from a candidate author (one word >= 5 letters, same first letter, every other word equal)
   is no contradiction when the title score is >= 0.95 and narrator + runtime (+-2 min) agree ('Ken Follettt' / A Column of Fire, 'Oliver
