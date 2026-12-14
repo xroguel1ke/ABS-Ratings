@@ -6114,6 +6114,30 @@ def vol_tail657(tail):
     return x
 
 
+def series_label_glued685(title, aud_title, aud_sub, series):
+    """F685 (corpus pop4 messy B0CDZ47VLL 'A Vengeful Realm: The Scales of Balance, Book 1', B0F1QGH5JF): a NEW book's title is Audible's
+    title + Audible's subtitle glued, Audible's title is the name of one of the book's own series and Audible's subtitle is a label
+    '<name>, Book N' with the book's own number N -> Audible's title (what a clean start keeps), not the label's name. Else None."""
+    n = lambda x: normalize_title_text(x or '')
+    at, su = str(aud_title or '').strip(), str(aud_sub or '').strip()
+    m = re.fullmatch(r'(?i)(.{3,}?),?\s+(?:book|volume|vol\.?|band|teil|folge)\s+0*(\d{1,3})', su)
+    if not at or not m or not n(title) or n(title) != n(f"{at} {su}"): return None
+    for s_ in series or []:
+        if isinstance(s_, dict) and n(s_.get('name')) == n(at) and re.fullmatch(r'0*\d{1,3}', q := str(s_.get('sequence') or '').strip()) \
+                and int(q) == int(m.group(2)): return at
+    return None
+
+
+def narr_as_author685(new_a, aud_authors, aud_narrators):
+    """F685 (corpus pop4 messy B07S46WY39: the import had the narrator Samara Naeymi as author, Audible's author Jay Boyce was added as
+    co-author beside her): when Audible's co-authors are added to a NEW book, a current author who is none of Audible's authors but one of
+    its narrators goes."""
+    nar = [x for x in aud_narrators or [] if x]
+    if not nar or not aud_authors: return new_a
+    out = [a_ for a_ in new_a if any(match_author([a_], b_) for b_ in aud_authors) or not any(match_author([a_], x) for x in nar)]
+    return out or new_a
+
+
 def title_series_tail(title, series, aud_title=None, new650=False):
     """'Shaman's Crossing, Book One of the Soldier Son Trilogy' / 'X: Soldier Son Trilogy, Book 1' / 'X (Soldier Son Trilogy #1)' / 'X - Book 1 of the
     Soldier Son Trilogy': the title ends with one of the book's OWN series names + its own number -> the title without it, else None.
@@ -13419,6 +13443,7 @@ def process_queue(work_queue, history, failed, recheck):
                             if (tr661_ := trope_tail661a(new_t)): new_t = tr661_
                         lbl_t = title_series_tail(new_t, ser_now, aud_title, new650=recent_) if lib_ok_ and new_t else None
                         if lbl_t and franchise_head677(lbl_t): lbl_t = None  # F677: 'Doctor Who: Time Lord Fairy Tales' stays
+                        if lbl_t and recent_ and (sl685_ := series_label_glued685(new_t, aud_title, aud_sub, ser_now)): new_t = lbl_t = sl685_  # F685
                         if lbl_t:
                             new_t = lbl_t
                             # F663 (corpus g21 #77 B0HBY1BDYK 'Remote Command (deutsche Ausgabe): Band 5'): the edition bracket the label stood behind
@@ -15527,6 +15552,7 @@ def process_queue(work_queue, history, failed, recheck):
                         new_a = lead_ + author_map669(base_, order_) \
                             + [a_ for a_ in base_ if a_ not in lead_ and not any(match_author([a_], b_) for b_ in order_)]
                         new_a = list(dict.fromkeys(new_a))
+                        if new_book: new_a = narr_as_author685(new_a, co_late[0], (aud_data or {}).get('narrators_raw'))  # F685
                         if new_a != base_ and abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new_a]}, {'authors': [{'name': n_} for n_ in base_]}, 'audible_meta'):
                             auth_wr_ = True
                             logging.info(f"        👥 Authors: {base_} -> {new_a} (co-author on Audible for this recording){' (DRY_RUN, not saved)' if DRY_RUN else ''}")

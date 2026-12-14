@@ -758,6 +758,19 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F685 (batch 38, new popular set corpus_pop4 1000 EN + 300 DE, messy seed 5 + clean): (1) series_label_glued685: a NEW book's title =
+  Audible's title + Audible's subtitle glued, Audible's title is the name of an own series and the subtitle a '<name>, Book N' label with
+  the own number N -> Audible's title, like a clean start (messy 'A Vengeful Realm: The Scales of Balance, Book 1' became 'The Scales of
+  Balance', 'Your Golden Ears: First Piano Lessons ..., Book 1'). (2) narr_as_author685: when Audible's co-authors are added to a NEW book,
+  a current author who is none of Audible's authors but one of its narrators goes (narrator-as-author import 'Adapt': Samara Naeymi stayed
+  beside Jay Boyce). (3) --auto scorer (tools/corpus_mess.py / corpus_eval.py) accepts deliberate forms it flagged as errors:
+  '<title> N' when Audible's subtitle is only 'Book N' (F651 / F656), the subtitle's volume name as the title when Audible's title is the
+  own series' name (title_is_series_name), F639's franchise owner's name cut ('Tom Clancy Code of Honor' by Marc Cameron), a series-label
+  subtitle whose number is none of the RESULT's series numbers (F373 / F374 sub-series), 'Various' / 'a full cast' = 'Full Cast', degree
+  chains ('MD MPH'); numbered truth series pair first ('Star Wars' #56 beside 'Star Wars: The Last Jedi'). Base runs re-scored: pop4 clean
+  18 -> 0, messy 30 -> 12 errors. Open (not script): messy ASIN 'other product' = German books whose .de search is unrecorded (replay
+  falls back to the .com twin) -> fill-misses; B094DWTT1C matched another volume (0.85 title) after a missed .com search.
+  tests/test_f685_batch38.py.
   F684 (live fix 2026-12-14): the deferred F666 subtitle removal ('Audible's verified edition has none, Hardcover does not back it')
   needs a Hardcover ANSWER (hc_data or hc_status 'not_found'); blocked / disabled / fresh Hardcover keeps the subtitle for a later run. Cause:
   a rerun while the Hardcover source check was blocked removed 25 subtitles (13 real ones restored by hand, lock_subtitle).

@@ -125,26 +125,35 @@ def _num(q):
     except (TypeError, ValueError): return None
 
 
+def own_label685(sub, res_series):
+    """F685 scorer: F373 / F374 keep a series-label subtitle whose number is none of the RESULT's series numbers (a sub-series / another
+    series: 'Galaxy's Edge Season 2, Book 5', 'The Bridgewater Ménage Series, Book 11' on Return to Bridgewater #1) - only an own label counts."""
+    m = re.search(r'(\d+(?:\.\d+)?)\s*$', str(sub or ''))
+    return bool(m) and any(_num(q) is not None and _num(q) == _num(m.group(1)) for _, q in res_series or [])
+
+
 def auto_score(b, e, classes, cat_names, pool_info):
     """-> [(field, kind, detail)] errors of one book's final values vs the true Audible product (e = corpus entry)."""
     p, a, out = e['product'], b['after'], []
     t_title, t_sub = p.get('title') or '', p.get('subtitle') or None
-    if not CM.title_ok(a['title'], t_title, t_sub): out.append(('title', 'differs', f"{a['title']!r} vs {t_title!r}"))
+    if not CM.title_ok(a['title'], t_title, t_sub, [x.get('title') for x in p.get('series') or []], [x.get('name') for x in p.get('authors') or []]): out.append(('title', 'differs', f"{a['title']!r} vs {t_title!r}"))
     elif CM.all_caps(a['title']): out.append(('title', 'all caps kept', f"{a['title']!r}"))
     elif CM.TRANS_BRACKET.search(a['title'] or ''): out.append(('title', 'translation bracket kept', f"{a['title']!r}"))
     if not CM.sub_ok(a['subtitle'], t_title, t_sub): out.append(('subtitle', 'differs', f"{a['subtitle']!r} vs {t_sub!r}"))
     elif a['subtitle'] and CM.all_caps(a['subtitle']): out.append(('subtitle', 'all caps kept', f"{a['subtitle']!r}"))
     elif a['subtitle'] and CM.TRANS_BRACKET.search(a['subtitle']): out.append(('subtitle', 'translation bracket kept', f"{a['subtitle']!r}"))
     elif a['subtitle'] and CM.SUB_SERIES_LABEL.search(a['subtitle']) and any(CM.series_same(re.sub(CM.SUB_SERIES_LABEL, '', a['subtitle']), x.get('title'))
-                                                                           for x in p.get('series') or []):
+                                                                           for x in p.get('series') or []) \
+            and own_label685(a['subtitle'], a['series']):
         out.append(('subtitle', 'series label as subtitle', f"{a['subtitle']!r}"))
     for f, key in (('authors', 'authors'), ('narrators', 'narrators')):
         tru = [x['name'] for x in p.get(key) or [] if x.get('name')]
         need = CM.needed_people(tru, p.get('publisher_name'))
-        tk = {CM.pkey(x) for x in tru}
-        rk = [CM.pkey(x) for x in a[f]]
+        kf = CM.narr_key if f == 'narrators' else CM.pkey  # F685: 'Various' / 'a full cast' = 'Full Cast'
+        tk = {kf(x) for x in tru}
+        rk = [kf(x) for x in a[f]]
         extra = [x for x, k in zip(a[f], rk) if k not in tk]
-        miss = [x for x in need if CM.pkey(x) not in rk]
+        miss = [x for x in need if kf(x) not in rk]
         if extra: out.append((f, 'extra', f"{extra} (truth {tru})"))
         if need and miss and miss[0] == need[0]: out.append((f, 'first missing', f"{a[f]} vs {tru}"))
         elif miss: out.append((f, 'other missing', f"{a[f]} vs {tru}"))
@@ -152,7 +161,7 @@ def auto_score(b, e, classes, cat_names, pool_info):
     # Audible often lists 2+ series (publication / chronological order, a sub-series): the result must keep at least ONE of the numbered
     # ones with its number; the others missing = soft
     pairs, used_r = [], set()
-    for j, (name, q) in enumerate(tser):
+    for j, (name, q) in sorted(enumerate(tser), key=lambda jq: not jq[1][1]):  # F685: numbered first ('Star Wars' #56 beside 'Star Wars: The Last Jedi')
         i = next((i for i, (n2, _) in enumerate(a['series']) if i not in used_r and CM.skey(n2) == CM.skey(name)), None)
         if i is None: i = next((i for i, (n2, _) in enumerate(a['series']) if i not in used_r and CM.series_same(n2, name)), None)
         if i is not None: used_r.add(i); pairs.append((i, j))

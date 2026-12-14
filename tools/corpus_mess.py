@@ -148,7 +148,7 @@ def nkey(s):
     return re.sub(r'[^a-z0-9]+', '', strip_acc(html.unescape(str(s or ''))).lower().replace('&', 'and'))
 
 
-DEGREE = re.compile(r'(?i),?\s+(PhD|Ph\.D\.|MD|M\.D\.|MBA|DPhil|JD|PsyD|DO|RN|LCSW|MSc|MA|BA)\.?$')
+DEGREE = re.compile(r'(?i)(?:,?\s+(?:PhD|Ph\.D\.|MD|M\.D\.|MBA|DPhil|JD|PsyD|DO|RN|LCSW|MSc|MA|BA|MPH|DDS|DVM|MS|MSW|LMFT|FACP)\.?)+$')  # F685: 'MD MPH'
 ROLE = re.compile(r'\s+[-—–]\s+\S.*$')  # Audible's credit form 'Name - translator' / 'Name — Introduction'
 PH_NAMES = {'div', 'nn', 'anonymous', 'anonym', 'various', 'variousauthors', 'unknown', 'diverse', 'verschiedene', 'jd', 'phd', 'md', 'author', 'autor'}
 
@@ -156,6 +156,15 @@ PH_NAMES = {'div', 'nn', 'anonymous', 'anonym', 'various', 'variousauthors', 'un
 def pkey(s):
     """Person key: + degree and role credit removed."""
     return nkey(DEGREE.sub('', ROLE.sub('', str(s or '')).strip()))
+
+
+CAST_KEYS = {'various', 'variousnarrators', 'fullcast', 'afullcast', 'fullcastproduction', 'ensemblecast'}
+
+
+def narr_key(s):
+    """F685 (pop4 clean B002V5CK32 'Various' -> 'Full Cast'): the cleaner writes Audible's cast placeholders as 'Full Cast' on purpose."""
+    k = pkey(s)
+    return 'fullcast' if k in CAST_KEYS else k
 
 
 def needed_people(names, publisher=None):
@@ -209,10 +218,28 @@ def title_variants(truth):
     return {x for x in out if len(x) >= 2}
 
 
-def title_ok(res, truth, truth_sub=None):
+def title_ok(res, truth, truth_sub=None, series=None, authors=None):
     """The final title is the truth title or one of its accepted cleanups (title_variants) - never a longer or another title."""
     r = nkey(res)
-    return bool(r) and (r == nkey(truth) or r in title_variants(truth))
+    if bool(r) and (r == nkey(truth) or r in title_variants(truth)): return True
+    return bool(r) and intended_title685(res, truth, truth_sub, series, authors)
+
+
+BARE_LABEL = re.compile(r'(?i)(?:book|volume|vol\.?|band|teil|folge)\s+0*(\d{1,4})')
+
+
+def intended_title685(res, truth, truth_sub, series=None, authors=None):
+    """F685 scorer (pop4 clean run, all deliberate cleaner forms the plain variants miss):
+    (a) F651/F656 '<title> N' when Audible's subtitle is only the bare label 'Book N' ('The Hunter's Code 16', 'What Lurks Beyond 1');
+    (b) title_is_series_name: Audible's title is the name of the book's own series -> the volume name of the subtitle is the title
+        ('Jake Drake' + 'Know-It-All' -> 'Know-It-All');
+    (c) F639 franchise owner's name in front cut ('Tom Clancy Code of Honor' by Marc Cameron -> 'Code of Honor')."""
+    r, t, s = nkey(res), str(truth or '').strip(), str(truth_sub or '').strip()
+    if (m := BARE_LABEL.fullmatch(s)) and r == nkey(f"{t} {int(m.group(1))}"): return True
+    if s and r == nkey(s) and not BARE_LABEL.search(s) and any(nkey(x) == nkey(t) for x in series or []): return True
+    if (m := re.match(r"^([A-Z][a-z]+(?: [A-Z]\.?)? [A-Z][a-z]+)(?:'s|’s)? (\S.{2,})$", t)) and r == nkey(m.group(2)) \
+            and nkey(m.group(1)) not in {pkey(a) for a in authors or []}: return True
+    return False
 
 
 def all_caps(s):
