@@ -2571,6 +2571,26 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   pattern, `--json`, `--sample N`, `--compare old.json`, `--golden-out/--golden`). Plausibility rules: `tools/plaus_rules.py`, shared with
   the hourly import check (tests/private/import_check/imp3.py). Hardcover / Goodreads / chapters are off in the replay; EMBED_SIM=true (F644) = the file-tag
   subtitle guard decides like a live quick run with EMBED_NEW_BOOKS on.
+- **Messy-start corpus (2026-12-14):** the clean corpus starts every fake import from CLEAN Audible data (~0.4 % errors), real chain
+  imports start messy. `MESSY=normal|hard [MESSY_SEED=N] [MESSY_ONLY=a,b] tools/corpus_run.sh ...` -> tools/corpus_items.py --messy:
+  tools/corpus_mess.py mutates the START values (metadata + file tags; folder + truth stay clean; rates measured on the live journal's
+  first entries of the 1,223 chain imports 2026-11-26..12-14: language empty 85 %, year empty 55 % / full date 6 % / later year 5 %,
+  genres raw shop root 10 % / glued tag string 5 % / empty 7 % / ladder leaves 6 % (else 'Audiobook'), title '(Unabridged)' 7 % /
+  Audible series label 8 % / 'Series NN - Title' 2 % / subtitle glued on 3 %, subtitle = series label 1.5 %, role-credited extra author
+  2 %, co-author missing 2.5 %, author / narrator respelled 2.5 %, narrator as / plus author 0.5 / 1 %, narrator missing 1 %, series
+  only in the folder 3.5 %, odd series name 4 %, ASIN empty 5 % / ISBN in the ASIN field 1 %; 'hard' ~2-3x). Truth per item in
+  chunk_NNN_truth.json (item ids 'corpus-m<hash>', never the ASIN). `tools/corpus_eval.py <run> --auto [--ref <clean run of the same
+  corpus>] [--fail-list N] [--auto-json F]` scores every book against the true Audible product per field (title / subtitle / authors /
+  narrators / series name + number / language / year / ASIN; genres gross only) with the accepted cleanups normalised (calibration on
+  clean runs t2_c1 / t2_pc1: 0.6 % / 0.6 % books with an error; also flags ALL-CAPS kept, a translated-title bracket kept, a series
+  label as subtitle); soft kinds (extra series, a 2nd Audible series or co-author missing)
+  are listed, not counted. A messy run asks Audible far more (language empty -> other stores + searches; ASIN gone -> searches):
+  `flock /mnt/dl_cache/abs_corpus/net.lock ... corpus_fetch.py --fill-misses <run>` (all api.audible.* stores since 2026-12-14; the
+  www.audible.* HTML fallback is never recorded) and replay again until the misses stop shrinking (t2: 15.8k -> 2.8k -> 0.8k missed
+  requests after 3,000 + 1,618 fills; error rate 23.8 % -> 5.7 % -> 2.8 %: score only a well-recorded run; --max-chunk-misses N). Popular sets: `corpus_fetch.py
+  --select-only --split any --popular --name popN` (most-rated first, <= --per-leaf-cap per leaf, --classics-frac from titles with
+  several editions in the pool). corpus_fetch.py refuses to write corpus_<split>.json without an explicit --name.
+  tests/test_corpus_messy.py.
 - **Undefined names:** `tests/test_namecheck.py` runs `tools/namecheck.py` (symtable; XCHECK=1 = cross-module attributes / imports) over the main modules; a false positive goes to its WHITELIST with a reason.
 - **Regression gate (mandatory):** every change to matching, series or author logic runs `tools/regress.sh` before it is kept (12 s: syntax, synthetic unit tests `tests/test_authors.py`/`tests/test_series.py`,
   whole-library series+author decisions vs hand-verified baseline `tools/lib_check.py`, all golden rounds replayed from recordings). A deviation is judged by hand:

@@ -22,13 +22,18 @@ Skips books of the user's library (tests/private/abs_snapshot.json: ASIN, or sam
 products without title/author, other-language products of a store.
 
 Usage (inside the abs_ratings image, repo at /src):
-  python -I tools/corpus_fetch.py --out /mnt/dl_cache/abs_corpus/full --split train --n-en 13300 --n-de 6700 --max-requests 4000
+  python -I tools/corpus_fetch.py --out /mnt/dl_cache/abs_corpus/full --split train --name train --n-en 13300 --n-de 6700 --max-requests 4000
   python -I tools/corpus_fetch.py --out ... --select-only        (no network: rebuild corpus_<split>.json + recordings from the pool)
   python -I tools/corpus_fetch.py --out ... --select-only --split any --exclude corpus_train.json corpus_holdout.json --name fresh1
          --n-en 2000 --n-de 1000 --min-per-leaf 1   (no network: a FRESH set of pooled books in none of the excluded corpus files, same stratified
          selection, library re-checked against the current snapshot -> corpus_fresh1.json; corpus_run.sh <corpus> fresh1 <run>;
          min-per-leaf 1 for a small set: 747 .com leaves x 4 would use the whole target and drop the proportional part)
   python -I tools/corpus_fetch.py --out ... --fill-misses <out>/runs/<run> --max-requests N   (what a replay missed: series lists ...)
+  python -I tools/corpus_fetch.py --out ... --select-only --split any --popular --exclude corpus_train.json corpus_holdout.json
+         --name pop1 --n-en 1000 --n-de 300   (no network: POPULAR books - most Audible ratings first, at most --per-leaf-cap per leaf,
+         --classics-frac of the set from titles with several editions in the pool (same title + first author, any store))
+Guard (2026-12-14): a fetch / select that would write corpus_<split>.json needs an explicit --name (a call without it
+rewrote corpus_train.json at its end); '--name train' rebuilds the train corpus on purpose.
 """
 import argparse, collections, hashlib, json, math, os, random, re, sys, time, unicodedata, urllib.parse
 
@@ -188,14 +193,45 @@ def select(pool, state, store, split, n, min_leaf, spare=None, spread=False):
     return picked, need
 
 
-def write_outputs(out, pool, state, split, targets, min_leaf, name='', sel_pool=None):
+def n_ratings(p):
+    try: return int(((p.get('rating') or {}).get('overall_distribution') or {}).get('num_ratings') or 0)
+    except (TypeError, ValueError): return 0
+
+
+def popular_select(sel_pool, pool, store, n, per_leaf_cap, classics_frac, min_ratings):
+    """POPULAR pick (what people really import): classics first (titles with >= 2 editions in the whole pool, same normalised title +
+    first author, any store; the most-rated edition group first, its most-rated edition), then the most-rated books; at most per_leaf_cap
+    per leaf. Deterministic (ties by ASIN)."""
+    key = lambda e: (norm(e['product'].get('title')), norm(((e['product'].get('authors') or [{}])[0] or {}).get('name')))
+    groups = collections.Counter(key(e) for e in pool)
+    cand = sorted((e for e in sel_pool if e['store'] == store and n_ratings(e['product']) >= min_ratings),
+                  key=lambda e: (-n_ratings(e['product']), e['asin']))
+    picked, per_leaf, seen_k = [], collections.Counter(), set()
+    def take(e):
+        if len(picked) >= n or per_leaf[e['leaf']] >= per_leaf_cap: return
+        picked.append(e); per_leaf[e['leaf']] += 1
+    for e in cand:  # classics
+        if len(picked) >= round(n * classics_frac): break
+        k = key(e)
+        if groups[k] >= 2 and k not in seen_k: seen_k.add(k); take(e)
+    have = {e['asin'] for e in picked}
+    for e in cand:
+        if len(picked) >= n: break
+        if e['asin'] not in have: take(e); have.add(e['asin'])
+    print(f"  popular {store}: {len(picked)} books, {len(seen_k)} classics (multi-edition), ratings min {min((n_ratings(e['product']) for e in picked), default=0)}"
+          f" median {sorted(n_ratings(e['product']) for e in picked)[len(picked) // 2] if picked else 0}")
+    return picked
+
+
+def write_outputs(out, pool, state, split, targets, min_leaf, name='', sel_pool=None, popular=None):
     """name: output corpus_<name>.json (default the split); sel_pool: the pool entries the selection may pick (default all)."""
     corpus, recdir = {}, os.path.join(out, 'recordings')
     name = name or split
     os.makedirs(recdir, exist_ok=True)
     if not os.path.exists(os.path.join(recdir, '_misses.jsonl')): open(os.path.join(recdir, '_misses.jsonl'), 'w').close()
     for store, n in targets.items():
-        picked, _ = select(pool if sel_pool is None else sel_pool, state, store, split, n, min_leaf, spare=True, spread=sel_pool is not None)
+        if popular: picked = popular_select(sel_pool if sel_pool is not None else pool, pool, store, n, *popular)
+        else: picked, _ = select(pool if sel_pool is None else sel_pool, state, store, split, n, min_leaf, spare=True, spread=sel_pool is not None)
         if len(picked) < n: print(f"  {store}: only {len(picked)} of {n} books available")
         for e in picked: corpus[e['asin']] = {'store': store, 'lang': 'German' if store == 'de' else 'English', 'leaf': e['leaf'], 'leaf_path': e['leaf_path'], 'product': e['product']}
     n_new = 0
@@ -239,7 +275,8 @@ def fill_misses(out, run_dir, net, state, save):
             try: d = json.loads(l)
             except ValueError: continue
             u = urllib.parse.urlparse(d['url']); prm = d.get('params') or {}
-            if u.netloc not in HOSTS.values() or d.get('method', 'GET').upper() != 'GET': other[u.netloc] += 1; continue
+            # 2026-12-14: every Audible API store (search_domains() asks co.uk for English books; messy corpus = ASIN searches)
+            if not re.fullmatch(r'api\.audible\.(com|de|co\.uk|ca|com\.au|fr|it|es|in|co\.jp)', u.netloc) or d.get('method', 'GET').upper() != 'GET': other[u.netloc] += 1; continue
             if u.query: prm = {**dict(urllib.parse.parse_qsl(u.query)), **prm}
             url = d['url'].split('?')[0]
             if os.path.exists(os.path.join(recdir, rec_key('GET', url, d.get('params'), None) + '.json')): continue
@@ -290,10 +327,15 @@ def main():
     ap.add_argument('--fill-misses', default='', help='run dir of tools/corpus_run.sh: fetch the Audible requests the replay missed (then stop)')
     ap.add_argument('--name', default='', help='--select-only: write corpus_<name>.json instead of corpus_<split>.json')
     ap.add_argument('--exclude', nargs='*', default=[], help='--select-only: corpus files (relative to --out or absolute) whose books are never picked')
+    ap.add_argument('--popular', action='store_true', help='--select-only: most-rated books + classics (popular_select)')
+    ap.add_argument('--per-leaf-cap', type=int, default=15); ap.add_argument('--classics-frac', type=float, default=0.25)
+    ap.add_argument('--min-ratings', type=int, default=20)
     ap.add_argument('--sort', default='BestSellers', help="products_sort_by for the category pages (e.g. -ReleaseDate): another order reaches books past Audible's page limit; own state_<sort>.json, same pool")
     a = ap.parse_args()
     if a.interval < 0.6: sys.exit('--interval must be >= 0.6 s')
-    if (a.name or a.exclude or a.split == 'any') and not a.select_only: sys.exit('--name / --exclude / --split any only with --select-only')
+    if (a.exclude or a.split == 'any' or a.popular) and not a.select_only: sys.exit('--exclude / --split any / --popular only with --select-only')
+    if not a.fill_misses and not a.name:
+        sys.exit(f'refused: without --name this call would rewrite corpus_{a.split}.json - give --name (e.g. --name pop1; --name {a.split} = rebuild on purpose)')
     if a.name and not re.fullmatch(r'[A-Za-z0-9_]+', a.name): sys.exit('--name: letters, digits, _ only')
     if a.name in ('train', 'holdout') and (a.exclude or a.split == 'any'): sys.exit(f'--name {a.name} would overwrite the {a.name} corpus')
     os.makedirs(a.out, exist_ok=True)
@@ -361,7 +403,7 @@ def main():
     save()
     print(f"stopped: {stop or 'select only'}; requests this call {net.n} (all calls {state['requests']}), {time.time() - t0:.0f} s")
     sel_pool = None
-    if a.exclude or a.name:  # fresh set: not in the excluded corpora, library re-checked (the snapshot may be newer than the pool)
+    if a.exclude or (a.name and a.name not in ('train', 'holdout')):  # fresh set: not in the excluded corpora, library re-checked (the snapshot may be newer than the pool)
         excl, why = set(), collections.Counter()
         for f in a.exclude:
             excl |= set(json.load(open(f if os.path.isabs(f) else os.path.join(a.out, f), encoding='utf-8')))
@@ -371,7 +413,8 @@ def main():
             if (w_ := valid(e['product'], e['store'], lib_asins, lib_ta)): why[w_] += 1; continue
             sel_pool.append(e)
         print(f"selection pool: {len(sel_pool)} of {len(pool)} ({', '.join(f'{k} {v}' for k, v in why.most_common())}); excluded ASINs {len(excl)}")
-    write_outputs(a.out, pool, state, a.split, targets, a.min_per_leaf, a.name, sel_pool)
+    write_outputs(a.out, pool, state, a.split, targets, a.min_per_leaf, a.name, sel_pool,
+                  (a.per_leaf_cap, a.classics_frac, a.min_ratings) if a.popular else None)
 
 
 if __name__ == '__main__': main()

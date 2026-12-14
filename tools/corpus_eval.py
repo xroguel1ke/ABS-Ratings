@@ -17,12 +17,20 @@ Usage (inside the abs_ratings image, repo at /src, corpus at /corpus):
                   python -I tools/corpus_eval.py <run> --golden tests/private/corpus_golden.json   (exit code joins 'fail')
 Final values: a FAKE_WRITE=1 run (patches.jsonl = what was written into the fake ABS, per-book step + library task) is preferred;
 a DRY_RUN run only has the planned values of each step (the library task never sees the per-book changes: e.g. 'Audiobook' stays).
-Rare-genre rule: genre counts of tests/private/abs_snapshot.json (--lib-snapshot) + the corpus books' own final genres."""
+Rare-genre rule: genre counts of tests/private/abs_snapshot.json (--lib-snapshot) + the corpus books' own final genres.
+--auto (2026-12-14, for MESSY runs: corpus_run.sh with MESSY=normal|hard; works on clean runs too = calibration): every book's final
+  title / subtitle / authors / narrators / series (name + number) / language / year / ASIN against the TRUE Audible product
+  (chunk_NNN_truth.json; normalised: case, accents, punctuation, accepted cleanups such as a cut series label / marketing tail,
+  role credits); genres only gross (empty, placeholder or glued tag genre kept, fiction <-> non-fiction flip vs the Audible ladders).
+  Prints error counts + rates per field and kind, the error rate per mutation, and up to --fail-list failures per field
+  (ASIN, mutations, start -> result vs truth). --ref <clean run of the same corpus> also counts per field the books whose result
+  differs from the clean-start run (= what the mess changed). --auto-json writes all per-book results."""
 import argparse, collections, glob, hashlib, json, os, random, re, sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import plaus_rules as PL
+import corpus_mess as CM
 
 FIELDS = ('title', 'subtitle', 'authors', 'narrators', 'series', 'genres', 'publishedYear', 'language', 'asin', 'publisher', 'cover')
 
@@ -58,13 +66,16 @@ def load_run(run):
         res = {}
         rp = os.path.join(run, c, 'results.json')
         if os.path.exists(rp): res = json.load(open(rp, encoding='utf-8'))
+        tp = os.path.join(run, c + '_truth.json')  # messy runs: the true ASIN + mutations per item (the start ASIN may be gone)
+        truth = json.load(open(tp, encoding='utf-8'))['items'] if os.path.exists(tp) else {}
         for iid, it in ch['items'].items():
             key = f"{lib}_{iid}"; md = it['media']['metadata']; pl = planned.get(key, {})
             after_md = dict(md)
             for f, v in pl.items():
                 if f in ('title', 'subtitle', 'authors', 'narrators', 'series', 'genres', 'publishedYear', 'language', 'asin', 'publisher'): after_md[f] = v
             r = res.get(key) or {}
-            books[key] = {'asin': md.get('asin'), 'chunk': c, 'folder': it.get('relPath'), 'before': flat(md, None), 'after': flat(after_md, pl.get('cover')),
+            tr = truth.get(iid) or {}
+            books[key] = {'asin': tr.get('asin') or md.get('asin'), 'mutations': tr.get('mutations') or [], 'chunk': c, 'folder': it.get('relPath'), 'before': flat(md, None), 'after': flat(after_md, pl.get('cover')),
                           'planned_fields': sorted(pl), 'status': r.get('status') or 'no result', 'reason': (r.get('reason') or '')[:120]}
     return books
 
@@ -107,6 +118,157 @@ def evaluate(books, corpus, lib_genres):
         b['findings'] = [[r, p, s] for r, s, p in f]
         b['store'] = (corpus.get(b['asin']) or {}).get('store') if corpus else None
         b['leaf_path'] = (corpus.get(b['asin']) or {}).get('leaf_path') if corpus else None
+
+
+def _num(q):
+    try: return float(str(q).strip())
+    except (TypeError, ValueError): return None
+
+
+def auto_score(b, e, classes, cat_names, pool_info):
+    """-> [(field, kind, detail)] errors of one book's final values vs the true Audible product (e = corpus entry)."""
+    p, a, out = e['product'], b['after'], []
+    t_title, t_sub = p.get('title') or '', p.get('subtitle') or None
+    if not CM.title_ok(a['title'], t_title, t_sub): out.append(('title', 'differs', f"{a['title']!r} vs {t_title!r}"))
+    elif CM.all_caps(a['title']): out.append(('title', 'all caps kept', f"{a['title']!r}"))
+    elif CM.TRANS_BRACKET.search(a['title'] or ''): out.append(('title', 'translation bracket kept', f"{a['title']!r}"))
+    if not CM.sub_ok(a['subtitle'], t_title, t_sub): out.append(('subtitle', 'differs', f"{a['subtitle']!r} vs {t_sub!r}"))
+    elif a['subtitle'] and CM.all_caps(a['subtitle']): out.append(('subtitle', 'all caps kept', f"{a['subtitle']!r}"))
+    elif a['subtitle'] and CM.TRANS_BRACKET.search(a['subtitle']): out.append(('subtitle', 'translation bracket kept', f"{a['subtitle']!r}"))
+    elif a['subtitle'] and CM.SUB_SERIES_LABEL.search(a['subtitle']) and any(CM.series_same(re.sub(CM.SUB_SERIES_LABEL, '', a['subtitle']), x.get('title'))
+                                                                           for x in p.get('series') or []):
+        out.append(('subtitle', 'series label as subtitle', f"{a['subtitle']!r}"))
+    for f, key in (('authors', 'authors'), ('narrators', 'narrators')):
+        tru = [x['name'] for x in p.get(key) or [] if x.get('name')]
+        need = CM.needed_people(tru, p.get('publisher_name'))
+        tk = {CM.pkey(x) for x in tru}
+        rk = [CM.pkey(x) for x in a[f]]
+        extra = [x for x, k in zip(a[f], rk) if k not in tk]
+        miss = [x for x in need if CM.pkey(x) not in rk]
+        if extra: out.append((f, 'extra', f"{extra} (truth {tru})"))
+        if need and miss and miss[0] == need[0]: out.append((f, 'first missing', f"{a[f]} vs {tru}"))
+        elif miss: out.append((f, 'other missing', f"{a[f]} vs {tru}"))
+    tser = [(x.get('title'), x.get('sequence')) for x in p.get('series') or [] if x.get('title')]
+    # Audible often lists 2+ series (publication / chronological order, a sub-series): the result must keep at least ONE of the numbered
+    # ones with its number; the others missing = soft
+    pairs, used_r = [], set()
+    for j, (name, q) in enumerate(tser):
+        i = next((i for i, (n2, _) in enumerate(a['series']) if i not in used_r and CM.skey(n2) == CM.skey(name)), None)
+        if i is None: i = next((i for i, (n2, _) in enumerate(a['series']) if i not in used_r and CM.series_same(n2, name)), None)
+        if i is not None: used_r.add(i); pairs.append((i, j))
+    numbered = [j for j, (_, q) in enumerate(tser) if q]
+    if numbered and not any(j in numbered for _, j in pairs): out.append(('series', 'missing', f"{tser}; result {a['series']}"))
+    elif any(j in numbered for _, j in pairs) and len(numbered) > len([j for _, j in pairs if j in numbered]):
+        out.append(('series', 'other missing', f"{tser}; result {a['series']}"))
+    for i, j in pairs:
+        (n2, q2), (name, q) = a['series'][i], tser[j]
+        if q and _num(q) is not None and _num(q2) != _num(q): out.append(('series', 'number', f"{n2} #{q2} vs #{q}"))
+        if not CM.series_name_ok(n2, name): out.append(('series', 'name', f"{n2!r} vs {name!r}"))
+    for i, (n2, q2) in enumerate(a['series']):
+        if i not in used_r: out.append(('series', 'extra', f"{n2} #{q2} (truth {tser})"))
+    if a['language'] != e['lang']: out.append(('language', 'differs', f"{a['language']!r} vs {e['lang']!r}"))
+    y = CM.year_check(a['publishedYear'], p)
+    if y: out.append(('year', y, f"{a['publishedYear']!r} vs {str(p.get('release_date'))[:10]}"))
+    if a['asin'] != b['asin']:
+        if not a['asin']: out.append(('asin', 'missing', f"truth {b['asin']}"))
+        else:
+            o = pool_info.get(a['asin'])
+            same = o and CM.nkey(o[0]) == CM.nkey(t_title) and o[2] == CM.nkey(((p.get('narrators') or [{}])[0] or {}).get('name'))
+            out.append(('asin', 'other edition (same title + narrator)' if same else 'other product', f"{a['asin']} vs {b['asin']}" + (f" ({o[0]!r})" if o else '')))
+    g = a['genres']
+    if not g: out.append(('genres', 'empty', ''))
+    elif any(x in ('Audiobook', 'Audiobooks', 'Hörbuch') for x in g): out.append(('genres', 'placeholder kept', f"{g}"))
+    if any(', ' in x and x not in cat_names for x in g): out.append(('genres', 'glued tag genre kept', f"{g}"))
+    roots = [l['ladder'][0]['name'] for l in p.get('category_ladders') or [] if l.get('ladder')]
+    tk_, rk_ = CM.fic_class(roots), {classes.get(x) for x in g} - {None}
+    if tk_ and len(rk_) == 1 and rk_ != {tk_}: out.append(('genres', 'fiction/non-fiction flip', f"{g} vs ladders {roots}"))
+    return out
+
+
+# soft kinds: listed, not counted as errors (calibration on the clean run t2_c1: Audible's search answer often lacks a series the cleaner
+# rightly takes from the title ('The Quiet Game' + 'Penn Cage Novels #1'); a missing NON-first co-author is mostly a credit Audible lists)
+SOFT = {('series', 'extra'), ('series', 'other missing'), ('authors', 'other missing'), ('narrators', 'other missing')}
+AUTO_FIELDS = ('title', 'subtitle', 'authors', 'narrators', 'series', 'language', 'year', 'asin', 'genres')
+
+
+def chunk_misses(run):
+    """{chunk: missed requests of its replay} - a chunk with many misses was scored on an incomplete recording (searches -> 599)."""
+    out = {}
+    for d in sorted(glob.glob(os.path.join(run, 'chunk_[0-9][0-9][0-9]'))):
+        mp = os.path.join(d, '_misses.jsonl')
+        out[os.path.basename(d)] = sum(1 for _ in open(mp, encoding='utf-8')) if os.path.exists(mp) else 0
+    return out
+
+
+def auto_report(books, corpus, cdir, ref, fail_list, json_out, run='', max_misses=-1):
+    trees = [json.load(open(os.path.join(cdir, f), encoding='utf-8')) for f in ('categories_com.json', 'categories_de.json') if os.path.exists(os.path.join(cdir, f))]
+    classes = CM.genre_classes(trees)
+    cat_names = set()
+    def walk(c):
+        cat_names.add(c['name']); [walk(x) for x in c.get('children') or []]
+    for t in trees: [walk(c) for c in t.get('categories') or []]
+    want = {b['after']['asin'] for b in books.values() if b['after']['asin'] and b['after']['asin'] != b['asin']}
+    pool_info = {}
+    pp = os.path.join(cdir, 'pool.jsonl')
+    if want and os.path.exists(pp):  # titles of the products a book ended on (other edition or another product)
+        for l in open(pp, encoding='utf-8'):
+            if l[10:20] in want:
+                pr = json.loads(l)['product']
+                pool_info[pr['asin']] = (pr.get('title'), [x.get('name') for x in pr.get('authors') or []], CM.nkey(((pr.get('narrators') or [{}])[0] or {}).get('name')))
+    if run:
+        cm = chunk_misses(run)
+        print(f"\nreplay misses per chunk: {cm}")
+        if max_misses >= 0:
+            keep = {c for c, v in cm.items() if v <= max_misses}
+            books = {k: b for k, b in books.items() if b['chunk'] in keep}
+            print(f"--max-chunk-misses {max_misses}: scoring only {sorted(keep)} ({len(books)} books)")
+    refb = {}
+    if ref:
+        for k, rb in load_run(ref).items(): refb[rb['asin']] = rb
+    n, errs, fails, mut_n, mut_err = 0, collections.Counter(), collections.defaultdict(list), collections.Counter(), collections.Counter()
+    kinds, diff_ref, per_book = collections.Counter(), collections.Counter(), {}
+    for key, b in sorted(books.items()):
+        e = corpus.get(b['asin'])
+        if not e: continue
+        n += 1
+        out = auto_score(b, e, classes, cat_names, pool_info)
+        per_book[key] = {'asin': b['asin'], 'mutations': b.get('mutations') or [], 'errors': out}
+        bad_f = {f for f, k, _ in out if (f, k) not in SOFT}
+        for f in bad_f: errs[f] += 1
+        for f, k, d in out:
+            kinds[(f, k)] += 1
+            fails[f].append((b, k, d))
+        for m in b.get('mutations') or ['(none)']:
+            mut_n[m] += 1; mut_err[m] += bool(bad_f - {'genres'})
+        r = refb.get(b['asin'])
+        if r:
+            for f, fa in (('title', 'title'), ('subtitle', 'subtitle'), ('authors', 'authors'), ('narrators', 'narrators'), ('series', 'series'),
+                          ('language', 'language'), ('year', 'publishedYear'), ('asin', 'asin'), ('genres', 'genres')):
+                x, y = b['after'][fa], r['after'][fa]
+                if (sorted(x) if f == 'genres' else x) != (sorted(y) if f == 'genres' else y):
+                    diff_ref[f] += 1; per_book[key].setdefault('vs_ref', []).append([f, fmt(y), fmt(x)])
+    any_err = sum(1 for v in per_book.values() if {f for f, k, _ in v['errors'] if (f, k) not in SOFT} - {'genres'})
+    print(f"\n==== AUTO SCORE vs Audible truth: {n} books; books with an error (genres not counted) {any_err} ({100 * any_err / max(1, n):.1f} %)")
+    print(f"{'field':10} {'books':>6} {'rate':>7}" + (f" {'≠ clean run':>12}" if ref else ''))
+    for f in AUTO_FIELDS:
+        print(f"{f:10} {errs[f]:6d} {100 * errs[f] / max(1, n):6.2f}%" + (f" {diff_ref[f]:12d}" if ref else ''))
+    print('\nkinds:')
+    for (f, k), v in sorted(kinds.items(), key=lambda x: (AUTO_FIELDS.index(x[0][0]), -x[1])): print(f"  {f:10} {k:40} {v:5d}" + ('  (soft, not counted)' if (f, k) in SOFT else ''))
+    if any(b.get('mutations') for b in books.values()):
+        print('\nerror rate per mutation (books with that mutation and >= 1 non-genre error):')
+        for m, v in sorted(mut_n.items(), key=lambda x: -mut_err[x[0]] / x[1]): print(f"  {m:26} {mut_err[m]:4d} / {v:5d} = {100 * mut_err[m] / v:5.1f} %")
+    for f in AUTO_FIELDS:
+        if not fails[f] or not fail_list: continue
+        print(f"\n-- failures {f} ({len(fails[f])}, first {fail_list}):")
+        for b, k, d in sorted(fails[f], key=lambda x: ((f, x[1]) in SOFT, x[1], x[0]['asin']))[:fail_list]:
+            fa = {'year': 'publishedYear'}.get(f, f)
+            print(f"   {b['asin']} [{k}] mut={','.join(m for m in b.get('mutations') or [] if m not in ('lang_missing', 'year_missing')) or '-'}"
+                  f" | start {fmt(b['before'][fa])[:60]!r} -> {fmt(b['after'][fa])[:60]!r} | {d[:110]}")
+    if json_out:
+        json.dump({'n': n, 'errors': dict(errs), 'kinds': {f'{f}|{k}': v for (f, k), v in kinds.items()}, 'diff_ref': dict(diff_ref), 'books': per_book},
+                  open(json_out, 'w', encoding='utf-8'), ensure_ascii=False)
+        print(f"\nauto json -> {json_out}")
+    return per_book
 
 
 def label(b):
@@ -188,6 +350,10 @@ def main():
     ap.add_argument('--json', default=''); ap.add_argument('--sample', type=int, default=0); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--sample-out', default=''); ap.add_argument('--compare', default='')
     ap.add_argument('--golden-out', default=''); ap.add_argument('--golden-en', type=int, default=1000); ap.add_argument('--golden-de', type=int, default=500)
+    ap.add_argument('--auto', action='store_true', help='truth scoring per field (messy runs; on a clean run = calibration)')
+    ap.add_argument('--ref', default='', help='--auto: clean-start run of the same corpus (counts results that differ from it)')
+    ap.add_argument('--max-chunk-misses', type=int, default=-1, help='--auto: score only chunks whose replay missed <= N requests')
+    ap.add_argument('--fail-list', type=int, default=40); ap.add_argument('--auto-json', default='')
     ap.add_argument('--golden', default=''); ap.add_argument('--lib-snapshot', default=os.path.join(ROOT, 'tests', 'private', 'abs_snapshot.json'))
     a = ap.parse_args()
     books = load_run(a.run)
@@ -202,6 +368,9 @@ def main():
     if lib_genres is not None:  # + the corpus' own final genres: a genre many corpus books share is no typo / foreign leftover
         lib_genres.update(g for b in books.values() for g in set(b['after']['genres']))
     evaluate(books, corpus, lib_genres)
+    if a.auto:
+        auto_report(books, corpus, os.path.dirname(os.path.abspath(cp)), a.ref, a.fail_list, a.auto_json, a.run, a.max_chunk_misses)
+        return
     cl = clusters(books)
     print_report(books, cl)
     if a.json:

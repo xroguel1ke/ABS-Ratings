@@ -12,6 +12,9 @@
 #   only then does the library task (FOLLOW_UP=true, default) see the per-book changes ('Audiobook' genre removed, series merge ...).
 #   DRY_RUN (default, FAKE_WRITE=0) shows each step's PLANNED values only.
 # Parallel containers: JOBS (default 8; ~0.6-0.8 GB RAM each: fake ABS + script both hold the library snapshot; user limit 25).
+# MESSY=normal|hard (2026-12-14, tools/corpus_mess.py; MESSY_SEED default 1): the fake imports START with the mess real chain imports bring
+#   (truth per item in chunk_NNN_truth.json -> tools/corpus_eval.py <run> --auto [--ref <clean run>]). MESSY=none = the old clean start. MESSY_ONLY=a,b = only these mutations (ablation).
+# SRC=<repo checkout> (default the dev repo): the code mounted as /src (a worktree); tests/private always comes from the dev repo.
 # After a run: missed Audible requests -> python -I tools/corpus_fetch.py --out <corpus> --fill-misses <corpus>/runs/<run>, then a new run.
 set -e
 CORPUS="$1"; SPLIT="$2"; RUN="$3"; CHUNK="${4:-500}"; JOBS="${5:-8}"; LIMIT="${6:-0}"
@@ -19,13 +22,15 @@ CORPUS="$1"; SPLIT="$2"; RUN="$3"; CHUNK="${4:-500}"; JOBS="${5:-8}"; LIMIT="${6
 [[ "$RUN" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "run name: letters, digits, _ . - only" >&2; exit 2; }
 [ "$JOBS" -le 25 ] || { echo "jobs > 25 not allowed" >&2; exit 2; }
 DEV=/mnt/user/appdata/abs_ratings_dev
+SRC=${SRC:-$DEV}; PRIV="-v $DEV/tests/private:/src/tests/private:ro"; [ "$SRC" = "$DEV" ] && PRIV=""
 IMG=${IMG:-ghcr.io/xroguel1ke/abs_ratings:latest}
 OUT="$CORPUS/runs/$RUN"
 [ -e "$OUT" ] && { echo "$OUT exists - choose a new run name" >&2; exit 2; }
 mkdir -p "$OUT"; touch "$CORPUS/recordings/_misses.jsonl"
 SNAP=$DEV/tests/private/abs_snapshot.json
-docker run --rm --network none --name "abs_ratings_test_corpus_${RUN}_items" -e PYTHONDONTWRITEBYTECODE=1 -v $DEV:/src:ro -v "$CORPUS":/corpus -w /src $IMG \
-  python -I tools/corpus_items.py --corpus /corpus/corpus_$SPLIT.json --out /corpus/runs/$RUN --chunk "$CHUNK" --limit "$LIMIT" --recordings /corpus/recordings
+docker run --rm --network none --name "abs_ratings_test_corpus_${RUN}_items" -e PYTHONDONTWRITEBYTECODE=1 -v $SRC:/src:ro $PRIV -v "$CORPUS":/corpus -w /src $IMG \
+  python -I tools/corpus_items.py --corpus /corpus/corpus_$SPLIT.json --out /corpus/runs/$RUN --chunk "$CHUNK" --limit "$LIMIT" --recordings /corpus/recordings \
+  --messy "${MESSY:-none}" --seed "${MESSY_SEED:-1}" --only "${MESSY_ONLY:-}"
 echo "$SPLIT" > "$CORPUS/runs/$RUN/split"  # corpus_eval.py reads it (2026-12-11: its glob guess picked holdout)
 LIB=$(jq -r '.library' "$OUT/chunk_000.json")
 echo "$(date '+%F %T') start: $(ls $OUT/chunk_*_keys.txt | wc -l) chunk(s), $JOBS parallel" | tee "$OUT/run.log"
@@ -36,7 +41,7 @@ run_chunk() {
   [ -f $DEV/tests/private/audible_series.json ] && cp $DEV/tests/private/audible_series.json "$d/"
   # settings: the live web UI values that shape metadata (2026-12-11), Hardcover/Goodreads/chapters off (offline)
   timeout 7200 docker run --rm --network none --memory 3g --cpuset-cpus=${ABS_CPUS:-0-9,12-31} --name "abs_ratings_test_corpus_${RUN}_$c" \
-    -e PYTHONDONTWRITEBYTECODE=1 -v $DEV:/src:ro -v "$CORPUS/recordings":/rec:ro -v "$d/_misses.jsonl":/rec/_misses.jsonl -v "$d":/data \
+    -e PYTHONDONTWRITEBYTECODE=1 -v $SRC:/src:ro $PRIV -v "$CORPUS/recordings":/rec:ro -v "$d/_misses.jsonl":/rec/_misses.jsonl -v "$d":/data \
     -v "$SNAP":/snap/snapshot.json:ro -v "$OUT/$c.json":/snap/extra.json:ro \
     -e SNAPSHOT=/snap/snapshot.json -e SYNTH_FILE=/snap/extra.json -e FAKE_PORT=18999 -e DATA_DIR=/data -e REPLAY_DIR=/rec \
     -e ONLY_ITEMS="$(paste -sd, "$OUT/${c}_keys.txt")" -e LIBRARY_IDS="$LIB" -e WORKERS=${WORKERS:-4} \
