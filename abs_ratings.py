@@ -4011,7 +4011,9 @@ def write_env_file(log_file, start_time, error=None):
     dur = f"{int((datetime.now() - start_time).total_seconds() // 60)}m {int((datetime.now() - start_time).total_seconds() % 60)}s"
     if error: sub, icon, head = "ABS Ratings: Start failed ❌", "alert", "Error"
     elif stats['aborted_ratelimit']: sub, icon, head = "ABS Ratings: Aborted 🛑", "alert", "Rate Limit detected!"
-    elif SOURCE_DOWN: sub, icon, head = "ABS Ratings: Source problem ⚠️", "alert", f"{', '.join(s.capitalize() for s in SOURCE_DOWN)} switched off"
+    elif SOURCE_DOWN:  # F686 (user 2026-12-14: 'absolut nichtssagend', only critical pushes): a source that did not answer is skipped and
+        # retried automatically next run - nothing for the user to do -> 'normal' (browser only, no phone push), plain wording
+        sub, icon, head = "ABS Ratings: rating source paused (info)", "normal", f"{', '.join(s.capitalize() for s in SOURCE_DOWN)} did not answer this run - skipped, retried automatically next run, nothing to do"
     elif LISTING_FAILED or TASK_FAILED:  # F339 (parallel review round 9): reported as 'Success' / 'No changes' - no error push
         sub, icon, head = "ABS Ratings: Error ❌", "alert", '; '.join(([f"library {', '.join(sorted(LISTING_FAILED))} not loaded"] if LISTING_FAILED else []) + sorted(TASK_FAILED))
     elif stats['failed'] > 0 and stats['failed'] == stats['failed_transient']:

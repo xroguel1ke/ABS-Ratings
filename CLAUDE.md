@@ -771,6 +771,8 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   18 -> 0, messy 30 -> 12 errors. Open (not script): messy ASIN 'other product' = German books whose .de search is unrecorded (replay
   falls back to the .com twin) -> fill-misses; B094DWTT1C matched another volume (0.85 title) after a missed .com search.
   tests/test_f685_batch38.py.
+  F686 (user 2026-12-14): a rating source that did not answer (SOURCE_DOWN) is 'normal' info (browser only, no phone push) with plain
+  wording 'did not answer this run - skipped, retried automatically next run, nothing to do'. tests/test_f686_source_down_quiet.py.
   F684 (live fix 2026-12-14): the deferred F666 subtitle removal ('Audible's verified edition has none, Hardcover does not back it')
   needs a Hardcover ANSWER (hc_data or hc_status 'not_found'); blocked / disabled / fresh Hardcover keeps the subtitle for a later run. Cause:
   a rerun while the Hardcover source check was blocked removed 25 subtitles (13 real ones restored by hand, lock_subtitle).
