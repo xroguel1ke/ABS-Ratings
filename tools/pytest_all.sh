@@ -1,4 +1,5 @@
 #!/bin/bash
+. /mnt/user/appdata/abs_ratings_dev/tools/backup_window_wait.sh  # weekly appdata.backup: no test containers
 # All unit tests under pytest, one process per file (the web UI tests set their own config folder at import time).
 # Usage: tools/pytest_all.sh   (inside the image: pip install pytest is done once)
 DEV=/mnt/user/appdata/abs_ratings_dev

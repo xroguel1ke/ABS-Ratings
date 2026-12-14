@@ -1,4 +1,5 @@
 #!/bin/bash
+. /mnt/user/appdata/abs_ratings_dev/tools/backup_window_wait.sh  # weekly appdata.backup: no test containers
 # THE gate for every change to matching, series or author logic. Run before every commit that touches abs_ratings.py / abs_series.py:
 #   tools/regress.sh
 # 1) syntax  2) author/series unit tests (synthetic)  3) whole-library series+author decisions vs hand-verified baseline

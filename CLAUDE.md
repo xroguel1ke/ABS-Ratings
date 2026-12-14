@@ -758,6 +758,39 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F675 (batch 29, reviews review300_g44 / g45 / g46 + batch-28 leftovers; NEW books in practice). (P1) Split parts of one volume keep
+  Audible's number: SEQ_WORKS stores the title without a trailing split label (abs_series.split_part_raw675: 'Sie suchen Menschen, Teil 3',
+  'Victory Conditions (1 of 2)'; distinct_works also folds the normalized form, split_part_stem675 - lib_check's junk_number too), so the
+  22 Perry Rhodan Silber Edition 'X, Teil 1-4' parts are no 'number shared by 3+ books' junk; and junk_seq never clears / drops a number
+  Audible's series of this ASIN confirms (aud_confirms_seq675, both junk places). (P4 genres, abs_series, audible_result after nf_rescue674)
+  nf_rescue675: ONE fiction ladder (or only theme shelves; 'Comedy & Humor' is no fiction vote) vs 2+ equally deep non-fiction ladders (or
+  one + a title signal / True Crime / 3+ ladders of 2 roots / 'Writer's Complete Guide') goes when there is a non-fiction signal (RE_NFSIG675:
+  learn / implement / strategies / principles / essays / exploration / theory / understanding / eyewitness / investigations / rediscover /
+  notorious …; a reader question only in the TITLE - novel blurbs open with questions) and no novel signal (F674 set + RE_FOLLOWS674 /
+  RE_NAMED674 / series / sequel words / _FICSIG675: feel-good / uplifting / escapist read, unputdownable, horror, 'retired detective Beau');
+  a Historical Fiction ladder only falls to a True Crime ladder. sex_instruction675: 'Erotica > Sex Instruction' next to a Relationships /
+  Health / Religion ladder (no other fiction) -> 'Relationships, Parenting & Personal Development > Sex Instruction' last (no Erotica root).
+  genre_fix675 (last step): fiction ladders that are ALL theme shelves (theme_shelf674 + 'L&F > African American / Latino American'), at
+  least as many as the non-fiction ones (a tie needs a novel signal or told_story674), no nf_sign674 / non-fiction signal / reader
+  question -> + 'Literature & Fiction > Literary Fiction' (Genre Fiction > Urban / War & Military / City Life no longer end on 'Audiobook'
+  / a non-fiction leaf); novel_sig675 in genre_fix674 ('A warm, escapist, feel-good read'). (P2 series) _noseries_name657: lower-case
+  '(<Name> series)' bracket, 'to' / 'in' / 'for' inside a name ('The Passport to Fluency Series', 'Keys to … Series'), 'The <Name>
+  Collection' as written; sub_series_label671: '<series> - Two' (number words, _NUMW675) and 'Book standalone' are own labels; a title's
+  '(<series> N)' bracket beats the 'Book N' count (Bedtime Bear 6); 'Volume X, Book Y' -> #Y; title_prefix675 (NEW books): '<series>
+  Series # N, ' / '<series>: <series>, Book N' prefixes; no series named only 'Part / Volume / Book N' from a subtitle label;
+  number_shared_titles never cuts a title that IS the full series name and no other volume's title ('Yours for the Holiday' #1 stays,
+  'Reborn to Master the Blade' 1-4 / 'Vampire Hunter D, Vol. N' unchanged). (P3 titles) title_edition_cut639: '[ebook version]' /
+  '[Audio Version]' and brackets of genre keywords only ('(BWWM, African American, Interracial, and Multicultural)'); own_prefix_title574
+  keeps 'Vaiana: Das Original Hörbuch zum Disney Film' and never leaves a genre descriptor ('A Slow-Burn Horse Racing Drama') as title;
+  the title_junk667 cut leaves no unclosed bracket; new_book_subtitle drops a review quote + CAPS name (RE_QUOTE_SUB675). (P5 names)
+  find_author_fixes proof 2 (another script): the identical title must be ANOTHER book - a co-author of the same book is no second
+  spelling (宮沢 賢治 + 2 more -> 'C.W.nicol' on one book). Not done: '(gekürzt)' series names (F179 keeps the abridged edition - needs a
+  user decision), RJ Womack alias (Audible lists 'RJ Womack (Brother Nero)', dropped in the run but not reproduced offline), 'Farah. D'
+  (not reproduced: the corpus library's spelling), long subtitle + ', Volume N' (B00MJCKD4U / B014PTMY9G / B0F4M8S85H), '(Book 1)' / 'Volume
+  1' single-book series (F-rule: named like the book, its only book), '(A <Name> Mystery)', '| Book Four', 'Ari Cohen Series - Book1 -
+  Part 1', tagline series g44 #63, children's animal leaf, 6-genre cap Religion > Islam, bare L&F root + 'follows <Name>'. Library check
+  (libdiff, gchk, lib_check snapshot + live, b29 lt.py: shared titles / junk numbers / title cuts / series names / labels): no change.
+  tests/test_f675_batch29.py.
   F674 (batch 28, reviews review300_g41 / g42 + live imports 2026-12-14; NEW books in practice). (P1 live) hc_sub_bad674 in hc_title_tail
   (both Hardcover subtitle fills): a subtitle in another language than the book (foreign function words / a '-se' clitic and none of the
   book language's own: Legend 'A Verdade Torna-se Lenda', 'Terre et Fondation') or an edition / shop line (RE_HC_SUB_JUNK674: 'The Classic

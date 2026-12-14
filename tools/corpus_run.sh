@@ -1,4 +1,5 @@
 #!/bin/bash
+. /mnt/user/appdata/abs_ratings_dev/tools/backup_window_wait.sh  # weekly appdata.backup: no test containers
 # Offline corpus replay: fake chain imports (tools/corpus_items.py) through abs_ratings in DRY_RUN, as NEW books, in test containers.
 # Usage: tools/corpus_run.sh <corpus_dir> <split> <run_name> [chunk_size=500] [jobs=8] [limit=0]
 #   corpus_dir  e.g. /mnt/dl_cache/abs_corpus/full (holds corpus_<split>.json + recordings/ from tools/corpus_fetch.py)
