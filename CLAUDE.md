@@ -758,6 +758,27 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   'subtitle names the series' needs no 2+ other content words; volume words in the series' own form ('Bibi Blocksberg, Folge 2: ...',
   '<series>, Vol. 9' on #9, 'Volume 2 of 2'), Audible's split / pack / date brackets and brackets of the series name are fine; an author
   in the title only in folder / tag forms ('Author - Title', 'Title (Author)'). tests/test_f642_corpus_titles.py.
+  F674 (batch 28, reviews review300_g41 / g42 + live imports 2026-12-14; NEW books in practice). (P1 live) hc_sub_bad674 in hc_title_tail
+  (both Hardcover subtitle fills): a subtitle in another language than the book (foreign function words / a '-se' clitic and none of the
+  book language's own: Legend 'A Verdade Torna-se Lenda', 'Terre et Fondation') or an edition / shop line (RE_HC_SUB_JUNK674: 'The Classic
+  of English Literature', 'Chapter 1', 'Illustrations by …', tie-in, dramatisation, graphic novel, translation) is never filled.
+  narrator_author674: a NEW book's import author who is also its narrator and on neither Audible's nor the cross-checked Hardcover author
+  list goes when every Audible author is matched by another import author - also when the edition is not VERIFIED (The Dawn of Everything:
+  runtime 11 min off + 'Mark Williams DPhil' on Audible, so F666 A never ran). (P2 genres, abs_series) genre_fix674 (last ladder step): a
+  novel whose fiction ladders are only theme shelves (theme_shelf674: Genre Fiction > *, Women's Fiction, Christian Fiction > *, LGBTQ+ >
+  Literature & Fiction; a Classics ladder may stand next to them) - also ones nf_majority656 dropped (raw ladders) - and that has no
+  fiction genre gets them back + Literary Fiction on a novel signal (novel_sig674: named character 'Elise Thornton's life', 'Donald had it
+  all', 'follows the romantic misadventures of', prequel / 'Book Four' / 'Series fans' / volume / drama / saga; Classics + theme shelf =
+  novel: Im Westen nichts Neues; the told-story summary only for the kept LGBTQ+ shelf; never with nf_sign674 or a first-person title
+  ('I Am Enough')). bare_romance674: a bare 'Romance' root stays on a named character's story. nf_rescue674: (A) True Crime + 2 more
+  non-fiction ladders beat one crime-fiction ladder; (B) 'A Field Guide to' / 'True … Stories' / 'Real … Exorcisms' / 'accounts of real'
+  with 2+ three-level non-fiction ladders beat every fiction ladder; (C) one fiction ladder (sub-genre or Teen L&F too) vs History /
+  Biographies / Religion / Health / Philosophy ladders + RE_VOICE674 (haunted locations, 'When I was', teachings, 'based on his 40 years')
+  -> non-fiction; never with a novel / tale / saga word or a historical / biographical fiction ladder. series_genre_bad674 (series_genre_fill,
+  NEW books only): no write that leaves only bare roots of the book's ladders where it had a deeper genre, or adds Classics / a fiction
+  genre (not Poetry / Humorous) to a book without fiction. (P4) 'photograph…' in _ROLE_WORD645. Not done: P3 series / label parser
+  items (B00MJCKD4U, B08L46SRJY, B07GQ1RYS1, label-only subtitles, 'Book standalone' strip, descriptor title B0953RT7KZ), RJ Womack
+  alias (not reproduced), 'Farah D'. Library check (libdiff, gchk, lib_check): no change. tests/test_f674_batch28.py.
   F673 (batch 27, reviews review300_g38 / g39 / g40; NEW books in practice - Audible-answer ladders and new-book series / title /
   author steps). (P1, batch 26 regression) noseries_name657 wraps _noseries_name657 and rejects names of completeness / omnibus words
   only (omni_only673: Complete(d), Entire, Full, Whole, Box Set, Collected, Collection, Omnibus - 'The Complete Series' B0F5KK7XDX,

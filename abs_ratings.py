@@ -1353,6 +1353,22 @@ def audible_authors666(cur, aud_authors):
     return [a_ for a_ in cur_ if not on_(a_)]
 
 
+def narrator_author674(cur, aud_authors, hc_authors, narrators):
+    """F674 (live import 2026-12-14 'The Dawn of Everything', ASIN field = ISBN 1250818664: authors 'David Graeber, David Wengrow, Mark
+    Williams', Audible + Hardcover credit only Graeber + Wengrow; the runtime differs by 11 min and Audible writes the reader 'Mark Williams
+    DPhil', so the edition is not VERIFIED and F666 A never ran): an import author who is also the book's narrator and on neither Audible's
+    nor Hardcover's author list goes, when every Audible author is matched by another import author. Returns the names to remove."""
+    aud_ = [a_ for a_ in aud_authors or [] if str(a_ or '').strip()]
+    cur_ = [str(a_ or '').strip() for a_ in cur or [] if str(a_ or '').strip()]
+    nk_ = narr_keys(narrators)
+    if not aud_ or len(cur_) < 2 or not nk_: return []
+    on_ = lambda a_, L_: any(match_author([a_], b_) or name_key(a_) == name_key(b_) for b_ in L_ if str(b_ or '').strip())
+    x_ = [a_ for a_ in cur_ if narr_keys([a_]) & nk_ and not on_(a_, aud_) and not on_(a_, hc_authors or [])]
+    rest_ = [a_ for a_ in cur_ if a_ not in x_]
+    if not x_ or not rest_ or not all(on_(b_, rest_) for b_ in aud_): return []
+    return x_
+
+
 def first_compat669(a, b):
     """F669: the first name words of two names agree - equal after accents / case / dots, or one is the other's initial ('R. Rowe' /
     'Rob Rowe'); titles (Dr, Sir ...) skipped. A one-word name (pen name) is compatible with anything."""
@@ -6718,6 +6734,11 @@ def audible_result(p, asin, domain):
             ladders += [l_ for l_ in bare_ if l_ and isinstance(l_[0], dict) and l_ not in ladders
                         and _bfr668(map_genre(l_[0].get('name'), domain), f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                     f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}", _ml646)]
+            # F674: a bare 'Romance' root also on a named character's story (abs_series.bare_romance674)
+            from abs_series import bare_romance674 as _br674
+            ladders += [l_ for l_ in bare_ if l_ and isinstance(l_[0], dict) and l_ not in ladders
+                        and _br674(map_genre(l_[0].get('name'), domain), f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                                   f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}", _ml646)]
     for lad in ladders:
         ladder = {'ladder': lad}
         # Only the finest level of each ladder ('Space Opera' instead of 'Science Fiction & Fantasy' > 'Science Fiction' > 'Space Opera')
@@ -6755,6 +6776,7 @@ def audible_result(p, asin, domain):
         'series': [{'name': __import__('abs_series').strip_series_format(s.get('title')), 'part': aud_part(s.get('sequence')), 'asin': s.get('asin')}
                    for s in (p.get('series') or []) if s.get('title')],
     }
+    raw674_ = [list(l_) for l_ in res['meta_raw']['ladders']]  # F674: Audible's ladders before the steps below
     # F651: a non-fiction imprint's single fiction cross-listing is no genre source (abs_series.nf_publisher651)
     res['meta_raw']['ladders'] = __import__('abs_series').nf_publisher651(res['meta_raw']['ladders'], res['meta_raw'].get('publisher'))
     # F656 (corpus batch 11, review300_g8 #83 / #56): a single fiction cross-listing next to a non-fiction majority, a genre shelf on poems
@@ -6785,6 +6807,12 @@ def audible_result(p, asin, domain):
     # F673: a novel on theme-only 'Genre Fiction' shelves keeps a fiction genre (abs_series.genre_fix673)
     res['meta_raw']['ladders'] = __import__('abs_series').genre_fix673(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                                                         f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
+    # F674: true crime / field guides / real accounts / memoir, place and teaching voices left with fiction genres only (abs_series.nf_rescue674)
+    res['meta_raw']['ladders'] = __import__('abs_series').nf_rescue674(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                                                                        f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
+    # F674: a novel on theme shelves only (also ones an earlier step dropped) keeps a fiction genre (abs_series.genre_fix674)
+    res['meta_raw']['ladders'] = __import__('abs_series').genre_fix674(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                                                                        f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}", raw674_)
     note_series(p.get('series'))
     return res
 
@@ -9267,6 +9295,37 @@ def hc_isbn_sure(hc, title, authors, book_lang):
     German): its print ISBN may fill / repair the ISBN without an Audible ASIN."""
     return bool(hc and hc.get('id') and hc.get('source') != 'ISBN' and book_lang in ('English', 'German') and hc_sure_match(hc, title, authors))
 
+# F674 (live imports 2026-12-14: Legend 'A Verdade Torna-se Lenda', Great Expectations 'The Classic of English Literature', earlier 'Terre et
+# Fondation', 'historia de una venganza', 'De Nederlandse vertaling van …', 'Year One' 'Chapter 1', 'Illustrations by …'): a Hardcover
+# subtitle (title tail / subtitle field) in another language than the book, or an edition / shop line, is never filled
+_OWN_EN674 = frozenset({'the', 'of', 'and', 'to', 'for', 'in', 'on', 'with', 'from', 'by', 'an', 'is', 'your', 'how', 'my', 'at', 'or', 'what',
+                          'who', 'why', 'into', 'its', 'his', 'her', 'their', 'our', 'that', 'this', 'about', 'after', 'before', 'through'})
+_OWN_DE674 = frozenset({'der', 'die', 'das', 'und', 'von', 'vom', 'zum', 'zur', 'im', 'ein', 'eine', 'einer', 'eines', 'mit', 'auf', 'für', 'fuer',
+                         'aus', 'über', 'ueber', 'den', 'dem', 'des', 'in', 'zu', 'nach', 'wie', 'ist'})
+_FOREIGN_FW674 = frozenset({'les', 'le', 'la', 'du', 'aux', 'et', 'une', 'un', 'el', 'los', 'las', 'del', 'y', 'il', 'gli', 'della', 'di', 'os', 'dos', 'das',
+                  'het', 'een', 'de', 'des', 'van', 'se', 'que', 'por', 'para', 'com', 'em', 'uma', 'una', 'con', 'pour', 'dans', 'sur', 'avec',
+                  'och', 'av', 'zijn', 'voor', 'nur', 'du', 'kannst', 'oder', 'nicht'})
+RE_HC_SUB_JUNK674 = re.compile(r"(?i)^(?:the\s+)?(?:greatest\s+|great\s+)?classics?\s+of\b|\b(?:english|american|british|world|russian|french)\s+literature\s*$"
+                               r"|^chapter\s+\d+$|^illustrat(?:ed|ions?)\b|\badapted\s+for\b|\beasy[- ]to[- ]read\b|\btie[- ]in\b|\bgraphic\s+novel\b"
+                               r"|\bdramati[sz]ation\b|\baudio\s+drama\b|\bfull[- ]cast\b|\btext\s+and\s+criticism\b|\bstudy\s+guide\b|\bvertaling\b|\btranslat(?:ed|ion)\b")
+
+
+def hc_sub_bad674(sub, lang):
+    """F674: True for a Hardcover subtitle that is in another language than the book (foreign function words, a Portuguese / Spanish '-se'
+    clitic, none of the book language's own function words) or an edition / shop line ('The Classic of English Literature', 'Chapter 1')."""
+    s_ = str(sub or '').strip()
+    if not s_: return False
+    if RE_HC_SUB_JUNK674.search(s_): return True
+    l_ = str(map_language(lang) or '')
+    own_set_ = _OWN_EN674 if l_ == 'English' else _OWN_DE674 if l_ == 'German' else None
+    if own_set_ is None: return False
+    w_ = re.findall(r"[^\W\d_]+", s_.lower())
+    own_ = sum(x in own_set_ for x in w_)
+    fw_ = _FOREIGN_FW674 - own_set_ - ({'das', 'nur', 'du', 'kannst', 'oder', 'nicht'} if l_ == 'German' else set())
+    for_ = sum(x in fw_ for x in w_) + len(re.findall(r"(?i)\b[^\W\d_]{3,}-(?:se|lo|la|me|te|nos)\b", s_))
+    return bool(for_ and len(w_) >= 3 and (own_ == 0 or (for_ >= 2 and for_ > own_)))
+
+
 def hc_title_tail(hc_title, title, series=None, lang=None):
     """F416 (shadow test 2026-12-03): Hardcover's title = the book's title + ': ' + a subtitle ('Babel: Or the Necessity of Violence ...',
     'Konosuba ... (Light Novel), Vol. 12: <volume title>') -> that subtitle. None when it is a label of the book's own series, a series /
@@ -9283,6 +9342,7 @@ def hc_title_tail(hc_title, title, series=None, lang=None):
     if re.search(r'(?i)\b(?:light novel|unabridged|ungek(?:ü|ue)rzt|audiobook|h(?:ö|oe)rbuch|edition)\b', tail) or _ffb_(tail, lang): return None
     if re.match(r'(?i)^an?\s', tail) and re.search(r'(?i)\b(?:litrpg|gamelit|progression|cultivation|xianxia|wuxia|isekai|dungeon[- ]core)\b', tail): return None  # genre tagline
     if normalize_title_text(tail) in {normalize_title_text(x.get('name') or '') for x in series or []}: return None
+    if hc_sub_bad674(tail, lang): return None  # F674
     own = set()
     for x in series or []:
         try: own.add(float(str(x.get('sequence')).strip()))
@@ -15072,6 +15132,16 @@ def process_queue(work_queue, history, failed, recheck):
                         if abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new666_]}, {'authors': [{'name': n_} for n_ in base666_]}, 'audible_meta'):
                             auth_wr_ = True
                             logging.info(f"        👥 Authors: {base666_} -> {new666_} (not credited on Audible's verified edition){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                if new_book and not auth_wr_ and aud_data and aud_data.get('meta_raw') and not skip_meta and not aud_data.get('related_edition') \
+                        and 'lock_authors' not in tags and not item.get('_manual_trigger'):
+                    # F674: the narrator credited as an extra author ('The Dawn of Everything': Mark Williams) - not on Audible's / Hardcover's list
+                    base674_ = [x.get('name') if isinstance(x, dict) else x for x in (meta.get('authors') or [])]
+                    if (x674_ := narrator_author674(base674_, aud_data.get('authors_raw'), (hc_data or {}).get('authors') if (hc_data or {}).get('_cc_ok') else [],
+                                                    list(meta.get('narrators') or []) + list(folder_narrators(item_data) or []))):
+                        new674_ = [a_ for a_ in base674_ if a_ not in x674_]
+                        if abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new674_]}, {'authors': [{'name': n_} for n_ in base674_]}, 'audible_meta'):
+                            auth_wr_ = True
+                            logging.info(f"        👥 Authors: {base674_} -> {new674_} (the narrator; not credited as author on Audible / Hardcover){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                 if lib_ok_ and not auth_wr_ and aud_data and aud_data.get('meta_raw') and not skip_meta and not aud_data.get('related_edition') \
                         and 'authors' not in abs_updates and 'lock_authors' not in tags \
                         and not folder_lead659(item_data, list(authors)) \
