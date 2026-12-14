@@ -149,6 +149,7 @@ REPORT_DIR = os.path.join(SCRIPT_DIR, "reports")
 HISTORY_FILE = os.path.join(SCRIPT_DIR, "rating_history.json")
 FAILED_FILE = os.path.join(SCRIPT_DIR, "failed_history.json")
 RECHECK_FILE = os.path.join(SCRIPT_DIR, "recheck_history.json")  # key -> UTC time of an early re-check
+HC_BLOCKED_RECHECK_H = float(os.getenv('HC_BLOCKED_RECHECK_H', 6) or 6)  # F687: a new book whose Hardcover was blocked is re-checked after these hours (year cross-check)
 GR_CACHE_FILE = os.path.join(SCRIPT_DIR, "goodreads_cache.json")  # key -> Goodreads book URL
 RUN_ID = os.getenv('RUN_ID') or datetime.now().strftime('%Y%m%d-%H%M%S')  # the web UI passes its own id
 RESULTS_FILE = os.path.join(SCRIPT_DIR, "results.json")      # last result per book (status, reason, log excerpt)
@@ -2435,6 +2436,9 @@ def exclude_temp_tracks(iid, key, title, item_data):
         except requests.RequestException as e: logging.warning(f"        Track list not updated: {e}")
     return dur
 
+RE_COPYRIGHT687 = re.compile(r"(?i)^\W*(?:&?#169\b;?|©|\(c\)|copyright\b|\(p\)|℗)|^\W*(?:19|20)\d\d\b.*\b(?:publish\w*|ltd|limited|inc|llc|gmbh|audio|books)\b")
+
+
 def joined_authors_split(authors, aud_authors, narrators):
     """F167: author names joined in ONE field ('Cressida Cowell/David Tennant', 'A; B') -> the real authors, or None. Parts that are the
     book's narrators are dropped; every remaining part must match one of Audible's authors of the same product."""
@@ -2443,6 +2447,9 @@ def joined_authors_split(authors, aud_authors, narrators):
     parts = [p.strip() for a in authors or [] for p0 in re.split(r'\s*;\s*', str(a or ''))
              for p in (re.split(r'\s*/\s*', p0) if _sso673(p0) else [p0]) if p.strip()]
     if len(parts) <= len(authors or []): return None  # nothing joined
+    # F687 (live import 2026-12-14 B008CQJOL0 ['Agatha Christie/Hugh Fraser/', '#169;2003 HarperCollins Publishers Ltd']): a copyright
+    # line glued into the author tag is no author part (it never blocks the split)
+    parts = [p for p in parts if not RE_COPYRIGHT687.search(p)]
     narr_k = {k for n in narrators or [] if (k := name_key(n))}
     aud_s = ', '.join(aud_authors or [])
     # F487 (round 44): a narrator part that is also one of Audible's authors stays (Good Omens: Neil Gaiman writes and narrates)
@@ -6946,6 +6953,14 @@ def audible_result(p, asin, domain):
     res['meta_raw']['ladders'] = __import__('abs_series').nf_majority656(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                                                                f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}",
                                                                                p.get('language') or '', p.get('subtitle') or '')  # F657: summary, no-subtitle novel shelf
+    # F687: 'Romance > Science Fiction' / 'Technothrillers' cross-listings next to the book's own Science Fiction shelf (abs_series.sf_xlist687)
+    lv687_ = [list(l_) for l_ in res['meta_raw']['ladders']]
+    if str(p.get('language') or 'english').strip().lower() == 'english':  # the word lists are English ('Der Schwarm' keeps its Technothrillers)
+        res['meta_raw']['ladders'] = __import__('abs_series').sf_xlist687(res['meta_raw']['ladders'], p.get('publisher_summary') or p.get('merchandising_summary') or '')
+    if (dr687_ := [l_ for l_ in lv687_ if l_ not in res['meta_raw']['ladders']]):  # the dropped shelves' leaves leave the categories too
+        keep687_ = {(l_ or [''])[-1] for l_ in res['meta_raw']['ladders']}
+        res['meta_raw']['categories'] = [c_ for c_ in res['meta_raw'].get('categories') or [] if (map_genre(c_.get('name'), domain) or '') in keep687_
+                                         or (map_genre(c_.get('name'), domain) or '') not in {(l_ or [''])[-1] for l_ in dr687_}]
     res['meta_raw']['ladders'] = __import__('abs_series').theme_last657(res['meta_raw']['ladders'])  # F657: LGBTQ+ non-fiction shelves last
     # F659: a children's fiction shelf next to 2+ adult non-fiction ladders on a book that names no child audience is a cross-listing
     res['meta_raw']['ladders'] = __import__('abs_series').kids_xlist659(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}")
@@ -15867,7 +15882,12 @@ def process_queue(work_queue, history, failed, recheck):
                     if not rating_removed(key, 'audible'): sst_record(key, 'audible', 'found', aud_facts=aud_data)  # F514/F532: only the mark is kept
                     if GOODREADS_ENABLED and not has_gr and gr_status != 'fresh':
                         stats['gr_missing'] += 1; logging.info(f"      -> ℹ️ Audible OK, Goodreads {gr_status.replace('_', ' ')}.")
-                    record_attempt(key, history, failed, recheck, complete=True)
+                    # F687 (live imports 2026-12-14: Curtain 2012, Second Foundation 2010 kept the audiobook's year - Hardcover was blocked by
+                    # its source check): a NEW book (NEW_BOOK_DAYS) whose Hardcover was not asked gets a full re-check after HC_BLOCKED_RECHECK_H
+                    # hours - the rating-only pass asks Hardcover for the rating but never runs the year cross-check
+                    if HARDCOVER_ENABLED and recent_ and locals().get('hc_status') == 'blocked' and 'lock_year' not in tags:
+                        record_attempt(key, history, failed, recheck, recheck_days=HC_BLOCKED_RECHECK_H / 24.0)
+                    else: record_attempt(key, history, failed, recheck, complete=True)
                 elif no_ratings_yet:  # on Audible, no ratings yet: asked again next day, after 5 tries paused until REFRESH_DAYS
                     stats['no_ratings_yet'] += 1
                     # F555 (round 92): the product's facts (release date) also without ratings - the new-release interval needs them

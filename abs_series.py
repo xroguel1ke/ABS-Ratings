@@ -6354,10 +6354,39 @@ RE_TEAM_TRANSLATORS673 = re.compile(r"(?i)^\S.{0,40}?\s(?:translators|translatio
 def slash_split_ok673(name):
     """F673 (review300_g39 B0GXP3SQRS 'H/Dr Zafar Hussain Saeed' -> 'H' + 'Dr Zafar Hussain Saeed'): a '/' joins two names only when every
     side is a real name - not a 1-2 letter fragment and not a bare title ('Dr', 'Prof', 'Mr' ...)."""
-    parts = [p.strip() for p in str(name or '').split('/')]
+    # F687 (live import 2026-12-14 'Agatha Christie/Hugh Fraser/'): an empty side (a leading / trailing '/') is no name - left out
+    parts = [p.strip() for p in str(name or '').split('/') if p.strip()]
     # F678 (review300_g50 B0FHWSQNQ3 'Debra Pascali-Bonaro LCCE - AdvCD/BDT/PDT(DONA)', B003U7N26Y 'George R. R. Martin - editor/author'):
     # a '/' inside a role / credential suffix (after ' - ') joins no names; no side may be a role word or a short all-caps / bracketed token
     if re.search(r'\s[-–—]\s[^/]*/', str(name or '')): return False
     if any(re.fullmatch(r'(?i)(?:co-?)?(?:authors?|editors?|translators?|illustrators?|narrators?|foreword|introduction|afterword|preface|with)', p)
            or (' ' not in p and len(p) <= 9 and (re.search(r'[()\[\]]', p) or re.fullmatch(r'[A-Z]{2,6}', p))) for p in parts): return False
     return all(len(re.sub(r'\W', '', p)) > 2 and not re.fullmatch(r'(?i)(?:dr|prof|mr|mrs|ms|sir|rev|hr|fr|frau|herr|st)\.?', p) for p in parts)
+
+
+# F687 (live imports 2026-12-14, batch 39): Audible cross-listings that contradict the book's own science-fiction shelves
+RE_ROM_WORDS687 = re.compile(r"(?i)\b(?:love[sdr]?|loving|romance|romantic|lovers?|passion\w*|kiss\w*|heart\w*|desire\w*|swoon\w*|"
+                             r"falls? for|fell for|wedding|marr(?:y|ied|iage)|husband|wife|boyfriend|girlfriend|relationship|attraction|chemistry)\b")
+RE_THRILL_WORDS687 = re.compile(r"(?i)thrill|conspira|terror|spy\b|spies|espionage|assassin|hack|cyber|military|weapon|government|race against|"
+                                r"suspense|killer|murder|agent\b|agency|\bcia\b|\bfbi\b|nsa\b|pentagon|bomb|virus|pandemic|attack")
+
+
+def sf_xlist687(ladders, summary=''):
+    """F687 (live imports 2026-12-14: 'One Word Kill' / 'Dispel Illusion' ['Romance', 'Science Fiction'], 'Second Foundation' 'Thriller' /
+    'Technothrillers'): on a book with an own 'Science Fiction & Fantasy > Science Fiction ...' shelf, (a) the 2-level cross-listing
+    'Romance > Science Fiction' (the book's ONLY Romance ladder) goes when the summary names no love story; (b) the shelf
+    'Mystery, Thriller & Suspense > Thriller & Suspense > Technothrillers' (the book's ONLY Mystery/Thriller ladder) goes when the summary
+    names no thriller sign. Both need 2+ own 'Science Fiction > X' shelves (the Technothrillers rule also takes a 'Literature & Fiction
+    ... > Classics' shelf instead: Second Foundation) - 'The Moon's Shadow' / 'Voices in the Void' keep theirs. Ladders as given otherwise (no summary -> unchanged; 'This Is How You Lose the Time War' keeps its Romance)."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    sm = re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
+    if not sm or not any(len(l_) >= 2 and l_[0] == 'Science Fiction & Fantasy' and l_[1] == 'Science Fiction' for l_ in lads): return ladders
+    drop = []
+    nsf = sum(1 for l_ in lads if len(l_) >= 3 and l_[0] == 'Science Fiction & Fantasy' and l_[1] == 'Science Fiction')  # own SF sub-shelves
+    rom = [l_ for l_ in lads if l_[0] == 'Romance']
+    if len(rom) == 1 and list(rom[0]) == ['Romance', 'Science Fiction'] and nsf >= 2 and not RE_ROM_WORDS687.search(sm): drop.append(rom[0])
+    mts = [l_ for l_ in lads if str(l_[0]).startswith('Mystery')]
+    if len(mts) == 1 and list(mts[0])[-1:] == ['Technothrillers'] \
+            and (nsf >= 2 or any(list(l_)[:1] == ['Literature & Fiction'] and list(l_)[-1:] == ['Classics'] for l_ in lads)) and not RE_THRILL_WORDS687.search(sm): drop.append(mts[0])
+    if not drop or len(drop) >= len(lads): return ladders
+    return [l_ for l_ in ladders if not (l_ and any(l_ is d_ for d_ in drop))]

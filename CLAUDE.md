@@ -771,6 +771,17 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   18 -> 0, messy 30 -> 12 errors. Open (not script): messy ASIN 'other product' = German books whose .de search is unrecorded (replay
   falls back to the .com twin) -> fill-misses; B094DWTT1C matched another volume (0.85 title) after a missed .com search.
   tests/test_f685_batch38.py.
+  F687 (batch 39, live imports 2026-12-14): (1) joined_authors_split: a copyright line glued into the author tag ('#169;2003 HarperCollins
+  Publishers Ltd', RE_COPYRIGHT687) is no author part, and slash_split_ok673 ignores empty sides ('Agatha Christie/Hugh Fraser/' - the
+  trailing '/' refused the split; the narrator part goes, Audible's author stays). (2) No change: a series-label subtitle kept by the
+  file-tag guard is cleared by the next quick run that embeds the book (embed_clears_subtitle; quick_poll re-runs a waiting book) -
+  clearing without the embed comes back at every ABS scan (audit 2026-11-16 ping-pong). (3)/(4) abs_series.sf_xlist687 in audible_result:
+  next to the book's own 'Science Fiction & Fantasy > Science Fiction' shelf, the only Romance ladder 'Romance > Science Fiction' goes when
+  the summary names no love story (One Word Kill / Dispel Illusion), the only Mystery/Thriller ladder '... > Technothrillers' goes when the
+  summary names no thriller sign (Second Foundation; library: Children of Time); their leaves leave the categories too. 'Literary Fiction'
+  on Curtain is Audible's own ladder (kept). (5) A NEW book (NEW_BOOK_DAYS) whose Hardcover was blocked (source check / 429) gets a full
+  re-check after HC_BLOCKED_RECHECK_H (6) hours instead of 'complete' - the rating-only pass never ran the year cross-check, so the
+  audiobook's year stayed. tests/test_f687_batch39.py.
   F686 (user 2026-12-14): a rating source that did not answer (SOURCE_DOWN) is 'normal' info (browser only, no phone push) with plain
   wording 'did not answer this run - skipped, retried automatically next run, nothing to do'. tests/test_f686_source_down_quiet.py.
   F684 (live fix 2026-12-14): the deferred F666 subtitle removal ('Audible's verified edition has none, Hardcover does not back it')
