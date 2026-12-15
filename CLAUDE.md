@@ -979,6 +979,29 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   company credits -> the title alone. The cleaned-title queries never REPLACE the raw ones: when targets[0] is cleaned and a later target
   still names the franchise, its three queries run after the cleaned ones (hc_golden_check batch 51 Revan: cleaned 'Revan' 0 hits, raw
   'Star Wars: The Old Republic: Revan' accepted). tests/test_f696_franchise_bare_title_hc.py.
+  F697 (user rules 2026-12-15; live imports Pines B09VNFV4XF / The Sum of All Fears B00IEIB2UC + rerun43A years). (1) HARDCOVER SUBTITLE
+  FILL (hc_title_tail / hc_subtitle_fill666, new books) passes the same new-book subtitle check as Audible's (hc_sub_ok697 wraps the hs_
+  expression = new_book_subtitle with the book's series + Audible's series / authors / publisher of the product; a line it drops or cuts
+  is not taken, log '⏭️ Hardcover's subtitle ... (new-book subtitle check, F697)'): Pines had Audible's 'Wayward Pines: 1' refused, then
+  Hardcover's 'Wayward Pines: 2' filled. (2) SERIES LABELS (series_label697, in new_book_subtitle): '<Name>, Book N' / '<Name> Book N' /
+  '<Name>: N' / '<Name> #N' - <Name> one part (no comma / bracket) - whose words equal those of one of the book's OWN series (folder series
+  + Audible's series with the folder number; all of Audible's without a numbered folder series) once brackets and a / an / the / novel(s) /
+  series / chronological / publication / reading / order / book(s) are dropped, is a label, ANY number ('Jack Ryan, Book 6' under 'A Jack
+  Ryan Novel (chronological order)' #7, 'Wayward Pines: 2' on #1). Equal word sets, not subset: the suite holds deliberate keeps with
+  another number that a subset match cleared (F661B 'Sookie Stackhouse Southern Vampire Mystery #12' on #11, F662B 'An Edward Mead Legal
+  Thriller, Book 2' on #1, F664 'Außenseiter Buch #9' on #8, F450 'Discworld, Book 5' on a Death book = Audible Discworld #4, F584 'Chainfire
+  Trilogy, Part 3, ...', F472 '(20th Anniversary Edition), The Thrawn Trilogy, Book 1'). Real subtitles have no such form ('A Story of the
+  French Revolution', 'Lockdown'). Only the new-book check (Audible + Hardcover fill); library subtitles unchanged. (3) YEAR: (a) a
+  Hardcover ID (ASIN / ISBN) or cached hit whose title is in another language than the English / German book (hc_foreign697 =
+  abs_series.foreign_for_book with HC_CTX lang: 'Il Sentiero della Distruzione') is no match while title + author can be searched - the
+  search's accepted hit wins (any, rated or not); nothing found -> the foreign hit stays, but its year is never used (cross-check branch
+  sets hy_ = None after year690, hc_fill_year branch skips it). (b) YS.decide(hc_weak=): without a Wikidata year, Open Library's EARLIER
+  year beats a WEAK Hardcover match (hc_weak697: foreign-language edition, an edition / franchise label after the last ':' - RE_HC_EDITION
+  or franchise_text692 ('Vision of the Future: Star Wars Legends') - or <= 3 ratings); journal source 'year_ol697'. Everything else keeps
+  the F690 order (Rule of Two: Open Library 2008 later than Hardcover 2007 -> no change; no weakness -> no change). Library pass
+  year_backfill690 unchanged (HC_CACHE has no title / count). Known gap: Shadow Hunter (Reaves) has neither a Wikidata year nor an Open
+  Library match (cache ol null) - its year cannot reach 2001 from these sources; Vision of the Future has Wikidata 1998 cached now (F690
+  decides it). tests/test_f697_subtitle_labels_year.py.
   F691 (USER RULE 2026-12-15 'online values always win over file tags someone wrote'; overrides 'fill only when empty' for NEW imports
   = added within NEW_BOOK_DAYS; library books unchanged). Live triggers: 'Dual Class 3' (B0GST8G2VX, 2026) kept the tag year 2000 - no
   year branch compares a tag year EARLIER than Audible's release ('✅ No metadata updates necessary'); 'Star Wars [Masters & Apprentice]'

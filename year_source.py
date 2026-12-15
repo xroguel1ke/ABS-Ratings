@@ -159,8 +159,10 @@ def ol_parse(data, title, authors):
     return None
 
 
-def decide(wd_cands, hc_year, ol, max_year=None):
-    """(year, source, why) by the F690 order, or (None, None, why) = the existing Hardcover / Audible logic decides."""
+def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None):
+    """(year, source, why) by the F690 order, or (None, None, why) = the existing Hardcover / Audible logic decides.
+    hc_weak (F697): why the cross-checked Hardcover match is weak (<= 3 ratings, an edition / franchise label in its title, a foreign-language
+    edition) - without a Wikidata year Open Library's EARLIER year then wins over it ('Il Sentiero della Distruzione' 2012 vs Open Library 2006)."""
     hi = int(max_year) if max_year else time.gmtime().tm_year
     wy, wq = wd_year(wd_cands, max_year)
     hy = int(hc_year) if str(hc_year or '').strip().isdigit() else None
@@ -172,6 +174,8 @@ def decide(wd_cands, hc_year, ol, max_year=None):
         return wy, 'year_wikidata', f"Wikidata {wq}: first publication {wy}"
     if agree:
         return hy, 'year_hc_ol', f"Hardcover's {hy} confirmed by Open Library"
+    if hc_weak and hy and oy and MIN_YEAR <= oy < hy:  # F697
+        return oy, 'year_ol697', f"Open Library's {oy} before Hardcover's {hy} of a weak match ({hc_weak})"
     return None, None, 'no Wikidata year' + (f"; Open Library {oy} vs Hardcover {hy}" if hy and oy else '')
 
 

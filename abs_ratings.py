@@ -9475,6 +9475,7 @@ def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_c
 def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, abs_series):
     LOOKUP_HITS['hardcover'] = 0
     thin668_fb_ = None  # F668: an unrated one-edition hit kept back while the other queries look for a rated entry of the book
+    foreign697_, foreign697_fb_ = False, None  # F697: a foreign-language ID / cached hit kept back while the title + author search runs
     id_hit_ = None  # F444
     if manual_url and (m := RE_HC_SLUG.search(manual_url)):
         data = hc_query(f"query($s:String!){{ books(where:{{slug:{{_eq:$s}}}}, limit:1){{ {HC_BOOK_FIELDS} }} }}", {'s': m.group(1)})
@@ -9495,6 +9496,10 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
             # the 1915 year and gave no rating): a recent book's unrated one-edition cached entry is searched again; a rated entry of the
             # book wins, else the cached one stays (thin668_fb_)
             logging.info(f"        ↪️ Cached Hardcover '{book.get('title')}' has no ratings and one edition at most: searching for a rated entry"); thin668_fb_ = hc_result(book, 'cache'); book = None
+        elif book and targets and authors and hc_foreign697(book.get('title'), HC_CTX.get('lang')):
+            # F697: a cached foreign-language edition ('Il Sentiero della Distruzione' for the English Path of Destruction) - searched again
+            # by title + author; it stays only when nothing in the book's language is found
+            logging.info(f"        ↪️ Cached Hardcover '{book.get('title')}' is a foreign-language edition: searching again..."); foreign697_fb_ = hc_result(book, 'cache'); book = None
         elif book: return hc_result(book, 'cache')
         else: logging.info("        ↪️ Cached Hardcover book not found anymore, searching again...")
 
@@ -9535,8 +9540,14 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
             via = 'ASIN' if asin and ed.get('asin') == asin else 'ISBN'
             if not ok: logging.info(f"        ✖ {via} hit '{book.get('title')}' rejected: {why}"); continue
             if not best or (book.get('ratings_count') or 0) > (best[0].get('ratings_count') or 0): best = (book, via)
-        if best and (int(best[0].get('ratings_count') or 0) or not queries or not authors): return hc_result(best[0], best[1])
-        if best:
+        foreign697_ = bool(best and queries and authors and hc_foreign697(best[0].get('title'), HC_CTX.get('lang')))
+        if best and not foreign697_ and (int(best[0].get('ratings_count') or 0) or not queries or not authors): return hc_result(best[0], best[1])
+        if foreign697_:
+            # F697 (Path of Destruction: ASIN hit 'Il Sentiero della Distruzione' on the English recording): an ID hit in another language
+            # than the book is no match while a title + author search can be tried - it stays only when the search finds nothing
+            id_hit_ = best
+            logging.info(f"        ↪️ Hardcover {best[1]} hit '{best[0].get('title')}' is a foreign-language edition: searching the book by title + author")
+        elif best:
             # F444 (shadow test 2026-12-03: Overlord 10 2016 -> 2023, Drizzt 19 / 25, Die Zwerge 1, Die Elfen 1): the ASIN / ISBN leads to
             # an EMPTY audiobook entry on Hardcover (0 ratings, its own late year) - the title search asks for the real book; the same book
             # by the same author WITH ratings wins (like F364), else the identifier hit stays
@@ -9589,7 +9600,7 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
             if HC_CTX.get('recent') and not hc_rated668(doc) and (rated_ := [c for c in cands if hc_rated668(c[1])]):
                 # F668: an unrated duplicate entry ranked a little higher than the book's rated entry - the rated one (both passed every check)
                 score, doc = max(rated_, key=lambda c: (int(c[1].get('ratings_count') or 0), int(c[1].get('users_count') or 0), c[0]))
-            if id_hit_ and (doc.get('id') == id_hit_[0].get('id') or not int(doc.get('ratings_count') or 0)):
+            if id_hit_ and (doc.get('id') == id_hit_[0].get('id') or not (foreign697_ or int(doc.get('ratings_count') or 0))):  # F697: a foreign ID hit yields to any accepted hit
                 logging.info(f"        🔍 Hardcover search '{q}': no rated book beside the {id_hit_[1]} hit - it stays")  # F444
                 return hc_result(id_hit_[0], id_hit_[1])
             logging.info(f"        🔍 Hardcover search '{q}': '{doc.get('title')}' accepted (score {score:.2f}, {len(hits)} hits)"
@@ -9613,6 +9624,7 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
         logging.info(f"        🔍 Hardcover search '{q}': no matching hit ({len(hits)} hits){top_why_}")
     if id_hit_: return hc_result(id_hit_[0], id_hit_[1])  # F444: nothing better found
     if thin668_fb_: return thin668_fb_  # F668: no rated entry found - the unrated one (hc_stub668 keeps it out of the year)
+    if foreign697_fb_: return foreign697_fb_  # F697: no entry in the book's language found - the foreign one (its year is never used)
     if eds:
         data = step('ted', f"query($t:[String!]){{ editions(where:{{title:{{_in:$t}}}}, limit:10){{ title book{{ {HC_BOOK_FIELDS} }} }} }}", {'t': eds}, 'editions')
         if data is None: LOOKUP_HITS['hardcover'] = None
@@ -9637,6 +9649,29 @@ def stub_old_year689(hy, aud_year):
     except (TypeError, ValueError): return False
 
 
+def hc_foreign697(hc_title, lang):
+    """F697 (rerun43A Path of Destruction: Hardcover's ASIN hit 'Il Sentiero della Distruzione' for the English recording decided the year
+    2012, first publication 2006): Hardcover's title is in another language than the English / German book (foreign_for_book: not English /
+    German at all, or a German title on an English book)."""
+    from abs_series import foreign_for_book as _ffb697
+    l_ = map_language(lang) if lang else None
+    t_ = str(hc_title or '').strip()
+    return bool(t_ and l_ in ('English', 'German') and _ffb697(t_, l_))
+
+
+def hc_weak697(hc, lang=None):
+    """F697: why a cross-checked Hardcover match is too weak to decide the first-publication year against an earlier Open Library year
+    ('' = not weak): <= 3 ratings, an edition / franchise label in its title ('Vision of the Future: Star Wars Legends', 'Shadow Hunter: Star
+    Wars Legends' - the 2011 reprint entries, 1 rating each) or a foreign-language edition."""
+    if not hc: return ''
+    t_ = str(hc.get('title') or '')
+    if hc_foreign697(t_, lang): return 'a foreign-language edition'
+    tail_ = t_.rsplit(':', 1)[1] if ':' in t_ else ''
+    if tail_ and (RE_HC_EDITION.search(tail_) or __import__('abs_series').franchise_text692(tail_)): return f"edition / franchise label '{tail_.strip()}'"
+    if int(hc.get('count') or 0) <= 3: return f"{int(hc.get('count') or 0)} ratings"
+    return ''
+
+
 # F690 (user decision 2026-12-15: publishedYear = ALWAYS the year of the first BOOK publication; Hardcover's own year proved to be edition
 # years): year_source.py asks Wikidata (earliest P577 of the WORK) first, then Hardcover's year when Open Library agrees; only without
 # either the F689 Hardcover steps and the Audible year decide. New books always; library books with YEAR_WD_LIBRARY=true (F693: default true - user OK
@@ -9649,7 +9684,7 @@ def year690_titles(*titles):
     return [t for t in dict.fromkeys(str(t or '').strip() for t in titles) if t]
 
 
-def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None):
+def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None, hc_weak=None):
     """F690: the first-publication year step. True = decided (written, or already that year, or refused by your undo): the Hardcover year
     steps leave the year alone. False = no answer (or a library book while YEAR_WD_LIBRARY is off): the existing logic decides."""
     with IO_LOCK: DONE690.add(key)
@@ -9660,7 +9695,7 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
     wy_, _ = YS.wd_year(e_.get('wd'), aud_year)
     if str(hc_year or '').strip().isdigit() and (not wy_ or int(hc_year) < wy_):
         e_, _ = YS.lookup(key, titles, authors, want_ol=True)
-    y_, src_, why_ = YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year)
+    y_, src_, why_ = YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year, hc_weak=hc_weak)  # F697: a weak Hardcover match yields to an earlier Open Library year
     if not y_:
         if 'wd' in e_: logging.info(f"        ℹ️ First publication: {why_} - Hardcover / Audible decide")
         return False
@@ -11233,6 +11268,39 @@ RE_SERIES_WORD689 = re.compile(r"(?i)\b(?:series|serie|reihe|saga|trilogy|trilog
                                r"adventures?|universe|world|sequence|sequels?|legacy|legends?|tales\s+of|cases\s+of|files)\b")
 
 
+RE_LABEL697 = re.compile(r'(?i)^(?P<n>[^:#,()\[\]]*?[^\W\d_][^:#,()\[\]]*?)(?:,?\s+book\s+|\s*:\s*|\s*#\s*)(?P<k>\d{1,4}(?:\.\d{1,2})?)$')
+_FILL697 = frozenset(('a', 'an', 'the', 'novel', 'novels', 'series', 'chronological', 'publication', 'reading', 'order', 'book', 'books'))
+
+
+def series_label697(sub, series):
+    """F697 (live imports 2026-12-15: The Sum of All Fears got 'Jack Ryan, Book 6' as subtitle with the series 'A Jack Ryan Novel
+    (chronological order)' #7; Pines got Hardcover's 'Wayward Pines: 2'): '<Name>, Book N' / '<Name> Book N' / '<Name>: N' / '<Name> #N'
+    whose <Name> (one part: no comma / bracket) is one of the book's OWN series loosely - the same words once brackets and 'A' / 'Novel' /
+    'Series' / 'chronological order' ... are dropped - is a series label, whatever the number. Longer names (F661B 'Sookie Stackhouse
+    Southern Vampire Mystery #12', F662B 'An Edward Mead Legal Thriller, Book 2') and joined labels (F584 'Chainfire Trilogy, Part 3, ...')
+    keep their earlier rules. Real subtitles have no such form ('Lockdown')."""
+    m_ = RE_LABEL697.match(str(sub or '').strip())
+    if not m_: return False
+    toks = lambda s: {w for w in re.findall(r'[a-z0-9]+', fold_accents(re.sub(r'\([^()]*\)|\[[^\[\]]*\]', ' ', str(s or ''))).lower()) if w not in _FILL697}
+    n_ = toks(m_.group('n'))
+    if not n_ or (len(n_) == 1 and len(next(iter(n_))) < 3): return False
+    return any(toks((x.get('name') or x.get('title')) if isinstance(x, dict) else x) == n_ for x in series or [])
+
+
+def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
+    """F697 (user 2026-12-15, Pines: Audible's 'Wayward Pines: 1' was refused as a series label, then Hardcover's 'Wayward Pines: 2' was
+    filled): Hardcover's subtitle for a new book passes the same new-book subtitle check as Audible's (series label, shop / ad / edition /
+    publisher line; the book's series + Audible's series of the product) - a line that check drops or cuts is not taken (None)."""
+    if not hs: return hs
+    md_ = (aud_data or {}).get('meta_raw') or {} if isinstance(aud_data, dict) else {}
+    pub_ = (md_.get('publisher') or {}).get('name') if isinstance(md_.get('publisher'), dict) else md_.get('publisher')
+    nb_ = new_book_subtitle(hs, (meta or {}).get('series') or [], md_.get('series'), lang, title,
+                            authors=list(authors or []) + list((aud_data or {}).get('authors_raw') or [] if isinstance(aud_data, dict) else []), publisher=pub_)
+    if normalize_title_text(nb_ or '') == normalize_title_text(hs): return hs
+    logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: a series label, shop / ad / edition line or publisher line (new-book subtitle check, F697)")
+    return None
+
+
 def subtitle_series_name689(sub, folder_series, aud_series):
     """F689 (realimp: 'Unfettered' lost Audible's subtitle 'Tales By Masters of Fantasy' - Audible lists it as a series of the product too,
     #1 = the folder number, so the label cleaner read the line as a series label): Audible's subtitle that IS the name of an Audible series
@@ -11356,6 +11424,8 @@ def new_book_subtitle(sub, folder_series, aud_series, lang=None, title=None, _cu
         pa = pl(a['name'])
         return pa.strip() != '' and any(pa in pl(f['name']) or any(o is not a and pa in pl(o['name']) and pl(f['name']) in pl(o['name']) for o in aud) for f in fs)
     ser = fs + [a for a in aud if related(a)]
+    # F697: '<Name>, Book N' / '<Name>: N' / '<Name> #N' of the book's OWN series (folder series + Audible's with the folder number), any number
+    if series_label697(sub, fs + [a for a in aud if not f_nums or num(a['sequence']) in f_nums]): return ''
     # F659 (corpus batch 14, review300_g11 #55 / #153): the own label with kind words, a genre-tag bracket, 'Vol N of M' or the number of an
     # UNNUMBERED own series ('In Darkness Series, Book 3' on Audible's 'In Darkness' without a sequence - the series step takes the number)
     aud0_ = [{'name': _ssf643(str(x.get('name') or x.get('title') or '')).strip(), 'sequence': ''} for x in aud_series or []
@@ -15989,8 +16059,11 @@ def process_queue(work_queue, history, failed, recheck):
                         yr690_ran_ = True
                         if (y690_dec_ := year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw')),
                                                  list(dict.fromkeys([*authors, *(aud_data.get('authors_raw') or [])])), ay_, hy_, recent_ or YS.LIBRARY_WRITES,
-                                                 bool(item.get('_user_year666')))):
+                                                 bool(item.get('_user_year666')), hc_weak=hc_weak697(hc_data, meta.get('language') or lang))):
                             hy_ = None  # F690: the first publication is decided (Wikidata / Hardcover + Open Library) - no Hardcover year step moves it
+                        elif hy_ and hc_foreign697(hc_data.get('title'), meta.get('language') or lang):
+                            # F697: a foreign-language Hardcover edition ('Il Sentiero della Distruzione' 2012) never decides the year
+                            logging.info(f"        ⏭️ Hardcover's year {hy_} not used: '{hc_data.get('title')}' is a foreign-language edition"); hy_ = None
                         stub689_ = False
                         if recent_ and hy_ and hc_stub668(hc_data) and stub_old_year689(hy_, ay_):
                             # F689 (user 2026-12-15: the first book publication, Hardcover trusted; realimp: The Thirty-Nine Steps kept Audible's
@@ -16091,7 +16164,7 @@ def process_queue(work_queue, history, failed, recheck):
                                         parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate')) if aud_ok690_ else None, None,
                                         recent_ or YS.LIBRARY_WRITES, bool(item.get('_user_year666')))
                 if hc_data and hc_sure_match(hc_data, title, authors):
-                    if not hc_cc_ran_ and not str(meta.get('publishedYear') or '').strip() and 'lock_year' not in tags and hc_bl_ in ('English', 'German') \
+                    if not hc_cc_ran_ and not str(meta.get('publishedYear') or '').strip() and 'lock_year' not in tags and hc_bl_ in ('English', 'German') and not hc_foreign697(hc_data.get('title'), hc_bl_) \
                             and (hy0_ := hc_fill_year(hc_data, parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate')), lib_ok_,
                                                       is_light_novel(meta.get('genres'), hc_data, titles=(title, (aud_data or {}).get('title_raw')), publisher=meta.get('publisher')), hc_bl_, recent=new_book)) \
                             and abs_update(iid, key, title, {'publishedYear': str(hy0_)}, meta, 'book_year'):
@@ -16204,8 +16277,9 @@ def process_queue(work_queue, history, failed, recheck):
                     dup665_ = bool(recent_ and not nb_sub_ and hc_data.get('_cc_ok') and normalize_title_text(meta.get('title') or title)
                                    and any(normalize_title_text(t_) == normalize_title_text(meta.get('title') or title) for t_, _s in series_siblings665(lib_id, key, meta.get('series'))))
                     if (nb_sub_ or dup665_) and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data) \
-                            and (hs_ := hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
-                                 or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) \
+                            and (hs_ := hc_sub_ok697(hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
+                                 or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang),  # F697
+                                               meta, aud_data, meta.get('language') or lang, meta.get('title') or title, authors)) \
                             and not sub_repeats667(hs_, meta.get('title') or title) \
                             and normalize_title_text(hs_) != normalize_title_text(locals().get('sub_start669_') or '') \
                             and not sub_dropped672(key, hs_, locals().get('sub_start669_') or '') \
