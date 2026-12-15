@@ -77,9 +77,10 @@ def test_authors():
 
 
 def test_year_backing():
-    # no dated editions (a cached Hardcover answer): an early year is not taken on any book
-    assert A.hc_year_backed666(2018, '2023', 2024, None, False)[0] is None
-    assert A.hc_year_backed666(2005, '2010', 2010, [], False)[0] is None
+    # no dated editions (a cached Hardcover answer): F689 (user 2026-12-15, Hardcover is the trusted first-publication source) - the rule
+    # does not apply any more, Hardcover's year is taken (was: not taken on any book)
+    assert A.hc_year_backed666(2018, '2023', 2024, None, False) is None
+    assert A.hc_year_backed666(2005, '2010', 2010, [], False) is None
     # backed by 2+ editions: rule does not apply (taken as before)
     assert A.hc_year_backed666(1897, '2012', 2012, [1897, 1897, 1901, 2012], False) is None
     # one stray edition against the recording-time ones: a NEW book takes their year, a library book only keeps its own

@@ -152,9 +152,9 @@ def test_years():
     assert A.hc_early_year665(2018, [2018, 2023, 2023, 2023, 2024], 2024)[0] == 2023
     # #20 Fall of Giants (Audible 2010, Hardcover 2005 = one stray edition)
     assert A.hc_early_year665(2005, [2005, 2010, 2010, 2010, 2011, 2012, 2013], 2010)[0] == 2010
-    # #21 / #22 / #23 sparse lists: no backing -> not taken (Audible's year stays)
-    r = A.hc_early_year665(2014, [2014, 2020], 2020); assert r[0] is None and 'rests on 1' in r[1]
-    r = A.hc_early_year665(2012, [], 2014); assert r[0] is None and 'no dated edition' in r[1]
+    # #21 / #22 / #23 sparse lists: F689 (user 2026-12-15) - no backing either way -> Hardcover's year is taken (was: Audible's stayed)
+    assert A.hc_early_year665(2014, [2014, 2020], 2020) is None
+    assert A.hc_early_year665(2012, [], 2014) is None
     assert A.hc_early_year665(2009, [2015, 2016, 2020], 2020) is None  # no edition at 2009: the plausibility check rejects it
     # backed: 2+ editions near Hardcover's year, or 3+ older editions (Pachinko 2017 / Audible 2024, Tinker Tailor 1974 / 2010)
     assert A.hc_early_year665(2017, [2017, 2017, 2018, 2019, 2024], 2024) is None

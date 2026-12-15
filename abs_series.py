@@ -6418,8 +6418,12 @@ def sf_xlist687(ladders, summary=''):
 # F688 (batch 40, live rerun 2026-12-15)
 XL688_PREFIX = 'xl688|'  # genre_series_drops entry: genres only Audible's cross-listings gave a NEW book (the book step's mark, see xlist_gone688)
 _STORY_NODES688 = frozenset({'Anthologies & Short Stories', 'Anthologies', 'Short Stories'})
+# F689 (realimp: "Poirot's Early Cases" lost 'Short Stories'): + cases / casebook / omnibus / short works / sketches, German
+# 'Fälle' / 'Kriminalfälle' / 'Erzählband' / 'Kurzkrimis'
 RE_STORIES688 = re.compile(r"(?i)\b(?:stories|story\s+collection|collect(?:ion|ed)|antholog\w*|tales|novellas|novelettes|short\s+fiction|vignettes|"
-                           r"erz(?:ä|ae)hlungen|geschichten|kurzgeschichten|sammlung|novellen|anthologie)\b")
+                           r"cases|casebook|omnibus|short\s+works|sketches|"
+                           r"erz(?:ä|ae)hlungen|erz(?:ä|ae)hlband|geschichten|kurzgeschichten|kurzkrimis|sammlung|novellen|anthologie|"
+                           r"(?:kriminal)?f(?:ä|ae)lle)\b")
 RE_LOVE_DE688 = re.compile(r"(?i)\b(?:liebe\w*|lieb(?:t|st|te|ten)|verlieb\w*|romanze\w*|romantisch\w*|hochzeit\w*|heirat\w*|leidenschaft\w*|"
                            r"k(?:ü|ue)ss\w*|kuss|ehemann|ehefrau|aff(?:ä|ae)re\w*|sehnsucht|begehr\w*|herzklopfen)\b")
 

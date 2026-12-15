@@ -811,6 +811,34 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   only differs by '&' / 'und' / 'and' or a small word it capitalises mid-title ('Rumo und Die Wunder im Dunkeln') is not taken; lower-
   casing a small word ('And The' -> 'and the') still is. Not changed: One Word Kill / Dispel 'Young Adult' (F626, the ladders name no teen
   audience - user rule F626). tests/test_f688_batch40.py.
+  F689 (batch 41, realimp replay b39_rn2 + user decision 2026-12-15 'publishedYear is ALWAYS the first book publication, Hardcover's
+  cross-checked year is the trusted source, no new network sources'). (1) Year: the 9 wrong replay years came from Hardcover's own
+  release_year (Fall of Giants 2005, Lamentation 2000, Livewired 2014, Our Mathematical Universe 2012, The Year of the Locust 2018) or
+  from Audible's recording year where F665 / F668 refused Hardcover (The Last Full Measure 1998: one edition; Jungle Book 1895; Thirty-Nine
+  Steps 1915: unrated stub). hc_early_year665 now (a) no longer refuses an early year with too few editions either way (Hardcover taken),
+  (b) weighs the editions near Hardcover's year against the recording-time ones (>= 3 there, >= 3x, <= max(2, n/4) in between, within 20
+  years; was: exactly one stray edition) -> the recording-time year on a NEW book, a library book only keeps its year (F666). A stub's year
+  20+ years before the recording is the original's (stub_old_year689, no edition check). hc_cache_entry keeps 'y' / 'ey' (Hardcover year +
+  dated editions; data only, for offline library counts). 'Set by hand' (user_year666) unchanged: only journal 'manual...' entries (hand
+  fixes the user ordered on review lists, most with lock tags) or a change outside the script count - no tool write ever blocks. No
+  copyright / print-ISBN year signal exists in the code (fallback stays Audible's release). (2) Subtitles: Audible's subtitle that IS the
+  name of an Audible series of the product other than the folder series, written like a subtitle (subtitle_series_name689: Unfettered
+  'Tales By Masters of Fantasy'); own_asin_close689 (import ASIN = product, shared narrator incl. 'PhD' form, Audible's title, runtime
+  within 1 % / 2 min) opens the new-book TITLE rule (Tom Clancy True Faith and Allegiance) but Audible's subtitle then waits for the
+  cross-checked Hardcover entry (sub689_pending_ + hc_has_subtitle666; no kind line RE_KIND_ONLY689, no marketing line) and no ': tail' of
+  the title is cut - as plain 'verified' it wrote ad lines (Jack Ryan 'INSPIRATION FOR ...', 1984 'New Classic Edition', 'The Play').
+  foreign_title_case689: Hardcover's subtitle FIELD with 2+ capitalised function words ('Death And The King's Horseman' on War of the
+  Worlds) is not filled. (3) narr_case689: a new book's narrator that differs from Audible's same recording only by odd letter case
+  ('Chris HadField'; Mc/Mac/Van names kept). (4) own_write_refused689: on a new book our own last journal write of subtitle / title (tool
+  source; journal_last now reads 'subtitle') that today's rule refuses (series_label_write688 / amp_case_only688) goes back to the value
+  before it (source self_fix689, never judged again; a title only when our write took an '&' away - 'The Mirror & the Light' stays):
+  Tinker, Tailor 'The Karla Trilogy, Book 1', Rumo & die Wunder im Dunkeln. Live journal check: 13 own subtitle / title writes match
+  without Audible's series list (only NEW books are touched; the run also passes the product's Audible series, so listed sub-series labels stay).
+  (5) RE_STORIES688 + cases / casebook / omnibus / short works / sketches / Fälle / Erzählband / Kurzkrimis ("Poirot's Early Cases").
+  Replay (630 books, max-chunk-misses 1): gold diffs 20 -> 11. Open: Livewired / Our Mathematical Universe (Hardcover's year has a real
+  share of editions; trusted), Book of Humans 2016 (Hardcover), Last Full Measure / Jungle Book need one recorded Hardcover editions-by-year
+  request each (hc_year_language_ok), 1984 'Classics' needs Audible ladders (its product had no ratings in the recording).
+  tests/test_f689_batch41.py.
   F686 (user 2026-12-14): a rating source that did not answer (SOURCE_DOWN) is 'normal' info (browser only, no phone push) with plain
   wording 'did not answer this run - skipped, retried automatically next run, nothing to do'. tests/test_f686_source_down_quiet.py.
   F684 (live fix 2026-12-14): the deferred F666 subtitle removal ('Audible's verified edition has none, Hardcover does not back it')
