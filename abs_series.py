@@ -6391,15 +6391,21 @@ def strip_umbrella_numbers692(series):
     return [dict(x, sequence=None) if isinstance(x, dict) and umbrella_series692(x.get('name')) else x for x in series]
 
 
-def franchise_kind692(series, aud_series, title, subtitle, year=None):
+def franchise_kind692(series, aud_series, title, subtitle, year=None, own_umbrella=True, aud_texts=()):
     """F692 (user 2026-12-15): ('legends' | 'canon', reason) of a franchise book. Legends: a series / title / subtitle names 'Legends'
     (Audible's 'Star Wars: Legends' list, '... - Legends' sub-series, 'Star Wars Legends' banner in the title); canon: Audible's NUMBERED
     catch-all ('Star Wars' #55 - Disney's list); else the first-publication year (<= 2013 = Expanded Universe, now Legends; >= 2014 = canon;
-    the 2014 Legends titles carry the banner); no hint at all -> canon ('default')."""
-    for x in list(series or []) + list(aud_series or []):
+    the 2014 Legends titles carry the banner); no hint at all -> canon ('default').
+    F695 (live rerun44A, 'The Legends of Luke Skywalker' kept its wrong 'Star Wars Legends' from F692): own_umbrella=False (book step, the
+    verified Audible product at hand) - OUR OWN Legends umbrella ('<head> Legends' in the book's series list) is no evidence, Audible's
+    series (aud_series, also its 'Star Wars: Legends' catch-all) and Audible's own title / subtitle (aud_texts: the banner F692 cleared
+    from ours, 'Shadow Hunter' 'Star Wars Legends (Darth Maul)') are. The library pass (no Audible data) keeps it as evidence - it never
+    flips a book back, the book step corrects it."""
+    own_umb_ = set() if own_umbrella else {f"{h.lower()} legends" for h in umbrella_cfg692()[1]}
+    for x in [x for x in series or [] if _f692_clean((x or {}).get('name')).lower() not in own_umb_] + list(aud_series or []):
         n_ = _f692_clean((x or {}).get('name'))
         if franchise_series692(n_) and legends_banner694(n_): return 'legends', f"series '{n_}'"
-    for t_ in (title, subtitle):
+    for t_ in (title, subtitle, *(aud_texts or ())):
         if franchise_text692(t_) and legends_banner694(t_): return 'legends', f"'{_f692_clean(t_)}'"
     for x in list(aud_series or []) + list(series or []):
         c_ = franchise_series692((x or {}).get('name'))
@@ -6557,7 +6563,8 @@ def franchise_subtitle692(sub, sub_names=()):
         core = re.sub(r'(?i)[,:]?\s*(?:book|vol\.?|volume|#)\s*[\divxlc]+\s*$', '', p).strip(' ,:()')
         if m := re.fullmatch(r'(?i)an?\s+novel\s+of\s+(.+)|an?\s+(.+?)\s+novel', core): core = m.group(1) or m.group(2)  # 'An Alphabet Squadron Novel'
         if re.fullmatch(r"(?i)an?\s+(?:[\w'’.-]+\s+){1,5}novel", p): return True  # F694 (Last Shot 'A Han and Lando Novel'): a publishing-line label
-        return core.lower() in subs_l or re.sub(r'(?i)^the\s+', '', core).lower() in subs_l
+        return core.lower() in subs_l or re.sub(r'(?i)^the\s+', '', core).lower() in subs_l \
+            or core.lower() in {_short695(x) for x in subs_l} - {''}  # F695: the short name ('Aftermath' of 'The Aftermath Trilogy')
     parts = [p for p in re.split(r'\)\s*,\s*|,\s*(?!\s*(?:book|vol\.?|volume|#)\s*[\divxlc]+\b)', s) if p.strip()]
     return '' if parts and all(label(p) for p in parts) else sub
 
@@ -6624,19 +6631,58 @@ def franchise_title694(aud_title, series, aud_series, subtitle=None, sub_names=(
     own title wins then)."""
     if not aud_title: return None
     t = franchise_title692(aud_title, franchise_subs694(series, aud_series, aud_title, subtitle, sub_names))
+    t = cut_short695(t, franchise_shorts695(series, aud_series))  # F695 ("Empire's End: Aftermath")
     return None if not t or franchise_text692(t) else t
 
 
-def franchise_fix692(title, subtitle, series, aud_series=None, sub_names=(), genres=(), year=None, authors=()):
+def _short695(s):
+    """F695: the short name of a sub-series ('The Aftermath Trilogy' -> 'aftermath'), lower case; '' when it is the name itself or < 4 letters."""
+    s = str(s or '').strip().lower()
+    sh = re.sub(r'^the\s+|\s+(?:trilogy|duology|quartet|saga|cycle)$', '', s).strip()  # never '... Series' (named after its books)
+    return sh if sh != s and len(sh) >= 4 else ''
+
+
+def franchise_shorts695(series, aud_series):
+    """F695: the short names of the book's OWN franchise sub-series ('Aftermath' of 'Star Wars: The Aftermath Trilogy') - only its own: the
+    short 'Thrawn' of 'The Thrawn Trilogy' never touches 'Thrawn: Alliances' (series 'Star Wars: Thrawn')."""
+    out = set()
+    for x in list(series or []) + list(aud_series or []):
+        c = franchise_series692((x or {}).get('name')) if isinstance(x, dict) else None
+        if not c or c[0] != 'sub' or re.search(r'(?i)\sseries$', c[3]) or RE_TITLE_SERIES693.match(c[3]): continue  # FACPOV: never a label
+        for s in (c[2].split(': ', 1)[1], re.sub(r'(?i)\s*[-–—:,]?\s*\(?\s*legends\s*\)?$', '', c[3]).strip(' :-–—,')):
+            if sh := _short695(s): out.add(sh)
+    return out
+
+
+def cut_short695(text, names):
+    """F695 (live "Empire's End: Aftermath", subtitle "Aftermath: Empire's End"): a franchise book's sub-series name (short) as a title
+    PREFIX or SUFFIX ('<name>: X' / 'X: <name>', also ' - ') is a label -> X. Never down to nothing ('Aftermath' itself stays)."""
+    t = _f692_clean(text)
+    names_l = {str(n).lower() for n in names or () if n}
+    for n in sorted(names_l, key=len, reverse=True):
+        ne = re.escape(n)
+        for pat in (rf'(?i)^{ne}\s*[:\-–—]\s*(.+)$', rf'(?i)^(.+?)\s*[:\-–—]\s*{ne}$'):
+            if (m := re.match(pat, t)) and len(r_ := m.group(1).strip(' :-–—,')) >= 2 and r_.lower() not in names_l: return r_
+    return text
+
+
+def franchise_fix692(title, subtitle, series, aud_series=None, sub_names=(), genres=(), year=None, authors=(), own_umbrella=True, aud_texts=()):
     """F692 for one book: (title, subtitle, series, notes) - unchanged values when it is no book of a listed franchise. The notes start
-    with 'kind: canon|legends (reason)' (franchise_kind692). F693: authors for the fixed lists (franchise_fixed_series693)."""
+    with 'kind: canon|legends (reason)' (franchise_kind692). F693: authors for the fixed lists (franchise_fixed_series693). F695: own_umbrella / aud_texts for franchise_kind692 (book step)."""
     if not franchise_book692(series, aud_series, title, subtitle, genres): return title, subtitle, series, []
-    kind, why = franchise_kind692(series, aud_series, title, subtitle, year)
+    kind, why = franchise_kind692(series, aud_series, title, subtitle, year, own_umbrella, aud_texts)
     new_s, notes = franchise_series_fix692(series, aud_series, franchise_umbrella692(franchise_head692(series, aud_series, title, subtitle), kind))
     notes.insert(0, f"kind: {kind} ({why})")
     subs = franchise_subs694(series, aud_series, title, subtitle, sub_names)
     new_t = franchise_title692(title, subs)
+    shorts_ = franchise_shorts695(series, aud_series)
+    if (t695_ := cut_short695(new_t, shorts_)) != new_t: new_t = t695_  # F695: "Empire's End: Aftermath" -> "Empire's End"
     new_sub = franchise_subtitle692(subtitle, subs) if subtitle else subtitle
+    if new_sub and new_t:
+        # F695 (Hardcover's "Aftermath: Empire's End"): a subtitle that is only the title + the book's own series name (short or full) -> ''
+        own_ = shorts_ | {x.lower() for x in franchise_sub_names692([x.get('name') for x in list(series or []) + list(aud_series or []) if isinstance(x, dict)])}
+        nk_ = lambda v: re.sub(r'[^a-z0-9]', '', fold_accents(str(v or '')).lower())
+        if nk_(cut_short695(new_sub, own_)) == nk_(new_t) and nk_(new_sub) != nk_(new_t): new_sub = ''
     new_s = franchise_fixed_series693(new_t, authors, year, new_s, notes)  # F693
     if kind == 'legends':  # F693 (user 2026-12-15): Legends sub-series are 'Star Wars Legends: <Series>', canon ones 'Star Wars: <Series>'
         new_s = [dict(x, name=f"{c_[1]} Legends: {c_[2].split(': ', 1)[1]}") if (c_ := franchise_series692(x.get('name'))) and c_[0] == 'sub' else x for x in new_s]
@@ -6656,13 +6702,36 @@ def franchise_books692(ctx, records):
     subs = franchise_sub_names692(list(ctx.get('audible_series_names') or ()) + [x['name'] for r in records for x in r['series']]
                                   + [a.get('name') for v in members.values() for a in v if isinstance(a, dict)])
     changed = 0
+    plans = []
     for r in records:
         tags = r['tags']
         if tags & {'lock_all', 'lock_metadata'}: continue
         aud = members.get(str(r.get('asin') or '').strip().upper()) or []
         # a sub-series the cached lists do not know yet (Light of the Jedi: 'Star Wars' #4 from its folder, Audible's 'The High Republic'
         # list not cached) comes with the book step (verified product's own series list); here the catch-all number goes
-        t, st, ser, notes = franchise_fix692(r['title'], r.get('subtitle'), r['series'], aud, subs, r.get('genres'), r.get('year'), r.get('authors'))
+        plans.append((r, *franchise_fix692(r['title'], r.get('subtitle'), r['series'], aud, subs, r.get('genres'), r.get('year'), r.get('authors'))))
+    # F695 (live rerun44A, 'Star Wars: Reign Of The Empire' -> 'Reign of the Empire' did not stick): ABS matches series names case-blind, a
+    # write of the new spelling landed on the OLD series entry. The merge step's case path (apply_merges): every book of that series leaves
+    # the old spelling first (ABS drops the empty entry), then the normal write links the new spelling. Not when a locked book holds it.
+    case_ = {}
+    for r, _t, _st, ser, _n in plans:
+        if 'lock_series' in r['tags']: continue
+        for x in r['series']:
+            y = next((y['name'] for y in ser if y['name'] != x['name'] and y['name'].lower() == x['name'].lower()), None)
+            if y: case_[(r['lib'], x['name'])] = y
+    for k_ in [k_ for k_ in case_ if any(r['lib'] == k_[0] and r['tags'] & {'lock_series', 'lock_all', 'lock_metadata'}
+                                         and any(x['name'] == k_[1] for x in r['series']) for r in records)]:
+        logging.info(f"   ⏭️ FRANCHISE: '{k_[1]}' keeps its spelling - a locked book holds it"); case_.pop(k_)
+    orig_ = {}
+    for r in records:
+        if not any((r['lib'], x['name']) in case_ for x in r['series']) or r['tags'] & {'lock_series', 'lock_all', 'lock_metadata'}: continue
+        first = [x for x in r['series'] if (r['lib'], x['name']) not in case_]
+        logging.info(f"   ✏️ FRANCHISE{' (DRY_RUN)' if dry else ''}: '{r['title']}' leaves "
+                     f"'{next(x['name'] for x in r['series'] if (r['lib'], x['name']) in case_)}' first (ABS ignores upper/lower case in series names)")
+        if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': first}, {'series': r['series']}, 'franchise692') or dry:
+            orig_[r['id']] = r['series']; r['series'] = first
+    for r, t, st, ser, notes in plans:
+        tags = r['tags']
         upd = {}
         if 'lock_series' not in tags and [(x['name'], x.get('sequence')) for x in ser] != [(x['name'], x.get('sequence')) for x in r['series']]:
             upd['series'] = ser
@@ -6672,7 +6741,9 @@ def franchise_books692(ctx, records):
                 logging.info(f"   ℹ️ FRANCHISE: '{r['title']}': subtitle '{r.get('subtitle')}' not cleared - the audio files carry it as tag (ABS's scan restores it)")
             else: upd['subtitle'] = st
         if not upd: continue
-        if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], upd, {k: r.get(k) for k in upd}, 'franchise692'):
+        old_ = {k: r.get(k) for k in upd}
+        if 'series' in old_ and r['id'] in orig_: old_['series'] = orig_[r['id']]  # F695: journaled from the series before the case step (as F341)
+        if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], upd, old_, 'franchise692'):
             changed += 1
             logging.info(f"   🎬 FRANCHISE{' (DRY_RUN)' if dry else ''}: '{r['title']}': " + '; '.join(
                 [n for n in notes if (n.split(' ', 1)[0] in upd if n.startswith(('title', 'subtitle')) else 'series' in upd or n.startswith('kind:'))]))

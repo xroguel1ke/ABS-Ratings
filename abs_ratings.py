@@ -15611,7 +15611,11 @@ def process_queue(work_queue, history, failed, recheck):
                         subs692_ = _fsn692(list(SERIES_ASINS) + [x.get('name') for x in cur692_])
                         t692_, st692_, s692_, n692_ = _ff692(t0692_, st0692_, cur692_, aud692_, subs692_, abs_updates.get('genres', meta.get('genres')) or [],
                                                              abs_updates.get('publishedYear', meta.get('publishedYear')),
-                                                             list(dict.fromkeys([*(authors or []), *(aud_data.get('authors_raw') or [])])) if not unconf659_ else (authors or []))  # F693: fixed lists
+                                                             list(dict.fromkeys([*(authors or []), *(aud_data.get('authors_raw') or [])])) if not unconf659_ else (authors or []),  # F693: fixed lists
+                                                             # F695: our own Legends umbrella is no evidence when the verified product is at hand
+                                                             # (its series + its own title / subtitle banner decide); unverified: as before
+                                                             own_umbrella=bool(unconf659_ or aud_data.get('related_edition')),
+                                                             aud_texts=() if unconf659_ or aud_data.get('related_edition') else (aud_data.get('title_raw'), aud_data.get('subtitle_raw')))
                         fr692_ = bool(n692_) or any(_fs692(x.get('name')) for x in cur692_ + aud692_)
                         # F693 (known gap of F692, 'Star Wars [Masters & Apprentice]'): the confirmed product's title also on a RERUN / library
                         # book when the title is a tool-made one - it carried a franchise label now, or it is our own last write (journal);

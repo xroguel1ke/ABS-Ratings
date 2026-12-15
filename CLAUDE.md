@@ -954,6 +954,21 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   ['Star Wars', '... Phase I' #1], the library pass rewrote it every run). abs_update: when the wanted list ends with an umbrella, the
   old list has one and one PATCH would leave it out of place, the list WITHOUT the umbrella(s) is written first, then the whole list
   (journaled as one change; a failed second write restores the old series). tests/test_f694_star_wars_followup.py.
+  F695 (live rerun44A, on top of F694). LEGENDS EVIDENCE: our own umbrella '<head> Legends' in the book's series list kept a wrong kind
+  alive ('The Legends of Luke Skywalker' from F692's title-word bug). franchise_kind692(own_umbrella=False, aud_texts=) on the book step
+  with a verified product (not unconfirmed / related edition): our umbrella is no evidence; Audible's series (also its 'Star Wars: Legends'
+  catch-all), Audible's own title / subtitle banner (F692 cleared ours: Shadow Hunter 'Star Wars Legends (Darth Maul)'), our 'Star Wars
+  Legends: X' sub-series, an ABS 'Star Wars: Legends' (Audible's spelling) and the year rule decide. The library pass (no Audible data)
+  still counts our umbrella - it never flips a book, the book step corrects it. CASE RENAME: ABS matches series names case-blind, so a
+  franchise sub-series renamed only in case ('Star Wars: Reign Of The Empire' -> 'Reign of the Empire', F694) landed on the old entry again.
+  franchise_books692 (library pass) uses the merge step's case path: every book of the old spelling leaves it first (ABS drops the empty
+  entry), then the normal write links the new spelling (journal 'old' = the list before the case step, as F341); not when a locked book
+  holds the old spelling. SHORT NAMES: the short name of the book's OWN sub-series ('Aftermath' of 'Star Wars: The Aftermath Trilogy';
+  'The' / Trilogy / Duology / Quartet / Saga / Cycle off, >= 4 letters, never '... Series' / From a Certain Point of View) as a title prefix /
+  suffix is a label (cut_short695: "Empire's End: Aftermath" -> "Empire's End", 'Aftermath: Life Debt' -> 'Life Debt', 'Darth Bane:
+  Path of Destruction' -> 'Path of Destruction'; 'Aftermath' itself stays; also in franchise_title694); a subtitle that is only the title +
+  the own series name (short or full: Hardcover's "Aftermath: Empire's End") -> ''; franchise_subtitle692 also takes the bare short name
+  as a label (blocks the Hardcover fill 'Aftermath'). tests/test_f695_star_wars_followup2.py.
   F691 (USER RULE 2026-12-15 'online values always win over file tags someone wrote'; overrides 'fill only when empty' for NEW imports
   = added within NEW_BOOK_DAYS; library books unchanged). Live triggers: 'Dual Class 3' (B0GST8G2VX, 2026) kept the tag year 2000 - no
   year branch compares a tag year EARLIER than Audible's release ('✅ No metadata updates necessary'); 'Star Wars [Masters & Apprentice]'
