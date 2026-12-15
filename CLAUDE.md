@@ -969,6 +969,16 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   Path of Destruction' -> 'Path of Destruction'; 'Aftermath' itself stays; also in franchise_title694); a subtitle that is only the title +
   the own series name (short or full: Hardcover's "Aftermath: Empire's End") -> ''; franchise_subtitle692 also takes the bare short name
   as a label (blocks the Hardcover fill 'Aftermath'). tests/test_f695_star_wars_followup2.py.
+  F696 (live import B0CF3QR7TC + rerun43A Lost Stars). BARE TITLE: a franchise book whose title has no own words - only a franchise /
+  umbrella name, the franchise name + a sub-series / era label ('Star Wars: The High Republic') or an era label alone (abs_series
+  franchise_bare_title696; a sub-series name WITHOUT the franchise name - 'Thrawn', 'Aftermath' - is a real title) - takes the verified
+  product's franchise-cleaned title (franchise_title694: 'Tales of Light and Life') in the book step, new AND library books; never over
+  manual_fields / lock_title. HARDCOVER SEARCH: hc_target_titles puts the franchise-cleaned Audible / ABS titles FIRST for a franchise book
+  (search query + scoring; the raw titles stay as further targets): 'Tales of Light and Life' (was rejected 0.79), 'Lost Stars' (0.84).
+  _hardcover_lookup's search author is the first credit that is no company (RE_COMPANY691: 'Listening Library', '... Audio'); only
+  company credits -> the title alone. The cleaned-title queries never REPLACE the raw ones: when targets[0] is cleaned and a later target
+  still names the franchise, its three queries run after the cleaned ones (hc_golden_check batch 51 Revan: cleaned 'Revan' 0 hits, raw
+  'Star Wars: The Old Republic: Revan' accepted). tests/test_f696_franchise_bare_title_hc.py.
   F691 (USER RULE 2026-12-15 'online values always win over file tags someone wrote'; overrides 'fill only when empty' for NEW imports
   = added within NEW_BOOK_DAYS; library books unchanged). Live triggers: 'Dual Class 3' (B0GST8G2VX, 2026) kept the tag year 2000 - no
   year branch compares a tag year EARLIER than Audible's release ('✅ No metadata updates necessary'); 'Star Wars [Masters & Apprentice]'

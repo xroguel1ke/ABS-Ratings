@@ -6635,6 +6635,24 @@ def franchise_title694(aud_title, series, aud_series, subtitle=None, sub_names=(
     return None if not t or franchise_text692(t) else t
 
 
+def franchise_bare_title696(title, series=(), aud_series=(), sub_names=()):
+    """F696 (live import B0CF3QR7TC titled 'Star Wars: The High Republic'): the title is ONLY a franchise / umbrella name ('Star Wars',
+    'Star Wars Legends'), the franchise name + a sub-series / era label ('Star Wars: The High Republic') or an era label alone ('The High
+    Republic') - no own words. A sub-series name WITHOUT the franchise name ('Thrawn', 'Aftermath') is a real book title and never bare."""
+    t = re.sub(r'(?i)(?:\s*\((?:unabridged|ungek(?:ü|ue)rzt)\))+$', '', _f692_clean(title)).strip(' :-–—,')
+    if not t: return False
+    keys, heads = umbrella_cfg692()
+    if t.lower() in keys or t.lower() in {h.lower() for h in heads} or t.lower() in {x.lower() for x in LABELS693}: return True
+    subs_ = {s.lower() for s in franchise_subs694(series, aud_series, t, None, sub_names)}
+    subs_ |= {re.sub(r'^the\s+', '', s) for s in subs_}
+    for h in heads:
+        m = re.match(rf"(?i)^{re.escape(h)}(?:\s+legends)?(?![\w'’])\s*[:\-–—]?\s*(.*)$", t)
+        if m and (not (r_ := m.group(1).strip(' :-–—,')) or r_.lower() in subs_ or re.sub(r'(?i)^the\s+', '', r_).lower() in subs_
+                  or re.fullmatch(rf'(?i){_UMB_WORDS692}', r_ + ' ')):
+            return True
+    return False
+
+
 def _short695(s):
     """F695: the short name of a sub-series ('The Aftermath Trilogy' -> 'aftermath'), lower case; '' when it is the name itself or < 4 letters."""
     s = str(s or '').strip().lower()

@@ -8983,6 +8983,15 @@ def hc_target_titles(aud, search_title, title, abs_subtitle=None, series=None):
         elif m and len(m.group(2).strip()) >= 6 and len(normalize_title_text(m.group(1))) >= 4 and any(
                 f" {normalize_title_text(m.group(1))} " in f" {normalize_title_text(n)} " for n in ser_names if n):
             out.append(m.group(2).strip())
+    # F696 (live B0CF3QR7TC 'Star Wars: The High Republic: Tales of Light and Life' -> Hardcover 'Tales of Light and Life' 0.79; Lost Stars
+    # 'Journey to Star Wars: The Force Awakens: Lost Stars' 0.84): a franchise book is searched and scored with its franchise-cleaned title FIRST
+    from abs_series import franchise_title694 as _ft696, franchise_series692 as _fs696, franchise_text692 as _ftx696
+    own_ = [{'name': str(x.get('name') or ''), 'sequence': x.get('sequence')} for x in series or [] if isinstance(x, dict)]
+    aud_s_ = [{'name': str(x.get('name') or x.get('title') or ''), 'sequence': x.get('part') or x.get('sequence')}
+              for x in (aud.get('meta_raw') or {}).get('series') or [] if isinstance(x, dict)]
+    if any(_fs696(x['name']) for x in own_ + aud_s_) or any(_ftx696(t_) for t_ in (aud.get('title_raw'), title) if t_):
+        cl_ = [c_ for t_ in (aud.get('title_raw'), search_title, title) if t_ and (c_ := _ft696(t_, own_, aud_s_)) and c_ != t_]
+        out = cl_ + out
     return list(dict.fromkeys(t for t in out if t))
 
 def hc_year_plausible(year, edition_years, light_novel=False):
@@ -9493,7 +9502,9 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
     conds = []
     if asin and re.fullmatch(r'[A-Z0-9]{10}', asin): conds.append({'asin': {'_eq': asin}})
     if i := normalize_isbn(isbn): conds.append({'isbn_13' if len(i) == 13 else 'isbn_10': {'_eq': i}})
-    prim = authors[0] if authors else ''
+    # F696 (Lost Stars: 'Journey to Star Wars: The Force Awakens: Lost Stars Listening Library'): a company credit (the publisher as
+    # imported author) is never the search author when a person is credited too
+    prim = next((a for a in authors or [] if not RE_COMPANY691.search(str(a or ''))), '')  # only companies: the title alone
     if targets and (bt_ := RE_HC_SEARCH_EDITION.sub('', str(targets[0] or '')).strip()) and bt_ != str(targets[0] or '').strip():
         targets = [bt_] + [t for t in targets if t != bt_]  # F465: searched and scored without the edition label
     queries = []
@@ -9502,6 +9513,13 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
         q = q.strip()
         if q and q not in queries: queries.append(q)
     queries = queries[:3]
+    # F696 follow-up (hc_golden_check batch 51, Revan: the cleaned 'Revan' found nothing, the raw 'Star Wars: The Old Republic: Revan' was no
+    # longer asked): a franchise-cleaned first target (hc_target_titles) never REPLACES the raw-title searches - they run after it
+    from abs_series import franchise_text692 as _ftx696
+    if targets and not _ftx696(targets[0]) and (raw696_ := next((t for t in targets[1:] if t and _ftx696(t)), None)):
+        for q in (f"{raw696_} {prim}", f"{clean_title(raw696_)} {prim}", raw696_):
+            q = q.strip()
+            if q and q not in queries: queries.append(q)
     eds = list(dict.fromkeys(clean_title(t) for t in targets[:3] if t and clean_title(t)))[:3]
     # One request per step, stopping at the first hit. (Measured 2026-11-05: Hardcover counts every search field of a request
     # against the minute AND daily limit, so combining steps in one request saves nothing and always pays for all steps.)
@@ -15632,6 +15650,11 @@ def process_queue(work_queue, history, failed, recheck):
                             # F694 (Cobalt Squadron): an earlier step took Audible's RAW title ('Star Wars: The Last Jedi Cobalt Squadron' ->
                             # 'The Last Jedi Cobalt Squadron') - its franchise-cleaned form replaces it
                             n692_.append(f"title '{t692_}' -> '{ta692_}' (Audible's title, franchise labels off)"); t692_ = ta692_
+                        if ta692_ and ta692_ != t692_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) \
+                                and __import__('abs_series').franchise_bare_title696(t692_, cur692_, aud692_, subs692_):
+                            # F696 (live import B0CF3QR7TC 'Star Wars: The High Republic'): a title that is only a franchise / umbrella /
+                            # sub-series name has no own words - the verified product's franchise-cleaned title ('Tales of Light and Life')
+                            n692_.append(f"title '{t692_}' -> '{ta692_}' (only a franchise / series name; Audible's title of the confirmed product)"); t692_ = ta692_
                         if (recent_ or tool693_) and ta692_ and ta692_ != t692_ and title_similarity(t692_, ta692_) >= 0.8:
                             # a NEW book's import title spelled differently ('Star Wars [Masters & Apprentice]'): the confirmed product's title
                             n692_.append(f"title '{t692_}' -> '{ta692_}' (Audible's title of the confirmed product)"); t692_ = ta692_
