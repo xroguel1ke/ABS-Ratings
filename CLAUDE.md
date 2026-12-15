@@ -782,6 +782,35 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   on Curtain is Audible's own ladder (kept). (5) A NEW book (NEW_BOOK_DAYS) whose Hardcover was blocked (source check / 429) gets a full
   re-check after HC_BLOCKED_RECHECK_H (6) hours instead of 'complete' - the rating-only pass never ran the year cross-check, so the
   audiobook's year stayed. tests/test_f687_batch39.py.
+  F688 (batch 40, live rerun 2026-12-15). (1) Stale cross-listing genres: the series task's rebuild had written genres from Audible shelves
+  that a later filter drops (Second Foundation 'Thriller' / 'Technothrillers' before F687, One Word Kill / Dispel Illusion 'Romance'); both
+  steps then kept them as 'existing' genres (main genres stay unless Audible contradicts them, specific ones always; the book step keeps
+  the series task's genres). Now audible_result stores meta_raw['xl688'] = abs_series.xlist_gone688(Audible's ORIGINAL ladders incl. bare
+  roots, the final ladders): the genres no final ladder names at all. The book step (NEW books, 'xl688' present) marks them minus the
+  ones Hardcover's readers vote (hc_voted_genres / hc_confirmed_genres666b) under genre_series_drops 'xl688|<key>' (kept like 'hcfix|');
+  the series task turns a mark into a series drop (blocks fill + rebuild) unless >= half (2+) of the series' other volumes carry the genre
+  WITHOUT a mark of their own (xl688_effective - One Word Kill / Dispel share the same misfiling). The book step only marks, the series
+  task decides -> the book step's series_set_ branch / extra_drop agree (no ping-pong; Hard SF / Space Opera of the siblings stay).
+  (2) abs_series.story_xlist688: 'Anthologies & Short Stories' / 'Anthologies' shelves on a book Audible numbers in a series (whole
+  number) whose title / subtitle / summary names no collection (stories, tales, anthology, Erzählungen ...) are cut before that node
+  (The Lost World = Jurassic Park #2: 'Short Stories' came from Audible's own two anthology shelves via the series task's REBUILD, not
+  from fill_one). (3) abs_series.bare_romance_xl688: F646's bare Romance root next to a fiction ladder needs a love story in the title /
+  summary (EN RE_ROM_WORDS687, DE RE_LOVE_DE688; summary < 15 words -> as before) - Prinzessin Insomnia's Audible.de 'Liebesromane' root.
+  (4) genres_from_audible HC_SF_ZERO688: ONE real Fantasy ladder against Science Fiction that Hardcover's readers vote >= 4 times and
+  Fantasy 0 times -> the Fantasy is the cross-listing (Parable of the Talents: 'Fantasy > Paranormal & Urban > Contemporary' + bare SF;
+  rule (a) dropped the SF before the readers were asked). Library check: 1 of 4200 books changes (Parable). Its 'Thriller' is Audible's own
+  'Thriller & Suspense > Suspense' shelf (kept). (5) F666's 'Audible gives it' set holds the hint genres of the book's own evidence also when the
+  book has them already (Dual Class 2 / 3: summary 'this LitRPG Adventure' - hint_g_ leaves present genres out, so LitRPG counted as an
+  import genre). (6) stale_coauthor688: a co-author OUR earlier audible_meta write added that narrator_coauthor665 refuses now goes on a
+  new book with a cross-checked Hardcover entry (Tesla + Cassandra Campbell, Long Walk to Freedom + Sharon Gelman: F665 only stopped new
+  adds; Audible still credits them, so F666 A / F674 never touched them). (7) series_label_write688: a new book does not TAKE a series-label
+  subtitle of a series it is listed in neither in ABS nor on Audible ('The Karla Trilogy, Book 1' on Tinker, Tailor = George Smiley #5,
+  written in 3 runs); labels of an Audible-listed sub-series stay F463 / F584 (Confessor 'Chainfire Trilogy, Part 3', test_shadow_p6 -
+  a full 'never' needs the user's decision), F472 real subtitles in label form and F594's library form are no labels; a label the book
+  has already stays (F373 / F374). (8) amp_case_only688: Audible's title that
+  only differs by '&' / 'und' / 'and' or a small word it capitalises mid-title ('Rumo und Die Wunder im Dunkeln') is not taken; lower-
+  casing a small word ('And The' -> 'and the') still is. Not changed: One Word Kill / Dispel 'Young Adult' (F626, the ladders name no teen
+  audience - user rule F626). tests/test_f688_batch40.py.
   F686 (user 2026-12-14): a rating source that did not answer (SOURCE_DOWN) is 'normal' info (browser only, no phone push) with plain
   wording 'did not answer this run - skipped, retried automatically next run, nothing to do'. tests/test_f686_source_down_quiet.py.
   F684 (live fix 2026-12-14): the deferred F666 subtitle removal ('Audible's verified edition has none, Hardcover does not back it')

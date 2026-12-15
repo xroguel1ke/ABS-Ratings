@@ -2588,6 +2588,9 @@ def ladder_leaf_genre(lad):
     return canonical_genre(core[-1])
 
 
+HC_SF_ZERO688 = 4  # F688: Hardcover's Science Fiction votes that beat ONE real Fantasy ladder when the readers never vote Fantasy
+
+
 def genres_from_audible(ladders, cur=None, hc=None):
     """Audible's category ladders -> (main genres, specific genres, genres to drop) with context; themes are left to theme_tag().
     User 2026-11-16: no 'Science Fiction' on fantasy books that have nothing to do with it - publishers add one off-genre category
@@ -2660,6 +2663,12 @@ def genres_from_audible(ladders, cur=None, hc=None):
             hf, hs = int(hc.get('Fantasy') or 0), int(hc.get('Science Fiction') or 0)
             if hs >= 5 and hs >= 2 * hf: minor = F
             elif hf >= 5 and hf >= 2 * hs: minor = SF
+        # F688 (live import 'Parable of the Talents': 'Fantasy > Paranormal & Urban > Contemporary' as the only real Fantasy ladder next to a
+        # bare 'Science Fiction' - rule (a) dropped the Science Fiction; Hardcover's readers: Science Fiction 4, Fantasy 0): ONE real Fantasy
+        # ladder against a Science Fiction that Hardcover's readers vote HC_SF_ZERO688+ times and Fantasy never -> the Fantasy is the cross-listing
+        if minor == SF and hc and not lit_ and nr[F] <= 1:
+            hf, hs = int(hc.get('Fantasy') or 0), int(hc.get('Science Fiction') or 0)
+            if hf == 0 and hs >= HC_SF_ZERO688: minor = F
         if minor:
             drop = {genre_key(minor)} | (leaves[minor] - leaves[F if minor == SF else SF] - WEAK_SF_LEAVES - ({'postapocalyptic'} if lit_ else set()))
             mains = [m for m in mains if m != minor]
@@ -4113,6 +4122,19 @@ def series_genre_fill(ctx, records):
     hcfix_ = {k[len(HCFIX_PREFIX):]: list(v) for k, v in (ctx.get('genre_series_drops') or {}).items()
               if isinstance(k, str) and k.startswith(HCFIX_PREFIX) and isinstance(v, (list, tuple, set))}
     for k_, v_ in hcfix_.items(): sdrops.setdefault(k_, set()).update(str(x).lower() for x in v_)
+    # F688 (live rerun 2026-12-15: Second Foundation 'Thriller' / 'Technothrillers', One Word Kill / Dispel Illusion 'Romance', The Lost World
+    # 'Short Stories' - written by this step's rebuild from Audible's cross-listings before the book step's filters dropped them, then kept
+    # as 'existing' genres by both steps): the book step's mark (xlist_gone688, new books) blocks those genres like a series drop - unless
+    # most other volumes of the series carry them without such a mark (xl688_effective). The marks stay like the hcfix ones.
+    xl688_ = {k[len(XL688_PREFIX):]: {str(x).lower() for x in v} for k, v in (ctx.get('genre_series_drops') or {}).items()
+              if isinstance(k, str) and k.startswith(XL688_PREFIX) and isinstance(v, (list, tuple, set))}
+    if xl688_:
+        for r in records:
+            if key_(r) not in xl688_: continue
+            sib688_ = list({id(o): o for x in r['series'] if x.get('name') for o in by_series[(r['lib'], series_key(x['name']))]
+                            if o is not r and sib_ok669(r, o, series_key(x['name']))}.values())
+            eff_ = xl688_effective(xl688_[key_(r)], r, sib688_, xl688_)
+            if eff_: sdrops.setdefault(key_(r), set()).update(eff_)
 
     def series_check():
         """returns True when it removed something (re-run after each fill round: a book that just got 'LitRPG' from its series judges
@@ -4172,6 +4194,7 @@ def series_genre_fill(ctx, records):
         if isinstance(ctx.get('genre_series_drops'), dict):
             ctx['genre_series_drops'].clear(); ctx['genre_series_drops'].update({k: sorted(v) for k, v in sdrops.items()})
             ctx['genre_series_drops'].update({HCFIX_PREFIX + k: sorted(v) for k, v in hcfix_.items()})  # F476: the marks stay
+            ctx['genre_series_drops'].update({XL688_PREFIX + k: sorted(v) for k, v in xl688_.items()})  # F688: the marks stay
         return moved_
 
     series_check()
@@ -6390,3 +6413,72 @@ def sf_xlist687(ladders, summary=''):
             and (nsf >= 2 or any(list(l_)[:1] == ['Literature & Fiction'] and list(l_)[-1:] == ['Classics'] for l_ in lads)) and not RE_THRILL_WORDS687.search(sm): drop.append(mts[0])
     if not drop or len(drop) >= len(lads): return ladders
     return [l_ for l_ in ladders if not (l_ and any(l_ is d_ for d_ in drop))]
+
+
+# F688 (batch 40, live rerun 2026-12-15)
+XL688_PREFIX = 'xl688|'  # genre_series_drops entry: genres only Audible's cross-listings gave a NEW book (the book step's mark, see xlist_gone688)
+_STORY_NODES688 = frozenset({'Anthologies & Short Stories', 'Anthologies', 'Short Stories'})
+RE_STORIES688 = re.compile(r"(?i)\b(?:stories|story\s+collection|collect(?:ion|ed)|antholog\w*|tales|novellas|novelettes|short\s+fiction|vignettes|"
+                           r"erz(?:ä|ae)hlungen|geschichten|kurzgeschichten|sammlung|novellen|anthologie)\b")
+RE_LOVE_DE688 = re.compile(r"(?i)\b(?:liebe\w*|lieb(?:t|st|te|ten)|verlieb\w*|romanze\w*|romantisch\w*|hochzeit\w*|heirat\w*|leidenschaft\w*|"
+                           r"k(?:ü|ue)ss\w*|kuss|ehemann|ehefrau|aff(?:ä|ae)re\w*|sehnsucht|begehr\w*|herzklopfen)\b")
+
+
+def story_xlist688(ladders, text='', summary='', sequences=()):
+    """F688 (live 'The Lost World' = Jurassic Park #2, Crichton's novel: Audible files it under 'Literature & Fiction > Anthologies & Short
+    Stories > Anthologies' and 'Thriller & Suspense > Anthologies & Short Stories' -> 'Short Stories'): on a book Audible numbers in a series
+    (a whole number) whose title / subtitle / summary names no collection ('stories', 'tales', 'anthology', 'Erzählungen' ...), an
+    anthology / short-story shelf is a cross-listing - the ladder is cut before that node (dropped when nothing but umbrella nodes is left).
+    Never when no other ladder would be left; no summary -> unchanged."""
+    lads = [l_ for l_ in ladders or [] if l_]
+    sm = re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
+    if not sm or not any(re.fullmatch(r'0*[1-9]\d{0,3}', str(s_ or '').strip()) for s_ in sequences or ()): return ladders
+    if RE_STORIES688.search(f"{text or ''} | {sm}"): return ladders
+    hit_ = lambda l_: any(str(x_ or '').strip() in _STORY_NODES688 for x_ in l_)
+    if not any(hit_(l_) for l_ in lads) or all(hit_(l_) for l_ in lads): return ladders
+    out = []
+    for l_ in ladders or []:
+        if not l_ or not hit_(l_): out.append(l_); continue
+        i_ = next(i for i, x_ in enumerate(l_) if str(x_ or '').strip() in _STORY_NODES688)
+        cut_ = list(l_[:i_])
+        if [x_ for x_ in cut_ if str(x_ or '').strip() and str(x_ or '').strip() not in UMBRELLA_NODES] and cut_ not in out: out.append(cut_)
+    return out
+
+
+def bare_romance_xl688(genre, text='', summary=''):
+    """F688 (live 'Prinzessin Insomnia & der alptraumfarbene Nachtmahr': Audible.de's bare 'Liebesromane' root next to 'Fantasy > Humor' ->
+    'Romance' on a Zamonien fairy tale): F646 keeps a bare main-genre root next to another fiction ladder; a bare ROMANCE root there is a
+    cross-listing when the title / subtitle / summary (15+ words) names no love story (English RE_ROM_WORDS687, German RE_LOVE_DE688).
+    True = the root goes."""
+    if genre_key(canonical_genre(genre) or genre or '') != 'romance': return False
+    sm = re.sub(r'<[^>]+>', ' ', str(summary or '')).strip()
+    if len(sm.split()) < 15: return False
+    full_ = f"{text or ''} | {sm}"
+    return not (RE_ROM_WORDS687.search(full_) or RE_LOVE_DE688.search(full_))
+
+
+def xlist_gone688(before, after):
+    """F688: genre keys Audible's ORIGINAL ladders (bare roots too) give that none of the ladders left after the cross-listing steps names
+    at all (no node, no context genre) - what a filter took away on purpose ('Thriller' / 'Technothrillers' of Second Foundation's
+    Technothrillers shelf, 'Romance' of One Word Kill's 'Romance > Science Fiction', 'Short Stories' of The Lost World). Sorted list."""
+    def _all(L):
+        L = [l_ for l_ in L or [] if l_]
+        m_, s_, _ = genres_from_audible(L)
+        return {genre_key(g) for g in list(m_) + list(s_) if isinstance(g, str)}
+    seen = _all(after) | {genre_key(canonical_genre(str(x_).strip()) or str(x_).strip()) for l_ in after or [] if l_ for x_ in l_ if str(x_ or '').strip()}
+    return sorted(k for k in _all(before) - seen if k and k not in GENERIC_GENRES and k not in PLACEHOLDER_GENRES643)
+
+
+def xl688_effective(mark, r, sibs, marks):
+    """F688: the genres of a book's cross-listing mark that go - minus the ones most (>= half, 2+) of its series' other volumes carry
+    without such a mark of their own (siblings sharing the same Audible misfiling - One Word Kill / Dispel Illusion 'Romance' - prove
+    nothing). sibs = the series' other volumes (records), marks = {book key: set of marked keys}."""
+    mark = {str(x).lower() for x in mark or ()}
+    if not mark or not sibs: return mark
+    need = max(2, (len(sibs) + 1) // 2)
+    keep = set()
+    for k in mark:
+        n = sum(1 for o in sibs if k in {genre_key(g) for g in o.get('genres') or [] if isinstance(g, str)}
+                and k not in marks.get(f"{o['lib']}_{o['id']}", set()))
+        if n >= need: keep.add(k)
+    return mark - keep

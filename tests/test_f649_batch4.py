@@ -163,10 +163,12 @@ def test_hardcover_genre_votes_kept_in_cache(monkeypatch):
     assert A.hc_cache_entry('k', {'id': 5, 'slug': 's'})['gva'] == e['gva']
     assert 'gva' not in A.hc_cache_entry('k', {'id': 6, 'slug': 't'})
     assert A.hc_cache_entry('k', {'id': 5, 'slug': 's', 'genre_votes': []})['gva'] == []
-    # no genre decision reads it except F666b (confirms an import genre Audible does not give): the series task's votes come from 'gv' only
+    # no genre decision reads it except F666b (confirms an import genre Audible does not give) and F688 (a genre the readers vote is no
+    # cross-listing mark - it only KEEPS genres): the series task's votes come from 'gv' only
     src = open(A.__file__, encoding='utf-8').read()
     uses = [l for l in src.splitlines() if 'gva' in l and 'def ' not in l and not l.strip().startswith('#')]
-    assert all('hc_confirmed_genres666b' in l or "e['gva']" in l or 'gva_' in l or "old.get('gva')" in l or "old['gva']" in l for l in uses), uses
+    assert all('hc_confirmed_genres666b' in l or "e['gva']" in l or 'gva_' in l or "old.get('gva')" in l or "old['gva']" in l
+               or 'gva688_' in l for l in uses), uses
 
 
 def test_prefix_cut_fiction_only():

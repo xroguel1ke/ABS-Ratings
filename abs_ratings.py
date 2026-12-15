@@ -1152,6 +1152,20 @@ def narrator_coauthor665(name, narrators, aud_asin=None, hc=None):
     return None
 
 
+def stale_coauthor688(cur, last, narrators, aud_asin=None, hc=None):
+    """F688 (live rerun 2026-12-15: 'Tesla' kept 'Cassandra Campbell', 'Long Walk to Freedom' 'Sharon Gelman'): an Audible co-author OUR
+    earlier run added (the last authors write = source 'audible_meta', the name new there) that narrator_coauthor665 refuses now (a
+    narrator of the book / in the library, not credited on the cross-checked Hardcover entry) goes - F665 only stopped NEW adds, the
+    already added name stayed (Audible still credits it, so F666 A / F674 never touch it). Returns the names to remove; at least one
+    author stays."""
+    cur_ = [str(a_ or '').strip() for a_ in cur or [] if str(a_ or '').strip()]
+    if len(cur_) < 2 or not isinstance(last, dict) or str(last.get('source') or '') != 'audible_meta': return []
+    nm_ = lambda L: {name_key(x.get('name') if isinstance(x, dict) else x) for x in (L if isinstance(L, list) else []) if x}
+    added_ = nm_(last.get('new')) - nm_(last.get('old')) - {''}
+    x_ = [a_ for a_ in cur_ if name_key(a_) in added_ and narrator_coauthor665(a_, narrators, aud_asin, hc)]
+    return x_ if x_ and len(x_) < len(cur_) else []
+
+
 # F665 (live import 2026-12-12 'How to Die in Space': narrator 'Paul M. Sutter' (= the author) replaced by Audible's 'Paul M. Sutter PhD'):
 # an academic degree after a narrator's name is no part of it (the author step keeps 'Paul M. Sutter' too) - capitalised forms only
 RE_NARR_DEGREE665 = re.compile(r'^(?P<n>\S.*?\S)(?:\s*,?\s+(?:Ph\.?\s?D\.?|PhD|M\.D\.|MD|DPhil|D\.Phil\.?|EdD|Ed\.D\.|PsyD|Psy\.D\.?|DDS|DVM|MSc|MBA|JD|J\.D\.|RN|LCSW|MPH))+\.?\s*$')
@@ -6868,6 +6882,7 @@ def audible_result(p, asin, domain):
     # Convert to the 'meta_raw' shape the metadata sync already understands
     categories = []
     ladders = [l.get('ladder') or [] for l in (p.get('category_ladders') or [])]
+    orig688_ = [[map_genre(x.get('name'), domain) or '' for x in l_ if isinstance(x, dict)] for l_ in ladders]  # F688: every ladder Audible gave (bare roots too)
     if any(len(l) >= 2 for l in ladders):
         bare_ = [l for l in ladders if len(l) < 2]
         ladders = [l for l in ladders if len(l) >= 2]  # skip bare top-level categories
@@ -6881,7 +6896,11 @@ def audible_result(p, asin, domain):
         # 'Romance' / 'Liebesromane' root was skipped): the bare main-genre root also stays next to another FICTION ladder of the book
         if bare_ and (any(_fl646(l_) for l_ in _ml646) or all(_gk643(g_) in _ph643 for g_ in _rg643(['Audiobook'], _ml646, 6, set()) if isinstance(g_, str))):
             ladders += [l_ for l_ in bare_ if l_ and isinstance(l_[0], dict) and _gk643(_cg643(map_genre(l_[0].get('name'), domain) or '') or '') in _mg643
-                        and not (map_genre(l_[0].get('name'), domain) in __import__('abs_series').UMBRELLA_NODES and any(_fl646(x_) for x_ in _ml646))]  # F646: no bare 'Comedy & Humor'
+                        and not (map_genre(l_[0].get('name'), domain) in __import__('abs_series').UMBRELLA_NODES and any(_fl646(x_) for x_ in _ml646))  # F646: no bare 'Comedy & Humor'
+                        # F688: a bare Romance root next to a fiction ladder needs a love story in the title / summary (abs_series.bare_romance_xl688)
+                        and not (any(_fl646(x_) for x_ in _ml646) and __import__('abs_series').bare_romance_xl688(
+                            map_genre(l_[0].get('name'), domain), f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                            p.get('publisher_summary') or p.get('merchandising_summary') or ''))]
         # F648 (corpus review 2026-12-11 h2 #295, 'A Brief History of Leather': bare 'History' next to 'Computers & Technology > History &
         # Culture > History' ended as 'Computers & Technology; History & Culture'): a bare NON-FICTION main root (History, Biographies &
         # Memoirs - NF_MAIN646) stays on a book without any fiction ladder when the book confirms it (abs_series.bare_nf_main648: another
@@ -6957,6 +6976,10 @@ def audible_result(p, asin, domain):
     lv687_ = [list(l_) for l_ in res['meta_raw']['ladders']]
     if str(p.get('language') or 'english').strip().lower() == 'english':  # the word lists are English ('Der Schwarm' keeps its Technothrillers)
         res['meta_raw']['ladders'] = __import__('abs_series').sf_xlist687(res['meta_raw']['ladders'], p.get('publisher_summary') or p.get('merchandising_summary') or '')
+    # F688: an anthology / short-story shelf on a numbered series novel whose text names no collection (abs_series.story_xlist688)
+    res['meta_raw']['ladders'] = __import__('abs_series').story_xlist688(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
+                                                                          p.get('publisher_summary') or p.get('merchandising_summary') or '',
+                                                                          [s_.get('sequence') for s_ in (p.get('series') or []) if isinstance(s_, dict)])
     if (dr687_ := [l_ for l_ in lv687_ if l_ not in res['meta_raw']['ladders']]):  # the dropped shelves' leaves leave the categories too
         keep687_ = {(l_ or [''])[-1] for l_ in res['meta_raw']['ladders']}
         res['meta_raw']['categories'] = [c_ for c_ in res['meta_raw'].get('categories') or [] if (map_genre(c_.get('name'), domain) or '') in keep687_
@@ -7013,6 +7036,8 @@ def audible_result(p, asin, domain):
     # F676: a novel whose theme shelves give only theme genres ('City Life') -> + Literary Fiction (abs_series.genre_fix676)
     res['meta_raw']['ladders'] = __import__('abs_series').genre_fix676(res['meta_raw']['ladders'], f"{p.get('title') or ''} | {p.get('subtitle') or ''}",
                                                                         f"{p.get('publisher_summary') or ''} | {p.get('merchandising_summary') or ''}")
+    # F688: the genres only the dropped cross-listings gave (abs_series.xlist_gone688) - the book step marks them on new books
+    res['meta_raw']['xl688'] = __import__('abs_series').xlist_gone688(orig688_, res['meta_raw']['ladders'])
     note_series(p.get('series'))
     return res
 
@@ -11519,6 +11544,49 @@ RE_EDITION_HEAD = re.compile(r"(?i)^\(\s*[^()]*\b(?:edition|anniversary)\b[^()]*
 RE_DESC_HEAD = re.compile(r"(?i)^(?:an?|the)\s+(?:(?:[\w'\u2019-]+\s+){1,3}novel|(?:[\w'\u2019-]+\s+){0,3}?(?:history|story|account|biography|memoir|guide|companion|retelling))\s+of\s+\S")
 
 
+_SMALL688 = frozenset({'der', 'die', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einer', 'eines', 'einem', 'einen', 'und', 'oder', 'im', 'in', 'am',
+                        'an', 'auf', 'aus', 'bei', 'mit', 'von', 'vom', 'zu', 'zum', 'zur', 'für', 'the', 'a', 'an', 'and', 'or', 'of', 'in', 'on',
+                        'at', 'to', 'for', 'by', 'with', 'from', 'le', 'la', 'les', 'et', 'de', 'du', 'el', 'y'})
+_AMP688 = frozenset({'&', 'und', 'and', 'et', 'y'})
+
+
+def amp_case_only688(cur, new):
+    """F688 (live 'Rumo & die Wunder im Dunkeln' -> 'Rumo und Die Wunder im Dunkeln'): the two titles are the same words except '&' against
+    'und' / 'and' and small words (articles, prepositions, conjunctions) Audible capitalises mid-title - no better title. Audible writing a
+    capitalised small word in lower case ('And The' -> 'and the') is a real fix (False); a current title in capitals or in lower case only
+    (file-name junk) is no such case either (Audible's spelling wins there)."""
+    a_, b_ = str(cur or '').strip(), str(new or '').strip()
+    if not a_ or not b_ or a_ == b_ or a_.isupper() or a_.islower(): return False
+    ta_, tb_ = re.findall(r"&|[^\W_]+(?:['’][^\W_]+)*", a_), re.findall(r"&|[^\W_]+(?:['’][^\W_]+)*", b_)
+    if len(ta_) != len(tb_) or re.sub(r"[\w&\s'’]", '', a_) != re.sub(r"[\w&\s'’]", '', b_): return False
+    diff_ = False
+    for x_, y_ in zip(ta_, tb_):
+        if x_ == y_: continue
+        if x_.lower() in _AMP688 and y_.lower() in _AMP688 and '&' in (x_, y_): diff_ = True; continue
+        if x_.lower() == y_.lower() and x_.lower() in _SMALL688 and x_.islower(): diff_ = True; continue  # Audible capitalises it ('Die')
+        return False
+    return diff_
+
+
+def series_label_write688(sub, lib_id=None, key=None, series=None):
+    """F688 (live rerun 2026-12-15: 'Tinker, Tailor, Soldier, Spy' = George Smiley #5 got Audible's subtitle 'The Karla Trilogy, Book 1' in
+    three runs - an ABS scan / hand fix cleared it in between): a NEW book does not TAKE a series-label subtitle ('<Name>, Book N', 'Book N
+    of the <Name>', 'A Novel in the <Name> Series') whose series is none of the book's series - neither ABS's nor one Audible lists for this
+    product (series = both, dicts or names). A label of a listed (sub-)series is left to the existing rules (F463 / F584: Confessor's
+    'Chainfire Trilogy, Part 3'); a label the book has already stays (F373 / F374); F472 real subtitles in label form and F594's library
+    sub-series form are no labels here. True = not written."""
+    from abs_series import _same_series_name as _ssn
+    s_ = str(sub or '').strip()
+    if not s_ or not RE_SERIES_LABEL_SUB.fullmatch(s_) or label_subtitle_keep(s_) is not None: return False
+    m_ = (re.match(r'(?i)^an?\s+novel\s+(?:in|of)\s+the\s+(.{2,60}?)\s+series\b', s_)
+          or re.match(r'(?i)^(?:book|volume|vol\.?|part)\s*\d+(?:\.\d+)?\s+(?:of|in)\s+(?:the\s+)?(.{2,60}?)(?:\s+series)?$', s_)
+          or re.match(r'(?i)^(.{2,90}?),\s*(?:book|volume|vol\.?|part|band|teil)\s*\S+$', s_))
+    if not m_: return False
+    names_ = [str((x.get('name') or x.get('title')) if isinstance(x, dict) else x or '').strip() for x in series or []]
+    if any(n_ and (_ssn(m_.group(1), n_) or _ssn(n_, m_.group(1))) for n_ in names_): return False
+    return not (lib_id and key and subseries_form594(lib_id, key, [x for x in series or [] if isinstance(x, dict)], s_))
+
+
 def label_subtitle_keep(sub):
     """F472: what a series-label-shaped subtitle keeps - None = only a label (it goes), else the real subtitle: the whole text for an
     edition note or a descriptive phrase before ', Volume One', only the phrase before ': <label>' ('The Epic Novel of the Founding of Hong
@@ -12890,6 +12958,10 @@ def process_queue(work_queue, history, failed, recheck):
                                       # Audible's subtitle is in capitals too (3+ words) - the whole book is written so, no acronym title
                                       or (aud_sub and caps_title654(aud_sub, lang679_) and caps_title654(new_t, lang679_, min_words=2))):
                             new_t, caps655_ = ct654_, True  # F654: a KDP title in capitals -> title case (English, 3+ words)
+                        if new_t and new_t != cur_ and amp_case_only688(cur_, new_t):
+                            # F688 (live 'Rumo & die Wunder im Dunkeln' -> Audible.de's 'Rumo und Die Wunder im Dunkeln'): the same title
+                            logging.info(f"        ⏭️ Title kept: Audible's '{new_t}' only differs in '&' / 'and' or the case of a small word")
+                            new_t = cur_
                         if new_t and new_t != title:
                             if 'lock_title' in tags: logging.info(f"        🔒 Title Update Skipped (Locked): '{new_t}'")
                             else:
@@ -12957,9 +13029,12 @@ def process_queue(work_queue, history, failed, recheck):
                         if nb_s_ and not meta.get('subtitle') and 'lock_subtitle' not in tags and 'lock_title' not in tags \
                                 and normalize_title_text(nb_s_) != normalize_title_text(new_t or title) \
                                 and not re.match(rf"(?i){re.escape(nb_s_.strip())}\s*:\s+\S", (new_t or title or '').strip()) \
-                                and not series_prefix_title(new_t or title, nb_s_, aud_ser_):  # F460: 'The Dark Tower I - The Gunslinger' holds it; F663: 'SCA' on 'SCA: A Program of Recovery'
+                                and not series_prefix_title(new_t or title, nb_s_, aud_ser_) \
+                                and not series_label_write688(nb_s_, lib_id, key, aud_ser_ + list(md_raw.get('series') or [])):  # F460: 'The Dark Tower I - The Gunslinger' holds it; F663: 'SCA' on 'SCA: A Program of Recovery'
                             abs_updates['subtitle'] = nb_s_
                             log_updates.append(f"Subtitle: '' -> '{nb_s_}' (new book)")
+                        elif nb_s_ and not meta.get('subtitle') and series_label_write688(nb_s_, lib_id, key, aud_ser_ + list(md_raw.get('series') or [])):
+                            logging.info(f"        ⏭️ Audible's subtitle '{nb_s_}' not taken: a label of a series this book is not listed in")
                         # F642 (corpus test 2026-12-11): a new book's subtitle from the file tag / ABS's match gets the same shop cut as
                         # Audible's ('Roman | Österreichischer Buchpreis 2022', 'X (Second Edition)', '... [English translation]')
                         from abs_series import shop_cut642 as _sc642
@@ -13873,11 +13948,11 @@ def process_queue(work_queue, history, failed, recheck):
                         lads_ = md_raw.get('ladders') or []
                         # F420 (user 2026-12-03: ABS stops reading the file tags - LitRPG / Light Novel came only from them on most books): from
                         # Audible's title, subtitle, series names, summary and publisher and from Hardcover's votes of an earlier run ('gv')
-                        hint_g_ = [g_ for g_ in _ghints([title, meta.get('subtitle'), aud_data.get('title_raw'), aud_data.get('subtitle_raw')]
-                                                        + [s_.get('name') for s_ in (md_raw.get('series') or []) + (meta.get('series') or []) if isinstance(s_, dict)],
-                                                        aud_data.get('summary'), (md_raw.get('publisher') or {}).get('name') or meta.get('publisher'),
-                                                        GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv'), lads_, current_genres, numbered=bool(md_raw.get('series')))
-                                   if _gk(g_) not in {_gk(x) for x in current_genres if isinstance(x, str)} | user_dropped(key, 'genres')]
+                        hint_all688_ = _ghints([title, meta.get('subtitle'), aud_data.get('title_raw'), aud_data.get('subtitle_raw')]
+                                               + [s_.get('name') for s_ in (md_raw.get('series') or []) + (meta.get('series') or []) if isinstance(s_, dict)],
+                                               aud_data.get('summary'), (md_raw.get('publisher') or {}).get('name') or meta.get('publisher'),
+                                               GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv'), lads_, current_genres, numbered=bool(md_raw.get('series')))
+                        hint_g_ = [g_ for g_ in hint_all688_ if _gk(g_) not in {_gk(x) for x in current_genres if isinstance(x, str)} | user_dropped(key, 'genres')]
                         cur_h_ = hint_g_ + list(current_genres)
                         _TL.gone666b = {}  # F666b (per thread = per book): no list of the previous book
                         if new_book and current_genres and not item.get('_manual_trigger') and (md_raw.get('ladders') or new_genres_list) \
@@ -13885,7 +13960,9 @@ def process_queue(work_queue, history, failed, recheck):
                             # F666 A (user 2026-12-13): a NEW book's genres from ABS's own match / the file tags that the VERIFIED Audible
                             # edition does not give are no 'existing specific genres' - only Audible's (ladders, categories, hints) count
                             from abs_series import canonical_genre as _cg666
-                            aud_g666_ = {_gk(x) for x in new_genres_list if isinstance(x, str)} \
+                            # F688 (live 'Dual Class 2' / 'Dual Class 3' lost 'LitRPG' - the summary says 'this LitRPG Adventure'): the hint
+                            # genres this book's own evidence gives count as Audible's too - also the ones it has already (hint_g_ leaves them out)
+                            aud_g666_ = {_gk(x) for x in new_genres_list if isinstance(x, str)} | {_gk(x) for x in hint_all688_ if isinstance(x, str)} \
                                 | {_gk(c_) for l_ in (md_raw.get('ladders') or []) for n_ in (l_ or []) if (c_ := _cg666(str(n_ or '')))}
                             gone666_ = [g_ for g_ in current_genres if isinstance(g_, str) and _gk(g_) not in aud_g666_
                                         and _gk(g_) not in __import__('abs_series').PLACEHOLDER_GENRES643]  # 'Audiobook': the rebuild drops it anyway
@@ -13913,6 +13990,18 @@ def process_queue(work_queue, history, failed, recheck):
                                 GENRE_LADDERS[key] = lads_
                                 if drop_: GENRE_DROPS[key] = sorted(drop_)
                                 else: GENRE_DROPS.pop(key, None)
+                            if new_book and 'xl688' in md_raw:
+                                # F688 (live rerun 2026-12-15: Second Foundation kept 'Thriller' / 'Technothrillers', One Word Kill 'Romance' -
+                                # the series task wrote them from shelves F687 drops now, and both steps kept them as existing genres): the
+                                # genres only Audible's dropped cross-listings give are marked; the series task blocks them unless the series'
+                                # other volumes carry them. Hardcover's readers voting a genre keep it (no ping-pong with the Hardcover fill)
+                                from abs_series import XL688_PREFIX as _xlp
+                                gva688_ = (HC_CACHE.get(key) or {}).get('gva')
+                                xl688_ = {str(x_).lower() for x_ in md_raw.get('xl688') or ()} \
+                                    - {_gk(_cg(t_) or t_) for t_ in hc_voted_genres(gva688_)} - {_gk(g_) for g_ in hc_confirmed_genres666b(sorted(md_raw.get('xl688') or ()), gva688_)}
+                                with IO_LOCK:
+                                    if xl688_: GENRE_SERIES_DROPS[_xlp + key] = sorted(xl688_)
+                                    else: GENRE_SERIES_DROPS.pop(_xlp + key, None)
                             new_genres_list = list(dict.fromkeys(new_genres_list + m_ + sp_))
                             # F664: the writing leaves only where the rebuild kept them (a book ABOUT writing - writing_ladders664), never
                             # from Audible's raw category list ('Der Untertan' / 'Die Panne': Klassiker + 'Sprache, Vokabeln & Grammatik')
@@ -15594,6 +15683,16 @@ def process_queue(work_queue, history, failed, recheck):
                         if abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new674_]}, {'authors': [{'name': n_} for n_ in base674_]}, 'audible_meta'):
                             auth_wr_ = True
                             logging.info(f"        👥 Authors: {base674_} -> {new674_} (the narrator; not credited as author on Audible / Hardcover){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                if new_book and not auth_wr_ and hc_data and hc_data.get('_cc_ok') and 'lock_authors' not in tags and not item.get('_manual_trigger'):
+                    # F688: a narrator / producer our earlier run added as co-author goes again (stale_coauthor688; F665 refuses it now)
+                    base688_ = [x.get('name') if isinstance(x, dict) else x for x in (meta.get('authors') or [])]
+                    nar688_ = list(meta.get('narrators') or []) + list(folder_narrators(item_data) or []) + list((aud_data or {}).get('narrators_raw') or [])
+                    if (x688_ := stale_coauthor688(base688_, journal_last(key, 'authors'), nar688_, (aud_data or {}).get('authors_asin'), hc_data)):
+                        new688_ = [a_ for a_ in base688_ if a_ not in x688_]
+                        if abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new688_]}, {'authors': [{'name': n_} for n_ in base688_]}, 'audible_meta'):
+                            auth_wr_ = True
+                            logging.info(f"        👥 Authors: {base688_} -> {new688_} (added by an earlier run; {', '.join(x688_)} is no co-author: "
+                                         f"{narrator_coauthor665(x688_[0], nar688_, (aud_data or {}).get('authors_asin'), hc_data)}){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                 if lib_ok_ and not auth_wr_ and aud_data and aud_data.get('meta_raw') and not skip_meta and not aud_data.get('related_edition') \
                         and 'authors' not in abs_updates and 'lock_authors' not in tags \
                         and not folder_lead659(item_data, list(authors)) \
