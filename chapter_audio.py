@@ -613,6 +613,16 @@ def realign_on_marks(abs_chs, file_chs, dur, spread=5.0, max_off=120.0, need=0.9
 LOOSE_SECONDS = 60.0  # = abs_ratings.CH_LOOSE_SECONDS (user rule 2026-11-10: a file within 60 s of Audible's list takes it as it is)
 
 
+def trailing_silence(sil, dur, gap=8.0, edge=2.0):
+    """F692 (B0145UL4MI 'The Force Awakens': 256 s of silence after the outro made the file +249 s - 'another recording', 0 chapters):
+    seconds of silence at the END of the file - pauses reaching the end (within edge s), chained across sounds of <= gap s."""
+    end, tail = dur, 0.0
+    for a, b in sorted(sil or [], reverse=True):
+        if b < end - (edge if end == dur else gap): break
+        tail = dur - a; end = a
+    return tail
+
+
 def loose_chapters(abs_chs, dur, aud, sil, max_diff=LOOSE_SECONDS):
     """Last resort for a VERIFIED recording (the caller checked narrator + runtime) whose own chapters are unusable (none, one, or file
     parts hours apart) and whose pauses prove nothing (chapter breaks without long pauses - Snow Crash, Foxglove Summer, Death of Kings
@@ -623,6 +633,7 @@ def loose_chapters(abs_chs, dur, aud, sil, max_diff=LOOSE_SECONDS):
     if not chs or len(chs) < 4: return None, "Audible lists too few chapters"
     if len(abs_chs or []) > 1 and dur / len(abs_chs) <= 3 * 3600: return None, "the file has chapters of its own"
     diff = dur - sum(float(c[1]) for c in chs)
+    if diff > max_diff and abs(diff - (tail_ := trailing_silence(sil, dur))) <= max_diff: diff -= tail_  # F692: silence padding at the end
     if abs(diff) > max_diff: return None, f"length differs from Audible's chapter list by {diff:+.0f} s"
     marks = _marks(sil or [], 0.5)
     starts, moved = [], 0

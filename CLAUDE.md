@@ -856,7 +856,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   year_backfill690() as a library pass before the series task (all listed books the per-book part did not do; LISTING690 from
   note_listing_item). lock_year and user_year666 (hand-set years) block both. Journal sources 'year_wikidata' / 'year_hc_ol' (abs_undo
   --field publishedYear; an undone value is never written again - abs_update rule). WRITES: books added in the last NEW_BOOK_DAYS
-  always; library books ONLY with YEAR_WD_LIBRARY=true (default false - the user sees the dry list first). Cache DATA_DIR/year_cache.json
+  always; library books ONLY with YEAR_WD_LIBRARY=true (F693: default TRUE since the user OK of 2026-12-15; false = new books only). Cache DATA_DIR/year_cache.json
   (key -> sig = ABS title + surnames, 'wd' candidates [{q, l, y, s}], 'ol', timestamps; merged with the file on save, saved in dry runs
   too): a positive answer is kept 365 days, a negative one re-asked after 60; a failed request (network, HTTP error, timeout) caches
   NOTHING and changes nothing (no notification); 403 / 429 or 3 failures in a row pause the lookups for the run. YEAR_LOOKUPS_PER_RUN
@@ -872,6 +872,101 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   match -> F689 Hardcover); no year from (1)/(2): Tesla: Man Out of Time, Endurance (Lansing), Dual Class (F689 / Audible decide; the
   library has 1981 / 1959 already). The five earlier Wikidata misses of the eval run were transient errors (answered on retry).
   tests/test_f690_year_wikidata.py (fixtures/f690/rec: 5 recorded answers for the offline replay test).
+  F692 (batch 43, user decisions 2026-12-15, Star Wars import review). FRANCHISE SERIES (abs_series franchise_*692): Audible's
+  catch-all series of a franchise ('Star Wars' #55 on The Force Awakens, #10 Master & Apprentice, #4 Light of the Jedi - also from chain
+  folders 'Author/Star Wars/04 - Title' -; 'Star Wars: Legends', 'Star Wars (Zahn)', 'Star Wars: Disney Canon Novels') is no real
+  series. A book gets its real sub-series FIRST, named '<Franchise>: <Sub-series>' with its number ('Star Wars - The Thrawn Trilogy -
+  Legends' -> 'Star Wars: The Thrawn Trilogy', 'The Hand of Thrawn Duology' -> 'The Hand of Thrawn', 'Darth Bane Trilogy' -> 'Darth
+  Bane', 'A Clone Wars Novel' -> 'Clone Wars', '... Series' suffix off), then ONE UNNUMBERED umbrella LAST (ABS shows the first series
+  on the card): 'Star Wars' for canon, 'Star Wars Legends' for Legends books; a standalone gets only the umbrella; 'Star Wars (Zahn)'
+  goes. Canon / Legends (franchise_kind692): 'Legends' in a series name (own / Audible: 'Star Wars: Legends', '... - Legends') or in title /
+  subtitle (the 'Star Wars Legends' banner) -> Legends; Audible's NUMBERED catch-all 'Star Wars' #N (Disney's list) -> canon; else the
+  first-publication year <= 2013 -> Legends, >= 2014 -> canon; nothing -> canon ('default'). FRANCHISE_UMBRELLA_MODE: 'split' (default),
+  'single' (both 'Star Wars'), 'none' (no umbrella). HARD RULE (user): an umbrella NEVER carries a number - abs_update strips it for
+  every write (strip_umbrella_numbers692; a write that would only number it is dropped), fill_folder_numbers / fill_from_subseries /
+  fill_folder_series skip umbrellas, find_merges ignores franchise names (franchise_books692 owns them - no merge ping-pong with
+  Audible's 'Star Wars: Legends'), write_series_index / the report's gaps / SERIES_BOOKS (missing volumes) leave umbrellas out
+  (umbrella_series692). An ABS rescan that reads 'Star Wars/55 - ...' from a folder again is corrected by the next run.
+  Scope (user): ONLY the franchises of FRANCHISE_UMBRELLAS (env, '|'-separated, default 'Star Wars|Star Wars: Legends|Star Wars
+  Legends|Star Wars (Zahn)'; '' = off) - Discworld 1-41, Horus Heresy etc. stay. Titles lose franchise decorations ('Star Wars: The Old
+  Republic: Revan' -> 'Revan', 'Shatterpoint: Star Wars Legends', 'Vision of the Future: Star Wars (The Hand of Thrawn)', 'The Rising
+  Storm (The High Republic)', "Star Wars Queen's Peril", 'Life Debt - Aftermath, Book 2', '(Unabridged)' tail); a LEADING sub-series name
+  only after the franchise name or with 'Book N' ('From a Certain Point of View: Return of the Jedi' stays; '... Series' names are never
+  title labels); nothing is cut down to a bare franchise / sub-series name. Subtitles that are only labels ('Star Wars Legends (Darth
+  Maul)', 'The High Republic', 'Book II', 'A Novel of the Old Republic', 'An Alphabet Squadron Novel', '20th Anniversary Edition') -> ''.
+  A text-only match (no franchise series) needs a fiction genre ('Star Wars: The Essential Guide' stays). Numbers: Audible's; a list
+  WITHOUT numbers ('Star Wars: The High Republic') or a volume after all numbered ones (Prequel Era: Battle of Jedha) takes Audible's list
+  position 'sort' (franchise_seq692; series_members.json members now store 'sort' - old entries get it at their next refresh). Book step
+  (after the series-label subtitle clean-up): catch-alls out, the verified product's sub-series in (renamed), umbrella last, title /
+  subtitle cleaned (no write when the book has the value already), a NEW book's title = Audible's cleaned title when >= 0.8 similar
+  ('Star Wars [Masters & Apprentice]'); locks respected. Library pass (series task, before the merge search, journal source
+  'franchise692', abs_undo): the same for every listed franchise book from the cached series lists (a sub-series the cache does not know
+  yet comes with the book step); a subtitle the files carry as tag is not cleared. Hardcover's featured series never fills a catch-all
+  (a sub-series is renamed), the missing-volumes report maps '<Franchise>: <Sub-series>' to Audible's list, the Hardcover subtitle fill
+  never re-adds a franchise label. canonical_genre: '<x> Audiobook(s)' shop shelves ('Star Wars Audiobook') and a listed franchise name
+  are no genres (Audible's "Children's Audiobooks" stays). tools/plaus_rules: flags franchise labels / catch-all series. ROLLOUT on the
+  existing library: an ONLY_ITEMS run of the Star Wars keys (book step) - offline plan of 2026-12-15 in the batch report (45 books).
+  F692 also: (a) foreign_sub692 in hc_title_tail (= both Hardcover subtitle fills): a 2-6-word subtitle that shares no word with the
+  title, has no English / German function word and is mostly Romance word shapes ('Third Girl' + Hardcover's 'Tercera Muchacha'), or a
+  foreign_for_book line, is the title in another language - not taken. (b) trailing silence (B0145UL4MI 'The Force Awakens' 0 chapters:
+  the m4b had no chapters, the file is +249 s = 256 s of silence after the outro, so same_recording failed and the pauses could not prove
+  Audible's 19 long chapters): chapter_audio.trailing_silence(); audio_chapters(same_rec=) in the two 'not verified' chapter branches
+  re-checks runtime +-2 min + narrator (not FILLED_NARR) on the file without its trailing silence (>= 60 s) and then takes Audible's list
+  via loose_chapters, whose length check also leaves the trailing silence out. tests/test_f692_franchise.py, tests/test_f692_umbrella_e2e.py
+  (book step twice + series-task passes twice on The Force Awakens / Darth Plagueis: umbrella unnumbered, no ping-pong, no index / missing-volume entry).
+  F693 (user decisions 2026-12-15, Star Wars import review part 2; on top of F692). NAMING LAW: every sub-series is 'Star Wars: <Series>'
+  with exactly ONE colon (franchise_series692: inner ' - ' / ':' become a space - 'The High Republic - Prequel Era' -> 'Star Wars: The High
+  Republic Prequel Era', 'Thrawn: Ascendancy' -> 'Thrawn Ascendancy'); LEGENDS books (franchise_kind692) name it 'Star Wars Legends:
+  <Series>' ('Star Wars Legends: The Thrawn Trilogy', '... Darth Bane'), canon 'Star Wars: <Series>'; umbrella last as F692. FIXED LISTS (abs_series FIXED_SERIES693,
+  franchise_fixed_series693 after franchise_series_fix692; normalised title + author surname, no author known -> title alone): 'Star Wars:
+  The High Republic Phase I' 1 Light of the Jedi / 2 The Rising Storm / 3 The Fallen Star, '... Phase II' 1 Convergence / 2 The Battle of
+  Jedha / 3 Cataclysm, '... Phase III' 1 The Eye of Darkness / 2 Temptation of the Force / 3 Trials of the Jedi; 'Star Wars: Padmé' 1-3
+  Queen's Shadow / Peril / Hope. Every OTHER High Republic sub-series goes (YA, middle grade, audio dramas, 'Prequel Era', '#0', also from
+  Audible's product list and Hardcover's featured series) -> umbrella only; a book first published before 2020 is never High Republic (Lost
+  Stars 2015 had 'The High Republic (Young Adult)'). Audible's unnumbered film tie-in lines ('Star Wars: The Last Jedi', 'Journey to Star
+  Wars: ...') go (a numbered film-named series stays). 'Journey to Star Wars: <Film>' is a label: title 'Journey to Star Wars: The Last Jedi:
+  The Legends of Luke Skywalker' -> 'The Legends of Luke Skywalker', subtitle 'Journey to Star Wars: The Last Jedi' -> ''. 'From a Certain
+  Point of View: <Film>' keeps its full title (RE_TITLE_SERIES693: never a title label, also without '... Series'). Era labels in titles
+  (LABELS693: 'Star Wars: Bloodline - New Republic' -> 'Bloodline'). RERUNS (known F692 gap): the confirmed product's title ('Star Wars
+  [Masters & Apprentice]' -> 'Master & Apprentice') also on library books / reruns when the title is tool-made - it carried a franchise
+  label now, or it is our own last journal write; never over manual_fields or your applied / review / book-page decisions (abs_update keeps
+  your undo). Genres: genre_dups693 drops 'Western' next to 'Westerns' (audible.com's History > Europe > Western; Lonesome Dove) in
+  _rebuild_genres_core, normalize_genres and every abs_update genre write. Names: inner double spaces collapse ('Daniel José  Older') in
+  Audible's authors_raw / narrators_raw, every non-user abs_update authors / narrators write and find_author_fixes (library author rename).
+  Authors: a NEW book whose every author credit is a company (company_name691, now also '... Library') gets Audible's authors of the verified
+  recording ('Lost Stars': 'Listening Library' -> Claudia Gray; the co-author step had ADDED her next to the publisher). YEAR_WD_LIBRARY
+  default true (F690, user OK). tools/plaus_rules: 'franchise sub-series with more than one colon'. tests/test_f693_star_wars_decisions.py
+  (real import rows Phasma, Thrawn: Alliances, Path of Vengeance, Canto Bight, Bloodline, Lost Stars; book step on Phasma / From a Certain
+  Point of View / Lost Stars / Master & Apprentice rerun).
+  F691 (USER RULE 2026-12-15 'online values always win over file tags someone wrote'; overrides 'fill only when empty' for NEW imports
+  = added within NEW_BOOK_DAYS; library books unchanged). Live triggers: 'Dual Class 3' (B0GST8G2VX, 2026) kept the tag year 2000 - no
+  year branch compares a tag year EARLIER than Audible's release ('✅ No metadata updates necessary'); 'Star Wars [Masters & Apprentice]'
+  (B07FTDBKGZ) kept author + title - its tags named only the publisher ('Random House Audiobooks' as author AND narrator), so F659 called
+  the product unconfirmed and no new-book rule opened (own ASIN, runtime 703 / 702 min). (1) audible_verified691 = audible_verified666 OR
+  the import's own ASIN + runtime +-2 min while every author / narrator credit is a placeholder or a company (names_no_person691 /
+  company_name691: publisher_credit or a company word + the publisher's first word). ver691_ (recent_ only) opens the F416 new-book title
+  rule (first run, new_book - a re-run of a processed book does NOT reopen it: the sibling title branches would be skipped) and lifts
+  unconf659_. (2) ONE final pass online_over_tags691 before Goodreads (after Audible, Hardcover, ISBN, year steps): per field a value
+  that still comes from the tags (tag_origin691: not written this run - _TL.w691 filled by abs_update -, not our / your last journal
+  write (journal_last now also keeps publishedYear / publisher / language), not manual_fields, no lock_<field>) and that the verified
+  edition does not confirm -> Audible's value, journal source 'online691', log '🌐 F691 <field>: <tag> (file tags, unconfirmed) -> <new>
+  (<why>)'; the next run sees a tool value (no ping-pong). Year: confirmed by Audible's release, Hardcover year / edition years
+  (hc_data + HC_CACHE y/ey), cached Wikidata / Open Library years; F690 decided (y690_dec_) / user_year666 / lock_year -> untouched;
+  later than the recording -> Audible's; EARLIER: Hardcover's year when it is within a year before Audible's release, or Audible's
+  release when the whole chain answered without a year (Wikidata asked: none; Hardcover cross-checked without year / not found); else
+  kept + logged (Hardcover dates it earlier -> F689 decides; a source not asked; replay 'Lonesome Dove' 1985: Wikidata off, Hardcover
+  rejected); light novels keep it. Publisher: Audible's (punctuation / case-insensitive compare); an AUDIO publisher in the tags vs a
+  print house on Audible ('Simon & Schuster Audio' / 'Viper', 'HarperAudio' / 'William Morrow Paperbacks': ISBN-10 ASIN and UK
+  listings) is kept (RE_AUDIO_PUB691). Language: Audible's (BOOK_LANGUAGES only). Authors: only when NO tag author is any credit of the
+  product (a role credit by its person: anthology editor 'Shawn Speakman - editor' stays); partial lists stay F666 A3. Narrators: tag
+  names Audible does not credit go when one is Audible's ('Full Cast' / spellings / degree forms stay), none -> Audible's list
+  (narrator_canonical); missing co-narrators are not added (F435 / F629). Not repeated (same principle already): subtitle F666 A1 /
+  F684, series F666 A2 (numbered conflict -> review list, library-sibling backing), genres F666 A4 / F666b, co-authors F666 A3.
+  Kept on purpose: lock_*, manual_fields, user_year666, journaled values (also review / manual decisions), F690 decisions, light-novel
+  years, audio publisher vs print house, folder-number / chain placement checks of F666 A2. Replay (630 real imports, keys_rec4 chunk
+  30, HC_FULL_QUERY, max-chunk-misses 0 = 570 books; base b42_f691base = HEAD, new b42_f691n4): kept_original 20 -> 20, gold field diffs
+  10 -> 10 (7 books), new diffs 4 - all publisher, all Audible's verified recording ('W. W. Norton & Company' -> 'Random House Audio',
+  'Audible, Inc.' -> 'Audible Studios', '..., all rights reserved.' tails). tests/test_f691_online_over_tags.py.
   F686 (user 2026-12-14): a rating source that did not answer (SOURCE_DOWN) is 'normal' info (browser only, no phone push) with plain
   wording 'did not answer this run - skipped, retried automatically next run, nothing to do'. tests/test_f686_source_down_quiet.py.
   F684 (live fix 2026-12-14): the deferred F666 subtitle removal ('Audible's verified edition has none, Hardcover does not back it')

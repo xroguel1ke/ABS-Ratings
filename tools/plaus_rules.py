@@ -102,7 +102,13 @@ def _author_junk(t, a_):
     return bool(re.match(rf'(?i)^\s*{a}\s+[-–]\s+\S', t) or re.search(rf'(?i)\S\s+(?:[-–]|by|von)\s+{a}\s*$', t) or re.search(rf'(?i)[(\[]\s*{a}\s*[)\]]\s*$', t))
 
 
-def check(title, subtitle, authors, series, genres, year, lib_genres=None, today=None, known_genres=None):
+# 2026-12-15 (Star Wars imports: author/narrator 'Random House Audiobooks', 'Shatterpoint: Star Wars Legends', series 'Star Wars' #55)
+PUBLISHER_NAME = re.compile(r"(?i)\b(?:audio\s*books?|audiobooks?|audio|publishing|publishers?|verlag|h(?:ö|oe)rbuch\w*|productions?|random house|penguin|macmillan|harpercollins|simon\s*&\s*schuster|hachette|blackstone|podium|recorded books|brilliance)\b")
+FRANCHISE_LABEL = re.compile(r"(?i)(?::\s*|\(\s*|-\s+)(?:star wars(?: legends)?|legends)\b|\(unabridged\)|\(ungek(?:ü|ue)rzt\)")
+UMBRELLA_SERIES = {'star wars', 'star wars legends', 'star wars zahn'}
+
+
+def check(title, subtitle, authors, series, genres, year, lib_genres=None, today=None, known_genres=None, narrators=None):
     t = title or ''; sub_ = (subtitle or '').strip(); auth = list(authors or []); ser = [(s, q) for s, q in (series or [])]; g = list(genres or [])
     res = []
     if re.search(r'[()\[\]|]', t):
@@ -124,6 +130,14 @@ def check(title, subtitle, authors, series, genres, year, lib_genres=None, today
         pat = 'whole' if norm(s0) == norm(sub_) else shape(re.sub(re.escape(s0), ' SERIES ', sub_, flags=re.I), keep=('series',))
         res.append(('plaus: subtitle names the series', f" / {sub_[:80]} | {ser}", pat))
     if sub_ and norm(sub_) == norm(t): res.append(('plaus: subtitle = title', '', ''))
+    pub_ = [x for x in auth + list(narrators or []) if PUBLISHER_NAME.search(x or '')]
+    if pub_: res.append(('plaus: publisher name as author / narrator', f" | {pub_}", PUBLISHER_NAME.search(pub_[0]).group(0).lower()))
+    if FRANCHISE_LABEL.search(t) or (sub_ and re.search(r'(?i)\bstar wars\b|\blegends\b|anniversary edition', sub_)):
+        res.append(('plaus: franchise / edition label in title or subtitle', f" / {sub_[:60]}", 'label'))
+    umb_ = [(s_, q_) for s_, q_ in ser if norm(s_) in UMBRELLA_SERIES and (q_ or '').strip()]  # F692: unnumbered umbrella 'Star Wars' / 'Star Wars Legends' is wanted, a NUMBER on it is the error
+    if umb_: res.append(('plaus: numbered franchise umbrella series (must be unnumbered)', f" | {umb_}", umb_[0][0].lower()))
+    col_ = [s_ for s_, _q in ser if re.match(r'(?i)star wars\s*:', s_ or '') and (s_ or '').count(':') > 1]  # F693: 'Star Wars: <Series>' = ONE colon
+    if col_: res.append(('plaus: franchise sub-series with more than one colon', f" | {col_}", 'colons'))
     eng_ = [x for x in g if GERMAN_W.search(x)]
     if eng_: res.append(('plaus: German genre', f" | {eng_}", eng_[0]))
     if lib_genres is not None:

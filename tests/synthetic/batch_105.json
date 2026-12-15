@@ -14273,7 +14273,7 @@
    "title": "Star Wars Queen's Peril",
    "note": "synthetic case messy_number_prefix; true product 0593207696",
    "case": "messy_number_prefix",
-   "expect_title": "Star Wars Queen's Peril"
+   "expect_title": "Queen's Peril", "expect_note": "F693 2026-12-15: user wants franchise titles without the Star Wars label"
   },
   "114068f9-142d-4524-b0ef-a349354b5f88_syn-105-en34": {
    "asin": "B0CHFZZKMG",

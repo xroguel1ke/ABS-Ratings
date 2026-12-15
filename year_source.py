@@ -33,8 +33,9 @@ HOSTS = ('query.wikidata.org', 'openlibrary.org')  # net_guard: optional sources
 SIMULATED = bool(os.getenv('RECORD_DIR', '').strip() or os.getenv('REPLAY_DIR', '').strip())
 ENABLED = os.getenv('YEAR_WIKIDATA', 'true').lower() == 'true' and (not SIMULATED or os.getenv('YEAR_REPLAY') == '1')
 LOOKUPS_PER_RUN = int(os.getenv('YEAR_LOOKUPS_PER_RUN', '150') or 0)
-# library books (not added in the last NEW_BOOK_DAYS) get the year only with YEAR_WD_LIBRARY=true - the user sees the dry list first
-LIBRARY_WRITES = os.getenv('YEAR_WD_LIBRARY', 'false').lower() == 'true'
+# library books (not added in the last NEW_BOOK_DAYS) get the year only with YEAR_WD_LIBRARY=true - F693 (user 2026-12-15: library years
+# may be corrected directly): default true, YEAR_WD_LIBRARY=false = new books only
+LIBRARY_WRITES = os.getenv('YEAR_WD_LIBRARY', 'true').lower() == 'true'
 GAP = 0.0 if SIMULATED else float(os.getenv('YEAR_LOOKUP_GAP', '1.1') or 1.1)  # record mode: recorder.py spaces live requests
 NEG_DAYS, POS_DAYS = 60, 365
 MIN_YEAR = 1450

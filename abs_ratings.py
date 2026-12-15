@@ -1326,6 +1326,184 @@ def own_asin_close689(abs_dur, narrators, aud, title, asin):
                 and t_(title) and t_(title) == t_(aud.get('title_raw')))  # ('Paul M. Sutter' = Audible's 'Paul M. Sutter PhD', F665)
 
 
+# F691 (USER RULE 2026-12-15: "sachen die online stehen haben immer vorrang vor irgendwelchen dateitags die irgendeine einzelperson da
+# reingeschrieben hat"): on a NEW import every value that came from the file tags / ABS's own scan is UNCONFIRMED. Live: 'Dual Class 3'
+# (B0GST8G2VX, released 2026) kept the tag year 2000 - no year branch compares an older tag year; 'Star Wars [Masters & Apprentice]'
+# (B07FTDBKGZ) kept the author 'Random House Audiobooks' and its title - the tags named only the publisher (author AND narrator), so the
+# product counted as unconfirmed (F659) and no new-book rule opened although the import's own ASIN + the runtime (702 / 703 min) prove it.
+RE_COMPANY691 = re.compile(r"(?i)\b(?:audio(?:books?)?|books|publishing|publishers?|press|verlag|h(?:ö|oe)rb(?:u|ü)ch(?:er|verlag)?|media|"
+                           r"studios?|productions|publications|entertainment|llc|inc|ltd|gmbh|library)\b")  # F693: + library (Lost Stars: author "Listening Library")
+
+
+def company_name691(name, publishers=()):
+    """F691: a credit that is a company, not a person - the publisher's own name (publisher_credit) or a company word ('Audiobooks', 'Press',
+    'Verlag' ...) whose first word is a publisher's first word ('Random House Audiobooks' next to Audible's 'Random House Audio')."""
+    n_ = str(name or '').strip()
+    if not n_: return False
+    pubs_ = [str(p_).strip() for p_ in publishers or () if isinstance(p_, str) and str(p_).strip()]
+    if any(publisher_credit(n_, p_) for p_ in pubs_): return True
+    if not RE_COMPANY691.search(n_): return False
+    w_ = lambda x_: re.findall(r'[a-z0-9]+', fold_accents(x_).lower())
+    nw_ = w_(n_)
+    return any(nw_ and len(nw_[0]) >= 3 and w_(p_)[:1] == nw_[:1] for p_ in pubs_)
+
+
+def names_no_person691(authors, narrators, publishers=()):
+    """F691: the import names nobody - it has credits, and every author / narrator credit is a placeholder ('Various', 'Full Cast') or a
+    company (the publisher) - so 'no shared narrator / author' is no evidence against the product."""
+    xs_ = [str(x_).strip() for x_ in list(authors or []) + list(narrators or []) if str(x_ or '').strip()]
+    return bool(xs_) and all(name_key(x_) in NARR_PLACEHOLDERS or company_name691(x_, publishers) for x_ in xs_)
+
+
+def audible_verified691(abs_dur, narrators, authors, aud, title=None, asin=None, publishers=()):
+    """F691: the Audible edition is VERIFIED as this recording - audible_verified666 (runtime +-2 min + a shared narrator; F671), or the
+    import's OWN ASIN is the product, the runtime is within 2 min and the import's credits name nobody (names_no_person691: the tags
+    hold only the publisher - Star Wars 'Random House Audiobooks' as author and narrator)."""
+    if not aud: return False
+    if audible_verified666(abs_dur, narrators, aud, title, asin): return True
+    rt_, pub_ = aud.get('runtime_sec'), (aud.get('meta_raw') or {}).get('publisher')
+    return bool(abs_dur and rt_ and abs(abs_dur - rt_) <= 120 and asin and str(asin).strip().upper() == str(aud.get('asin') or '').strip().upper()
+                and names_no_person691(authors, narrators, list(publishers or ()) + [pub_.get('name') if isinstance(pub_, dict) else pub_]))
+
+
+RE_AUDIO_PUB691 = re.compile(r"(?i)audio|audible|h(?:ö|oe)rbuch|h(?:ö|oe)rverlag|\bstudios?\b")  # F691: an audiobook publisher's name
+
+
+def tag_origin691(key, field, cur, tags, written):
+    """F691: the book's current value of this field came from the file tags / ABS's own scan - not written by this tool in this run
+    (written: {field: value} of this run's journaled writes) or before (journal: our last write of the field IS the current value - any
+    source, also your review / manual decisions), not a value you set (manual_fields.json), no lock_<field> tag. Empty = no value."""
+    if listing_value(field, cur) == '': return False
+    if ('lock_year' if field == 'publishedYear' else f'lock_{field}') in (tags or ()): return False
+    if field in (written or {}): return False
+    if field in (MANUAL_FIELDS.get(key) or {}): return False
+    last_ = journal_last(key, field)
+    return not (isinstance(last_, dict) and listing_value(field, last_.get('new')) == listing_value(field, cur))
+
+
+def narr_same691(n, aud_narr):
+    """F691: a narrator name is one of Audible's - the same person key / folded name / a small respelling / the degree form ('PhD')."""
+    k_ = narr_keys([narr_degree665(n)])
+    return bool(k_ & narr_keys([narr_degree665(a_) for a_ in aud_narr])) or any(narr_fold(n) == narr_fold(a_) or narr_variant(n, a_) for a_ in aud_narr)
+
+
+def online_over_tags691(iid, key, title, meta, tags, aud, verified, written, hc_data=None, year_decided=False, user_year=False, hc_answered=False):
+    """F691 (USER RULE 2026-12-15 'online values always win over file tags someone wrote'): the ONE final pass of a NEW import's book step
+    (added within NEW_BOOK_DAYS; called after the Audible, Hardcover and year steps). Per field, a value that still comes from the file
+    tags / ABS's own scan (tag_origin691) and that the verified Audible edition (verified = audible_verified691) does not confirm is
+    replaced by Audible's value - journal source 'online691', log 'F691 <field>: <tag value> (file tags, unconfirmed) -> <value> (<why>)'.
+    The next run sees a value written by the tool and never judges it again (no ping-pong). Fields the existing rules already decide by
+    the same principle are not repeated here: title / subtitle (F416 new-book rule + F666 A1, opened by audible_verified691), series
+    (F666 A2), genres (F666 A4 / F666b), co-authors (F666 A3). Here:
+      publishedYear: kept when Audible's release of this recording, Hardcover's cross-checked year / edition years, or a cached
+        Wikidata / Open Library year confirm it; the first-publication step (F690) decided -> nothing to do. A tag year LATER than this
+        recording -> Audible's release. An EARLIER one is replaced only when the cross-checked Hardcover book dates the book to the
+        recording's time too (its year within a year before Audible's release -> Hardcover's year), or when the whole chain answered
+        without a year (Wikidata asked: no first publication of the work; Hardcover cross-checked without a year or not found -> Audible's
+        release, the chain's last step). Else it stays (logged): Hardcover dates the book earlier (the F689 steps decide), or a source
+        was not asked this run (replay 'Lonesome Dove' 1985: Wikidata off, Hardcover's hit rejected - Audible's 2022 release is no first
+        publication); light novels keep it (the Japanese original's year).
+      publisher / language: Audible's of the verified recording (language only a BOOK_LANGUAGES one); an audio publisher in the tags
+        stays when Audible's listing names a print house ('Simon & Schuster Audio' vs 'Viper').
+      authors: replaced only when NO tag author is one of Audible's real authors (a publisher, the narrator, junk); partial lists are F666 A3.
+      narrators: tag names Audible does not credit for this recording go when at least one is Audible's ('Full Cast' and spellings of
+        Audible's names stay - library convention F370 / F431 / F618); none of them -> Audible's list. Missing co-narrators are not added
+        (F435 / F629 need the folder / the series' casts).
+    Returns {field: value} of what was written."""
+    if not aud or not aud.get('meta_raw') or not verified: return {}
+    md_, written = aud['meta_raw'], written or {}
+    out_, log_ = {}, []
+    sh_ = lambda v_: ', '.join(x_.get('name') if isinstance(x_, dict) else str(x_) for x_ in v_) if isinstance(v_, list) else str(v_)
+
+    def put_(f_, old_, new_, why_):
+        out_[f_] = new_
+        log_.append(f"F691 {f_}: '{sh_(old_)}' (file tags, unconfirmed) -> '{sh_(new_)}' ({why_})")
+
+    # publishedYear
+    ay_ = parse_release_year(md_.get('releaseDate'))
+    y_ = str(meta.get('publishedYear') or '').strip()
+    if ay_ and not year_decided and not user_year and tag_origin691(key, 'publishedYear', y_, tags, written) \
+            and (cy_ := re.fullmatch(r'(\d{4})', y_)) and int(cy_.group(1)) != int(ay_):
+        cy_ = int(cy_.group(1))
+        ys_ = YS.cached(key) or {}
+        conf_ = {int(ay_)}
+        for h_ in (hc_data or {}, HC_CACHE.get(key) or {}):
+            hy_ = h_.get('year') or h_.get('y')
+            if str(hy_ or '').strip().isdigit(): conf_.add(int(hy_))
+            conf_.update(int(e_) for e_ in (h_.get('edition_years') or h_.get('ey') or []) if str(e_).isdigit())
+        conf_.update(int(v_) for w_ in ys_.get('wd') or [] for v_ in list(w_.get('y') or []) + list(w_.get('s') or []) if str(v_).isdigit())
+        if isinstance(ys_.get('ol'), dict) and str(ys_['ol'].get('y') or '').isdigit(): conf_.add(int(ys_['ol']['y']))
+        hy_ = int((hc_data or {}).get('year')) if str((hc_data or {}).get('year') or '').strip().isdigit() else None
+        if cy_ in conf_: pass
+        elif cy_ > int(ay_):  # the book cannot be younger than this recording
+            put_('publishedYear', y_, str(ay_), "later than Audible's release of this recording")
+        elif is_light_novel(meta.get('genres'), hc_data, titles=(title, aud.get('title_raw')), publisher=meta.get('publisher')):
+            pass  # a light novel's tag year can be the Japanese original's (F689 light-novel year rules)
+        elif hy_ and int(ay_) - 1 <= hy_ <= int(ay_):
+            # an EARLIER tag year is only replaced when the cross-checked Hardcover book dates the book to this recording's time too
+            # (Dual Class 3: 2000 vs Audible / Hardcover 2026); a book Hardcover does not know or dates earlier keeps it (realimp
+            # 'Lonesome Dove' 1985: Hardcover's hit was rejected - Audible's 2022 release is no first publication)
+            put_('publishedYear', y_, str(hy_), f"Hardcover's cross-checked book ({hy_}) and Audible's release of this recording ({ay_}) - no source has {cy_}")
+        elif not hy_ and hc_answered and 'wd' in ys_ and not YS.wd_year(ys_.get('wd'), ay_)[0]:
+            # the whole first-publication chain answered without a year: Wikidata knows no first publication of the work, Hardcover
+            # (cross-checked or not found) gives none -> its last step, Audible's release of this recording (Dual Class 3 live: 2000 -> 2026)
+            put_('publishedYear', y_, str(ay_), "Wikidata and Hardcover give no first publication: Audible's release of this recording, the chain's last step")
+        else:
+            logging.info(f"        ℹ️ F691 year: no online source has the tag year {cy_}, but none dates the book to this recording's time either "
+                         f"(Audible's recording {ay_}{f', Hardcover {hy_}' if hy_ else ', no cross-checked Hardcover book' if not hc_data else ', Hardcover without a year'}) - kept")
+
+    # publisher
+    pa_ = md_.get('publisher')
+    pa_ = re.sub(r'\s+', ' ', html_lib.unescape(str((pa_.get('name') if isinstance(pa_, dict) else pa_) or ''))).strip()
+    p_ = str(meta.get('publisher') or '').strip()
+    pk_ = lambda x_: re.sub(r'[^a-z0-9]', '', fold_accents(html_lib.unescape(x_)).lower())
+    if pa_ and not placeholder_publisher(pa_) and tag_origin691(key, 'publisher', p_, tags, written) and pk_(p_) != pk_(pa_):
+        if RE_AUDIO_PUB691.search(p_) and not RE_AUDIO_PUB691.search(pa_):
+            # realimp: 'Simon & Schuster Audio' vs Audible's 'Viper', 'HarperAudio' vs 'William Morrow Paperbacks' (ISBN-10 ASIN listings, UK
+            # listings): the tag names the recording's audio publisher, Audible's field the print house - kept
+            logging.info(f"        ℹ️ F691 publisher: '{p_}' (an audio publisher) kept - Audible's listing names the print house '{pa_}'")
+        else: put_('publisher', p_, pa_, "Audible's verified recording")
+
+    # language
+    la_ = map_language(md_.get('language'))
+    l_ = str(meta.get('language') or '').strip()
+    if la_ and book_lang_allowed(la_) and tag_origin691(key, 'language', l_, tags, written) and (map_language(l_) or '').lower() != la_.lower():
+        put_('language', l_, la_, "Audible's verified recording")
+
+    # authors
+    from abs_series import is_role_credit as _irc691, author_key as _ak691, role_base as _rb691, narr_role650 as _nr691
+    roles_ = {_ak691(n_) for n_ in tuple(ROLE_NAMES)}
+    aa_ = [n_ for i_, n_ in enumerate(aud.get('authors_raw') or []) if n_ and not _irc691(n_) and not (i_ > 0 and _ak691(n_) in roles_)
+           and name_key(n_) not in AUTHOR_NO_NAME645]
+    au_ = [str((a_.get('name') if isinstance(a_, dict) else a_) or '').strip() for a_ in meta.get('authors') or []]
+    au_ = [a_ for a_ in au_ if a_]
+    # every credit of the product counts as confirmation, a role credit by its person (realimp 'Unfettered': 'Shawn Speakman - editor' -
+    # the anthology's editor stays, Audible's contributors are no replacement)
+    ac_ = [_rb691(n_) if _irc691(n_) else n_ for n_ in aud.get('authors_raw') or [] if n_]
+    if aa_ and au_ and tag_origin691(key, 'authors', au_, tags, written) \
+            and not any(match_author([a_], ', '.join(ac_)) or name_key(a_) in {name_key(x_) for x_ in ac_} for a_ in au_):
+        put_('authors', au_, [{'name': n_} for n_ in aa_], "none of them is an author of Audible's verified recording")
+
+    # narrators
+    an_ = list(dict.fromkeys(_nr691(_rb691(n_) if _irc691(n_) else n_) for n_ in aud.get('narrators_raw') or [] if n_))
+    an_ = [n_ for n_ in an_ if name_key(n_) not in NARR_NONPERSON647 and name_key(n_) not in NARR_PLACEHOLDERS]
+    nn_ = [str(n_).strip() for n_ in meta.get('narrators') or [] if str(n_ or '').strip()]
+    if an_ and nn_ and tag_origin691(key, 'narrators', nn_, tags, written):
+        same_ = [n_ for n_ in nn_ if name_key(n_) in NARR_PLACEHOLDERS or narr_same691(n_, an_)]
+        if not [n_ for n_ in same_ if name_key(n_) not in NARR_PLACEHOLDERS]:
+            put_('narrators', nn_, [narrator_canonical(n_) for n_ in an_], "none of them reads Audible's verified recording")
+        elif len(same_) < len(nn_):
+            put_('narrators', nn_, same_, f"{', '.join(n_ for n_ in nn_ if n_ not in same_)} not credited for Audible's verified recording")
+
+    wr_ = {}
+    if out_ and abs_update(iid, key, title, out_, meta, 'online691', written=wr_):
+        for f_, l_ in zip(out_, log_):
+            if f_ in wr_: logging.info(f"        🌐 {l_}{' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+        meta.update({f_: v_ for f_, v_ in wr_.items()})  # later steps (description, Goodreads) see the online values
+        return wr_
+    return {}
+
+
 def folder_number666(item_data):
     """F666 A: the 'NN - ' number of the book folder ('05 - Jo's Boys {C. M. Hébert}' -> '5'), else None."""
     base_ = str((item_data or {}).get('relPath') or '').replace('\\', '/').rstrip('/').split('/')[-1]
@@ -2513,6 +2691,21 @@ def joined_authors_split(authors, aud_authors, narrators):
 RE_VSI_SUB659 = re.compile(r'(?i)\s*a\s+very\s+short\s+introduction\s*(?:\(\s*very\s+short\s+introductions\s*\))?\s*')
 
 
+def foreign_sub692(sub, title, lang):
+    """F692 (Third Girl: Hardcover's subtitle field 'Tercera Muchacha' filled as subtitle): a short subtitle that is a TRANSLATION of the
+    title - no word shared with the title, about as many words, no English / German function word, Romance word shapes (endings -a / -o,
+    accents) - or a subtitle in another language (foreign_for_book) does not fit an English / German book."""
+    from abs_series import foreign_for_book as _ffb692, ENDE_WORDS as _ew692
+    s_ = str(sub or '').strip()
+    if not s_ or map_language(lang) not in ('English', 'German', None): return False
+    if _ffb692(s_, lang): return True
+    w_ = re.findall(r"[^\W\d_]+", s_.lower())
+    tw_ = set(re.findall(r"[^\W\d_]+", str(title or '').lower()))
+    if len(w_) < 2 or len(w_) > 6 or abs(len(w_) - len(tw_)) > 1 or set(w_) & tw_ or any(x in _ew692 for x in w_): return False
+    rom_ = sum(1 for x in w_ if re.search(r'[áéíóúñçãõàèìòùâêô]', x) or (len(x) >= 4 and x[-1] in 'ao'))
+    return rom_ * 2 >= len(w_)  # one word ('Nova' under 'Star') is no evidence
+
+
 def unconfirmed659(authors, narrators, aud):
     """F659 (Non-Fiction run 2026-12-12 #40 'The World Is on Fire': the ABS ASIN's product 'The WORLD is on Fire! How?' has NO author and NO
     narrator on Audible - certainty 35 - and the run still replaced the cover and the description and rebuilt the genres): True when neither
@@ -2808,6 +3001,40 @@ def series_seq_conflict(abs_series, cand_series):
 _SERIES_SEQ, _ASIN_TITLE = {}, {}  # (host, series asin) -> [(child asin, sequence)]; (host, asin) -> title (cached per run)
 
 _MEMBERS_CACHE = {}
+_SERIES_SORT692 = {}  # F692: (host, series asin) -> {child asin: Audible's 'sort' position} (series lists without numbers)
+
+
+def franchise_seq692(asin, pairs, sorts):
+    """F692: the number of asin in a listed franchise's sub-series: Audible's sequence, else - when Audible numbers NO volume of the list
+    ('Star Wars: The High Republic') or this one's 'sort' position follows all numbered ones (Prequel Era: 1, 2 + The Battle of Jedha at
+    sort 3) - the list's 'sort' position. pairs: [(asin, sequence)], sorts: {asin: sort}. None = no number."""
+    q = next((str(q_ or '').strip() for a_, q_ in pairs or [] if a_ == asin), '')
+    if re.fullmatch(r'\d+(?:\.\d+)?', q): return q
+    srt = str((sorts or {}).get(asin) or '').strip()
+    if not re.fullmatch(r'\d{1,3}', srt) or int(srt) < 1: return None
+    nums = [float(q_) for _, q_ in pairs or [] if re.fullmatch(r'\d+(?:\.\d+)?', str(q_ or '').strip())]
+    return srt if not nums or int(srt) > max(nums) else None
+
+
+def franchise_members692():
+    """F692: ASIN -> [{'name', 'sequence'}] of the Audible series of a listed franchise (FRANCHISE_UMBRELLAS) from the cached series
+    lists (series_members.json, no request) - the series task's library pass."""
+    from abs_series import franchise_series692 as _fs692
+    names = {}
+    for n_, asins_ in list(SERIES_ASINS.items()):
+        if _fs692(n_):
+            for a_ in asins_: names.setdefault(a_, set()).add(n_)
+    out = {}
+    for k_, v_ in list(_members_file_cache().items()):
+        if not (isinstance(k_, str) and k_.startswith('v2|') and isinstance(v_, dict)): continue
+        for n_ in sorted(names.get(k_.rsplit('|', 1)[-1]) or ()):
+            mem_ = [m for m in v_.get('members') or [] if isinstance(m, dict) and m.get('asin')]
+            pairs_ = [(m['asin'], str(m.get('num') or '').strip()) for m in mem_]
+            sorts_ = {m['asin']: str(m.get('sort') or '').strip() for m in mem_}
+            for m in mem_:
+                lst_ = out.setdefault(str(m['asin']).upper(), [])
+                if not any(x['name'] == n_ for x in lst_): lst_.append({'name': n_, 'sequence': franchise_seq692(m['asin'], pairs_, sorts_)})
+    return out
 
 def _members_file_cache():
     """series_members.json, read once per run (written by the missing-volumes report)."""
@@ -2826,6 +3053,7 @@ def _series_members(host, series_asin):
         except (KeyError, ValueError, TypeError): fresh_ = False
         if fresh_:
             _SERIES_SEQ[(host, series_asin)] = [(m['asin'], str(m.get('num') or '').strip()) for m in c_['members'] if m.get('asin')]
+            _SERIES_SORT692[(host, series_asin)] = {m['asin']: str(m.get('sort') or '').strip() for m in c_['members'] if m.get('asin')}
             with IO_LOCK:
                 for m in c_['members']:
                     if m.get('asin') and m.get('title'): _ASIN_TITLE.setdefault((host, m['asin']), m['title'])
@@ -2838,6 +3066,7 @@ def _series_members(host, series_asin):
         except (requests.RequestException, ValueError): rel = None
         if rel is None: return None  # unknown: never used as proof
         kids = [(x['asin'], str(x.get('sequence') or '').strip()) for x in rel if x.get('relationship_to_product') == 'child' and x.get('asin')]
+        _SERIES_SORT692[(host, series_asin)] = {x['asin']: str(x.get('sort') or '').strip() for x in rel if x.get('relationship_to_product') == 'child' and x.get('asin')}
         need = [a for a, _ in kids if (host, a) not in _ASIN_TITLE]
         for i in range(0, len(need), 50):
             throttle('audible_api', host)
@@ -3049,6 +3278,28 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         else: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'narrators'}
         if 'narrators' in updates and updates['narrators'] == list((old_meta or {}).get('narrators') or []): updates.pop('narrators')
         if not updates and tags is None: return True
+    if isinstance(updates.get('series'), list) and updates['series']:
+        # F692 (user 2026-12-15, hard rule): a franchise umbrella series ('Star Wars' / 'Star Wars Legends') NEVER carries a number - from
+        # no path (Audible's catch-all #55, folder 'Star Wars/55 - ...', series task, Hardcover, your own edits included); one
+        # place for all writes. Nothing left to change -> no write
+        from abs_series import strip_umbrella_numbers692 as _sun692
+        ser692_ = _sun692(updates['series'])
+        if ser692_ != updates['series']:
+            logging.info("        🎬 Franchise umbrella series written without a number")
+            updates = dict(updates, series=ser692_)
+            old692_ = [{'name': x.get('name'), 'sequence': x.get('sequence')} for x in (old_meta or {}).get('series') or [] if isinstance(x, dict)]
+            if [(x.get('name'), str(x.get('sequence') or '')) for x in ser692_] == [(x['name'], str(x['sequence'] or '')) for x in old692_]:
+                updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'series'}
+                if not updates and tags is None: return True
+    if not str(source).startswith(('applied:', 'review', 'manual', 'book_page')):
+        # F693 (user 2026-12-15): names without inner double spaces ('Daniel José  Older'), no 'Western' next to 'Westerns' (Lonesome Dove)
+        sp693_ = lambda n_: ' '.join(n_.split()) if isinstance(n_, str) else n_
+        for f_ in ('authors', 'narrators'):
+            if isinstance(updates.get(f_), list) and any(re.search(r'\s{2}', str(x_.get('name') if isinstance(x_, dict) else x_)) for x_ in updates[f_] if x_):
+                updates = dict(updates, **{f_: [dict(x_, name=sp693_(x_.get('name'))) if isinstance(x_, dict) else sp693_(x_) for x_ in updates[f_]]})
+        if isinstance(updates.get('genres'), list):
+            from abs_series import genre_dups693 as _gd693
+            if len(g693_ := _gd693(updates['genres'])) != len(updates['genres']): updates = dict(updates, genres=g693_)
     if updates and key and not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
         # a change YOU undid (history / undo) is your decision: the script never writes the same value again (2026-11-09) - unless you apply it yourself
         journal_last(key, 'asin')
@@ -3123,6 +3374,8 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
     if not DRY_RUN and key:
         with IO_LOCK: OUR_WRITTEN.add(key)
     if written is not None: written.update(updates or {})
+    w691_ = getattr(_TL, 'w691', None)  # F691: this book's journaled writes of this run (tag_origin691: no file-tag value any more)
+    if isinstance(w691_, dict) and w691_.get('_key') == key: w691_.update(updates or {})
     return True
 
 def wait_for_abs_scan(where, max_wait=900):
@@ -3476,8 +3729,9 @@ CH_LOOSE_SECONDS = 60
 CHAPTER_AUDIO = os.getenv('CHAPTER_AUDIO', 'true').lower() == 'true'  # Audible's chapters on the file's own pauses (chapter_audio.py, 2026-11-25)
 SILENCE_CACHE_DIR = os.path.join(SCRIPT_DIR, 'cache', 'silences')
 
-def audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch, source='audible_chapters_audio', verified=False):
-    """Audible's chapters aligned on the pauses of the audio file (the file is only read). Returns (written, reason)."""
+def audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch, source='audible_chapters_audio', verified=False, same_rec=None):
+    """Audible's chapters aligned on the pauses of the audio file (the file is only read). Returns (written, reason).
+    same_rec (F692): runtime -> same recording? - checked again on the file without its trailing silence."""
     import chapter_audio as CA
     if not (CHAPTER_AUDIO and MATCH_CHAPTERS): return False, 'pause analysis off'
     if not CA.available(): return False, 'ffmpeg missing'
@@ -3485,6 +3739,12 @@ def audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch, source=
         sil = CA.book_silences(item_data, SILENCE_CACHE_DIR)
         if sil is None: return False, 'the audio file cannot be read here'
         new, why = CA.decide(abs_chs, abs_dur, aud_ch, sil)
+        if not new and not verified and same_rec and ('do not line up' in why or 'too few measurable pauses' in why) \
+                and (tail_ := CA.trailing_silence(sil, abs_dur)) >= 60 and same_rec(abs_dur - tail_):
+            # F692 (B0145UL4MI 'The Force Awakens': +249 s = 256 s of silence after the outro): runtime +-2 min + narrator once the
+            # trailing silence is left out - the same recording, Audible's list as it is (loose_chapters, length checked without it)
+            logging.info(f"        ℹ️ Same recording without the file's {tail_:.0f} s of trailing silence (runtime + narrator)")
+            verified = True
         if not new and verified and ('do not line up' in why or 'too few measurable pauses' in why):  # 2026-11-26: same master without telling pauses (Snow Crash): Audible's list as it is
             new, why = (lambda r: r if r[0] else (None, why))(CA.loose_chapters(abs_chs, abs_dur, aud_ch, sil))
     except Exception as e:  # the pause analysis is an extra: it never costs the book its other updates
@@ -6897,7 +7157,8 @@ def audible_result(p, asin, domain):
     p = _unescape647(p)
     res = {'domain': domain, 'source': 'API', 'page_ok': True, 'title_raw': (p.get('title') or '').strip() or p.get('title'), 'asin': p.get('asin') or asin,
            # F676: a bare company suffix ('Cottage Door Press', 'Ltd.') joins the name before it (abs_series.corp_join676)
-           'authors_raw': __import__('abs_series').corp_join676([a['name'].strip() for a in (p.get('authors') or []) if str(a.get('name') or '').strip()]),
+           # F693 (user 2026-12-15, Audible's 'Daniel José  Older'): inner double spaces collapse
+           'authors_raw': __import__('abs_series').corp_join676([' '.join(a['name'].split()) for a in (p.get('authors') or []) if str(a.get('name') or '').strip()]),
            'authors_asin': [{'name': a.get('name'), 'asin': a.get('asin')} for a in (p.get('authors') or []) if a.get('name') and a.get('asin')],
            'runtime_sec': int(p.get('runtime_length_min') or 0) * 60}
     if str(p.get('subtitle') or '').strip(): res['subtitle_raw'] = p['subtitle'].strip()  # Audible's values can carry spaces (audit 2026-11-28)
@@ -6975,7 +7236,7 @@ def audible_result(p, asin, domain):
         for lad in ladders:
             up_ = next((n_ for n_ in (x.get('name') for x in reversed(lad[:-1]) if isinstance(x, dict)) if n_ and _cg(map_genre(n_, domain))), None)
             if up_ and up_ not in categories: categories.append(up_)
-    res['narrators_raw'] = [n['name'].strip() for n in (p.get('narrators') or []) if str(n.get('name') or '').strip()]
+    res['narrators_raw'] = [' '.join(n['name'].split()) for n in (p.get('narrators') or []) if str(n.get('name') or '').strip()]  # F693: inner double spaces
     res['summary'] = strip_promo_lead(p.get('publisher_summary') or p.get('merchandising_summary'))
     res['summary'] = strip_runtime_tail(res['summary'])  # F475: a closing reading / running-time note is no blurb
     # F352 (parallel review round 11): the index entry only for the store answer get_audible_data USES, and only from the publisher text -
@@ -9075,7 +9336,13 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
         return False, score, "part numbers differ"
     if series_ok is False:  # same series, another number:
         sname = ((fs.get('series') or {}).get('name') or '')
-        if sname and not h_main and title_similarity(clean_title(book.get('title') or ''), sname) >= 0.9:  # the Hardcover title is only the series name (no number)
+        rest693_ = ''
+        for sn_ in dict.fromkeys([sname, sname.split(':')[-1].strip()] if sname else []):  # Hardcover's 'Star Wars: The Old Republic' vs title 'The Old Republic: Revan'
+            r_ = re.sub(rf'(?i)^\s*{re.escape(sn_)}\s*[:\-–—]\s*', '', book.get('title') or '')
+            if sn_ and r_ != (book.get('title') or ''): rest693_ = normalize_title_text(r_); break
+        own693_ = bool(rest693_) and rest693_ != normalize_title_text(book.get('title') or '') \
+            and any(set(rest693_.split()) <= set(normalize_title_text(t).split()) for t in targets)  # F693: 'The Old Republic: Revan' = series + OUR title, not the series alone
+        if sname and not h_main and not own693_ and title_similarity(clean_title(book.get('title') or ''), sname) >= 0.9:  # the Hardcover title is only the series name (no number)
             return False, score, f"Hardcover title is the series name, number #{fs.get('position')} differs"
         if HC_CTX.get('lang') == 'English' and hc_title_score(targets, {**book, 'alternative_titles': []}, extra_names, pure) < min_score:
             # fits only via an alternative title (English book: no translation that would explain another title and numbering)
@@ -9336,8 +9603,8 @@ def stub_old_year689(hy, aud_year):
 
 # F690 (user decision 2026-12-15: publishedYear = ALWAYS the year of the first BOOK publication; Hardcover's own year proved to be edition
 # years): year_source.py asks Wikidata (earliest P577 of the WORK) first, then Hardcover's year when Open Library agrees; only without
-# either the F689 Hardcover steps and the Audible year decide. New books always; library books only with YEAR_WD_LIBRARY=true (the user
-# sees the dry list first: tools/year_estimate690.py / reports/year_plan690.tsv). lock_year and hand-set years (user_year666) stay.
+# either the F689 Hardcover steps and the Audible year decide. New books always; library books with YEAR_WD_LIBRARY=true (F693: default true - user OK
+# 2026-12-15; dry list: tools/year_estimate690.py / reports/year_plan690.tsv). lock_year and hand-set years (user_year666) stay.
 LISTING690 = {}   # key -> listing facts for the library pass (id, title, authors, year, tags, added)
 DONE690 = set()   # keys whose year step ran in the per-book part of this run
 
@@ -9759,6 +10026,7 @@ def hc_title_tail(hc_title, title, series=None, lang=None):
     if re.match(r'(?i)^an?\s', tail) and re.search(r'(?i)\b(?:litrpg|gamelit|progression|cultivation|xianxia|wuxia|isekai|dungeon[- ]core)\b', tail): return None  # genre tagline
     if normalize_title_text(tail) in {normalize_title_text(x.get('name') or '') for x in series or []}: return None
     if hc_sub_bad674(tail, lang) or hc_sub_bad681(tail, title, lang): return None  # F674, F681
+    if foreign_sub692(tail, title, lang): return None  # F692: the title in another language ('Third Girl: Tercera Muchacha')
     own = set()
     for x in series or []:
         try: own.add(float(str(x.get('sequence')).strip()))
@@ -10484,7 +10752,7 @@ def note_listing_item(lib_id, it):
         with IO_LOCK: FOLDER_SERIES.setdefault((lib_id, '/'.join(fp_)), []).append(
             {sn_.strip().lower() for sn_, _ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)) if sn_})
     for sn_, q_ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)):
-        if sn_:
+        if sn_ and not __import__('abs_series').umbrella_series692(sn_):  # F692: no missing volumes of a franchise umbrella
             SERIES_BOOKS.setdefault((lib_id, sn_.lower()), []).append({'num': q_, 'title': md_.get('title'), 'asin': md_.get('asin'), 'key': key, 'subtitle': md_.get('subtitle'),
                                                                      'lang': map_language(md_.get('language')), 'author': _first_author(md_.get('authorName')), 'name': sn_,
                                                                      'author_name': str(md_.get('authorName') or '').split(',')[0].strip(),
@@ -11819,7 +12087,7 @@ def journal_last(key, field):
                     if e.get('field') == 'subtitle' and str(e.get('old') or '').strip() and not str(e.get('new') or '').strip() \
                             and 'undo' not in str(e.get('source') or '') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in _undone_ids():
                         _SUB_DROPPED672.setdefault(e.get('key'), set()).add(normalize_title_text(str(e.get('old'))))  # F672
-                    if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle'): continue  # F689: + subtitle (own_write_refused689)  # genres / chapters: who decided them last (F59)
+                    if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language'): continue  # F689: + subtitle (own_write_refused689); F691: + year / publisher / language (tag_origin691)  # genres / chapters: who decided them last (F59)
                     if 'undo' in str(e.get('source') or ''): _JOURNAL_LAST.pop((e.get('key'), e['field']), None); continue
                     if f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in _undone_ids(): continue  # F226: an undone write does not count
                     _JOURNAL_LAST[(e.get('key'), e['field'])] = e
@@ -11924,6 +12192,7 @@ def series_members_full(host, sasin, cache):
         except (requests.RequestException, ValueError): rel = None
     if rel is None: return None
     kids = [(x['asin'], str(x.get('sequence') or '').strip()) for x in rel if x.get('relationship_to_product') == 'child' and x.get('asin')]
+    sort692_ = {x['asin']: str(x.get('sort') or '').strip() for x in rel if x.get('relationship_to_product') == 'child' and x.get('asin')}  # F692
     info = {}
     for i in range(0, len(kids), 50):
         throttle('audible_api', host)
@@ -11935,7 +12204,7 @@ def series_members_full(host, sasin, cache):
         if prods is None: return None
         for p in prods: info[p.get('asin')] = p
     members = [{'asin': a, 'num': q, 'title': (info.get(a) or {}).get('title') or '', 'release': (info.get(a) or {}).get('release_date') or '',
-                'language': map_language((info.get(a) or {}).get('language'))} for a, q in kids]
+                'language': map_language((info.get(a) or {}).get('language')), 'sort': sort692_.get(a, '')} for a, q in kids]
     cache[ck] = {'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'members': members}
     return members
 
@@ -11988,7 +12257,10 @@ def missing_in_series_task():
         # F151: a report built without a library drops its gaps - and the calendar sync deletes their future release events
         logging.error(f"📚 Missing volumes not checked: library {', '.join(sorted(LISTING_FAILED))} could not be loaded in this run (report kept)"); return
     by_key = {}
-    for t, asins in list(SERIES_ASINS.items()): by_key.setdefault(_k(t), set()).update(asins)
+    for t, asins in list(SERIES_ASINS.items()):
+        by_key.setdefault(_k(t), set()).update(asins)
+        # F692: the library names a franchise sub-series '<Franchise>: <Sub-series>' (Audible: 'Star Wars: The Thrawn Trilogy - Legends')
+        if (c692_ := __import__('abs_series').franchise_series692(t)) and c692_[0] == 'sub': by_key.setdefault(_k(c692_[2]), set()).update(asins)
     hosts = {'German': ['api.audible.de'], 'English': ['api.audible.com', 'api.audible.co.uk']}
     out, asked, checked, kept_ = [], 0, [], 0
     NEW_ASINS_ = set()
@@ -12421,6 +12693,7 @@ def process_queue(work_queue, history, failed, recheck):
             try:
                 iid, key = item['id'], f"{lib_id}_{item['id']}"
                 abs_updates, th_ok_ = {}, []  # F365: per attempt (a retry after a rate limit reused the first attempt's plan)
+                _TL.w691 = {'_key': key}  # F691: the fields this attempt writes (abs_update fills it)
                 if item.get('_rating_only') and not ONLY_ITEMS:
                     needs_sleep = rating_only_pass(item, key, idx, total)
                     break
@@ -12973,7 +13246,12 @@ def process_queue(work_queue, history, failed, recheck):
 
                 # F659 (Non-Fiction run 2026-12-12 #40): neither an author nor a narrator of the matched product is confirmed - cover,
                 # description and genres are only FILLED from it, never overwritten
-                unconf659_ = bool(aud_data and not skip_meta) and unconfirmed659(authors, meta.get('narrators') or folder_narrators(item_data), aud_data)
+                # F691 (user rule 2026-12-15, live 'Star Wars [Masters & Apprentice]'): a NEW import whose Audible edition is verified
+                # (audible_verified691: also the import's own ASIN + runtime when the tags name only the publisher) - online values win
+                ver691_ = bool(recent_ and aud_data and not skip_meta and not aud_data.get('related_edition')) \
+                    and audible_verified691(abs_dur, meta.get('narrators') or folder_narrators(item_data), authors, aud_data, title, asin671_, [meta.get('publisher')])
+                unconf659_ = bool(aud_data and not skip_meta) and unconfirmed659(authors, meta.get('narrators') or folder_narrators(item_data), aud_data) \
+                    and not ver691_  # F691: credits that name nobody (the publisher) are no evidence against the verified product
                 if unconf659_: logging.info("        ⚠️ Audible's product names neither an author nor a narrator of this book: cover, description and genres are not replaced")
                 # F659 (Non-Fiction run #45 'What If? 10th Anniversary Edition': files 397 min, the ASIN's edition 448 min - 'other recording' -
                 # and the edition's cover replaced the book's own): the cover of ANOTHER recording only fills an empty cover
@@ -13058,7 +13336,8 @@ def process_queue(work_queue, history, failed, recheck):
                             or (asin_by_folder_title and narr_keys(meta.get('narrators')) & narr_keys(aud_data.get('narrators_raw'))
                                 and abs_dur and aud_data.get('runtime_sec') and abs(abs_dur - aud_data['runtime_sec']) <= 0.10 * aud_data['runtime_sec'])
                             or runtime_title671(abs_dur, meta.get('narrators'), aud_data, title, asin671_)  # F671 (Unfettered [anthology]); Bee Speaker: 3 narrators, file 5 min shorter
-                            or (own689_ := own_asin_close689(abs_dur, meta.get('narrators'), aud_data, title, asin671_))):  # F689: only when nothing else verified it
+                            or (own689_ := own_asin_close689(abs_dur, meta.get('narrators'), aud_data, title, asin671_))  # F689: only when nothing else verified it
+                            or ver691_):  # F691: the verified edition (own ASIN + runtime, the tags name only the publisher) gives the title
                         # user 2026-11-15: a NEW book's title comes from its file tags ('Book 20 - Volume 07 - Part 06 - Memory's Flame - The
                         # Wandering Inn Series', 'Crow's Fortune - Ramón de Ocampo', 'Zero Enigma'): the verified recording's Audible title.
                         # A format label goes ('(Unabridged)', '(Light Novel)'); a missing subtitle comes from Audible.
@@ -15077,6 +15356,15 @@ def process_queue(work_queue, history, failed, recheck):
                         if rb678_ != list(authors) and len(rb678_) == len(au678_) and sorted(name_key(x_) for x_ in rb678_) == sorted(name_key(x_) for x_ in au678_):
                             abs_updates['authors'] = [{'name': n_} for n_ in au678_]
                             log_updates.append(f"Authors: {authors} -> {au678_} (role / note suffixes of Audible's own credits)")
+                    # F693 (import 2026-12-15 'Lost Stars': author 'Listening Library' = the publisher; the co-author step ADDED Claudia Gray
+                    # next to it): a NEW book whose every author credit is a company (company_name691: the publisher) gets Audible's authors of
+                    # the verified recording instead
+                    pubs693_ = [meta.get('publisher'), (md_raw.get('publisher') or {}).get('name') if isinstance(md_raw.get('publisher'), dict) else md_raw.get('publisher')]
+                    if lib_ok_ and new_book and authors and aud_auth and 'lock_authors' not in tags and 'authors' not in abs_updates \
+                            and all(company_name691(a_, pubs693_) for a_ in authors) and not any(company_name691(a_, pubs693_) for a_ in aud_auth) \
+                            and (ver691_ or same_recording(abs_dur, meta.get('narrators'), aud_data)):
+                        abs_updates['authors'] = [{'name': n_} for n_ in aud_auth]
+                        log_updates.append(f"Authors: {authors} -> {aud_auth} (the import named only the publisher)")
                     if aud_auth and not authors:
                         if 'lock_authors' in tags: logging.info(f"        🔒 Authors Update Skipped (Locked): {aud_auth}")
                         else:
@@ -15279,6 +15567,61 @@ def process_queue(work_queue, history, failed, recheck):
                         if s_new != s_cur:
                             abs_updates['subtitle'] = s_new
                             log_updates.append(f"Subtitle: '{s_cur}' -> '{s_new}' (only the series name and number)")
+                    fr692_ = False
+                    if not ({'lock_all', 'lock_metadata'} & set(tags)):
+                        # F692 (user decision 2026-12-15, Star Wars): a franchise UMBRELLA series (FRANCHISE_UMBRELLAS: 'Star Wars' #55,
+                        # 'Star Wars: Legends', 'Star Wars (Zahn)') goes, the real sub-series of the confirmed product comes in as
+                        # '<Franchise>: <Sub-series>' with its number, franchise decorations leave title / subtitle - the series task's
+                        # library pass (abs_series.franchise_books692) applies the same rules to every book
+                        from abs_series import franchise_fix692 as _ff692, franchise_series692 as _fs692, franchise_sub_names692 as _fsn692, \
+                            franchise_title692 as _ft692
+                        aud692_ = []
+                        if not unconf659_ and not aud_data.get('related_edition'):
+                            h692_ = AUDIBLE_API_HOSTS.get(aud_data.get('domain') or 'www.audible.com')
+                            for x_ in md_raw.get('series') or []:
+                                if not isinstance(x_, dict) or not (c692_ := _fs692(x_.get('name'))): continue
+                                if c692_[0] != 'sub': aud692_.append({'name': x_.get('name'), 'sequence': x_.get('part')}); continue  # number = canon hint
+                                q692_ = (re.search(r'\d+(?:\.\d+)?', str(x_.get('part') or '')) or [None])[0]
+                                if not q692_ and x_.get('asin') and h692_:
+                                    # Audible numbers no volume of 'Star Wars: The High Republic' - its list's order ('sort') is the number
+                                    mem692_ = _series_members(h692_, x_['asin']) or []
+                                    q692_ = franchise_seq692(asin, [(a_, q_) for a_, q_, _t in mem692_], _SERIES_SORT692.get((h692_, x_['asin'])))
+                                aud692_.append({'name': x_['name'], 'sequence': q692_})
+                        cur692_ = abs_updates['series'] if 'series' in abs_updates else [{'name': x.get('name'), 'sequence': x.get('sequence')}
+                                                                                          for x in meta.get('series') or [] if x.get('name')]
+                        t0692_, st0692_ = abs_updates.get('title', title), abs_updates.get('subtitle', meta.get('subtitle'))
+                        subs692_ = _fsn692(list(SERIES_ASINS) + [x.get('name') for x in cur692_])
+                        t692_, st692_, s692_, n692_ = _ff692(t0692_, st0692_, cur692_, aud692_, subs692_, abs_updates.get('genres', meta.get('genres')) or [],
+                                                             abs_updates.get('publishedYear', meta.get('publishedYear')),
+                                                             list(dict.fromkeys([*(authors or []), *(aud_data.get('authors_raw') or [])])) if not unconf659_ else (authors or []))  # F693: fixed lists
+                        fr692_ = bool(n692_) or any(_fs692(x.get('name')) for x in cur692_ + aud692_)
+                        # F693 (known gap of F692, 'Star Wars [Masters & Apprentice]'): the confirmed product's title also on a RERUN / library
+                        # book when the title is a tool-made one - it carried a franchise label now, or it is our own last write (journal);
+                        # never over a title you set (manual_fields, your review / book page / applied decisions; abs_update keeps your undo)
+                        jl693_ = journal_last(key, 'title') or {}
+                        tool693_ = 'title' not in (MANUAL_FIELDS.get(key) or {}) and (t692_ != t0692_ or (
+                            listing_value('title', jl693_.get('new')) == listing_value('title', title)
+                            and not str(jl693_.get('source') or '').startswith(('applied:', 'review', 'manual', 'book_page'))))
+                        if fr692_ and (recent_ or tool693_) and not unconf659_ and aud_title and (ta692_ := _ft692(aud_title, subs692_)) != t692_ \
+                                and title_similarity(t692_, ta692_) >= 0.8:
+                            # a NEW book's import title spelled differently ('Star Wars [Masters & Apprentice]'): the confirmed product's title
+                            n692_.append(f"title '{t692_}' -> '{ta692_}' (Audible's title of the confirmed product)"); t692_ = ta692_
+                        for n_ in (n692_ if len(n692_) > 1 else []): logging.info(f"        🎬 Franchise: {n_}")
+                        if 'lock_title' not in tags and t692_ != t0692_:
+                            log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]
+                            if t692_ == title: abs_updates.pop('title', None)  # the book has it already (no write every run)
+                            else: abs_updates['title'] = t692_; log_updates.append(f"Title: '{title}' -> '{t692_}' (franchise decoration / Audible's title)")
+                        if not ({'lock_title', 'lock_subtitle'} & set(tags)) and (st692_ or '') != (st0692_ or ''):
+                            log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
+                            if (st692_ or '') == (meta.get('subtitle') or ''): abs_updates.pop('subtitle', None)
+                            else: abs_updates['subtitle'] = st692_; log_updates.append(f"Subtitle: '{meta.get('subtitle') or ''}' -> '{st692_}' (franchise label / edition note)")
+                        if 'lock_series' not in tags and [(x['name'], x.get('sequence')) for x in s692_] != [(x['name'], x.get('sequence')) for x in cur692_]:
+                            log_updates[:] = [x for x in log_updates if not x.startswith('Series:')]
+                            if [(x['name'], str(x.get('sequence') or '')) for x in s692_] == [(x.get('name'), str(x.get('sequence') or '')) for x in meta.get('series') or [] if x.get('name')]:
+                                abs_updates.pop('series', None)
+                            else:
+                                abs_updates['series'] = s692_
+                                log_updates.append("Series: " + (", ".join(f"'{x['name']}'" + (f" #{x['sequence']}" if x.get('sequence') else '') for x in s692_) or '(none)'))
                     if ({'lock_subtitle', 'lock_title'} & set(tags)) and 'subtitle' in abs_updates:
                         # F492 (round 46): the lock wins BEFORE the embed decision - else the end-of-run embed cleared a locked subtitle
                         abs_updates.pop('subtitle'); log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
@@ -15398,7 +15741,8 @@ def process_queue(work_queue, history, failed, recheck):
                         # structure belongs to it (2026-11-25); otherwise -> review list (user 2026-11-10)
                         a_ok_, a_why_ = False, None
                         if asin and not lang_conflict and not aud_data.get('related_edition') and abs_dur and (ach_ := audible_chapters(asin, aud_data.get('domain'))):
-                            a_ok_, a_why_ = audio_chapters(iid, key, title, item_data, chs0_, abs_dur, ach_)
+                            a_ok_, a_why_ = audio_chapters(iid, key, title, item_data, chs0_, abs_dur, ach_,
+                                                           same_rec=lambda d_: key not in FILLED_NARR and same_recording(d_, meta.get('narrators'), aud_data))  # F692
                             if a_ok_: stats['chapters'] += 1; ch_done_ = True
                             else: logging.info(f"        ℹ️ Audible's chapters not taken: recording not verified; pauses: {a_why_}")
                         if not a_ok_ and a_why_ == 'the audio file cannot be read here' and __import__('chapter_audio').audio_blocked(item_data):  # F671: per file
@@ -15413,7 +15757,8 @@ def process_queue(work_queue, history, failed, recheck):
                             and (ach_ := audible_chapters(asin, aud_data.get('domain'))):
                         # 2026-11-26 ('Xenocide' {Full Cast}: 3 file parts in 20 h, narrators filled from Audible = not verified): a few poor
                         # marks of an unverified recording - only the file's pauses can prove Audible's chapters (nothing on the list otherwise)
-                        a_ok_, a_why_ = audio_chapters(iid, key, title, item_data, chs0_, abs_dur, ach_)
+                        a_ok_, a_why_ = audio_chapters(iid, key, title, item_data, chs0_, abs_dur, ach_,
+                                                       same_rec=lambda d_: key not in FILLED_NARR and same_recording(d_, meta.get('narrators'), aud_data))  # F692
                         if a_ok_: stats['chapters'] += 1; ch_done_ = True
                         else: logging.info(f"        ℹ️ Audible's chapters not taken ({p_}): recording not verified; pauses: {a_why_}")
                     if MATCH_CHAPTERS and not lang_conflict and asin and not aud_data.get('related_edition') and (cover_verified or len((item_data.get('media') or {}).get('chapters') or []) >= 8):
@@ -15540,6 +15885,7 @@ def process_queue(work_queue, history, failed, recheck):
                 if hc_data and hc_data.get('id') and not DRY_RUN: HC_CACHE[key] = hc_cache_entry(key, hc_data)
                 hc_cc_ran_ = bool(hc_data and aud_data and aud_data.get('title_raw') and not aud_data.get('related_edition') and not skip_meta)  # F440
                 yr690_ran_ = False  # F690: the first-publication step ran with the cross-checked Hardcover book
+                y690_dec_ = False  # F691: the first-publication step decided the year (written / already that year / your undo)
                 # F440 / F441: the book language for Hardcover's year / ISBN - ABS, this run's, the (other) Audible edition's (same language,
                 # F262), else the first author's library language (F390: >= 2 books, 90 %) - only for these Hardcover checks, never written
                 hc_bl_ = map_language(meta.get('language') or lang or ((aud_data or {}).get('meta_raw') or {}).get('language'))                     or (author_language(lib_id, authors) if authors else None)
@@ -15589,9 +15935,9 @@ def process_queue(work_queue, history, failed, recheck):
                         # never later than Audible's release of this recording
                         hy_ = hc_data.get('year'); ay_ = parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate'))
                         yr690_ran_ = True
-                        if year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw')),
-                                   list(dict.fromkeys([*authors, *(aud_data.get('authors_raw') or [])])), ay_, hy_, recent_ or YS.LIBRARY_WRITES,
-                                   bool(item.get('_user_year666'))):
+                        if (y690_dec_ := year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw')),
+                                                 list(dict.fromkeys([*authors, *(aud_data.get('authors_raw') or [])])), ay_, hy_, recent_ or YS.LIBRARY_WRITES,
+                                                 bool(item.get('_user_year666')))):
                             hy_ = None  # F690: the first publication is decided (Wikidata / Hardcover + Open Library) - no Hardcover year step moves it
                         stub689_ = False
                         if recent_ and hy_ and hc_stub668(hc_data) and stub_old_year689(hy_, ay_):
@@ -15689,9 +16035,9 @@ def process_queue(work_queue, history, failed, recheck):
                     # F690: no cross-checked Hardcover book (not asked this run, not found, another book): Wikidata alone; Audible's title
                     # and release year only from the verified product
                     aud_ok690_ = bool(aud_data and aud_data.get('title_raw') and not aud_data.get('related_edition'))
-                    year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw') if aud_ok690_ else None), authors,
-                            parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate')) if aud_ok690_ else None, None,
-                            recent_ or YS.LIBRARY_WRITES, bool(item.get('_user_year666')))
+                    y690_dec_ = year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw') if aud_ok690_ else None), authors,
+                                        parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate')) if aud_ok690_ else None, None,
+                                        recent_ or YS.LIBRARY_WRITES, bool(item.get('_user_year666')))
                 if hc_data and hc_sure_match(hc_data, title, authors):
                     if not hc_cc_ran_ and not str(meta.get('publishedYear') or '').strip() and 'lock_year' not in tags and hc_bl_ in ('English', 'German') \
                             and (hy0_ := hc_fill_year(hc_data, parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate')), lib_ok_,
@@ -15719,7 +16065,14 @@ def process_queue(work_queue, history, failed, recheck):
                             and normalize_title_text(title) not in {normalize_title_text(p_) for p_ in [hs_name] + re.split(r'\s+[/&]\s+', hs_name)[:1]} \
                             and (hcok666_ := True) and not (new_book and not hc_series_verified665(hs_name, meta.get('title') or title, authors, lib_id, key)):  # 'The Tatami Galaxy' #1 on The Tatami Galaxy: noise; F315 'Cujo / Rattlesnakes' too; F453
                         q_ = str(hs_pos).rstrip('0').rstrip('.') if '.' in str(hs_pos) else str(hs_pos)
-                        if re.fullmatch(r'\d+(\.\d+)?', q_): upd_['series'] = [{'name': hs_name, 'sequence': q_}]
+                        fc692_ = __import__('abs_series').franchise_series692(hs_name)
+                        if fc692_ and fc692_[0] == 'umbrella':  # F692: a franchise catch-all ('Star Wars Legends') is no series
+                            logging.info(f"        ⏭️ Hardcover's series '{hs_name}' not taken: franchise catch-all, no real series")
+                        elif re.fullmatch(r'\d+(\.\d+)?', q_):
+                            upd_['series'] = [{'name': fc692_[2] if fc692_ else hs_name, 'sequence': q_}]
+                            # F693: no High Republic / film tie-in series outside the fixed lists; a fixed-list book gets its own number
+                            if fc692_: upd_['series'] = __import__('abs_series').franchise_fixed_series693(title, authors, meta.get('publishedYear'), upd_['series'], [])
+                            if not upd_['series']: upd_.pop('series'); hcok666_ = False  # no review entry for it either
                     elif len(meta.get('series') or []) == 1 and str((meta['series'][0] or {}).get('name') or '') == 'Very Short Introductions' \
                             and not str(meta['series'][0].get('sequence') or '').strip() and hs_pos is not None and 'lock_series' not in tags \
                             and re.fullmatch(r'(?i)(?:oxford\s+)?very\s+short\s+introductions?', str(hs_name or '').strip()) and re.fullmatch(r'\d+', str(hs_pos)):
@@ -15804,6 +16157,7 @@ def process_queue(work_queue, history, failed, recheck):
                             and not sub_repeats667(hs_, meta.get('title') or title) \
                             and normalize_title_text(hs_) != normalize_title_text(locals().get('sub_start669_') or '') \
                             and not sub_dropped672(key, hs_, locals().get('sub_start669_') or '') \
+                            and not (locals().get('fr692_') and __import__('abs_series').franchise_subtitle692(hs_, __import__('abs_series').franchise_sub_names692(list(SERIES_ASINS))) == '') \
                             and abs_update(iid, key, title, {'subtitle': hs_}, meta, 'hardcover_subtitle'):
                         # F669b (live reruns f667-f669: 'Hannibal' 'Movie Tie In', 'The Miniaturist' 'A Collection of Favorite Quotations'
                         # removed by a subtitle rule and written back here in the same run, every run): the fill never restores the subtitle
@@ -16032,6 +16386,16 @@ def process_queue(work_queue, history, failed, recheck):
                         reports['isbn'][key] = {'key': key, 'title': title, 'author': ', '.join(authors or []), 'isbn': meta.get('isbn'), 'reason': bad_isbn,
                                                 'hardcover_asked': bool(HARDCOVER_ENABLED and not HC_STATE.get('disabled')), 'ts': datetime.now().strftime('%Y-%m-%d')}
                 if not bad_isbn or isbn_written or (bad_isbn and isbn_confirmed_): reports['isbn'].pop(key, None)
+                if recent_ and ver691_ and not lang_conflict:
+                    # F691 (USER RULE 2026-12-15): online values win over file tags on a NEW import - the one final pass over the fields
+                    # whose tag value no earlier step compared (Dual Class 3 kept the tag year 2000, Star Wars the publisher as author)
+                    online_over_tags691(iid, key, title, meta, tags, aud_data, ver691_, {f_: v_ for f_, v_ in (getattr(_TL, 'w691', None) or {}).items() if f_ != '_key'},
+                                        hc_data, y690_dec_, user_year666(key, meta.get('publishedYear'), bool(item.get('_user_year666'))),
+                                        bool(hc_data) or hc_status == 'not_found')
+                    authors = [a_.get('name') if isinstance(a_, dict) else a_ for a_ in meta.get('authors') or []] or authors
+                elif recent_ and new_book and not hc_data:
+                    # F691: no online source verified this import - title and author stay (they must not be empty), noted for the review
+                    logging.info("        ℹ️ F691: title / author / year are the file tags' values - no verified online source this run")
                 gr_title = (aud_data or {}).get('title_raw') or search_title  # Audible's clean title searches best
                 cached_url = ov.get('goodreads') or (None if item.get('_manual_trigger') else GR_CACHE.get(key))
                 hc_gids = (hc_data or {}).get('gr_ids') or (hc_fetch_gr_ids(hc_data['id']) if hc_data and hc_data.get('id') and GOODREADS_ENABLED and not GR_STATE['blocked'] and 'goodreads' in src_due else [])
@@ -16679,6 +17043,7 @@ def main():
                 'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'aud_authors': {k_: v_['compare']['Autor'][1] for k_, v_ in list(RESULTS.items()) if isinstance(v_, dict) and isinstance(v_.get('compare'), dict) and isinstance(v_['compare'].get('Autor'), list) and len(v_['compare']['Autor']) > 1 and v_['compare']['Autor'][1]},  # F676: each book's Audible author list (remove_role_credits)
                 'journal': journal_change,
                 'audible_series_names': set(SERIES_ASINS),
+                'franchise_members': franchise_members692(),  # F692
                 'new_book_days': NEW_BOOK_DAYS,
                 'extra': {'author_notes': AUTHOR_NOTES, 'unmapped_genres': UNMAPPED_GENRES},
             })

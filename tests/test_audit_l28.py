@@ -236,8 +236,8 @@ def test_first_release_year_only_from_a_translation_is_not_taken(monkeypatch):
 
 def test_audible_values_without_surrounding_spaces():
     assert "'publisher': {'name': p['publisher_name'].strip()} if str(p.get('publisher_name') or '').strip() else None" in SRC
-    assert "res['narrators_raw'] = [n['name'].strip() for n in (p.get('narrators') or []) if str(n.get('name') or '').strip()]" in SRC
-    assert "'authors_raw': __import__('abs_series').corp_join676([a['name'].strip() for a in (p.get('authors') or []) if str(a.get('name') or '').strip()])" in SRC  # F676
+    assert "res['narrators_raw'] = [' '.join(n['name'].split()) for n in (p.get('narrators') or []) if str(n.get('name') or '').strip()]" in SRC
+    assert "'authors_raw': __import__('abs_series').corp_join676([' '.join(a['name'].split()) for a in (p.get('authors') or []) if str(a.get('name') or '').strip()])" in SRC  # F676
     assert "elif lib_ok_ and meta.get('publisher') and meta['publisher'] != meta['publisher'].strip():" in SRC
 
 
@@ -294,7 +294,7 @@ def test_single_chapter_is_not_rewritten_with_a_single_chapter():
 
 
 def test_no_ping_pong_between_book_step_and_series_task():
-    assert "if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle'): continue" in SRC  # F689: + subtitle
+    assert "if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language'): continue" in SRC  # F689: + subtitle; F691: + year / publisher / language
     assert "Genres kept: set by the series task" in SRC and "str(lg_.get('source') or '') == 'genre_series'" in SRC
     assert "str(id_year) if id_year and not (cur_y_ and int(cur_y_.group(1)) <= int(id_year)) else None" in SRC
 

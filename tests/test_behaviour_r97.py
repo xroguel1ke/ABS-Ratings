@@ -69,6 +69,16 @@ def test_f574_library_book_end_to_end():
     c = run_book('Timothy Zahn/Thrawn Trilogy/02 - Dark Force Rising {Marc Thompson}',
                  {'title': 'Star Wars: Dark Force Rising', 'authors': [{'name': 'Timothy Zahn'}], 'narrators': ['Marc Thompson'], 'asin': p['asin'],
                   'series': [{'id': 's98', 'name': 'Star Wars - The Thrawn Trilogy - Legends', 'sequence': '2'}]}, p, new=False)
+    # F692 (user 2026-12-15): Star Wars books lose the franchise decoration - 'Dark Force Rising', 'Star Wars: The Thrawn Trilogy' #2 + the
+    # unnumbered umbrella 'Star Wars Legends' (was: the title stays 'Star Wars: Dark Force Rising')
+    assert last(c, 'title') == 'Dark Force Rising', c
+    assert last(c, 'series') == [{'name': 'Star Wars Legends: The Thrawn Trilogy', 'sequence': '2'}, {'name': 'Star Wars Legends', 'sequence': None}], c
+    os.environ['FRANCHISE_UMBRELLAS'] = ''  # the switch off: the F574 behaviour as before
+    try:
+        c = run_book('Timothy Zahn/Thrawn Trilogy/02 - Dark Force Rising {Marc Thompson}',
+                     {'title': 'Star Wars: Dark Force Rising', 'authors': [{'name': 'Timothy Zahn'}], 'narrators': ['Marc Thompson'], 'asin': p['asin'],
+                      'series': [{'id': 's98', 'name': 'Star Wars - The Thrawn Trilogy - Legends', 'sequence': '2'}]}, p, new=False)
+    finally: del os.environ['FRANCHISE_UMBRELLAS']
     assert last(c, 'title') in (None, 'Star Wars: Dark Force Rising'), c
 
 
