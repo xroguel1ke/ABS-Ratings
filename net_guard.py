@@ -16,6 +16,8 @@ WAIT_MINUTES = float(os.getenv('NET_WAIT_MINUTES', '15') or 15)
 PROBE_SECONDS = float(os.getenv('NET_PROBE_SECONDS', '15') or 15)
 MAX_RETRIES = 3
 KNOWN = ('audible.', 'hardcover.app', 'goodreads.com')  # sources the script always needs
+# F690: the first-publication year sources (year_source.py) - no answer there is simply no answer (asked again next run), never a wait
+OPTIONAL = ('query.wikidata.org', 'openlibrary.org')
 GAVE_UP = {}             # host -> (reason, when): unreachable for the whole wait; expires after another WAIT_MINUTES (long-lived Goodreads mode)
 _SEEN_OK = set()         # hosts that answered in this run
 _LOCKS = {}
@@ -108,6 +110,7 @@ def install(abs_url=''):
     def send(self, request, **kw):
         u = urllib.parse.urlparse(request.url)
         host, port = u.hostname, u.port or (443 if u.scheme == 'https' else 80)
+        if host in OPTIONAL: return orig(self, request, **kw)  # F690: no outage wait / GAVE_UP / book failure for an optional source
         for attempt in range(MAX_RETRIES + 1):
             if (why_ := down(host)):
                 _TL.failed = why_

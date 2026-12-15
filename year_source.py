@@ -1,0 +1,276 @@
+"""F690 (user decision 2026-12-15): publishedYear = ALWAYS the year of the first BOOK publication.
+
+Hardcover's own year proved unreliable (edition years: Fall of Giants 2005, Lamentation 2000, The Year of the Locust 2018).
+Measured on 30 known books (gold.tsv): Wikidata's earliest publication date (P577) of the WORK had a year for 24/30, 22 right;
+Open Library's first_publish_year is noisy alone (Fall of Giants 1800, another book for The Year of the Locust) but good as an
+agreement check. Order (decide()):
+  1) Wikidata: earliest P577 of the work (not an edition / translation entity (P629), not a film / series / audiobook ...), an
+     author (P50) whose label holds the book author's surname, the title as en / de / mul label (preferred) or alias; years
+     before 1450 or after this recording's release are ignored; a serialisation date (P577 qualified 'published in' a periodical /
+     'distribution format') only counts when the work has no other date.
+  2) else Hardcover's own year when Open Library's top match (same title, author matched) names the same year.
+  3) else the existing F689 Hardcover logic, 4) else the verified Audible edition year (abs_ratings).
+  Exception to 1: Hardcover and Open Library AGREE on an earlier year than Wikidata (The Last Full Measure: Wikidata 2000, the book
+  1998) - two independent sources for the earlier first publication win.
+
+Answers are cached on disk (DATA_DIR/year_cache.json) per book key with the query they answer; a negative answer is asked again after
+NEG_DAYS, a positive one after POS_DAYS. Network errors / HTTP errors / a used-up per-run budget are NO answer: nothing cached, nothing
+changed, no notification. Live requests: at most LOOKUPS_PER_RUN per run (env YEAR_LOOKUPS_PER_RUN, default 150), >= GAP seconds apart,
+one at a time (lock). Replays (recorder.py) answer from recordings; a missing recording is HTTP 599 = no answer.
+"""
+import json, os, re, threading, time, unicodedata, logging
+
+import requests
+
+UA = 'abs-ratings/1.0 (audiobook metadata tool)'
+WD_URL = 'https://query.wikidata.org/sparql'
+OL_URL = 'https://openlibrary.org/search.json'
+HOSTS = ('query.wikidata.org', 'openlibrary.org')  # net_guard: optional sources, never wait for / stop the run over them
+
+# record / replay test runs (recorder.py): the step is OFF unless YEAR_REPLAY=1 - the recordings made before F690 hold no Wikidata / Open Library
+# answers (every book would be an HTTP-599 miss) and a copied year_cache.json would change the replays' years. YEAR_REPLAY=1: the cache
+# of the test's DATA_DIR + recorded answers (RECORD_DIR records them, within YEAR_LOOKUPS_PER_RUN)
+SIMULATED = bool(os.getenv('RECORD_DIR', '').strip() or os.getenv('REPLAY_DIR', '').strip())
+ENABLED = os.getenv('YEAR_WIKIDATA', 'true').lower() == 'true' and (not SIMULATED or os.getenv('YEAR_REPLAY') == '1')
+LOOKUPS_PER_RUN = int(os.getenv('YEAR_LOOKUPS_PER_RUN', '150') or 0)
+# library books (not added in the last NEW_BOOK_DAYS) get the year only with YEAR_WD_LIBRARY=true - the user sees the dry list first
+LIBRARY_WRITES = os.getenv('YEAR_WD_LIBRARY', 'false').lower() == 'true'
+GAP = 0.0 if SIMULATED else float(os.getenv('YEAR_LOOKUP_GAP', '1.1') or 1.1)  # record mode: recorder.py spaces live requests
+NEG_DAYS, POS_DAYS = 60, 365
+MIN_YEAR = 1450
+
+# instance-of classes that are not the book itself
+NOT_BOOK = {
+    'Q11424', 'Q5398426', 'Q21191270', 'Q106833', 'Q7889', 'Q3331189', 'Q482994', 'Q134556', 'Q7366', 'Q2188189', 'Q25379', 'Q1259759',
+    'Q24856', 'Q24862', 'Q506240', 'Q105543609', 'Q3305213', 'Q277759', 'Q1667921', 'Q7725310', 'Q117467246', 'Q63952888', 'Q202866',
+    'Q581714', 'Q15416', 'Q1366112', 'Q196600', 'Q169672',
+}
+
+_STATE = {'live': 0, 'last': 0.0, 'stopped': None}
+_LOCK = threading.Lock()      # one live request at a time
+_CLOCK = threading.Lock()     # cache dict
+CACHE = {}
+_CACHE_FILE = [None]
+_DIRTY = [False]
+
+
+def fold(s):
+    s = unicodedata.normalize('NFKD', str(s or '')).encode('ascii', 'ignore').decode('ascii').lower()
+    return re.sub(r'\s+', ' ', re.sub(r"[^a-z0-9 ]+", ' ', s)).strip()
+
+
+_SUFFIX = {'jr', 'sr', 'ii', 'iii', 'iv', 'phd', 'md', 'dr', 'prof'}
+
+
+def surname(name):
+    toks = [t for t in fold(name).split() if t not in _SUFFIX]
+    toks = [t for t in toks if len(t) > 1] or toks
+    return toks[-1] if toks else ''
+
+
+def surnames(authors):
+    return [s for s in dict.fromkeys(surname(a) for a in authors or [] if a) if s]
+
+
+def author_ok(labels, authors):
+    """An author label of the work holds one of the book author's surnames (as a word)."""
+    sns = surnames(authors)
+    return bool(sns) and any(re.search(r'\b' + re.escape(s) + r'\b', fold(l)) for l in labels for s in sns)
+
+
+def title_variants(titles):
+    out = []
+    for t in titles or []:
+        t = re.sub(r'\s+', ' ', str(t or '')).strip()
+        if len(t) < 2: continue
+        vs = [t]
+        if ':' in t and len(t.split(':')[0].strip()) >= 3: vs.append(t.split(':')[0].strip())
+        for v in list(vs):
+            if "'" in v: vs.append(v.replace("'", '’'))
+            if '’' in v: vs.append(v.replace('’', "'"))
+        out += vs
+    return list(dict.fromkeys(out))[:6]
+
+
+def _lit(s):
+    return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def wd_query(titles):
+    vals = ' '.join(f'{_lit(v)}@{l}' for v in title_variants(titles) for l in ('en', 'de', 'mul'))
+    return ('SELECT ?w ?how ?d ?prec ?rk ?pin ?fmt ?ed (GROUP_CONCAT(DISTINCT ?an; separator="|") AS ?ans) '
+            '(GROUP_CONCAT(DISTINCT STRAFTER(STR(?ty), "entity/"); separator="|") AS ?tys) WHERE { '
+            f'hint:Query hint:optimizer "None" . VALUES ?t {{ {vals} }} '
+            '{ ?w rdfs:label ?t . BIND("l" AS ?how) } UNION { ?w skos:altLabel ?t . BIND("a" AS ?how) } '
+            '?w wdt:P50 ?au . ?au rdfs:label ?an . FILTER(LANG(?an) IN ("en", "de", "mul")) '
+            '?w p:P577 ?st . ?st wikibase:rank ?rk . ?st psv:P577 ?tv . ?tv wikibase:timeValue ?d ; wikibase:timePrecision ?prec . '
+            'OPTIONAL { ?st pq:P1433 ?pin } OPTIONAL { ?st pq:P437 ?fmt } OPTIONAL { ?w wdt:P629 ?ed } OPTIONAL { ?w wdt:P31 ?ty } '
+            '} GROUP BY ?w ?how ?d ?prec ?rk ?pin ?fmt ?ed LIMIT 400')
+
+
+def wd_parse(data, authors):
+    """SPARQL JSON -> candidate works [{'q', 'l' (label match), 'y': [book-form years], 's': [serialisation years]}], sorted."""
+    works = {}
+    for b in ((data or {}).get('results') or {}).get('bindings') or []:
+        g = lambda k: (b.get(k) or {}).get('value')
+        q = str(g('w') or '').rsplit('/', 1)[-1]
+        if not q.startswith('Q'): continue
+        if g('ed'): continue  # an edition / translation entity (P629 'edition or translation of')
+        if set(str(g('tys') or '').split('|')) & NOT_BOOK: continue
+        if 'Deprecated' in str(g('rk') or ''): continue
+        try:
+            if int(g('prec') or 0) < 9: continue  # decade / century precision
+        except ValueError: continue
+        m = re.match(r'^(-?)(\d{1,4})-', str(g('d') or ''))
+        if not m or m.group(1): continue
+        if not author_ok(str(g('ans') or '').split('|'), authors): continue
+        w = works.setdefault(q, {'q': q, 'l': False, 'y': set(), 's': set()})
+        w['l'] = w['l'] or g('how') == 'l'
+        (w['s'] if (g('pin') or g('fmt')) else w['y']).add(int(m.group(2)))
+    out = [{'q': w['q'], 'l': w['l'], 'y': sorted(w['y']), 's': sorted(w['s'])} for w in works.values()]
+    return sorted(out, key=lambda w: (not w['l'], (w['y'] or w['s'] or [9999])[0], w['q']))
+
+
+def wd_year(cands, max_year=None):
+    """The first book publication from the cached candidates: label matches first, else alias matches; per work its book-form years
+    (its serialisation years only without any), 1450 .. max_year; the earliest. Returns (year, qid) or (None, None)."""
+    hi = int(max_year) if max_year else time.gmtime().tm_year
+    for lab in (True, False):
+        best = None
+        for w in cands or []:
+            if bool(w.get('l')) != lab: continue
+            ys = [y for y in (w.get('y') or []) if MIN_YEAR <= y <= hi] or [y for y in (w.get('s') or []) if MIN_YEAR <= y <= hi]
+            if ys and (best is None or min(ys) < best[0]): best = (min(ys), w.get('q'))
+        if best: return best
+    return None, None
+
+
+def ol_parse(data, title, authors):
+    """Open Library search -> {'y': first_publish_year, 't': title} of the top doc with the same title and a matching author, else None."""
+    sns, ft = surnames(authors), fold(title)
+    ft0 = fold(str(title or '').split(':')[0])
+    for d in ((data or {}).get('docs') or [])[:5]:
+        dt = fold(d.get('title'))
+        if not (dt == ft or dt == ft0 or (len(ft0) >= 8 and dt.startswith(ft0))): continue
+        if not any(re.search(r'\b' + re.escape(s) + r'\b', fold(a)) for a in d.get('author_name') or [] for s in sns): continue
+        y = d.get('first_publish_year')
+        return {'y': int(y) if isinstance(y, int) else None, 't': d.get('title')}
+    return None
+
+
+def decide(wd_cands, hc_year, ol, max_year=None):
+    """(year, source, why) by the F690 order, or (None, None, why) = the existing Hardcover / Audible logic decides."""
+    hi = int(max_year) if max_year else time.gmtime().tm_year
+    wy, wq = wd_year(wd_cands, max_year)
+    hy = int(hc_year) if str(hc_year or '').strip().isdigit() else None
+    oy = (ol or {}).get('y') if isinstance(ol, dict) else None
+    agree = bool(hy and oy and hy == oy and MIN_YEAR <= hy <= hi)
+    if wy:
+        if agree and hy < wy:
+            return hy, 'year_hc_ol', f"Hardcover and Open Library agree on {hy}, before Wikidata's {wy} ({wq})"
+        return wy, 'year_wikidata', f"Wikidata {wq}: first publication {wy}"
+    if agree:
+        return hy, 'year_hc_ol', f"Hardcover's {hy} confirmed by Open Library"
+    return None, None, 'no Wikidata year' + (f"; Open Library {oy} vs Hardcover {hy}" if hy and oy else '')
+
+
+# ---------------------------------------------------------------- cache + live requests
+
+def load(data_dir):
+    _CACHE_FILE[0] = os.path.join(data_dir, 'year_cache.json')
+    try:
+        with open(_CACHE_FILE[0], encoding='utf-8') as f: d = json.load(f)
+    except (OSError, ValueError): d = {}
+    with _CLOCK: CACHE.clear(); CACHE.update(d if isinstance(d, dict) else {})
+    return CACHE
+
+
+def save():
+    """Merge with the file on disk (another process may have added books) and write atomically."""
+    if not _CACHE_FILE[0] or not _DIRTY[0]: return
+    with _CLOCK:
+        try:
+            with open(_CACHE_FILE[0], encoding='utf-8') as f: disk = json.load(f)
+        except (OSError, ValueError): disk = {}
+        merged = disk if isinstance(disk, dict) else {}
+        for k, v in CACHE.items():
+            o = merged.get(k)
+            if not isinstance(o, dict) or max(o.get('wd_ts') or 0, o.get('ol_ts') or 0) <= max(v.get('wd_ts') or 0, v.get('ol_ts') or 0): merged[k] = v
+        tmp = _CACHE_FILE[0] + '.tmp'
+        try:
+            with open(tmp, 'w', encoding='utf-8') as f: json.dump(merged, f, ensure_ascii=False, separators=(',', ':'))
+            os.replace(tmp, _CACHE_FILE[0]); _DIRTY[0] = False
+        except OSError as e: logging.warning(f"year_cache.json not written: {e}")
+
+
+def sig(titles, authors):
+    # the book's own (ABS) title + surnames: the per-book step (also Audible's title in the query) and the library pass share the answer
+    return fold(next((t for t in titles or [] if t), '')) + ' | ' + ' '.join(surnames(authors))
+
+
+def _fresh(e, field):
+    ts = e.get(field + '_ts')
+    if not ts: return False
+    days = POS_DAYS if (e.get(field) not in (None, [], {})) else NEG_DAYS
+    return time.time() - ts < days * 86400
+
+
+def budget_left():
+    return max(0, LOOKUPS_PER_RUN - _STATE['live'])
+
+
+def _get(url, params, accept):
+    """One live request (recorder / replay included). None = no answer (network, HTTP error, budget, stopped)."""
+    with _LOCK:
+        if _STATE['stopped'] or _STATE['live'] >= LOOKUPS_PER_RUN: return None
+        wait = GAP - (time.monotonic() - _STATE['last'])
+        if wait > 0: time.sleep(wait)
+        _STATE['live'] += 1
+        host = url.split('/')[2]
+        try:
+            r = requests.get(url, params=params, headers={'User-Agent': UA, 'Accept': accept}, timeout=40)
+            why = None if r.status_code == 200 else f"HTTP {r.status_code}"
+            out = None
+            if not why:
+                try: out = r.json()
+                except ValueError: why = 'no JSON answer'
+        except requests.RequestException as e:
+            why, r = type(e).__name__, None
+        finally: _STATE['last'] = time.monotonic()
+        if not why:
+            _STATE['fails'] = 0; return out
+        _STATE['fails'] = _STATE.get('fails', 0) + 1
+        _STATE.setdefault('errors', []).append(f"{host}: {why}")
+        logging.info(f"        ℹ️ Year source {host}: no answer ({why}) - asked again in a later run, nothing changed")
+        if (r is not None and r.status_code in (403, 429)) or _STATE['fails'] >= 3:
+            # a rate limit / block, or 3 failures in a row: no more year lookups in this run (nothing is notified - optional source)
+            _STATE['stopped'] = why; logging.info(f"        ℹ️ Year sources paused for this run ({why})")
+        return None
+
+
+def lookup(key, titles, authors, want_ol=False, live=True):
+    """Cached / live answers for the book: (entry, asked_live). entry = {'sig', 'wd': [cands] | [] | None, 'ol': {...} | None, ...};
+    a field missing from the entry = no answer yet (not cached, not asked, or the request failed)."""
+    s = sig(titles, authors)
+    with _CLOCK:
+        e = dict(CACHE.get(key) or {})
+    if e.get('sig') != s: e = {'sig': s}
+    got = False
+    if not (ENABLED and live and surnames(authors) and any(titles)): return e, got
+    if not _fresh(e, 'wd'):
+        d = _get(WD_URL, {'query': wd_query(titles), 'format': 'json'}, 'application/sparql-results+json')
+        if d is not None:
+            e['wd'], e['wd_ts'], got = wd_parse(d, authors), int(time.time()), True
+    if want_ol and not _fresh(e, 'ol'):
+        t0 = next((t for t in titles if t), '')
+        d = _get(OL_URL, {'title': t0, 'author': (authors or [''])[0], 'fields': 'title,author_name,first_publish_year,edition_count', 'limit': 5},
+                 'application/json')
+        if d is not None:
+            e['ol'], e['ol_ts'], got = ol_parse(d, t0, authors), int(time.time()), True
+    if got:  # only answers are kept - a failed request leaves the cache as it was (asked again later)
+        with _CLOCK: CACHE[key] = e; _DIRTY[0] = True
+    return e, got
+
+
+def cached(key):
+    with _CLOCK: return dict(CACHE.get(key) or {})

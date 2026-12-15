@@ -12,6 +12,7 @@ metadata clean (ASIN repair, titles, series, authors, genres, language, covers).
 | `abs_undo.py` | Undo from `changes.jsonl` (`--run`, `--item`, `--field`, `--merge-id`, `--apply`). |
 | `abs_verify.py` | Stand-alone verifier (2026-11-22): "is this downloaded file really book X?" for the Unraid Shelfmark auto import. Only CALLS the identification functions (search_audible_api, audible_chapters, match_chapters, volume_conflict); never writes, needs its own DATA_DIR. Changing those functions changes its verdicts: re-run the server test loop (/mnt/user/appdata/abs_verify/verify_loop.py, 0 FALSE_OK). |
 | `embed_new.py` | EMBED_NEW_BOOKS (2026-12-06): checks + ABS embed-metadata call for new books (abs_ratings end of quick runs, web UI quick_poll retries). |
+| `year_source.py` | F690 (2026-12-15): first-publication year - Wikidata (earliest P577 of the work) + Open Library agreement check, disk cache year_cache.json, per-run cap YEAR_LOOKUPS_PER_RUN, YEAR_WD_LIBRARY gate for library books; `tools/year_estimate690.py` = offline dry list. |
 | `webui/` | Flask web UI (`python -m webui.app`, port 47823). `core.py` = settings, RunManager (starts the script as subprocess), scheduler, Apprise, file readers. |
 | `Dockerfile`, `.github/workflows/docker.yml`, `unraid/abs-ratings.xml` | Container: image `ghcr.io/xroguel1ke/abs_ratings:<tag>` (only `main` is built → `:latest`; since 2026-11-09 all work happens on main, the claude/* branches were merged and deleted). |
 
@@ -839,6 +840,38 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   share of editions; trusted), Book of Humans 2016 (Hardcover), Last Full Measure / Jungle Book need one recorded Hardcover editions-by-year
   request each (hc_year_language_ok), 1984 'Classics' needs Audible ladders (its product had no ratings in the recording).
   tests/test_f689_batch41.py.
+  F690 (batch 42; NOTE: commit 3b8c4b1 is batch 41 = F689 - its message wrongly says F688). User decision 2026-12-15: publishedYear =
+  ALWAYS the year of the first BOOK publication; Hardcover's own year proved to be edition years -> Wikidata first (supersedes F689's
+  'no new network sources'). New module year_source.py (in Dockerfile / CI compile / namecheck). Order (YS.decide): (1) Wikidata: ONE
+  SPARQL request per book (title + 'before the colon' + apostrophe variants as en/de/mul label or alias, hint:Query optimizer None -
+  without it the query timed out), earliest P577 of the WORK: no P629 entity (edition / translation), no film / series / audiobook /
+  play / book-series class (NOT_BOOK), an author (P50) label holding the book author's surname, precision >= year, not deprecated,
+  1450 .. Audible's release of this recording; label matches before alias matches; a P577 qualified 'published in' (P1433) /
+  'distribution format' (P437) = serialisation, only used without another date (Im Westen nichts Neues: Wikidata has 1928 AND 1929
+  unqualified -> 1928 accepted, gold 1929). Exception: Hardcover and Open Library AGREE on a year before Wikidata's -> that one (The Last
+  Full Measure: Wikidata 2000, book 1998). (2) else Hardcover's own year (hc_data 'year'; library pass: hardcover_cache 'y') when Open
+  Library's top match (same title, author surname) has the same first_publish_year. (3) else the F689 Hardcover steps, (4) Audible's
+  year - unchanged. year690() runs in the per-book part (with the cross-checked Hardcover book before stub689 / edition weighting; a
+  decision sets hy_ = None so no Hardcover year step moves it; without a cross-checked book after the Hardcover block, Wikidata only) and
+  year_backfill690() as a library pass before the series task (all listed books the per-book part did not do; LISTING690 from
+  note_listing_item). lock_year and user_year666 (hand-set years) block both. Journal sources 'year_wikidata' / 'year_hc_ol' (abs_undo
+  --field publishedYear; an undone value is never written again - abs_update rule). WRITES: books added in the last NEW_BOOK_DAYS
+  always; library books ONLY with YEAR_WD_LIBRARY=true (default false - the user sees the dry list first). Cache DATA_DIR/year_cache.json
+  (key -> sig = ABS title + surnames, 'wd' candidates [{q, l, y, s}], 'ol', timestamps; merged with the file on save, saved in dry runs
+  too): a positive answer is kept 365 days, a negative one re-asked after 60; a failed request (network, HTTP error, timeout) caches
+  NOTHING and changes nothing (no notification); 403 / 429 or 3 failures in a row pause the lookups for the run. YEAR_LOOKUPS_PER_RUN
+  (default 150 live requests, WD + OL each count), >= 1.1 s apart, one at a time; net_guard.OPTIONAL: these hosts never trigger the
+  outage wait / GAVE_UP. Record / replay runs: the step is OFF unless YEAR_REPLAY=1 (old recordings have no Wikidata / Open Library
+  answers - every book would be an HTTP-599 miss - and a copied year_cache.json would change replay years); with YEAR_REPLAY=1 it uses
+  the test DATA_DIR's cache + recordings (RECORD_DIR records them; recorder _GAP 1.1 s for both hosts). To replay F690 in realimp /
+  regress, record the year requests once (RECORD_DIR + RECORD_REUSE=1 + RECORD_ALLOW_LIVE=1 + YEAR_REPLAY=1, <= 2 requests per book).
+  DRY list: tools/year_estimate690.py --data /config [--listing items.json] (offline: cached answers + hardcover_cache 'y' + results.json
+  or a saved ABS listing; hand-set years skipped) and every full run writes reports/year_plan690.tsv (title, author, old, new, source,
+  why). Evaluation gold.tsv (30 books, 37 live requests in total incl. 3 query trials): full chain 25/30 right, 27 with a year (Wikidata
+  23 right of 24 taken, hc+ol 2/2); wrong: Im Westen 1928 (serial, see above), The Book of Humans 2016 (no Wikidata date, Open Library no
+  match -> F689 Hardcover); no year from (1)/(2): Tesla: Man Out of Time, Endurance (Lansing), Dual Class (F689 / Audible decide; the
+  library has 1981 / 1959 already). The five earlier Wikidata misses of the eval run were transient errors (answered on retry).
+  tests/test_f690_year_wikidata.py (fixtures/f690/rec: 5 recorded answers for the offline replay test).
   F686 (user 2026-12-14): a rating source that did not answer (SOURCE_DOWN) is 'normal' info (browser only, no phone push) with plain
   wording 'did not answer this run - skipped, retried automatically next run, nothing to do'. tests/test_f686_source_down_quiet.py.
   F684 (live fix 2026-12-14): the deferred F666 subtitle removal ('Audible's verified edition has none, Hardcover does not back it')

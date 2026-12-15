@@ -13,6 +13,7 @@ import source_health as SH
 from abs_series import name_key, plain_key, append_jsonl  # F97 / F99: one person key for every name comparison (abs_series imports nothing from here)
 from abs_series import AUTHOR_NO_NAME as AUTHOR_NO_NAME645  # F645: placeholder author keys (N.N., Unknown)
 import missing_series as MS
+import year_source as YS  # F690: first-publication year (Wikidata / Open Library), optional sources
 import embed_new as EN  # user decision 2026-12-06: metadata into the audio files of new books (EMBED_NEW_BOOKS)
 import threading, queue as _queue_mod
 from concurrent.futures import ThreadPoolExecutor
@@ -9333,6 +9334,86 @@ def stub_old_year689(hy, aud_year):
     except (TypeError, ValueError): return False
 
 
+# F690 (user decision 2026-12-15: publishedYear = ALWAYS the year of the first BOOK publication; Hardcover's own year proved to be edition
+# years): year_source.py asks Wikidata (earliest P577 of the WORK) first, then Hardcover's year when Open Library agrees; only without
+# either the F689 Hardcover steps and the Audible year decide. New books always; library books only with YEAR_WD_LIBRARY=true (the user
+# sees the dry list first: tools/year_estimate690.py / reports/year_plan690.tsv). lock_year and hand-set years (user_year666) stay.
+LISTING690 = {}   # key -> listing facts for the library pass (id, title, authors, year, tags, added)
+DONE690 = set()   # keys whose year step ran in the per-book part of this run
+
+
+def year690_titles(*titles):
+    return [t for t in dict.fromkeys(str(t or '').strip() for t in titles) if t]
+
+
+def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None):
+    """F690: the first-publication year step. True = decided (written, or already that year, or refused by your undo): the Hardcover year
+    steps leave the year alone. False = no answer (or a library book while YEAR_WD_LIBRARY is off): the existing logic decides."""
+    with IO_LOCK: DONE690.add(key)
+    if not YS.ENABLED or 'lock_year' in (tags or ()): return False
+    cur_ = str((meta or {}).get('publishedYear') or '').strip()
+    if user_year666(key, cur_, outside): return False  # F666 C: a year set by hand (the Hardcover steps log it)
+    e_, _ = YS.lookup(key, titles, authors)
+    wy_, _ = YS.wd_year(e_.get('wd'), aud_year)
+    if str(hc_year or '').strip().isdigit() and (not wy_ or int(hc_year) < wy_):
+        e_, _ = YS.lookup(key, titles, authors, want_ol=True)
+    y_, src_, why_ = YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year)
+    if not y_:
+        if 'wd' in e_: logging.info(f"        ℹ️ First publication: {why_} - Hardcover / Audible decide")
+        return False
+    if cur_ == str(y_):
+        logging.info(f"        ✓ Year {y_} = the first publication ({why_})"); return True
+    if not write_ok:
+        logging.info(f"        ℹ️ Year '{cur_}' -> '{y_}' not written: a library book, YEAR_WD_LIBRARY is off ({why_})"); return False
+    if (update or abs_update)(iid, key, title, {'publishedYear': str(y_)}, meta, src_):
+        logging.info(f"        📅 Year: '{cur_}' -> '{y_}' (first publication; {why_}){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+        meta['publishedYear'] = str(y_)  # later steps (Classics check F421) see the year just written
+    return True
+
+
+def year_backfill690(update):
+    """F690: the library pass - every listed book the per-book part did not handle gets the first-publication year from the cached / live
+    answers (live within YEAR_LOOKUPS_PER_RUN, so the library spreads over days). Writes only with YEAR_WD_LIBRARY=true (books added in
+    the last NEW_BOOK_DAYS always); every change it would make goes to reports/year_plan690.tsv."""
+    if not YS.ENABLED or not LISTING690 or ONLY_ITEMS: return
+    from abs_series import expand_locks as _xl
+    keys_ = [k for k in LISTING690 if k not in DONE690]
+    random.shuffle(keys_)
+    keys_.sort(key=lambda k: 'wd_ts' not in YS.cached(k))  # cached answers first (no budget), the rest in random order
+    plan_, n_ = [], 0
+    for k_ in keys_:
+        if net_guard.any_down(): break
+        f_ = LISTING690[k_]
+        cur_ = str(f_['year'] or '').strip()
+        if 'lock_year' in _xl(set(f_['tags'])) or not f_['title'] or not f_['authors'] or user_year666(k_, cur_): continue
+        e_, _ = YS.lookup(k_, [f_['title']], f_['authors'], live=YS.budget_left() > 0)
+        if 'wd' not in e_: continue
+        n_ += 1
+        cmp_ = ((RESULTS.get(k_) or {}).get('compare') or {}).get('Jahr') or []
+        ay_ = int(cmp_[1]) if len(cmp_) > 1 and str(cmp_[1] or '').isdigit() else None  # Audible's release of the recording
+        hy_ = (HC_CACHE.get(k_) or {}).get('y')  # F689 data: Hardcover's own year
+        wy_, _ = YS.wd_year(e_.get('wd'), ay_)
+        if hy_ and (not wy_ or int(hy_) < wy_):
+            e_, _ = YS.lookup(k_, [f_['title']], f_['authors'], want_ol=True, live=YS.budget_left() > 0)
+        y_, src_, why_ = YS.decide(e_.get('wd'), hy_, e_.get('ol'), ay_)
+        if not y_ or str(y_) == cur_: continue
+        plan_.append((f_['title'], f_['authors'][0], cur_, str(y_), src_, why_, k_))
+        recent_ = bool(f_['added']) and time.time() - f_['added'] <= NEW_BOOK_DAYS * 86400
+        if YS.LIBRARY_WRITES or recent_:
+            meta_ = {'title': f_['title'], 'publishedYear': f_['year']}
+            if update(f_['id'], k_, f_['title'], {'publishedYear': str(y_)}, meta_, src_):
+                logging.info(f"   📅 {f_['title']}: year '{cur_}' -> '{y_}' (first publication; {why_}){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+    YS.save()
+    try:
+        with open(os.path.join(REPORT_DIR, 'year_plan690.tsv'), 'w', encoding='utf-8') as fh_:
+            fh_.write('title\tauthor\told\tnew\tsource\twhy\tkey\n')
+            for p_ in sorted(plan_): fh_.write('\t'.join(str(x).replace('\t', ' ') for x in p_) + '\n')
+    except OSError as e: logging.warning(f"year_plan690.tsv not written: {e}")
+    logging.info(f"📅 First-publication years: {n_} library books with an answer, {len(plan_)} differ"
+                 f"{'' if YS.LIBRARY_WRITES else ' (library books not written: YEAR_WD_LIBRARY is off - list in reports/year_plan690.tsv)'}; "
+                 f"{YS._STATE['live']} lookups this run (cap {YS.LOOKUPS_PER_RUN})")
+
+
 def hc_rated668(book):
     """F668: the Hardcover entry has readers (ratings or users)."""
     return bool(int((book or {}).get('ratings_count') or 0) or int((book or {}).get('users_count') or 0))
@@ -10392,6 +10473,8 @@ def note_listing_item(lib_id, it):
             from collections import Counter as _C
             AUTHOR_LANG.setdefault((lib_id, name_key(a0_)), _C())[KEY_LANG[key]] += 1
     KEY_DUR[key] = (it.get('media') or {}).get('duration')
+    LISTING690[key] = {'id': it['id'], 'title': str(md_.get('title') or '').strip(), 'year': md_.get('publishedYear'), 'tags': sorted(item_tags(it)),  # F690
+                       'authors': [a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()], 'added': float(it.get('addedAt') or 0) / 1000}
     if t_ := normalize_title_text(md_.get('title') or ''): TITLE_OWNERS.setdefault((lib_id, t_), set()).add((key, _first_author(md_.get('authorName'))))
     if i_ := normalize_isbn(md_.get('isbn')): ISBN_OWNERS.setdefault(i_, set()).add(key)
     if (an_ := [a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()]) and len(an_) == 1:
@@ -15456,6 +15539,7 @@ def process_queue(work_queue, history, failed, recheck):
                     logging.info(f"        ⏭️ Hardcover '{hc_data.get('title')}': you discarded this book on the review list - not used"); hc_data, hc_status = None, 'not_found'
                 if hc_data and hc_data.get('id') and not DRY_RUN: HC_CACHE[key] = hc_cache_entry(key, hc_data)
                 hc_cc_ran_ = bool(hc_data and aud_data and aud_data.get('title_raw') and not aud_data.get('related_edition') and not skip_meta)  # F440
+                yr690_ran_ = False  # F690: the first-publication step ran with the cross-checked Hardcover book
                 # F440 / F441: the book language for Hardcover's year / ISBN - ABS, this run's, the (other) Audible edition's (same language,
                 # F262), else the first author's library language (F390: >= 2 books, 90 %) - only for these Hardcover checks, never written
                 hc_bl_ = map_language(meta.get('language') or lang or ((aud_data or {}).get('meta_raw') or {}).get('language'))                     or (author_language(lib_id, authors) if authors else None)
@@ -15504,6 +15588,11 @@ def process_queue(work_queue, history, failed, recheck):
                         # user 2026-11-15: publishedYear = the book's first release (Hardcover, cross-checked against Audible), not the audiobook's;
                         # never later than Audible's release of this recording
                         hy_ = hc_data.get('year'); ay_ = parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate'))
+                        yr690_ran_ = True
+                        if year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw')),
+                                   list(dict.fromkeys([*authors, *(aud_data.get('authors_raw') or [])])), ay_, hy_, recent_ or YS.LIBRARY_WRITES,
+                                   bool(item.get('_user_year666'))):
+                            hy_ = None  # F690: the first publication is decided (Wikidata / Hardcover + Open Library) - no Hardcover year step moves it
                         stub689_ = False
                         if recent_ and hy_ and hc_stub668(hc_data) and stub_old_year689(hy_, ay_):
                             # F689 (user 2026-12-15: the first book publication, Hardcover trusted; realimp: The Thirty-Nine Steps kept Audible's
@@ -15596,6 +15685,13 @@ def process_queue(work_queue, history, failed, recheck):
                                                              'lock_year' in tags, skip_meta)):
                             # F456 (shadow test 2026-12-03 P5: Tanya the Evil 3-6, Of Shadow and Sea, Providence kept Audible's year without a word)
                             logging.info(f"        ⏭️ Hardcover's year {hy_} not taken: {why456_}")
+                if not yr690_ran_ and not skip_meta:
+                    # F690: no cross-checked Hardcover book (not asked this run, not found, another book): Wikidata alone; Audible's title
+                    # and release year only from the verified product
+                    aud_ok690_ = bool(aud_data and aud_data.get('title_raw') and not aud_data.get('related_edition'))
+                    year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw') if aud_ok690_ else None), authors,
+                            parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate')) if aud_ok690_ else None, None,
+                            recent_ or YS.LIBRARY_WRITES, bool(item.get('_user_year666')))
                 if hc_data and hc_sure_match(hc_data, title, authors):
                     if not hc_cc_ran_ and not str(meta.get('publishedYear') or '').strip() and 'lock_year' not in tags and hc_bl_ in ('English', 'German') \
                             and (hy0_ := hc_fill_year(hc_data, parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate')), lib_ok_,
@@ -16465,6 +16561,7 @@ def main():
     history, failed, recheck = rw_json(HISTORY_FILE), rw_json(FAILED_FILE), rw_json(RECHECK_FILE)
     GR_CACHE.update(rw_json(GR_CACHE_FILE))
     HC_CACHE.update(rw_json(HC_CACHE_FILE))
+    YS.load(SCRIPT_DIR)  # F690: cached first-publication answers (year_cache.json)
     SERIES_ALIASES.update(rw_json(SERIES_ALIASES_FILE))
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))
     AUD_GENRES.update((rw_json(AUD_GENRES_FILE) or {}).get('genres') or [])
@@ -16545,6 +16642,7 @@ def main():
         if not DRY_RUN: rw_json(COVER_STATE_FILE, COVER_STATE); rw_json(COVER_RETRY_FILE, COVER_RETRY)
         rw_json(ROLE_NAMES_FILE, sorted(ROLE_NAMES))  # knowledge, also from dry runs
         rw_json(HC_USAGE_FILE, HC_USAGE)  # real requests count in dry runs too
+        YS.save()  # F690: first-publication answers are knowledge - kept in dry runs too
         if not DRY_RUN: rw_json(LAST_WRITTEN_FILE, LAST_WRITTEN); rw_json(MANUAL_FIELDS_FILE, MANUAL_FIELDS)
         if not DRY_RUN and len(SIBLING_CACHE) > 1: rw_json(SIBLING_FILE, {k: v for k, v in SIBLING_CACHE.items() if k != '_'})
         if not DRY_RUN: rw_json(FILLED_NARR_FILE, sorted(FILLED_NARR))
@@ -16563,6 +16661,9 @@ def main():
                 logging.warning(f"        ⚠️ ABS write for '{a[0] if a else key}' failed ({type(e).__name__}) - skipped, the next run tries again"); return False
             if ok and not DRY_RUN: lib_written.add(key)
             return ok
+        if not SERIES_ONLY:  # F690: first-publication years of the library (cached answers + YEAR_LOOKUPS_PER_RUN live ones)
+            try: year_backfill690(lib_update)
+            except Exception as e: logging.warning(f"First-publication years (library pass) skipped ({type(e).__name__}: {e})")
         try:
             import abs_series
             wait_for_abs_scan('the series & library task')
