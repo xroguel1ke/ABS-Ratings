@@ -543,7 +543,7 @@ def review_page():
     dups_ = [d for d in dups_ if (d['gid'] in hid) == show_hidden]
     # user 2026-11-09: automatic merges are safe by rule and are in the History (with undo) - not shown here again
     secs = {
-        'buecher': {'label': T('Books'), 'entries': queue, 'chain_busy': chain_busy, 'chain_gave_up': chain_gave_up},
+        'buecher': {'label': T('Books'), 'entries': queue, 'chain_busy': chain_busy, 'chain_gave_up': chain_gave_up, 'auto_closed': core.auto_closed()},
         'reihen': {'label': T('Series'), 'review': rv.get('series') or []},
         'autoren': {'label': T('Authors'), 'review': rv.get('authors') or []},
         'sonstiges': {'label': T('Other'), 'dups': dups_, 'same_asin': same_, 'foreign': rv.get('other') or [], 'hidden_n': n_hidden, 'show_hidden': show_hidden,

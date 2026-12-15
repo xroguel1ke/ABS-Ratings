@@ -77,6 +77,10 @@ def num_eq(a, b):
         return str(a).strip().lstrip("0") == str(b).strip().lstrip("0") and str(a).strip() != ""
 
 
+def _tw(s):  # F698: the chain's word form (its abs_verify.py) - accents folded, lower case, words only
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", A.fold_accents(str(s or "")).lower()).split())
+
+
 def verify(req):
     exp, probe = req.get("expect") or {}, req.get("probe") or {}
     title, author = (exp.get("title") or "").strip(), (exp.get("author") or "").strip()
@@ -265,6 +269,11 @@ def verify(req):
             if not isinstance(q, dict) or not q.get("runtime_sec"):  # F508 (round 54): a sibling that cannot be loaded is no proof
                 why.append(f"sibling {c} not loadable (no runtime)"); return out
             if abs(q["runtime_sec"] - dur) <= rt_tol(dur):
+                # F698 (mirror of the chain's change 2026-12-15, manual review Homo Deus: "another product of the series has the same
+                # length: Homo Deus [B01HH0PH6M]"): another EDITION of the SAME title (same main title before ':') is no other book
+                if len(_tw(str(p.get("title_raw") or "").split(":")[0])) >= 4 and \
+                        _tw(str(q.get("title_raw") or "").split(":")[0]) == _tw(str(p.get("title_raw") or "").split(":")[0]):
+                    continue
                 qn = [x.get("part") for x in ((q.get("meta_raw") or {}).get("series") or []) if x.get("part")]
                 if not (num and any(num_eq(x, num) for x in qn)):
                     why.append(f"another product of the series has the same length: {q.get('title_raw')} {qn} [{c}] (no chapter proof)"); return out

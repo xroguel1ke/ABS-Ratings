@@ -1002,6 +1002,47 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   year_backfill690 unchanged (HC_CACHE has no title / count). Known gap: Shadow Hunter (Reaves) has neither a Wikidata year nor an Open
   Library match (cache ol null) - its year cannot reach 2001 from these sources; Vision of the Future has Wikidata 1998 cached now (F690
   decides it). tests/test_f697_subtitle_labels_year.py.
+  F698 (user 2026-12-15 "speziell darauf achten dass nicht ständig schon erledigte sachen auf der prüfliste liegen bleiben"; live list
+  of 47 open entries had 7 stale ones). (1) RE-VALIDATION: review_revalidate698(lib_id, items) in build_queue after review_drop_applied
+  (and in single-book mode for the listed libraries) re-checks EVERY open review_queue.json entry of the library each run - listing +
+  caches only (no network, no audio): Audible's length from chapter_check's cache/audible_chapters.json (exact; core = without extra
+  chapters like core_len) or the result's 'Laufzeit' column. Closes: incomplete when the file is >= core - 300 s; too_long / wrong_file
+  when it is <= runtime + DUP_MIN_EXCESS (and not short) - their redownload.json order of kind incomplete / too_long / wrong_file goes
+  too (the chain drops record + job); duplicate_file when no inode is listed twice (or numAudioFiles <= 1); chapters 'no chapters' /
+  'a single chapter' when numChapters > 1; series 'folder N / Audible #M' when the folder number is now one of Audible's / gone, or the
+  book is a franchise book (franchise_fixed693 on title + authors + year, or a franchise_series692 series in the listing); asin when ABS
+  has the candidate; authors when ABS has exactly the candidate, or the candidate plus names Audible credits too (cached result's
+  'Autor' column of THIS ASIN, role credits by their person). Duplicates of one book + kind (MERGE698 kinds; series only the folder
+  form): the newest (reopened / ts) stays, older -> 'merged'. Every close: status resolved | merged | accepted + closed_reason /
+  closed_run / closed_ts / closed_by 'revalidate698' (review page: 'Closed automatically', last 7 days, webui core.auto_closed). One
+  line per run (review_summary698 after all libraries): 'Review list: N re-checked, X closed (resolved), Y merged' (+ accepted / author
+  writes / dropped orders). _add_review: an OPEN match first; resolved / merged / obsolete reopen (REOPEN698) when the book step raises
+  the entry again; a new candidate of a MERGE698 kind merges the older open one ('32' -> '18' min); an 'accepted' chapter entry blocks
+  every chapter entry of that book. Test runs: counted + logged, nothing written. (2) CHAIN REPAIR: export_review takes the repair kind
+  from download_kind698 - incomplete / chapters as before (never replaced_file, F293); too_long / wrong_file only for a VERIFIED result
+  (status ok, own ASIN): F638's proof ('in the file twice') -> too_long, a file >= 2.5 x Audible's (WRONG_FILE698_RATIO; The Great
+  Cleric 5: 1203 / 359 min) -> wrong_file; a plain 'longer - content twice, a collection or another edition?' stays 'user'; an entry
+  with 'fix': 'user' is never a download order. Fit again -> (1) closes it, the book leaves review.json. (3) NIGHTLY CHAPTER RETRY:
+  already F631 - webui chapter_auto_keys puts every open 'chapters' entry into the scheduled scan's chapter follow-up; audio only
+  02:00-06:00 (CHAPTER_NIGHT_ONLY / CACHE_ONLY), success closes via chapters_present / settled. Nothing new; (1) never closes a 'no
+  chapters' entry without chapters. (4) SHORT SINGLE STORY (short_single698: <= 70 min, <= 1 chapter): an open chapters entry at least
+  20 h old (one night's alignment attempt passed) -> 'accepted' "short story (N min): one chapter is fine" (+ its 'chapters'
+  redownload order); chapter_check no longer flags such a book for a 'chapters' download nor raises 'replaced_file' (an incomplete
+  one still goes to the chain). Guns 48 min / The Road Virus Heads North 63 min; A Change of Plans (44 min, 3 chapters) stays. (5)
+  AUTHORS: Audible's authors of the same verified recording win (F691's rule for every book): the book step writes aud_auth instead of
+  the 'authors' review entry when no ABS author is any credit of the product (role credit by its person), none is a near spelling of
+  one of Audible's (near_names698, name keys >= 0.8 alike: F621's control 'Ann Smith' / 'Ann Smyth' = two people) and authors are not in
+  manual_fields; else the entry as before. The re-validation writes an open entry's list (journal source 'audible_authors698') on a
+  cached verified result (own ASIN, status ok, runtime +-2 min + shared narrator via same_recording), no lock_authors / manual value, no
+  ABS author credited there or a near spelling. Live 'The End of the World As We Know It' is NOT rewritten: ABS has Golden, Keene, King since 12-12 and
+  Audible credits 'Stephen King - introduction' + 'Stephen King' - the entry closes as resolved, King stays. (6) abs_verify.py: the
+  chain's sibling hunk - a same-length sibling whose main title (before ':', _tw-normalised, >= 4 chars) equals ours is another edition
+  of the same book, skipped (Homo Deus B01HH0PH6M / B075LQNR2D). (7) YEAR: year690 asks Open Library also when the Hardcover match is
+  weak and there is no Wikidata year (Path of Destruction: 'Darth Bane, Path of Destruction: A Novel of the Old Republic', 2 ratings,
+  no year - Open Library was never asked); YS.decide: weak match WITHOUT a year + Open Library year <= this recording's -> Open
+  Library's (journal 'year_ol697'). The query stays the lookup's usual one (book title + author; cached sig unchanged).
+  NO FOLDER QUESTION for franchise books: the F666 'folder N / Audible #M' entry is not raised when franchise_fixed693 hits or a book /
+  Audible series is a franchise series (log 'ℹ️ ... a franchise book (F692 / F693 decide) - no review entry'). tests/test_f698_review_list.py.
   F691 (USER RULE 2026-12-15 'online values always win over file tags someone wrote'; overrides 'fill only when empty' for NEW imports
   = added within NEW_BOOK_DAYS; library books unchanged). Live triggers: 'Dual Class 3' (B0GST8G2VX, 2026) kept the tag year 2000 - no
   year branch compares a tag year EARLIER than Audible's release ('✅ No metadata updates necessary'); 'Star Wars [Masters & Apprentice]'

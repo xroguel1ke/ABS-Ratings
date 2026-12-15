@@ -396,13 +396,19 @@ def main():
                         if miss >= 5:  # the file is shorter than Audible's edition: content is missing - the chain must check the runtime, not only chapters
                             # (2026-11-26 'Legends & Lattes': listed as 'chapters', the chain swapped in another 382-min file of a 439-min book)
                             flag(key, d, 'incomplete', f"the file is about {miss} min shorter than Audible's edition ({poor})", pre, missing_min=miss)
+                        elif A.short_single698(dur, len(chs0)):
+                            # F698 (4, Guns 48 min / The Road Virus Heads North 63 min): a short single story - one chapter is fine
+                            logging.info(f"{pre}: ℹ️ short story ({round(dur / 60)} min): one chapter is fine - no download order (F698)")
+                            clear_ok(key, dur, aud); complete(key, dur, aud); continue
                         else: flag(key, d, 'chapters', f"{poor}; {why}", pre, full=True)  # F295: within 5 min of Audible's length
                         st['redownload'] += 1
                     else: clear_ok(key, dur, aud); complete(key, dur, aud)  # F215
                     if 'kept' in why or sh >= 0.6:  # the own marks sit at the file's pauses
                         if not poor and fix_tail(d, key, title, chs0, dur, aud, pre, st): st['kept' if 'kept' in why or 'no names either' in why else 'not_aligned'] -= 1
                         settled(key); chapters_present(key, len(chs0))
-                    if key in replaced and 'kept' not in why and sh < 0.6:
+                    if key in replaced and 'kept' not in why and sh < 0.6 and A.short_single698(dur, len(chs0)):
+                        logging.info(f"{pre}: ℹ️ short story ({round(dur / 60)} min): its one chapter is fine on the new file - no review entry (F698)")
+                    elif key in replaced and 'kept' not in why and sh < 0.6:
                         # the old chapter times do not fit the new file and Audible's list cannot be laid on it: the user is told
                         logging.info(f"{pre}: ⚠️ the old chapters sit at only {sh:.0%} of the new file's pauses - review list")
                         if not A.DRY_RUN: A.add_review(key, title, 'chapters', 'replaced_file', f"the audio file was replaced and its {len(chs0)} chapters sit at only {sh:.0%} of "

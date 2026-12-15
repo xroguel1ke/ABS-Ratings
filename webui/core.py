@@ -1360,6 +1360,13 @@ def review_queue():
     q = _load_json(os.path.join(CONFIG_DIR, 'review_queue.json'), [])
     return q if isinstance(q, list) else []
 def queue_decisions(): return _load_json(os.path.join(CONFIG_DIR, 'review_decisions.json'), {})
+
+
+def auto_closed(days=7, limit=60):
+    """F698: review entries the run closed by itself in the last days (re-validation: resolved / merged / accepted), newest first."""
+    cut = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec='seconds')
+    out = [x for x in review_queue() if isinstance(x, dict) and x.get('closed_by') == 'revalidate698' and str(x.get('closed_ts') or '') >= cut]
+    return sorted(out, key=lambda x: str(x.get('closed_ts') or ''), reverse=True)[:limit]
 def queue_id(x): return f"{x.get('kind')}|{x.get('key')}|{x.get('candidate')}"
 _NAME_SUFFIX_RE = re.compile(r'(?i)(jr|sr|ii|iii|iv|ph\.?\s?d|m\.?\s?d)\.?')
 

@@ -176,6 +176,8 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None):
         return hy, 'year_hc_ol', f"Hardcover's {hy} confirmed by Open Library"
     if hc_weak and hy and oy and MIN_YEAR <= oy < hy:  # F697
         return oy, 'year_ol697', f"Open Library's {oy} before Hardcover's {hy} of a weak match ({hc_weak})"
+    if hc_weak and not hy and oy and MIN_YEAR <= oy <= hi:  # F698 (Path of Destruction: the weak match has no year at all)
+        return oy, 'year_ol697', f"Open Library's {oy}; the weak Hardcover match ({hc_weak}) has no year"
     return None, None, 'no Wikidata year' + (f"; Open Library {oy} vs Hardcover {hy}" if hy and oy else '')
 
 

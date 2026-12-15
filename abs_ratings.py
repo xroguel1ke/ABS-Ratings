@@ -4163,6 +4163,25 @@ def broken_audio():
     except OSError: pass
     return out
 FIX_BY_DOWNLOAD = frozenset({'chapters', 'incomplete'})  # review kinds a new audio file can solve (constant)
+WRONG_FILE698_RATIO = 2.5  # F698: a file this many times Audible's edition is another file, not the book with something extra (constant)
+
+
+def download_kind698(x, r):
+    """F698 (2): the chain's repair kind for an open review entry (a new copy of the SAME edition, swapped in place: auto_import repair_sync
+    takes incomplete / chapters / too_long / wrong_file - the new file must pass the verifier for the ASIN and be within 120 s of Audible),
+    or None = the user decides. r = the book's result (its ASIN). chapters / incomplete as before (F293: never 'replaced_file' - the chain's
+    own swap). too_long / wrong_file only for a VERIFIED recording (result 'ok' = own ASIN, not another edition): F638's proof (the file's
+    pauses repeat a stretch: 'in the file twice') -> too_long; a file >= 2.5 x Audible's edition -> wrong_file (chain note 2026-12-08, The
+    Great Cleric 5: 1203 of 359 min); a plain 'longer - content twice, a collection or another edition?' stays the user's question.
+    An entry you marked 'fix': 'user' is never a download order."""
+    if x.get('fix') == 'user' or not (r or {}).get('asin'): return None
+    kind, cand, why = x.get('kind'), str(x.get('candidate') or ''), str(x.get('reason') or '')
+    if kind in FIX_BY_DOWNLOAD: return None if cand == 'replaced_file' else kind
+    if kind not in ('too_long', 'wrong_file') or r.get('status') != 'ok': return None
+    if kind == 'wrong_file' or 'in the file twice' in why: return kind
+    m_ = re.search(r"(\d+) min longer than Audible's edition of (\d+) min", why)
+    if m_ and int(m_.group(2)) > 0 and int(m_.group(1)) + int(m_.group(2)) >= WRONG_FILE698_RATIO * int(m_.group(2)): return 'wrong_file'
+    return None
 
 def export_review():
     """review.json = ONE list for the audiobook chain (its proposal 2026-11-26, user: as little as possible on the review list): every book
@@ -4182,23 +4201,22 @@ def export_review():
         q = [x for x in q_raw if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key')]
         res = rw_json(RESULTS_FILE, track=False) or {}
         out = {k: dict(v, fix='download', review=[]) for k, v in rd.items()}
+        dlk_, user_ = {}, set()  # F698: per book the repair kind of its first download-able entry / a 'fix: user' you set on an entry
         for x in q:
             k = x['key']; e_ = {'kind': x.get('kind'), 'reason': x.get('reason'), 'candidate': x.get('candidate')}
+            r = res.get(k) or {}
+            if x.get('fix') == 'user': user_.add(k)
             if k not in out:
-                r = res.get(k) or {}
                 out[k] = {'item_id': k.split('_', 1)[-1], 'title': x.get('title') or r.get('title'), 'authors': [r['author']] if r.get('author') else [],
                           'narrators': [], 'asin': r.get('asin'), 'path': None, 'kind': x.get('kind'), 'reason': x.get('reason'),
-                          # F293 (parallel review round 6): 'chapters / replaced_file' (the chain's own swap, old chapters shifted) is for the user -
-                          # as a download order the chain loaded the book again after its own swap (18 books, 5 downloaded twice)
-                          'fix': 'download' if x.get('kind') in FIX_BY_DOWNLOAD and r.get('asin') and x.get('candidate') != 'replaced_file' else 'user',
-                          'since': str(x.get('ts') or '')[:16].replace('T', ' '), 'updated': str(x.get('ts') or '')[:16].replace('T', ' '), 'review': []}
+                          'fix': 'user', 'since': str(x.get('ts') or '')[:16].replace('T', ' '), 'updated': str(x.get('ts') or '')[:16].replace('T', ' '), 'review': []}
+            if k not in dlk_ and (dk_ := download_kind698(x, r)): dlk_[k] = (dk_, x.get('reason'))
             out[k]['review'].append(e_)
         for k, v in out.items():  # F323 (parallel review round 7): from ALL entries, not the first one (order decided download / user)
             if k in rd: continue
-            r = res.get(k) or {}
-            dl_ = next((e for e in v['review'] if e.get('kind') in FIX_BY_DOWNLOAD and e.get('candidate') != 'replaced_file'), None)
-            v['fix'] = 'download' if r.get('asin') and dl_ else 'user'
-            if dl_: v['kind'], v['reason'] = dl_.get('kind'), dl_.get('reason')  # F337: the chain repairs by 'kind' ('authors' = unknown repair kind)
+            dl_ = dlk_.get(k) if k not in user_ else None
+            v['fix'] = 'download' if dl_ else 'user'
+            if dl_: v['kind'], v['reason'] = dl_  # F337: the chain repairs by 'kind' ('authors' = unknown repair kind)
         # F613 (2026-12-08, the chain's wish: one path): an audio file ABS cannot read is a download order like a short file - the chain
         # loads the SAME edition and swaps it in place only when the new copy is complete (no ASIN: its status no_asin, nothing loaded)
         for k, fn_ in broken_audio():
@@ -7795,18 +7813,28 @@ def _add_review(key, title, kind, candidate, reason, evidence=None, ctx=None):
     if f"{kind}|{key}|{candidate}" in decided: return  # user already decided (accepted or rejected)
     q = rw_json(REVIEW_FILE) or []
     if not isinstance(q, list): q = []
-    for x in q:
-        if x.get('key') == key and x.get('kind') == kind and x.get('candidate') == candidate:
-            if x.get('status') == 'obsolete':  # it was gone and is true again (2026-11-26 'Forever Peace': a second file swap stayed off the list)
-                x.update(status='open', reason=reason, evidence=evidence or [], run=RUN_ID, seen=RUN_ID, reopened=datetime.now(timezone.utc).isoformat(timespec='seconds'))
-                x.pop('obsolete_run', None); x.pop('obsolete_reason', None)
-                if ctx: x['ctx'] = ctx
-                rw_json(REVIEW_FILE, q); return
-            if x.get('status', 'open') == 'open':
-                x['seen'] = RUN_ID  # still true in this run (review_sweep keeps it)
-                if ctx: x['ctx'], x['run'] = ctx, RUN_ID  # refresh the context for group_confirm()
-                rw_json(REVIEW_FILE, q)
-            return
+    if kind == 'chapters' and any(isinstance(x, dict) and x.get('key') == key and x.get('kind') == 'chapters' and x.get('status') == 'accepted' for x in q):
+        return  # F698 (4): a short single story whose one chapter was accepted - no chapter entry again
+    same_ = [x for x in q if isinstance(x, dict) and x.get('key') == key and x.get('kind') == kind and x.get('candidate') == candidate]
+    # F698: an OPEN match first (an older closed twin of the same entry used to decide: reopened a second copy)
+    if (x := next((y for y in same_ if y.get('status', 'open') == 'open'), None)):
+        x['seen'] = RUN_ID  # still true in this run (review_sweep keeps it)
+        if ctx: x['ctx'], x['run'] = ctx, RUN_ID  # refresh the context for group_confirm()
+        rw_json(REVIEW_FILE, q); return
+    if same_ and same_[-1].get('status') not in REOPEN698: return  # decided (auto_accepted, accepted ...)
+    def merge_older_():  # F698: one open entry per book + kind - an older open one with another candidate ('32' / '18' min) is merged
+        if kind not in MERGE698: return
+        for y in q:
+            if isinstance(y, dict) and y.get('key') == key and y.get('kind') == kind and y.get('status', 'open') == 'open' and y.get('candidate') != candidate:
+                _close698(y, 'merged', f"merged into the newer entry of run {RUN_ID} ('{candidate}')")
+    if same_:  # it was gone and is true again (2026-11-26 'Forever Peace': a second file swap stayed off the list)
+        # F698: also an entry the re-validation closed ('resolved' / 'merged') - the book step sees the problem again
+        x = same_[-1]
+        x.update(status='open', reason=reason, evidence=evidence or [], run=RUN_ID, seen=RUN_ID, reopened=datetime.now(timezone.utc).isoformat(timespec='seconds'))
+        for f_ in ('obsolete_run', 'obsolete_reason', 'closed_reason', 'closed_run', 'closed_by', 'closed_ts'): x.pop(f_, None)
+        if ctx: x['ctx'] = ctx
+        merge_older_(); rw_json(REVIEW_FILE, q); return
+    merge_older_()
     q.append({'key': key, 'title': title, 'kind': kind, 'candidate': candidate, 'reason': reason, 'evidence': evidence or [],
               'run': RUN_ID, 'created_run': RUN_ID, 'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'status': 'open'})
     if ctx: q[-1]['ctx'] = ctx
@@ -7868,6 +7896,236 @@ def review_drop_missing(keys, why='the book is no longer in ABS'):
                 x['status'], x['obsolete_run'], x['obsolete_reason'] = 'obsolete', RUN_ID, why; n += 1
         if n: rw_json(REVIEW_FILE, q)
     return n
+
+# F698 (user 2026-12-15: "speziell darauf achten dass nicht ständig schon erledigte sachen auf der prüfliste liegen bleiben"): every run
+# re-checks ALL open review entries against the library listing and the caches (no network, no audio) and closes the ones whose condition
+# is gone - status 'resolved' / 'merged' / 'accepted' + closed_reason / closed_run / closed_ts (closed_by 'revalidate698'; the review page
+# lists them under 'closed automatically'). The book step raises an entry again when the problem comes back (resolved / merged reopen
+# like obsolete); 'accepted' (a short story with one chapter) never reopens.
+SHORT_STORY698_S = 70 * 60  # a book this short with one chapter (or none) needs no chapter list (constant)
+SHORT_AGE698_S = 20 * 3600  # a chapter entry is that old before the short-story rule closes it: one night's F631 alignment attempt passed
+REOPEN698 = ('obsolete', 'resolved', 'merged')  # closed statuses a new raise of the same entry reopens (constant)
+MERGE698 = frozenset({'incomplete', 'too_long', 'wrong_file', 'chapters', 'duplicate_file', 'authors', 'asin', 'title', 'hardcover', 'isbn'})
+REVAL698 = {'checked': 0, 'resolved': 0, 'merged': 0, 'accepted': 0, 'authors': 0, 'redownload': 0}  # this run's counts (summary line)
+_AUDCH698 = []  # chapter_check's cache of Audible's chapter lists (cache/audible_chapters.json), read once per process
+RE_FOLDER698 = re.compile(r'^folder (\S+) / Audible #(.+)$')
+
+
+def near_names698(abs_names, aud_names):
+    """F698 (5): an ABS author whose name is only a spelling away from one of Audible's ('Ann Smith' / 'Ann Smyth', F621's control: two
+    people one letter apart) - a spelling question, never replaced by the 'Audible's authors win' rule."""
+    import difflib
+    ka_ = [k_ for k_ in (name_key(a_) for a_ in abs_names or []) if k_]
+    kb_ = [k_ for k_ in (name_key(b_) for b_ in aud_names or []) if k_]
+    return any(a_ != b_ and difflib.SequenceMatcher(None, a_, b_).ratio() >= 0.8 for a_ in ka_ for b_ in kb_)
+
+
+def short_single698(dur, n_ch):
+    """F698 (4): a short single story - at most 70 min and at most one chapter: one chapter is fine, no review entry, no download order."""
+    try: return 0 < float(dur or 0) <= SHORT_STORY698_S and int(n_ch or 0) <= 1
+    except (TypeError, ValueError): return False
+
+
+def _aud_lengths698(key, asin):
+    """F698: (runtime_s, core_s) of Audible's edition of this ASIN from the caches only - chapter_check's chapter list (exact; core = the
+    same measure as its core_len, extra chapters left out) or the book's last result (whole minutes). (None, None) when nothing is cached."""
+    if not asin: return None, None
+    if not _AUDCH698:
+        try: c_ = rw_json(os.path.join(SCRIPT_DIR, 'cache', 'audible_chapters.json'), track=False) or {}
+        except Exception: c_ = {}
+        _AUDCH698.append(c_ if isinstance(c_, dict) else {})
+    e_ = _AUDCH698[0].get(asin)
+    aud_ = e_.get('aud') if isinstance(e_, dict) else None
+    try:
+        if aud_ and aud_[0]:
+            tot_ = max(float(c[0]) + float(c[1]) for c in aud_[0])
+            core_ = sum(float(c[1]) for c in aud_[0] if not RE_CHAPTER_EXTRA.search(str(c[2] or '')))
+            return tot_, (core_ or tot_)
+    except (TypeError, ValueError, IndexError): pass
+    r_ = RESULTS.get(key) or {}
+    if str(r_.get('asin') or '').upper() == str(asin).upper():
+        m_ = re.match(r'\s*(\d+)\s*min', str((((r_.get('compare') or {}).get('Laufzeit') or ['', '']) + [''])[1] or ''))
+        if m_ and int(m_.group(1)) > 0: return int(m_.group(1)) * 60.0, int(m_.group(1)) * 60.0
+    return None, None
+
+
+def _listing_names698(md, list_field, joined_field):
+    v_ = md.get(list_field)
+    if isinstance(v_, list) and v_: return [n_ for n_ in (str((x.get('name') if isinstance(x, dict) else x) or '').strip() for x in v_) if n_]
+    return [x.strip() for x in str(md.get(joined_field) or '').split(',') if x.strip()]
+
+
+def _listing_series698(md):
+    """[(name, sequence)] of a listing item (the full 'series' list, or the minified 'seriesName' = 'Name #N, Other')."""
+    if isinstance(md.get('series'), list) and md['series']:
+        return [(str(x.get('name') or ''), str(x.get('sequence') or '')) for x in md['series'] if isinstance(x, dict)]
+    out_ = []
+    for p_ in str(md.get('seriesName') or '').split(', '):
+        m_ = re.match(r'^(.*?)(?:\s+#(\S+))?$', p_.strip())
+        if m_ and m_.group(1): out_.append((m_.group(1), m_.group(2) or ''))
+    return out_
+
+
+def _close698(x, status, why):
+    x.update(status=status, closed_reason=why, closed_run=RUN_ID, closed_by='revalidate698', closed_ts=datetime.now(timezone.utc).isoformat(timespec='seconds'))
+
+
+def _revalidate_entry698(x, it, rd_, now_):
+    """F698: (status, reason, extra) when the open entry x no longer holds for the listing item it, else None. extra: 'rd' = drop the
+    book's redownload order too; ('authors', new list, current list) = Audible's authors of the verified recording are to be written."""
+    import chapter_audio as CA_
+    media = it.get('media') or {}; md = media.get('metadata') or {}
+    kind, cand = x.get('kind'), str(x.get('candidate') or '')
+    dur = float(media.get('duration') or 0)
+    dup_ = CA_.duplicate_audio(it)
+    people = lambda v: {k for x_ in (v if isinstance(v, list) else str(v or '').split(',')) if str(x_).strip() and (k := name_key(str(x_)))}
+    nch_ = media.get('numChapters') if media.get('numChapters') is not None else (len(media['chapters']) if isinstance(media.get('chapters'), list) else None)
+    rd_kind_ = (rd_.get(x.get('key')) or {}).get('kind')
+    if kind in ('incomplete', 'too_long', 'wrong_file'):
+        if not dur or dup_: return None
+        rt_, core_ = _aud_lengths698(x.get('key'), md.get('asin'))
+        if not rt_: return None
+        if kind == 'incomplete' and dur >= core_ - 300:
+            why_ = f"the file ({round(dur / 60)} min) is as long as Audible's edition now ({round(core_ / 60)} min, 5 min tolerance)"
+        elif kind != 'incomplete' and dur - rt_ <= DUP_MIN_EXCESS and dur >= core_ - 300:
+            why_ = f"the file ({round(dur / 60)} min) is as long as Audible's edition now ({round(rt_ / 60)} min)"
+        else: return None
+        return 'resolved', why_, ('rd' if rd_kind_ in ('incomplete', 'too_long', 'wrong_file') else None)
+    if kind == 'duplicate_file':
+        n_af_ = media.get('numAudioFiles')
+        if (media.get('audioFiles') and not dup_) or (not media.get('audioFiles') and n_af_ is not None and int(n_af_ or 0) <= 1):
+            return 'resolved', 'ABS lists every audio file once now', None
+        return None
+    if kind == 'chapters':
+        if nch_ is None: return None
+        if cand in ('no chapters', 'a single chapter') and nch_ > 1: return 'resolved', f"the book has {nch_} chapters now", None
+        if short_single698(dur, nch_):
+            try:
+                t_ = datetime.fromisoformat(str(x.get('reopened') or x.get('ts')))
+                age_ = (now_ - (t_ if t_.tzinfo else t_.replace(tzinfo=timezone.utc))).total_seconds()
+            except (TypeError, ValueError): age_ = SHORT_AGE698_S  # no / odd time stamp: an old entry
+            if age_ >= SHORT_AGE698_S:
+                return 'accepted', f"short story ({round(dur / 60)} min): one chapter is fine", ('rd' if rd_kind_ == 'chapters' else None)
+        return None
+    if kind == 'series' and (m_ := RE_FOLDER698.match(cand)):
+        from abs_series import franchise_series692 as _fs692, franchise_fixed693 as _ff693
+        if _ff693(md.get('title'), _listing_names698(md, 'authors', 'authorName'), md.get('publishedYear')) or any(_fs692(n_) for n_, _ in _listing_series698(md)):
+            return 'resolved', 'a franchise book: its series and numbers follow the fixed list / umbrella rules (F692 / F693)', None
+        fq_ = folder_number666(it)
+        if fq_ is None: return 'resolved', 'the book folder has no number any more', None
+        if fq_ in {strip_lead0(n_.strip()) for n_ in m_.group(2).split(', #')}: return 'resolved', "the folder number agrees with Audible's now", None
+        return None
+    if kind == 'asin' and cand and cand.strip().upper() == str(md.get('asin') or '').strip().upper():
+        return 'resolved', 'ABS has the proposed ASIN now', None
+    if kind == 'authors' and cand:
+        cl_ = (x.get('ctx') or {}).get('authors') or [a_.strip() for a_ in cand.split(',') if a_.strip()]
+        cur_ = _listing_names698(md, 'authors', 'authorName')
+        if not people(cl_): return None
+        if people(cl_) == people(cur_): return 'resolved', 'ABS has these authors now', None
+        r_ = RESULTS.get(x.get('key')) or {}
+        cmp_ = r_.get('compare') or {}
+        from abs_series import expand_locks as _xl698, is_role_credit as _irc698, role_base as _rb698
+        # every credit of the product, a role credit by its person ('Stephen King - introduction'), from the cached result of THIS ASIN
+        own_asin_ = bool(md.get('asin') and str(r_.get('asin') or '').upper() == str(md['asin']).upper())
+        credits_ = [_rb698(n_) if _irc698(n_) else n_ for n_ in str(((cmp_.get('Autor') or ['', '']) + [''])[1] or '').split(', ') if n_.strip()] if own_asin_ else []
+        cred_ = lambda a_: bool(credits_) and (match_author([a_], ', '.join(credits_)) or name_key(a_) in {name_key(c_) for c_ in credits_})
+        extra_ = [a_ for a_ in cur_ if name_key(a_) not in people(cl_)]
+        if people(cl_) <= people(cur_) and all(cred_(a_) for a_ in extra_):
+            # live 'The End of the World As We Know It': ABS has 'Christopher Golden, Brian Keene, Stephen King' since the co-author write
+            # of 2026-12-12 - Audible credits all three ('Stephen King - introduction', 'Stephen King'): nothing left to decide
+            return 'resolved', f"ABS has Audible's authors now (also credited on Audible: {', '.join(extra_)})", None
+        # (5) Audible's authors of the SAME verified recording win (F691's rule for every book): the cached result of this ASIN, runtime +-2 min
+        # and a shared narrator (same_recording), no ABS author credited on the product, no lock_authors / value you set
+        if not (own_asin_ and r_.get('status') == 'ok') or 'lock_authors' in _xl698(item_tags(it)) or 'authors' in (MANUAL_FIELDS.get(x.get('key')) or {}) \
+                or any(re.search(r'[^\x00-ɏ]', a_) for a_ in cl_) or any(cred_(a_) for a_ in cur_) or near_names698(cur_, cl_):
+            return None
+        rt_, _c = _aud_lengths698(x.get('key'), md['asin'])
+        an_ = [a_.strip() for a_ in str(((cmp_.get('Sprecher') or ['', '']) + [''])[1] or '').split(',') if a_.strip()]
+        if rt_ and dur and same_recording(dur, _listing_names698(md, 'narrators', 'narratorName'), {'runtime_sec': rt_, 'narrators_raw': an_}) \
+                and (not credits_ or people(cl_) <= {name_key(c_) for c_ in credits_ if name_key(c_)}):
+            return 'resolved', f"Audible's authors of the verified recording written ({', '.join(cl_)}; F698)", ('authors', list(cl_), cur_)
+    return None
+
+
+def review_revalidate698(lib_id, items):
+    """F698: re-check every OPEN review entry of this library (all of them, every run; ABS listing + caches only) and close the ones whose
+    condition no longer holds (_revalidate_entry698): incomplete / too_long / wrong_file - the file's length is within the check's
+    tolerance of Audible's edition now (their redownload order goes too: the chain drops record + job); duplicate_file - no file twice;
+    'no chapters' - the book has chapters; a short single story's chapter entry -> 'accepted'; series 'folder N / Audible #M' - the
+    numbers agree, or a franchise book; asin / authors - ABS has the proposal; authors - Audible's authors of the SAME verified recording
+    are written (journaled). Several open entries of the same book + kind: the newest stays, the older are 'merged'. 'replaced_file'
+    chapter entries close in chapter_check (the F631 acceptance needs the audio). Test run: counted + logged, nothing written."""
+    if not items: return 0
+    listing_ = {f"{lib_id}_{it.get('id')}": it for it in items if it.get('id')}
+    now_ = datetime.now(timezone.utc)
+    writes_ = []
+    with IO_LOCK:
+        q = rw_json(REVIEW_FILE) or []
+        if not isinstance(q, list): return 0
+        rd_ = rw_json(REDOWNLOAD_FILE) or {}
+        rd_ = rd_ if isinstance(rd_, dict) else {}
+        open_ = [x for x in q if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key') in listing_]
+        if not open_: return 0
+        REVAL698['checked'] += len(open_)
+        groups_, closed_, rd_drop_ = {}, [], set()
+        open_ids_ = {id(x) for x in open_}
+        for i_, x in enumerate(q):
+            if id(x) in open_ids_ and (x.get('kind') in MERGE698 or (x.get('kind') == 'series' and RE_FOLDER698.match(str(x.get('candidate') or '')))):
+                groups_.setdefault((x['key'], x['kind']), []).append((str(x.get('reopened') or x.get('ts') or ''), i_, x))
+        for g_ in groups_.values():
+            if len(g_) < 2: continue
+            g_.sort(key=lambda t: t[:2])
+            new_ = g_[-1][2]
+            for _t, _i, x in g_[:-1]:
+                closed_.append((x, 'merged', f"merged into the newer entry of run {new_.get('run') or '?'} ('{new_.get('candidate')}')"))
+        merged_ = {id(x) for x, _s, _w in closed_}
+        for x in open_:
+            if id(x) in merged_: continue
+            try: res_ = _revalidate_entry698(x, listing_[x['key']], rd_, now_)
+            except Exception as e:
+                logging.info(f"   ℹ️ Review list: '{x.get('title')}' ({x.get('kind')}) not re-checked ({type(e).__name__}: {e})"); continue
+            if not res_: continue
+            st_, why_, extra_ = res_
+            if isinstance(extra_, tuple): writes_.append((x, st_, why_, extra_)); continue
+            closed_.append((x, st_, why_))
+            if extra_ == 'rd': rd_drop_.add(x['key'])
+        if not DRY_RUN:
+            for x, st_, why_ in closed_: _close698(x, st_, why_)
+            if closed_: rw_json(REVIEW_FILE, q)
+            if rd_drop_:
+                for k_ in rd_drop_: rd_.pop(k_, None)
+                rw_json(REDOWNLOAD_FILE, rd_)
+    for x, st_, why_ in closed_:
+        REVAL698['merged' if st_ == 'merged' else st_] += 1
+        logging.info(f"   🧹 Review list: '{x.get('title')}' {x.get('kind')} '{x.get('candidate')}' {'would be ' if DRY_RUN else ''}closed ({st_}): {why_}")
+    REVAL698['redownload'] += len(rd_drop_)
+    for x, st_, why_, (_a, new_, cur_) in writes_:  # (5) outside IO_LOCK: abs_update journals under its own locks
+        it = listing_[x['key']]
+        title_ = ((it.get('media') or {}).get('metadata') or {}).get('title') or x.get('title')
+        if abs_update(it['id'], x['key'], title_, {'authors': [{'name': n_} for n_ in new_]}, {'authors': [{'name': n_} for n_ in cur_]}, 'audible_authors698'):
+            REVAL698['authors'] += 1; REVAL698['resolved'] += 1
+            logging.info(f"   👥 Authors: '{title_}' {cur_} -> {new_} (Audible's authors of the same verified recording win, F698){' (DRY_RUN)' if DRY_RUN else ''}")
+            if not DRY_RUN:
+                with IO_LOCK:
+                    q2_ = rw_json(REVIEW_FILE) or []
+                    for y in q2_ if isinstance(q2_, list) else []:
+                        if isinstance(y, dict) and y.get('key') == x['key'] and y.get('kind') == 'authors' and y.get('status', 'open') == 'open':
+                            _close698(y, st_, why_)
+                    rw_json(REVIEW_FILE, q2_)
+    return len(open_)
+
+
+def review_summary698():
+    """F698: the one summary line per run (and the counts start again)."""
+    r_ = REVAL698
+    if r_['checked']:
+        extra_ = [f"{r_['accepted']} accepted (short story, one chapter)"] if r_['accepted'] else []
+        if r_['authors']: extra_.append(f"{r_['authors']} author fix(es) written")
+        if r_['redownload']: extra_.append(f"{r_['redownload']} redownload order(s) dropped")
+        logging.info(f"Review list: {r_['checked']} re-checked, {r_['resolved'] + r_['accepted']} closed (resolved), {r_['merged']} merged"
+                     + (f" ({', '.join(extra_)})" if extra_ else '') + (' - test run, nothing written' if DRY_RUN else ''))
+    for k_ in r_: r_[k_] = 0
+
 
 def group_confirm():
     """Several ABS books with the SAME title (>= 3) whose candidates each match runtime (to the minute) and narrator and are DIFFERENT volumes
@@ -9693,7 +9951,9 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
     if user_year666(key, cur_, outside): return False  # F666 C: a year set by hand (the Hardcover steps log it)
     e_, _ = YS.lookup(key, titles, authors)
     wy_, _ = YS.wd_year(e_.get('wd'), aud_year)
-    if str(hc_year or '').strip().isdigit() and (not wy_ or int(hc_year) < wy_):
+    if (str(hc_year or '').strip().isdigit() and (not wy_ or int(hc_year) < wy_)) or (hc_weak and not wy_):
+        # F698 (rerun47A Path of Destruction: the weak match 'Darth Bane, Path of Destruction: A Novel of the Old Republic', 2 ratings, has
+        # no year - Open Library was never asked, F697 had nothing to compare): a weak Hardcover match always gets the Open Library answer
         e_, _ = YS.lookup(key, titles, authors, want_ol=True)
     y_, src_, why_ = YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year, hc_weak=hc_weak)  # F697: a weak Hardcover match yields to an earlier Open Library year
     if not y_:
@@ -10565,10 +10825,15 @@ def run_libraries(history, failed, recheck):
         for k in only_:
             lib, _, iid = k.partition('_')
             batch.append(dict(listed.get(k) or {'id': iid, 'media': {}}, _lib=lib))
+        for lib_id in {k.partition('_')[0] for k in only_}:  # F698: the review list is re-checked in every run (listing at hand)
+            try: review_revalidate698(lib_id, [it for k_, it in listed.items() if k_.startswith(lib_id + '_')])
+            except Exception as e: logging.warning(f"Review list re-check failed ({type(e).__name__}: {e}) - entries stay as they are")
+        review_summary698()
         logging.info(f"Single-book mode: {', '.join(only_)}")
         return process_queue(batch, history, failed, recheck)
     pool = []
     for lib in LIBRARY_IDS: pool += build_queue(lib, history, recheck)
+    review_summary698()  # F698: 'Review list: N re-checked, X closed (resolved), Y merged'
     random.shuffle(pool)
     # run mode: build-up = the whole library over several runs (new books first); maintenance = new / changed books always + a small
     # random sample of the due ones. auto = build-up until every book was completed once.
@@ -10949,6 +11214,8 @@ def build_queue(lib_id, history, recheck):
                     and x.get('kind') in REVIEW_RECHECK_KINDS}
     if (n_ap := review_drop_applied(lib_id, items)):
         logging.info(f"🧹 {n_ap} review entr{'y' if n_ap == 1 else 'ies'}: the proposal is in ABS already (removed from the review list)")
+    try: review_revalidate698(lib_id, items)  # F698: every open entry re-checked, done ones closed (summary line after all libraries)
+    except Exception as e: logging.warning(f"Review list re-check failed ({type(e).__name__}: {e}) - entries stay as they are")
     if items or empty_ok_:  # books deleted in ABS leave the web UI's result list (they showed up as 'same ASIN twice', 2026-11-09)
         alive = {f"{lib_id}_{it['id']}" for it in items}
         with IO_LOCK:
@@ -14991,7 +15258,14 @@ def process_queue(work_queue, history, failed, recheck):
                                 fq666_ = folder_number666(item_data)
                                 aq666_ = {strip_lead0(m_.group(1)) for s_ in series_list if isinstance(s_, dict) and s_.get('part')
                                           and (m_ := re.search(r'(\d+(?:\.\d+)?)', str(s_.get('part'))))}
-                                if fq666_ and aq666_ and fq666_ not in aq666_ and not any('-' in str(x.get('sequence') or '') for x in new_list):
+                                from abs_series import franchise_series692 as _fs698, franchise_fixed693 as _ff698
+                                fr698_ = bool(_ff698(abs_updates.get('title', title), authors, meta.get('publishedYear'))
+                                              or any(_fs698((x or {}).get('name')) for x in list(new_list) + [s_ for s_ in series_list if isinstance(s_, dict)]))
+                                if fq666_ and aq666_ and fq666_ not in aq666_ and fr698_:
+                                    # F698 (Light of the Jedi 'folder 1 / Audible #4', The Rising Storm 'folder 2 / Audible #5'): a franchise book's
+                                    # numbers follow the fixed list / umbrella rules (F692 / F693) - Audible's catch-all number is no question
+                                    logging.info(f"        ℹ️ Book folder number {fq666_} vs Audible's #{', #'.join(sorted(aq666_))}: a franchise book (F692 / F693 decide) - no review entry")
+                                elif fq666_ and aq666_ and fq666_ not in aq666_ and not any('-' in str(x.get('sequence') or '') for x in new_list):
                                     logging.info(f"        ⚠️ Book folder number {fq666_} differs from Audible's #{', #'.join(sorted(aq666_))}: review list")
                                     add_review(key, title, 'series', f"folder {fq666_} / Audible #{', #'.join(sorted(aq666_))}",
                                                "the book folder's number differs from Audible's series number of the verified recording - which one is right?")
@@ -15560,10 +15834,21 @@ def process_queue(work_queue, history, failed, recheck):
                         if 'authors' not in abs_updates and aud_auth and not match_author(authors, ', '.join(aud_auth)) and not any(re.search(r'[^\x00-ɏ]', a_) for a_ in aud_auth) \
                                 and 'lock_authors' not in tags and same_recording(abs_dur, meta.get('narrators'), aud_data):
                             # same recording (runtime 2 min + narrator), but NO author in common ('War of the Spider Queen' books by Thomas M.
-                            # Reid & co. listed under the series editor R.A. Salvatore): a person is never replaced automatically -> review list
-                            add_review(key, title, 'authors', ', '.join(aud_auth), f"Audible names other authors for the same recording (ABS: {', '.join(authors)})",
-                                       ctx={'authors': list(aud_auth)})  # F511: accept writes this list ('Robert Downey, Jr.' is ONE author)
-                            logging.info(f"        ⚠️ Authors: ABS {authors} vs Audible {aud_auth} for the same recording: review list")
+                            # Reid & co. listed under the series editor R.A. Salvatore)
+                            # F698 (user 2026-12-15, F691's rule for every book): Audible's authors of the verified recording WIN when no ABS author
+                            # is any credit of the product (a role credit counts by its person: an editor / foreword writer Audible names stays
+                            # a review question) and you did not set the authors yourself - 'The End of the World As We Know It': ABS Stephen
+                            # King, Audible Christopher Golden, Brian Keene. Else -> review list as before
+                            from abs_series import is_role_credit as _irc698, role_base as _rb698
+                            ac698_ = [_rb698(n_) if _irc698(n_) else n_ for n_ in aud_data.get('authors_raw') or [] if n_]
+                            if 'authors' not in (MANUAL_FIELDS.get(key) or {}) and not near_names698(authors, aud_auth) and not any(
+                                    match_author([a_], ', '.join(ac698_)) or name_key(a_) in {name_key(c_) for c_ in ac698_} for a_ in authors):
+                                abs_updates['authors'] = [{'name': n_} for n_ in aud_auth]
+                                log_updates.append(f"Authors: {authors} -> {list(aud_auth)} (F698: Audible's authors of the same verified recording - none of ABS's is credited there)")
+                            else:
+                                add_review(key, title, 'authors', ', '.join(aud_auth), f"Audible names other authors for the same recording (ABS: {', '.join(authors)})",
+                                           ctx={'authors': list(aud_auth)})  # F511: accept writes this list ('Robert Downey, Jr.' is ONE author)
+                                logging.info(f"        ⚠️ Authors: ABS {authors} vs Audible {aud_auth} for the same recording: review list")
                     if new_book and lib_ok_:
                         # F645 (corpus test 2026-12-11: 'LUKAS FRISCHGRÜN', 'DIANA TUGGLE', 'RANA SAINI' - 72 of 20,000 books): a person's name
                         # in capitals -> normal case (the library has none; name keys ignore case, so no match changes). One-word names
