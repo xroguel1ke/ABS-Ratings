@@ -1002,6 +1002,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   year_backfill690 unchanged (HC_CACHE has no title / count). Known gap: Shadow Hunter (Reaves) has neither a Wikidata year nor an Open
   Library match (cache ol null) - its year cannot reach 2001 from these sources; Vision of the Future has Wikidata 1998 cached now (F690
   decides it). tests/test_f697_subtitle_labels_year.py.
+  F699 (live 2026-12-15 ping-pong after the Star Wars folder rename): drop_folder_only_series never removes a franchise series (franchise_series692) - those come from Audible via franchise_books692 - and a franchise umbrella does not count as the Audible-listed series that justifies a removal (Shatterpoint / The Force Unleashed II lost their Legends sub-series every run). tests/test_f699_folder_only_franchise.py.
   F698 (user 2026-12-15 "speziell darauf achten dass nicht ständig schon erledigte sachen auf der prüfliste liegen bleiben"; live list
   of 47 open entries had 7 stale ones). (1) RE-VALIDATION: review_revalidate698(lib_id, items) in build_queue after review_drop_applied
   (and in single-book mode for the listed libraries) re-checks EVERY open review_queue.json entry of the library each run - listing +

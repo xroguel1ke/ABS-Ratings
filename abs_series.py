@@ -5649,9 +5649,13 @@ def drop_folder_only_series(ctx, records):
         parts = [p for p in str(r.get('path') or '').replace('\\', '/').split('/') if p.strip()]
         if len(parts) < 3: continue
         fk = series_key(parts[-2])
-        gone = [x for x in r['series'] if series_key(x['name']) == fk and fk not in aud and count.get((r['lib'], fk), 0) == 1]
+        # F699 (live 2026-12-15, Shatterpoint / The Force Unleashed II ping-pong after the folder rename 'Star Wars Legends - Clone Wars'):
+        # a franchise series is set by franchise_books692 from Audible's own series (renamed), never 'only from the folder' - and a
+        # franchise umbrella is no Audible-listed series that would justify a removal
+        gone = [x for x in r['series'] if series_key(x['name']) == fk and fk not in aud and count.get((r['lib'], fk), 0) == 1
+                and not franchise_series692(x['name'])]
         keep = [x for x in r['series'] if x not in gone]
-        if not gone or not any(series_key(x['name']) in aud for x in keep): continue
+        if not gone or not any(series_key(x['name']) in aud and not umbrella_series692(x['name']) for x in keep): continue
         if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': [dict(x) for x in keep]}, {'series': r['series']}, 'folder_only_series'):
             changed += 1
             logging.info(f"   📚 SERIES{' (DRY_RUN)' if dry else ''}: '{r['title']}': removed '{gone[0]['name']}' (only from the folder name, Audible does not list it)")
