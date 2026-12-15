@@ -1853,7 +1853,10 @@ _SMALL654 = frozenset('a an the and or nor but of in on at to for by with from a
 
 
 RE_ODD_SER679 = re.compile(r"(?i)\s*(?:\((?:english|german|deutsch|englisch|unabridged|ungek(?:ü|ue)rzt|[^()]{0,30}edition)\)|"
-                           r"\[[^\[\]]{0,30}\border\]|\s(?:series|reihe|saga))\s*$")
+                           r"\[[^\[\]]{0,30}\border\]|\s(?:series|reihe|saga)|"
+                           # F701 (live import 2026-12-15 'Holes', ABS 'Holes Series, Book' #1 = Audible 'Holes Series' #1): a dangling volume
+                           # label without its number ('X, Book', 'X Book #', 'X, Vol.') is an odd tail too
+                           r",?\s+(?:book|volume|vol\.?|band|teil|folge|part)\s*#?)\s*$")
 
 
 def odd_series_core679(name):
