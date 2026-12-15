@@ -938,6 +938,22 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   default true (F690, user OK). tools/plaus_rules: 'franchise sub-series with more than one colon'. tests/test_f693_star_wars_decisions.py
   (real import rows Phasma, Thrawn: Alliances, Path of Vengeance, Canto Bight, Bloodline, Lost Stars; book step on Phasma / From a Certain
   Point of View / Lost Stars / Master & Apprentice rerun).
+  F694 (live rerun of 67 Star Wars books 2026-12-15, rerun43A; on top of F692/F693). TITLES: every title taken from Audible for a franchise
+  book goes through the same franchise cleaning (abs_series franchise_title694 = franchise_title692 with franchise_subs694 - sub-series
+  names + LABELS693; None when it still names the franchise -> the cleaned own title wins): the rerun path (F693) took Audible's raw
+  'Journey to Star Wars: The Last Jedi The Legends of Luke Skywalker'; a title an EARLIER step took from Audible's raw title (its
+  normalised text ends Audible's: 'Star Wars: The Last Jedi Cobalt Squadron' -> 'The Last Jedi Cobalt Squadron') is replaced by the
+  cleaned form ('Cobalt Squadron'). 'Journey to <head>: <Film>' needs no colon after the film; a film name (_FILM693) right after the
+  cut franchise head is a label ('Solo' only with a colon, never down to the bare film: 'Star Wars: The Force Awakens' -> 'The Force
+  Awakens', nothing left that names the franchise). LEGENDS (franchise_kind692 via legends_banner694): only the banner counts - '<head>
+  Legends' / '<head>: Legends' followed by end, ':', '(', ',' or a dash, or 'Legends' as a name SUFFIX ('... - Legends', ': Legends',
+  '(Legends)'); 'The Legends of Luke Skywalker' (2017) is canon. SUBTITLE: 'A/An <1-5 words> Novel' of a franchise book is a label
+  ('A Han and Lando Novel'). SUB-SERIES NAMES: small words (of/the/a/an/and/or/in/on/at/to/for/by/from/with) after the first word in lower
+  case ('Star Wars: Reign Of The Empire' -> 'Reign of the Empire'). SERIES ORDER: ABS lists series in LINK order (like authors, F402) -
+  a sub-series added to a book that has the umbrella already landed behind it (Light of the Jedi / The Rising Storm / The Battle of Jedha
+  ['Star Wars', '... Phase I' #1], the library pass rewrote it every run). abs_update: when the wanted list ends with an umbrella, the
+  old list has one and one PATCH would leave it out of place, the list WITHOUT the umbrella(s) is written first, then the whole list
+  (journaled as one change; a failed second write restores the old series). tests/test_f694_star_wars_followup.py.
   F691 (USER RULE 2026-12-15 'online values always win over file tags someone wrote'; overrides 'fill only when empty' for NEW imports
   = added within NEW_BOOK_DAYS; library books unchanged). Live triggers: 'Dual Class 3' (B0GST8G2VX, 2026) kept the tag year 2000 - no
   year branch compares a tag year EARLIER than Audible's release ('✅ No metadata updates necessary'); 'Star Wars [Masters & Apprentice]'

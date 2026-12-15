@@ -6352,6 +6352,8 @@ def franchise_series692(name):
         # F693 (user naming law 2026-12-15): '<Franchise>: <Series>' with exactly ONE colon - inner ' - ' / ':' become a space
         # ('The High Republic - Prequel Era' -> 'The High Republic Prequel Era', 'Thrawn: Ascendancy' -> 'Thrawn Ascendancy')
         rest = _SUB_NAMES692.get(rest.lower(), re.sub(r'\s*:\s*|\s+[-–—]\s+', ' ', rest))
+        # F694 (Audible's 'Star Wars: Reign Of The Empire'): small words of the sub-series part in lower case (never its first word)
+        rest = re.sub(r"(?<=\s)(Of|The|A|An|And|Or|In|On|At|To|For|By|From|With)(?=\s)", lambda m_: m_.group(1).lower(), rest)
         return ('sub', h, f"{h}: {rest}", raw)
     if n.lower() in keys: return ('umbrella', n, None, '')
     return None
@@ -6396,9 +6398,9 @@ def franchise_kind692(series, aud_series, title, subtitle, year=None):
     the 2014 Legends titles carry the banner); no hint at all -> canon ('default')."""
     for x in list(series or []) + list(aud_series or []):
         n_ = _f692_clean((x or {}).get('name'))
-        if franchise_series692(n_) and re.search(r'(?i)\blegends\b', n_): return 'legends', f"series '{n_}'"
+        if franchise_series692(n_) and legends_banner694(n_): return 'legends', f"series '{n_}'"
     for t_ in (title, subtitle):
-        if franchise_text692(t_) and re.search(r'(?i)\blegends\b', _f692_clean(t_)): return 'legends', f"'{_f692_clean(t_)}'"
+        if franchise_text692(t_) and legends_banner694(t_): return 'legends', f"'{_f692_clean(t_)}'"
     for x in list(aud_series or []) + list(series or []):
         c_ = franchise_series692((x or {}).get('name'))
         if c_ and c_[0] == 'umbrella' and _seq692((x or {}).get('sequence')) and not re.search(r'[()]', str(x.get('name'))):
@@ -6407,6 +6409,17 @@ def franchise_kind692(series, aud_series, title, subtitle, year=None):
     if m_ and 1970 <= int(m_.group(1)) <= 2013: return 'legends', f"first published {m_.group(1)} (before the 2014 canon)"
     if m_ and int(m_.group(1)) >= 2014: return 'canon', f"first published {m_.group(1)}"
     return 'canon', 'default (no Legends hint, no year)'
+
+
+def legends_banner694(text):
+    """F694 (live 'The Legends of Luke Skywalker', 2017 canon, was made Legends by the word in its title): only the franchise BANNER
+    counts - '<head> Legends' ('Star Wars Legends', 'Star Wars Legends (Darth Maul)', 'Star Wars: Legends'), 'Legends' as a series-name
+    suffix ('... - Legends', '...: Legends', '... (Legends)') - never 'Legends' as a word of the book's own title."""
+    t = _f692_clean(text)
+    if not t: return False
+    _, heads = umbrella_cfg692()
+    if any(re.search(rf"(?i)(?:^|[\s:(\[-]){re.escape(h)}\s*[:\-–—]?\s*\(?legends(?=\s*(?:$|[:()\[\],\-–—]))", t) for h in heads): return True
+    return bool(re.search(r'(?i)(?:\s[-–—]\s*|:\s*|\(\s*)legends\s*\)?$', t))
 
 
 def franchise_umbrella692(head, kind):
@@ -6496,12 +6509,19 @@ def franchise_title692(title, sub_names=()):
         prev = t
         for h in heads:
             he = rf"{re.escape(h)}(?:\s+legends)?"
-            if (m := re.match(rf"(?i)^journey\s+to\s+{re.escape(h)}\s*[:\-–—]\s*{_FILM693}\s*[:\-–—]\s*(.+)$", t)) and _f692_rest_ok(m.group(1), subs_l, heads_l):
+            # F694: the colon after the film is optional (Audible's 'Journey to Star Wars: The Last Jedi The Legends of Luke Skywalker')
+            if (m := re.match(rf"(?i)^journey\s+to\s+{re.escape(h)}\s*[:\-–—]\s*{_FILM693}(?:\s*[:\-–—]\s*|\s+)(.+)$", t)) and _f692_rest_ok(m.group(1), subs_l, heads_l):
                 t = m.group(1).strip(' :-–—,'); head_cut = True; break  # F693: 'Journey to Star Wars: The Last Jedi: The Legends of Luke Skywalker'
             for i_, pat in enumerate((rf'(?i)^{he}\s*\[\s*(.+?)\s*\]$', rf"(?i)^{he}(?![\w'’])\s*(?:[:\-–—]\s*|\s+)(?![:\-–—])(.+)$",
                                       rf'(?i)^(.+?)\s*[:\-–—]\s*{he}(?:\s*\([^()]*\))?$', rf'(?i)^(.+?)\s*\(\s*{he}(?:\s*[:\-–—]?\s*[^()]*)?\)$')):
                 if (m := re.match(pat, t)) and _f692_rest_ok(m.group(1), subs_l, heads_l):
-                    t = m.group(1).strip(' :-–—,'); head_cut = head_cut or i_ < 2; break
+                    t = m.group(1).strip(' :-–—,'); head_cut = head_cut or i_ < 2
+                    # F694 (live 'Star Wars: The Last Jedi Cobalt Squadron'): a film name right after the franchise name is a label too
+                    # ('Solo' only with a colon); never down to the bare film ('Star Wars: The Force Awakens' stays 'The Force Awakens')
+                    if i_ < 2 and (mf_ := re.match(rf"(?i)^{_FILM693}(?:\s*[:\-–—]\s*|(?<!solo)\s+)(.+)$", t)) \
+                            and _f692_rest_ok(mf_.group(1), subs_l, heads_l) and not franchise_text692(mf_.group(1)):
+                        t = mf_.group(1).strip(' :-–—,')
+                    break
             if t != prev: break
         if t == prev:
             num_ = r',?\s*(?:book|vol\.?|volume|#)\s*[\divxlc]+'; num = rf'(?:{num_})?'
@@ -6536,6 +6556,7 @@ def franchise_subtitle692(sub, sub_names=()):
         if any(re.match(rf"(?i)^(?:journey\s+to\s+)?{re.escape(h)}(?![\w'’])", p) for h in heads): return True  # 'Star Wars Legends (Fate of the Jedi)'; F693 'Journey to Star Wars: The Last Jedi'
         core = re.sub(r'(?i)[,:]?\s*(?:book|vol\.?|volume|#)\s*[\divxlc]+\s*$', '', p).strip(' ,:()')
         if m := re.fullmatch(r'(?i)an?\s+novel\s+of\s+(.+)|an?\s+(.+?)\s+novel', core): core = m.group(1) or m.group(2)  # 'An Alphabet Squadron Novel'
+        if re.fullmatch(r"(?i)an?\s+(?:[\w'’.-]+\s+){1,5}novel", p): return True  # F694 (Last Shot 'A Han and Lando Novel'): a publishing-line label
         return core.lower() in subs_l or re.sub(r'(?i)^the\s+', '', core).lower() in subs_l
     parts = [p for p in re.split(r'\)\s*,\s*|,\s*(?!\s*(?:book|vol\.?|volume|#)\s*[\divxlc]+\b)', s) if p.strip()]
     return '' if parts and all(label(p) for p in parts) else sub
@@ -6590,6 +6611,22 @@ def franchise_fixed_series693(title, authors, year, series, notes):
     return out
 
 
+def franchise_subs694(series, aud_series, title, subtitle, sub_names=()):
+    """The label names franchise_fix692 cuts from titles / subtitles (sub-series names + F693 era labels for Star Wars); F694: one set for
+    the book's own title AND every Audible title taken for a franchise book (franchise_title694)."""
+    subs = set(sub_names or ()) | franchise_sub_names692([x.get('name') for x in list(series or []) + list(aud_series or []) if isinstance(x, dict)])
+    return subs | (LABELS693 if franchise_head692(series, aud_series, title, subtitle) == 'Star Wars' else set())  # F693: era labels ('Bloodline - New Republic')
+
+
+def franchise_title694(aud_title, series, aud_series, subtitle=None, sub_names=()):
+    """F694 (live rerun 2026-12-15: 'Journey to Star Wars: The Last Jedi The Legends of Luke Skywalker' was taken raw): Audible's title of
+    a franchise book through the SAME cleaning as the book's own title; None when the cleaned title still names the franchise (the cleaned
+    own title wins then)."""
+    if not aud_title: return None
+    t = franchise_title692(aud_title, franchise_subs694(series, aud_series, aud_title, subtitle, sub_names))
+    return None if not t or franchise_text692(t) else t
+
+
 def franchise_fix692(title, subtitle, series, aud_series=None, sub_names=(), genres=(), year=None, authors=()):
     """F692 for one book: (title, subtitle, series, notes) - unchanged values when it is no book of a listed franchise. The notes start
     with 'kind: canon|legends (reason)' (franchise_kind692). F693: authors for the fixed lists (franchise_fixed_series693)."""
@@ -6597,8 +6634,7 @@ def franchise_fix692(title, subtitle, series, aud_series=None, sub_names=(), gen
     kind, why = franchise_kind692(series, aud_series, title, subtitle, year)
     new_s, notes = franchise_series_fix692(series, aud_series, franchise_umbrella692(franchise_head692(series, aud_series, title, subtitle), kind))
     notes.insert(0, f"kind: {kind} ({why})")
-    subs = set(sub_names or ()) | franchise_sub_names692([x.get('name') for x in list(series or []) + list(aud_series or []) if isinstance(x, dict)])
-    subs |= LABELS693 if franchise_head692(series, aud_series, title, subtitle) == 'Star Wars' else set()  # F693: era labels ('Bloodline - New Republic')
+    subs = franchise_subs694(series, aud_series, title, subtitle, sub_names)
     new_t = franchise_title692(title, subs)
     new_sub = franchise_subtitle692(subtitle, subs) if subtitle else subtitle
     new_s = franchise_fixed_series693(new_t, authors, year, new_s, notes)  # F693

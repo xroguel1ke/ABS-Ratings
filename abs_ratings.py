@@ -3337,8 +3337,26 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
                     if abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'authors': [f0_]}}, timeout=30).status_code == 200:
                         relinked_ = [{'name': n} for n in on_]
                 except requests.exceptions.RequestException: relinked_ = [{'name': n} for n in on_]  # may have been taken: restore on failure
+        reser694_ = None  # F694: the old series list, when the umbrella was unlinked before the write
+        if isinstance((updates or {}).get('series'), list) and updates['series']:
+            # F694 (live rerun 2026-12-15, Light of the Jedi ['Star Wars', '... Phase I' #1]): ABS lists a book's series in link order
+            # (like the authors, F402) - a sub-series added to a book that has the umbrella already lands behind it. The umbrella is
+            # unlinked first, then the whole list links it again LAST (the umbrella has many books: ABS keeps the series itself)
+            from abs_series import umbrella_series692 as _us694
+            os_ = [str(x.get('name') or '') for x in (old_meta or {}).get('series') or [] if isinstance(x, dict)]
+            ns_ = [str(x.get('name') or '') for x in updates['series'] if isinstance(x, dict)]
+            first_ = [x for x in updates['series'] if isinstance(x, dict) and not _us694(x.get('name'))]
+            if ns_ and _us694(ns_[-1]) and any(_us694(n_) for n_ in os_) and abs_link_order(os_, ns_) != ns_ and first_ \
+                    and abs_link_order(os_, [str(x.get('name') or '') for x in first_]) == [str(x.get('name') or '') for x in first_]:
+                try:
+                    if abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'series': first_}}, timeout=30).status_code == 200:
+                        reser694_ = list((old_meta or {}).get('series') or [])
+                except requests.exceptions.RequestException: reser694_ = list((old_meta or {}).get('series') or [])
 
         def _restore_authors():  # F402: never leave the book with only the first author
+            if reser694_ is not None:  # F694: the old series list back (never a book without its umbrella)
+                try: abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'series': reser694_}}, timeout=30)
+                except requests.exceptions.RequestException: logging.error(f"        ❌ '{title}': the old series could not be linked again - check the book in ABS")
             if relinked_ is None: return
             for i_ in range(3):
                 try:
@@ -15574,7 +15592,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # '<Franchise>: <Sub-series>' with its number, franchise decorations leave title / subtitle - the series task's
                         # library pass (abs_series.franchise_books692) applies the same rules to every book
                         from abs_series import franchise_fix692 as _ff692, franchise_series692 as _fs692, franchise_sub_names692 as _fsn692, \
-                            franchise_title692 as _ft692
+                            franchise_title694 as _ft694
                         aud692_ = []
                         if not unconf659_ and not aud_data.get('related_edition'):
                             h692_ = AUDIBLE_API_HOSTS.get(aud_data.get('domain') or 'www.audible.com')
@@ -15602,8 +15620,15 @@ def process_queue(work_queue, history, failed, recheck):
                         tool693_ = 'title' not in (MANUAL_FIELDS.get(key) or {}) and (t692_ != t0692_ or (
                             listing_value('title', jl693_.get('new')) == listing_value('title', title)
                             and not str(jl693_.get('source') or '').startswith(('applied:', 'review', 'manual', 'book_page'))))
-                        if fr692_ and (recent_ or tool693_) and not unconf659_ and aud_title and (ta692_ := _ft692(aud_title, subs692_)) != t692_ \
-                                and title_similarity(t692_, ta692_) >= 0.8:
+                        # F694 (live rerun 2026-12-15): Audible's title only through the SAME franchise cleaning as the own title
+                        # (franchise_title694 - None when it still names the franchise: the cleaned own title wins then)
+                        ta692_ = _ft694(aud_title, cur692_, aud692_, st0692_, subs692_) if fr692_ and not unconf659_ and aud_title else None
+                        if ta692_ and ta692_ != t692_ and 'title' in abs_updates and t0692_ != title \
+                                and (nt694_ := normalize_title_text(t0692_)) and normalize_title_text(aud_title).endswith(nt694_):
+                            # F694 (Cobalt Squadron): an earlier step took Audible's RAW title ('Star Wars: The Last Jedi Cobalt Squadron' ->
+                            # 'The Last Jedi Cobalt Squadron') - its franchise-cleaned form replaces it
+                            n692_.append(f"title '{t692_}' -> '{ta692_}' (Audible's title, franchise labels off)"); t692_ = ta692_
+                        if (recent_ or tool693_) and ta692_ and ta692_ != t692_ and title_similarity(t692_, ta692_) >= 0.8:
                             # a NEW book's import title spelled differently ('Star Wars [Masters & Apprentice]'): the confirmed product's title
                             n692_.append(f"title '{t692_}' -> '{ta692_}' (Audible's title of the confirmed product)"); t692_ = ta692_
                         for n_ in (n692_ if len(n692_) > 1 else []): logging.info(f"        🎬 Franchise: {n_}")
