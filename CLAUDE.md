@@ -1003,6 +1003,26 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   Library match (cache ol null) - its year cannot reach 2001 from these sources; Vision of the Future has Wikidata 1998 cached now (F690
   decides it). tests/test_f697_subtitle_labels_year.py.
   F699 (live 2026-12-15 ping-pong after the Star Wars folder rename): drop_folder_only_series never removes a franchise series (franchise_series692) - those come from Audible via franchise_books692 - and a franchise umbrella does not count as the Audible-listed series that justifies a removal (Shatterpoint / The Force Unleashed II lost their Legends sub-series every run). tests/test_f699_folder_only_franchise.py.
+  F700 (live imports 2026-12-15). (1) LABEL TITLE: Thrawn Ascendancy book 1 (0593215389, Audible 'Star Wars: Thrawn Ascendancy' + subtitle
+  'Chaos Rising, Book 1') became 'Thrawn Ascendancy' + Hardcover's subtitle 'Chaos Rising'. abs_series franchise_label_title700 (book step,
+  after F696 / the F693 similarity step, never over manual_fields / lock_title): a franchise title that is ONLY the line label / own
+  sub-series name ('Thrawn Ascendancy', 'Star Wars: Thrawn Ascendancy', 'The Ascendancy Trilogy', the short name) or the whole raw form
+  takes the real title of '<head>: <Label>: <Title>, Book N' / '<head>: <Label> (Book N: <Title>)' (_lbl700; sources: the title itself,
+  Audible's title + ': ' + subtitle, Audible's title, the import title) -> 'Chaos Rising'; a subtitle that is that title (with / without
+  'Book N') goes. Needs an OWN numbered franchise sub-series whose words all sit in <Label> and whose number is N - 'Thrawn' (Star Wars:
+  Thrawn #1), 'Thrawn: Alliances', Aftermath / Life Debt, Revan, FACPOV, Specter of the Past, Dark Force Rising never match. (2) UNNUMBERED
+  MEMBERS (user rule: real numbered sub-series only): 'Heir to the Empire: Behind the Scenes' (B005IZ9C5Q) is listed WITHOUT a number in
+  Audible's numbered 'Star Wars: The Thrawn Trilogy - Legends' -> abs_ratings franchise_unnumbered700; the book step marks Audible's entry
+  'no_num700', franchise_members692 (library pass) too; franchise_series_fix692 adds no sub-series for it and drops an unnumbered copy on the
+  book (also our 'Star Wars Legends: ...' name) -> umbrella only. franchise_seq692 no longer gives an unnumbered volume of a numbered list its
+  'sort' position (F692's Prequel Era rule - superseded; Battle of Jedha is on the F693 fixed list; test_f692 assertion updated); lists
+  without any numbers (High Republic) keep 'sort'. (3) YEAR OF ANOTHER WORK: its year became 1991 = Wikidata Q2076844, the NOVEL, matched by
+  year_source.title_variants' cut before ':'. year_source RE_COMPANION700 / other_work700(own, other): the own title holds companion words
+  (behind the scenes, (the) making of, companion, official / essential / visual / reader's / study ... guide, guide to the novel/series/...,
+  the art of, documentary, featurette, commentary, workbook, summary of, analysis of, ...) the other title lacks -> another work: no cut
+  variant for Wikidata, Open Library's doc skipped (ol_parse), Hardcover's year not used (book step before year690, log "⏭️ Hardcover's year
+  ... not used: '...' is the work '...' is about"). sig() gets ' | c700' for such titles (old cut-based cache answers are asked again).
+  Ordinary subtitles ('Homo Deus: A Brief History of Tomorrow', 'The Body: A Guide for Occupants') keep the cut. tests/test_f700_star_wars_cases.py.
   F698 (user 2026-12-15 "speziell darauf achten dass nicht ständig schon erledigte sachen auf der prüfliste liegen bleiben"; live list
   of 47 open entries had 7 stale ones). (1) RE-VALIDATION: review_revalidate698(lib_id, items) in build_queue after review_drop_applied
   (and in single-book mode for the listed libraries) re-checks EVERY open review_queue.json entry of the library each run - listing +

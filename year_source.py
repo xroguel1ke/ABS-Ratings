@@ -79,13 +79,32 @@ def author_ok(labels, authors):
     return bool(sns) and any(re.search(r'\b' + re.escape(s) + r'\b', fold(l)) for l in labels for s in sns)
 
 
+# F700 (live import B005IZ9C5Q 'Heir to the Empire: Behind the Scenes', a 2011 companion documentary, got 1991 = Wikidata Q2076844, the
+# NOVEL 'Heir to the Empire', matched by the title's part before ':'): words that make a title ANOTHER work about the work it names - a
+# companion / guide / making-of / summary. Matched on fold()ed text.
+RE_COMPANION700 = re.compile(
+    r"\b(?:behind the scenes|the making of|making of|companion|(?:official|essential|visual|ultimate|complete|illustrated|unofficial|definitive|"
+    r"insider s|reader s|readers|study|episode|character|viewer s) guide|guide to the (?:novel|novels|series|book|books|film|films|trilogy|saga)|"
+    r"the art of|documentary|featurette|commentary|workbook|study notes|summary of|summary and analysis|analysis of|"
+    r"a conversation with|an interview with)\b")
+
+
+def other_work700(own, other):
+    """F700: True when the book's own title holds companion words ('Behind the Scenes', 'Companion', 'Official Guide', 'The Making of')
+    that the other title (a matched work, a title cut at ':') lacks - 'Heir to the Empire' is another work than 'Heir to the Empire:
+    Behind the Scenes'; its year is never this book's."""
+    o, x = fold(own), fold(other)
+    return bool(o and x and o != x and RE_COMPANION700.search(o) and not RE_COMPANION700.search(x))
+
+
 def title_variants(titles):
     out = []
     for t in titles or []:
         t = re.sub(r'\s+', ' ', str(t or '')).strip()
         if len(t) < 2: continue
         vs = [t]
-        if ':' in t and len(t.split(':')[0].strip()) >= 3: vs.append(t.split(':')[0].strip())
+        # F700: never the part before ':' when the cut drops the companion words ('Heir to the Empire: Behind the Scenes')
+        if ':' in t and len(t.split(':')[0].strip()) >= 3 and not other_work700(t, t.split(':')[0]): vs.append(t.split(':')[0].strip())
         for v in list(vs):
             if "'" in v: vs.append(v.replace("'", '’'))
             if '’' in v: vs.append(v.replace('’', "'"))
@@ -153,6 +172,7 @@ def ol_parse(data, title, authors):
     for d in ((data or {}).get('docs') or [])[:5]:
         dt = fold(d.get('title'))
         if not (dt == ft or dt == ft0 or (len(ft0) >= 8 and dt.startswith(ft0))): continue
+        if other_work700(title, d.get('title')): continue  # F700: the novel for its companion ('Heir to the Empire' for '...: Behind the Scenes')
         if not any(re.search(r'\b' + re.escape(s) + r'\b', fold(a)) for a in d.get('author_name') or [] for s in sns): continue
         y = d.get('first_publish_year')
         return {'y': int(y) if isinstance(y, int) else None, 't': d.get('title')}
@@ -212,7 +232,9 @@ def save():
 
 def sig(titles, authors):
     # the book's own (ABS) title + surnames: the per-book step (also Audible's title in the query) and the library pass share the answer
-    return fold(next((t for t in titles or [] if t), '')) + ' | ' + ' '.join(surnames(authors))
+    t0 = fold(next((t for t in titles or [] if t), ''))
+    # F700: a companion title's answers from before F700 (asked with the cut title: the novel's year) are asked again
+    return t0 + ' | ' + ' '.join(surnames(authors)) + (' | c700' if RE_COMPANION700.search(t0) else '')
 
 
 def _fresh(e, field):

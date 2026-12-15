@@ -3006,14 +3006,23 @@ _SERIES_SORT692 = {}  # F692: (host, series asin) -> {child asin: Audible's 'sor
 
 def franchise_seq692(asin, pairs, sorts):
     """F692: the number of asin in a listed franchise's sub-series: Audible's sequence, else - when Audible numbers NO volume of the list
-    ('Star Wars: The High Republic') or this one's 'sort' position follows all numbered ones (Prequel Era: 1, 2 + The Battle of Jedha at
-    sort 3) - the list's 'sort' position. pairs: [(asin, sequence)], sorts: {asin: sort}. None = no number."""
+    ('Star Wars: The High Republic') - the list's 'sort' position (F700: no longer for an unnumbered volume of a numbered list). pairs:
+    [(asin, sequence)], sorts: {asin: sort}. None = no number."""
     q = next((str(q_ or '').strip() for a_, q_ in pairs or [] if a_ == asin), '')
     if re.fullmatch(r'\d+(?:\.\d+)?', q): return q
     srt = str((sorts or {}).get(asin) or '').strip()
     if not re.fullmatch(r'\d{1,3}', srt) or int(srt) < 1: return None
-    nums = [float(q_) for _, q_ in pairs or [] if re.fullmatch(r'\d+(?:\.\d+)?', str(q_ or '').strip())]
-    return srt if not nums or int(srt) > max(nums) else None
+    # F700 (user rule 2026-12-15): a list that numbers its volumes gives an unnumbered one NO number - also not its 'sort' position after
+    # the numbered ones (F692's Prequel Era rule; 'Heir to the Empire: Behind the Scenes' would have become The Thrawn Trilogy #4)
+    return None if franchise_unnumbered700(asin, pairs) else srt
+
+
+def franchise_unnumbered700(asin, pairs):
+    """F700: Audible's list numbers other volumes but not this one (a companion / extra in a numbered sub-series: 'Heir to the Empire:
+    Behind the Scenes' in 'Star Wars: The Thrawn Trilogy - Legends' 1-3) - such a book gets no sub-series (user: real numbered sub-series)."""
+    q_me = next((str(q_ or '').strip() for a_, q_ in pairs or [] if a_ == asin), None)
+    if not asin or q_me is None or re.fullmatch(r'\d+(?:\.\d+)?', q_me): return False
+    return any(re.fullmatch(r'\d+(?:\.\d+)?', str(q_ or '').strip()) for a_, q_ in pairs if a_ != asin)
 
 
 def franchise_members692():
@@ -3033,7 +3042,9 @@ def franchise_members692():
             sorts_ = {m['asin']: str(m.get('sort') or '').strip() for m in mem_}
             for m in mem_:
                 lst_ = out.setdefault(str(m['asin']).upper(), [])
-                if not any(x['name'] == n_ for x in lst_): lst_.append({'name': n_, 'sequence': franchise_seq692(m['asin'], pairs_, sorts_)})
+                if not any(x['name'] == n_ for x in lst_):
+                    lst_.append({'name': n_, 'sequence': franchise_seq692(m['asin'], pairs_, sorts_)})
+                    if franchise_unnumbered700(m['asin'], pairs_): lst_[-1]['no_num700'] = True  # F700: no sub-series for it
     return out
 
 def _members_file_cache():
@@ -15977,6 +15988,9 @@ def process_queue(work_queue, history, failed, recheck):
                                     # Audible numbers no volume of 'Star Wars: The High Republic' - its list's order ('sort') is the number
                                     mem692_ = _series_members(h692_, x_['asin']) or []
                                     q692_ = franchise_seq692(asin, [(a_, q_) for a_, q_, _t in mem692_], _SERIES_SORT692.get((h692_, x_['asin'])))
+                                    if not q692_ and franchise_unnumbered700(asin, [(a_, q_) for a_, q_, _t in mem692_]):
+                                        # F700 (user rule): Audible lists this book WITHOUT a number in a numbered sub-series - no sub-series
+                                        aud692_.append({'name': x_['name'], 'sequence': None, 'no_num700': True}); continue
                                 aud692_.append({'name': x_['name'], 'sequence': q692_})
                         cur692_ = abs_updates['series'] if 'series' in abs_updates else [{'name': x.get('name'), 'sequence': x.get('sequence')}
                                                                                           for x in meta.get('series') or [] if x.get('name')]
@@ -16013,6 +16027,15 @@ def process_queue(work_queue, history, failed, recheck):
                         if (recent_ or tool693_) and ta692_ and ta692_ != t692_ and title_similarity(t692_, ta692_) >= 0.8:
                             # a NEW book's import title spelled differently ('Star Wars [Masters & Apprentice]'): the confirmed product's title
                             n692_.append(f"title '{t692_}' -> '{ta692_}' (Audible's title of the confirmed product)"); t692_ = ta692_
+                        if fr692_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (lt700_ := __import__('abs_series').franchise_label_title700(
+                                t692_, s692_, () if unconf659_ or aud_data.get('related_edition') else
+                                tuple(x_ for x_ in (f"{aud_title}: {aud_data.get('subtitle_raw')}" if aud_title and aud_data.get('subtitle_raw') else None, aud_title) if x_) + (title,))):
+                            # F700 (live import 0593215389: Audible 'Star Wars: Thrawn Ascendancy' + 'Chaos Rising, Book 1' -> title 'Thrawn
+                            # Ascendancy', Hardcover's subtitle 'Chaos Rising'): a title that is only the line label / own sub-series name takes
+                            # the real title of '<head>: <Label>: <Title>, Book N' (N = the own sub-series number); a subtitle that is that title goes
+                            n692_.append(f"title '{t692_}' -> '{lt700_}' (the series label was the title, the real title followed it)"); t692_ = lt700_
+                            if st692_ and normalize_title_text(re.sub(r'(?i),?\s*\(?\s*(?:book|vol\.?|volume)\s+[\divxlc]+\s*\)?$', '', str(st692_))) == normalize_title_text(lt700_):
+                                n692_.append(f"subtitle '{st692_}' -> '' (it is the title)"); st692_ = ''
                         for n_ in (n692_ if len(n692_) > 1 else []): logging.info(f"        🎬 Franchise: {n_}")
                         if 'lock_title' not in tags and t692_ != t0692_:
                             log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]
@@ -16341,6 +16364,10 @@ def process_queue(work_queue, history, failed, recheck):
                         # user 2026-11-15: publishedYear = the book's first release (Hardcover, cross-checked against Audible), not the audiobook's;
                         # never later than Audible's release of this recording
                         hy_ = hc_data.get('year'); ay_ = parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate'))
+                        if hy_ and YS.other_work700(meta.get('title') or title, hc_data.get('title')):
+                            # F700 (Heir to the Empire: Behind the Scenes): the Hardcover entry lacks the companion words of the own title -
+                            # it is the work the companion is about, its year is not this book's
+                            logging.info(f"        ⏭️ Hardcover's year {hy_} not used: '{hc_data.get('title')}' is the work '{meta.get('title') or title}' is about"); hy_ = None
                         yr690_ran_ = True
                         if (y690_dec_ := year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw')),
                                                  list(dict.fromkeys([*authors, *(aud_data.get('authors_raw') or [])])), ay_, hy_, recent_ or YS.LIBRARY_WRITES,

@@ -102,9 +102,9 @@ def test_umbrella_list_configurable(monkeypatch):
 def test_seq_from_list_order():
     # Audible numbers no volume of 'Star Wars: The High Republic': the list's 'sort' is the number
     assert A.franchise_seq692('0593215508', [('0593215508', ''), ('0593396820', '')], {'0593215508': '1', '0593396820': '2'}) == '1'
-    # Prequel Era: Convergence 1, Cataclysm 2 numbered, The Battle of Jedha only 'sort' 3 -> 3; a sort inside the numbered range -> nothing
+    # Prequel Era: Convergence 1, Cataclysm 2 numbered, The Battle of Jedha unnumbered -> nothing (F700 user rule; was its 'sort' 3)
     pairs = [('B09SGK1P6G', '1'), ('B0B94LTZGD', '2'), ('B0B2BD3MXL', '')]
-    assert A.franchise_seq692('B0B2BD3MXL', pairs, {'B09SGK1P6G': '1', 'B0B94LTZGD': '2', 'B0B2BD3MXL': '3'}) == '3'
+    assert A.franchise_seq692('B0B2BD3MXL', pairs, {'B09SGK1P6G': '1', 'B0B94LTZGD': '2', 'B0B2BD3MXL': '3'}) is None  # F700: unnumbered in a numbered list - no number
     assert A.franchise_seq692('B0B2BD3MXL', pairs, {'B0B2BD3MXL': '2'}) is None
     assert A.franchise_seq692('B09SGK1P6G', pairs, {}) == '1'
 

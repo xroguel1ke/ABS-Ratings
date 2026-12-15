@@ -6459,6 +6459,10 @@ def franchise_series_fix692(series, aud_series=None, umbrella=None):
     UNNUMBERED as the LAST series (ABS shows the first one on the card: the numbered sub-series). Order: sub-series, other series,
     umbrella. Without any listed franchise series and no umbrella the list comes back unchanged."""
     subs_, other_, notes, touched = [], [], [], bool(umbrella)
+    # F700 (user rule 2026-12-15, 'Heir to the Empire: Behind the Scenes' = an UNNUMBERED member of Audible's numbered 'Star Wars: The
+    # Thrawn Trilogy - Legends'): only real, numbered sub-series - a book Audible lists without a number in a numbered list (aud entry
+    # 'no_num700') gets no sub-series, only the umbrella; an unnumbered copy of it on the book goes
+    nonum_ = {c[2].lower() for a in aud_series or [] if isinstance(a, dict) and a.get('no_num700') and (c := franchise_series692(a.get('name'))) and c[0] == 'sub'}
     for x in series or []:
         c = franchise_series692(x.get('name'))
         if not c: other_.append(dict(x)); continue
@@ -6467,12 +6471,15 @@ def franchise_series_fix692(series, aud_series=None, umbrella=None):
             if not (umbrella and x['name'] == umbrella and not x.get('sequence')):
                 notes.append(f"'{x['name']}'{' #' + str(x['sequence']) if x.get('sequence') else ''} removed (franchise catch-all)")
             continue
+        if c[2].lower() in nonum_ and not _seq692(x.get('sequence')):
+            notes.append(f"'{x['name']}' removed (Audible lists this book without a number in that numbered series)"); continue
         if c[2] != x['name']: notes.append(f"'{x['name']}' -> '{c[2]}'")
         subs_.append({'name': c[2], 'sequence': x.get('sequence')})
     for a in aud_series or []:
         c = franchise_series692(a.get('name'))
         if not c or c[0] != 'sub': continue
         touched = True
+        if a.get('no_num700'): continue  # F700
         q = _seq692(a.get('sequence'))
         ex = next((y for y in subs_ if str(y['name']).lower() == c[2].lower()), None)
         if ex is None:
@@ -6711,6 +6718,69 @@ def franchise_fix692(title, subtitle, series, aud_series=None, sub_names=(), gen
     if new_t != title: notes.append(f"title '{title}' -> '{new_t}'")
     if (new_sub or '') != (subtitle or ''): notes.append(f"subtitle '{subtitle}' -> '{new_sub}'")
     return new_t, new_sub, new_s, notes
+
+
+_SUBWORDS_OFF700 = {'the', 'a', 'an', 'of', 'and', 'trilogy', 'duology', 'quartet', 'saga', 'cycle', 'series', 'legends'}
+
+
+def _nk700(v):
+    return re.sub(r'[^a-z0-9]', '', fold_accents(str(v or '')).lower())
+
+
+def _lbl700(text, series):
+    """F700: (real title, line label, head) when the text is '<head>: <Label>: <Title>, Book N' / '<head>: <Label> (Book N: <Title>)' and
+    <Label> holds every word of one of the book's OWN numbered franchise sub-series whose number is N ('Star Wars: Thrawn Ascendancy:
+    Chaos Rising, Book 1' on 'Star Wars: The Ascendancy Trilogy' #1); else None."""
+    t = re.sub(r'(?i)(?:\s*\((?:unabridged|ungek(?:ü|ue)rzt)\))+$', '', _f692_clean(text)).strip()
+    if not t: return None
+    _, heads = umbrella_cfg692()
+    own = []
+    for x in series or []:
+        c = franchise_series692((x or {}).get('name')) if isinstance(x, dict) else None
+        q = _seq692((x or {}).get('sequence')) if c else None
+        if c and c[0] == 'sub' and q and re.fullmatch(r'\d+', q):
+            ws = set(re.findall(r'[a-z0-9]+', fold_accents(c[2].split(': ', 1)[1]).lower())) - _SUBWORDS_OFF700
+            if ws: own.append((ws, int(q)))
+    if not own: return None
+    num = r'(\d{1,3}|[ivxlc]{1,6})'
+    for h in heads:
+        he = rf"{re.escape(h)}(?:\s+legends)?"
+        m = re.match(rf"(?i)^{he}\s*:\s*([^:()]+?)\s*:\s*([^:()]+?)\s*,?\s*\(?\s*(?:book|vol\.?|volume)\s+{num}\s*\)?$", t)
+        m2 = None if m else re.match(rf"(?i)^{he}\s*:\s*([^:()]+?)\s*\(\s*(?:book|vol\.?|volume)\s+{num}\s*:\s*([^()]+?)\s*\)$", t)
+        if not (m or m2): continue
+        lab, real, n = (m.group(1), m.group(2), m.group(3)) if m else (m2.group(1), m2.group(3), m2.group(2))
+        n = int(n) if n.isdigit() else _roman(n)
+        lw = set(re.findall(r'[a-z0-9]+', fold_accents(lab).lower()))
+        real = real.strip(' :-–—,')
+        if len(lw) > 5 or len(real) < 2 or franchise_text692(real): continue
+        if any(ws <= lw and n == q and not ws <= set(re.findall(r'[a-z0-9]+', fold_accents(real).lower())) for ws, q in own):
+            return real, lab.strip(), h
+    return None
+
+
+def franchise_label_title700(title, series, texts=()):
+    """F700 (live import 0593215389 2026-12-15: Audible 'Star Wars: Thrawn Ascendancy' + subtitle 'Chaos Rising, Book 1' became the title
+    'Thrawn Ascendancy' + Hardcover's subtitle 'Chaos Rising'): a franchise book whose title is only its line label / own sub-series name
+    ('Thrawn Ascendancy', 'Star Wars: Thrawn Ascendancy', 'The Ascendancy Trilogy') or the whole label form ('Star Wars: Thrawn
+    Ascendancy: Chaos Rising, Book 1') takes the real title from that form (the title itself, then texts = Audible's title + ': ' +
+    subtitle, Audible's title, the import title): 'Chaos Rising'. The form needs '<head>: <Label>' + ', Book N' where Label holds every
+    word of an own numbered sub-series with number N - 'Thrawn' (Star Wars: Thrawn #1), 'Aftermath', 'Revan', FACPOV never match.
+    None = nothing to change."""
+    hit = None
+    for t in (title, *texts):
+        if t and (hit := _lbl700(t, series)): break
+    if not hit: return None
+    real, lab, h = hit
+    nt = _nk700(re.sub(r'(?i)(?:\s*\((?:unabridged|ungek(?:ü|ue)rzt)\))+$', '', _f692_clean(title)))
+    if not nt or nt == _nk700(real): return None
+    only_ = {_nk700(lab), _nk700(f"{h} {lab}"), _nk700(f"{h} Legends {lab}")}
+    for x in series or []:
+        c = franchise_series692((x or {}).get('name')) if isinstance(x, dict) else None
+        if c and c[0] == 'sub':
+            rest = c[2].split(': ', 1)[1]
+            only_ |= {_nk700(c[2]), _nk700(rest), _nk700(re.sub(r'(?i)^the\s+', '', rest)), _nk700(_short695(rest))}
+    only_.discard('')
+    return real if (nt in only_ or _lbl700(title, series)) else None
 
 
 def franchise_books692(ctx, records):
