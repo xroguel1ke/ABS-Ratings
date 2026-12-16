@@ -11571,14 +11571,23 @@ def series_label697(sub, series):
     return any(toks((x.get('name') or x.get('title')) if isinstance(x, dict) else x) == n_ for x in series or [])
 
 
+RE_PART_HEAD704 = re.compile(r"(?i)^\s*(?:book|part|volume|vol\.|teil|band|buch)\s+(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|"
+                             r"eins|zwei|drei|[ivx]{1,5})\s*[:\-–—.]\s*\S")
+
+
 def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
     """F697 (user 2026-12-15, Pines: Audible's 'Wayward Pines: 1' was refused as a series label, then Hardcover's 'Wayward Pines: 2' was
     filled): Hardcover's subtitle for a new book passes the same new-book subtitle check as Audible's (series label, shop / ad / edition /
     publisher line; the book's series + Audible's series of the product) - a line that check drops or cuts is not taken (None)."""
     if not hs: return hs
+    # F704 (live import 2026-12-16 Redwall got Hardcover's 'Book One: The Wall' = the heading of the novel's first part): a line that opens
+    # with a volume / part label ('Book One:', 'Part 2 -', 'Volume III:') is no subtitle Hardcover alone may fill
+    if RE_PART_HEAD704.match(str(hs)):
+        logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: opens with a book / part label (F704)")
+        return None
     md_ = (aud_data or {}).get('meta_raw') or {} if isinstance(aud_data, dict) else {}
     pub_ = (md_.get('publisher') or {}).get('name') if isinstance(md_.get('publisher'), dict) else md_.get('publisher')
-    nb_ = new_book_subtitle(hs, (meta or {}).get('series') or [], md_.get('series'), lang, title,
+    nb_ = new_book_subtitle(hs,(meta or {}).get('series') or [], md_.get('series'), lang, title,
                             authors=list(authors or []) + list((aud_data or {}).get('authors_raw') or [] if isinstance(aud_data, dict) else []), publisher=pub_)
     if normalize_title_text(nb_ or '') == normalize_title_text(hs): return hs
     logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: a series label, shop / ad / edition line or publisher line (new-book subtitle check, F697)")
@@ -16635,7 +16644,7 @@ def process_queue(work_queue, history, failed, recheck):
                     hs669_ = (hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                               or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) if hc_data else None
                     # F703 (live 'The Time Paradox' kept Hardcover's 'Time Paradox, The'): a subtitle that only repeats the title is never kept
-                    if not sub_repeats667(sub666_pending_, meta.get('title') or title) and (hc_has_subtitle666(sub666_pending_, hc_data)
+                    if not sub_repeats667(sub666_pending_, meta.get('title') or title) and not RE_PART_HEAD704.match(sub666_pending_) and (hc_has_subtitle666(sub666_pending_, hc_data)
                                                                                             or (hs669_ and normalize_title_text(hs669_) == normalize_title_text(sub666_pending_))):
                         logging.info(f"        ℹ️ Subtitle '{sub666_pending_}' kept: not on Audible's verified edition, the cross-checked Hardcover entry has it")
                     elif (hs680_ := hc_sub_edition_tail680(sub666_pending_, hc_data)) and abs_update(iid, key, title, {'subtitle': hs680_}, meta, 'audible_meta'):
@@ -16643,7 +16652,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # cross-checked Hardcover entry has the subtitle without the edition note -> only the note goes
                         logging.info(f"        🧹 Subtitle: '{sub666_pending_}' -> '{hs680_}' (edition note cut; Hardcover has the rest){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = hs680_
-                    elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title) and not file_tag_subtitle(item_data) \
+                    elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title) and not RE_PART_HEAD704.match(hs669_) and not file_tag_subtitle(item_data) \
                             and abs_update(iid, key, title, {'subtitle': hs669_}, meta, 'hardcover_subtitle'):
                         # F669: the subtitle the fill would have written after the removal (one write instead of two)
                         logging.info(f"        📚 Subtitle: '{sub666_pending_}' -> '{hs669_}' (from Hardcover; not on Audible's verified edition){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
