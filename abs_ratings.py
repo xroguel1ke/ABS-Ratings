@@ -16634,7 +16634,9 @@ def process_queue(work_queue, history, failed, recheck):
                     # F669: the Hardcover subtitle fill (above, only for an EMPTY subtitle) would give exactly this subtitle back -> kept too
                     hs669_ = (hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                               or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) if hc_data else None
-                    if hc_has_subtitle666(sub666_pending_, hc_data) or (hs669_ and normalize_title_text(hs669_) == normalize_title_text(sub666_pending_)):
+                    # F703 (live 'The Time Paradox' kept Hardcover's 'Time Paradox, The'): a subtitle that only repeats the title is never kept
+                    if not sub_repeats667(sub666_pending_, meta.get('title') or title) and (hc_has_subtitle666(sub666_pending_, hc_data)
+                                                                                            or (hs669_ and normalize_title_text(hs669_) == normalize_title_text(sub666_pending_))):
                         logging.info(f"        ℹ️ Subtitle '{sub666_pending_}' kept: not on Audible's verified edition, the cross-checked Hardcover entry has it")
                     elif (hs680_ := hc_sub_edition_tail680(sub666_pending_, hc_data)) and abs_update(iid, key, title, {'subtitle': hs680_}, meta, 'audible_meta'):
                         # F680 (real-import replay B00ATSFD9G 'The Acclaimed Guide to Stress, … and Coping - Now Revised and Updated'): the

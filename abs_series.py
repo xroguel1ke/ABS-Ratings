@@ -4659,6 +4659,9 @@ def normalize_genres(ctx, records):
 RATING_TAGS = (4.5, 4.7, 4.9)  # Audible overall rating tags (at least 50 ratings; user 2026-11-15: 4.9 instead of 4.8)
 HC_RATING_TAGS = (4.0, 4.2, 4.4)  # Hardcover rating tags (user 2026-11-15; at least 50 ratings like Audible)
 FULL_CAST_RE = re.compile(r'(?i)full[\s-]*cast|dramati[sz](?:ed|ation)|audio\s*drama|radio\s*drama|h(?:ö|oe)rspiel|graphic\s*audio')
+# F703 (live The Graveyard Book: F702 dropped Audible's format subtitle 'Full Cast Production', the only full-cast marker): the description
+# naming THIS edition a full-cast production ('A full-cast audio edition of ...') marks it too - narrow, so another edition's mention does not
+RE_DESC_FULL_CAST703 = re.compile(r'(?i)\b(?:a|this|the)\s+full[-\s]cast\s+(?:audio\s+)?(?:edition|production|recording|dramati[sz]ation|performance|audiobook)\b')
 
 
 def manage_tags(ctx, records):
@@ -4721,7 +4724,7 @@ def manage_tags(ctx, records):
                 elif l != best and tag_ in new: new.remove(tag_)
         marker = ' '.join([r['title'] or '', r.get('subtitle') or '', r.get('path') or ''] + [x['name'] or '' for x in r['series']] + [str(g) for g in r['genres']] + list(r['narrators']))
         marker = unicodedata.normalize('NFC', marker)  # F530 (round 69): a decomposed 'Hörspiel' (Mac folder / file tag)
-        fc = bool(FULL_CAST_RE.search(marker)) or len({unicodedata.normalize('NFC', n).strip().lower() for n in r['narrators'] if n and n.strip()}) >= 5
+        fc = bool(FULL_CAST_RE.search(marker)) or bool(RE_DESC_FULL_CAST703.search(r.get('description') or '')) or len({unicodedata.normalize('NFC', n).strip().lower() for n in r['narrators'] if n and n.strip()}) >= 5
         if fc and 'Full Cast' not in new: new.append('Full Cast')
         elif not fc and 'Full Cast' in new: new.remove('Full Cast')
         if new != cur and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {}, {}, 'tag_cleanup', tags=new, old_tags=cur):
