@@ -1580,6 +1580,9 @@ def folder_style_same_title680(cur, new):
 def sub_repeats667(sub, title):
     """F667 (live import 2026-12-13 'The Lost Heir' = Wings of Fire #2 got the subtitle 'The Lost Heir' from Hardcover): a subtitle equal
     to the title (normalised) or only a part of it repeats the title - never written."""
+    # F702 (live import 2026-12-16 'The Time Paradox' got Hardcover's subtitle 'Time Paradox, The'): a library-sort form with the article
+    # moved to the end is the title too
+    if (m702_ := re.match(r"(?i)^\s*(.+?)\s*,\s*(the|an?|der|die|das|ein|eine)\s*$", str(sub or ''))): sub = f"{m702_.group(2)} {m702_.group(1)}"
     s_, t_ = normalize_title_text(sub or ''), normalize_title_text(title or '')
     return bool(s_) and (s_ == t_ or (len(s_) >= 4 and f" {s_} " in f" {t_} "))
 

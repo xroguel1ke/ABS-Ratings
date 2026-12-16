@@ -120,7 +120,9 @@ _ED_WORD642 = (r"(?:\d{1,3}[\s-]+years?\s+anniversary|\d+(?:st|nd|rd|th|\.)|firs
                r"updated|expanded|new|complete|definitive|special|deluxe|collector'?s|classic\s+tales|\d{4}|deutsche|german|english|"
                r"(?:ü|ue)berarbeitete|erweiterte|aktualisierte|neue|fully|completely|thoroughly)")  # F644: 'Fully Revised and Updated Edition'
 _ED_RUN642 = rf"(?:the\s+)?(?:{_ED_WORD642}[\s,&]*(?:(?:and|und)\s+)?)+(?:edition|ausgabe|auflage)"
-RE_EDITION_ONLY642 = re.compile(rf"(?i)^\W*{_ED_RUN642}\W*$|^\W*(?:annotated|illustrated)(?:\s+(?:edition|version))?\W*$")  # F671: "(annotated)" (review300_g36 B0H72CRWLT)
+RE_EDITION_ONLY642 = re.compile(rf"(?i)^\W*{_ED_RUN642}\W*$|^\W*(?:annotated|illustrated)(?:\s+(?:edition|version))?\W*$"  # F671: "(annotated)" (review300_g36 B0H72CRWLT)
+                                # F702 (live import 2026-12-16 The Graveyard Book, Audible's subtitle 'Full Cast Production'): a format note
+                                r"|^\W*(?:an?\s+)?(?:full[-\s]cast|multi[-\s]cast|dramati[sz]ed)(?:\s+audio)?\s+(?:production|recording|performance|dramati[sz]ation|adaptation|audio\s*drama)\W*$")
 RE_EDITION_TAIL642 = re.compile(rf"(?i)(?:\s*[,:(]\s*|\s+[-–/]\s+|\s+(?=\d+(?:st|nd|rd|th)\s))\(?\s*{_ED_RUN642}\s*\)?\s*$"
                                 r"|\s*\(\s*(?:re-?issued|re-?issue|revised|updated|expanded|unabridged|ungek(?:ü|ue)rzt|annotated|illustrated)(?:\s*(?:and|&|,)\s*(?:revised|updated|expanded|unabridged|ungek(?:ü|ue)rzt|annotated|illustrated))*\s*\)\s*$")  # F656: also "(Unabridged)" / "(Annotated)" at the end of a subtitle
 _DE_FUNC642 = re.compile(r"(?i)\b(?:der|die|das|und|ein|eine|einer|mit|f(?:ü|ue)r|von|zu|zum|zur|im|ist|nicht|auf|den|dem|des|wie|band|teil|folge)\b|[äöüß]")
