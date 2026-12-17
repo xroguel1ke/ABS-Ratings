@@ -14938,6 +14938,8 @@ def process_queue(work_queue, history, failed, recheck):
                         cur_tags_ = [t_ for t_ in ((item_data.get('media') or {}).get('tags') or []) if isinstance(t_, str)]
                         th_ = [t_ for t_ in dict.fromkeys(_tt(map_genre(c.get('name'), aud_data.get('domain')) or '') for c in (md_raw.get('categories') or []) if c.get('name'))
                                if t_ and t_ not in cur_tags_ and t_.lower() not in user_dropped(key, 'tags')]  # F128
+                        if 'Cozy' in th_ and __import__('abs_series').cozy_classic706(abs_updates.get('publishedYear') or meta.get('publishedYear'), (HC_CACHE.get(key) or {}).get('year')):
+                            th_ = [t_ for t_ in th_ if t_ != 'Cozy']  # F706: no 'Cozy' on a book first published before 1980
                         if 'lock_tags' in tags: th_ = []  # code loop 2026-12-01 (F130): lock_tags kept Hardcover's themes and the tag cleanup away, not these
                         journal_last(key, 'asin')
                         th_ = [t_ for t_ in th_ if t_.lower() not in (_UNDONE_TAGS.get(key) or set())]  # F186: what abs_update would drop anyway
@@ -16619,6 +16621,7 @@ def process_queue(work_queue, history, failed, recheck):
                     t_now += [t for t in (locals().get('th_ok_') or []) if t not in t_now]  # theme tags just added from Audible's categories
                     th2_ = hc_fill_theme_tags(t_now, hc_data.get('genre_votes')) if not ({'lock_tags', 'lock_all'} & set(tags)) else []
                     th2_ = [t for t in th2_ if t.lower() not in user_dropped(key, 'tags')]  # F128
+                    if 'Cozy' in th2_ and __import__('abs_series').cozy_classic706(meta.get('publishedYear'), hc_data.get('year')): th2_ = [t for t in th2_ if t != 'Cozy']  # F706
                     if th2_ and abs_update(iid, key, title, {}, meta, 'theme_tags', tags=t_now + th2_, old_tags=t_now):
                         logging.info(f"        🔖 Tags: +{th2_} (themes from Hardcover's genres){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     if upd_ and abs_update(iid, key, title, upd_, meta, 'hardcover_meta'):

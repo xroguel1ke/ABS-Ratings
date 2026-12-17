@@ -4032,6 +4032,14 @@ def modern_book(year):
     return bool(m and int(m.group(1)) >= CLASSICS_CUTOFF)
 
 
+def cozy_classic706(year, hc_year=None):
+    """F706 (user 2026-12-17, 'Evil Under the Sun hat Cozy als Tag? das klingt nicht richtig'): Audible files 2 of 37 Christie books under
+    'Mystery > Cozy' - the mood tag 'Cozy' (modern cozy mysteries / cozy fantasy) is not given to a book first published before 1980 (Golden
+    Age classics and their later collections like Poirot's Early Cases 1974; the label is a genre of the 1980s on). The earliest known year decides (the book's year or Hardcover's first release)."""
+    ys_ = [int(m_.group()) for y_ in (year, hc_year) if (m_ := re.match(r'\s*(\d{4})', str(y_ or '')))]
+    return bool(ys_) and min(ys_) < 1980
+
+
 def classics_modern646(year, release=None, hc_year=None):
     """F646 (corpus review 2026-12-11, user decision: Tolstoy's Resurrection 'Thriller; Psychological', Chekhov's Ivanov, Verne lost Classics
     for the year of their NEW recording): F87 judged by the FIRST-PUBLICATION year only. year = the book's year, release = Audible's release
@@ -4732,6 +4740,7 @@ def manage_tags(ctx, records):
         marker = ' '.join([r['title'] or '', r.get('subtitle') or '', r.get('path') or ''] + [x['name'] or '' for x in r['series']] + [str(g) for g in r['genres']] + list(r['narrators']))
         marker = unicodedata.normalize('NFC', marker)  # F530 (round 69): a decomposed 'Hörspiel' (Mac folder / file tag)
         fc = bool(FULL_CAST_RE.search(marker)) or bool(RE_DESC_FULL_CAST703.search(r.get('description') or '')) or len({unicodedata.normalize('NFC', n).strip().lower() for n in r['narrators'] if n and n.strip()}) >= 5
+        if 'Cozy' in new and cozy_classic706(r.get('year')): new.remove('Cozy')  # F706
         if fc and 'Full Cast' not in new: new.append('Full Cast')
         elif not fc and 'Full Cast' in new: new.remove('Full Cast')
         if new != cur and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {}, {}, 'tag_cleanup', tags=new, old_tags=cur):
