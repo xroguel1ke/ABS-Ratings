@@ -113,7 +113,13 @@ _KIND642 = re.compile(r"(?i)^\s*\(?\s*(?:(?:ein|eine|der|die|das|an?)\s+)?(?:[\w
 _PITCH642 = re.compile(r"(?i)^\s*[»„“\"]|[«“\"]\s*[(–-]?\s*(?-i:[A-ZÄÖÜ][\w.]+(?:\s+[A-ZÄÖÜ][\w.]+){0,3})\)?\s*$|\b(?:buchpreis|booker|pulitzer|prize|preistr(?:ä|ae)ger\w*|bestseller\w*|longlist|shortlist|ausgezeichnet|"
                        r"gewinner(?:in)?|award|nominiert|f(?:ü|ue)r\s+fans\s+von|for\s+fans\s+of|tiktok\w*|booktok\w*|[\w-]*hype|endlich\s+auf\s+deutsch|"
                        r"verfilm\w*|kinofilm|im\s+kino|prime\s+video|netflix|jetzt\s+auf|auftakt\s+der|neuausgabe|vom\s+autor|von\s+der\s+autorin|"
-                       r"liest\s+sich\s+wie|guilty\s+pleasure|perfect\s+(?:christmas\s+)?gift|perfekte\s+geschenk)\b|^\s*\+?\s*bonus\s*:")
+                       r"liest\s+sich\s+wie|guilty\s+pleasure|perfect\s+(?:christmas\s+)?gift|perfekte\s+geschenk|"
+                       # F705 (live imports 2026-12-17: Conclave 'Now an Oscar and BAFTA winning movie', Hitchhiker's 'the comedy sci-fi classic,
+                       # read by Stephen Fry'): screen pitches and reader credits
+                       r"bafta|oscar[-\s]+(?:winning|winner|nominated)|major\s+motion\s+picture|now\s+an?\s+(?:[\w-]+\s+){0,6}?(?:movie|film|tv\s+series|series|show)|"
+                       r"(?:read|narrated|performed)\s+by\s+(?-i:[A-Z][\w.]+))\b|^\s*\+?\s*bonus\s*:")
+# F705 (live imports 2026-12-17: Conclave 'Now an Oscar and BAFTA winning movie', Hitchhiker's 'the comedy sci-fi classic, read by Stephen Fry')
+RE_PITCH705 = re.compile(r"(?i)\b(?:bafta|oscar[-\s]+(?:winning|winner|nominated)|major\s+motion\s+picture|now\s+an?\s+(?:[\w-]+\s+){0,6}?(?:movie|film|tv\s+series|series|show)|(?:read|narrated|performed)\s+by\s+(?-i:[A-Z][\w.]+))\b")
 _ED_WORD642 = (r"(?:\d{1,3}[\s-]+years?\s+anniversary|\d+(?:st|nd|rd|th|\.)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|twentieth|[\w-]+\s+anniversary|revised|"
                r"[\w-]*anniversary|centenary|bicentenary|jubilee|dramati[sz]ed|audio|full[-\s]cast|encore|"  # F664: 'Encore Edition' (B0H6NP6HK6)
                # F660A: '20th-Anniversary', 'Centenary', 'Fully Dramatized Audio'
@@ -501,6 +507,7 @@ def shop_cut642(sub, lang=None, authors=None, _again=True):
     if s and len(c_ := RE_BOXSET_BR644.sub('', s).strip()) >= 3: s = c_  # F644: "Blake Franklin's Early Cases (Box Set)" -> the name
     if s and sub_ad644(s): s = ''  # F644: the whole line is ad copy, a box-set count or a fan pitch
     if s and RE_EDITION_ONLY642.match(s): s = ''
+    if s and RE_PITCH705.search(s): s = ''  # F705: the whole line is a screen pitch / reader credit
     if s and (c_ := RE_EDITION_TAIL642.sub('', s).strip(' ,:-–')) and len(c_) >= 3: s = c_
     if s and (c_ := RE_PRESS_QUOTE655.sub('', s).strip(' ,:-–')) != s and len(c_.split()) >= 2: s = c_  # F655
     if s and (RE_BLURB658.match(s) or RE_AWARD_LINE658.match(s)): s = ''  # F658
