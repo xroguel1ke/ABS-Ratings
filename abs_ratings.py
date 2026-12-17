@@ -1523,7 +1523,11 @@ def audible_series666(cur, aud_names, title, authors, lib_id, key, same=None):
     same = same or (lambda a, b: plain_key(a) == plain_key(b))
     # corpus fresh24: 'Animus (German Edition)' #8 = Audible.de's 'Animus [German Edition]' - compared without the edition bracket too
     ed_ = lambda n_: plain_key(RE_ED_BRACKET666.sub('', str(n_ or '')))
-    on_aud = lambda x: any(same(str(x.get('name') or ''), n_) or (ed_(n_) and ed_(n_) == ed_(x.get('name'))) for n_ in aud_names or [] if n_)
+    # F707 (live import 2026-12-17 'The Krytos Trap': tag 'Star Wars Legends - X-Wing' #3 vs Audible's 'Star Wars: X-Wing - Legends' #3 -
+    # review entry although F692 then writes 'Star Wars Legends: X-Wing' #3): franchise series with the same normalised sub-series are one
+    fr_ = lambda n_: (c_[2].lower() if (c_ := __import__('abs_series').franchise_series692(n_)) and c_[0] == 'sub' else None)
+    on_aud = lambda x: any(same(str(x.get('name') or ''), n_) or (ed_(n_) and ed_(n_) == ed_(x.get('name')))
+                           or (fr_(n_) is not None and fr_(n_) == fr_(x.get('name'))) for n_ in aud_names or [] if n_)
     sers = [x for x in cur or [] if isinstance(x, dict) and str(x.get('name') or '').strip()]
     aud_on_book = any(on_aud(x) for x in sers)
     drop, review = [], []
