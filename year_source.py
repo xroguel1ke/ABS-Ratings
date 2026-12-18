@@ -97,6 +97,10 @@ def other_work700(own, other):
     return bool(o and x and o != x and RE_COMPANION700.search(o) and not RE_COMPANION700.search(x))
 
 
+RE_ABBR718 = re.compile(r"\b(Mr|Mrs|Ms|Dr|St)\b(\.?)")
+RE_ABBR718_FOLD = re.compile(r"\b(?:mr|mrs|ms|dr|st)\b")
+
+
 def title_variants(titles):
     out = []
     for t in titles or []:
@@ -105,6 +109,9 @@ def title_variants(titles):
         vs = [t]
         # F700: never the part before ':' when the cut drops the companion words ('Heir to the Empire: Behind the Scenes')
         if ':' in t and len(t.split(':')[0].strip()) >= 3 and not other_work700(t, t.split(':')[0]): vs.append(t.split(':')[0].strip())
+        for v in list(vs):  # F718 (import 2026-12-18 'Mr Midshipman Hornblower' 1920 = Hardcover + Open Library's shared error; Wikidata's
+            # label is 'Mr. Midshipman Hornblower', 1950): an abbreviation is asked with and without its period
+            if RE_ABBR718.search(v): vs.append(RE_ABBR718.sub(lambda m: m.group(1) + ('' if m.group(2) else '.'), v))
         for v in list(vs):
             if "'" in v: vs.append(v.replace("'", '’'))
             if '’' in v: vs.append(v.replace('’', "'"))
@@ -237,7 +244,8 @@ def sig(titles, authors):
     # the book's own (ABS) title + surnames: the per-book step (also Audible's title in the query) and the library pass share the answer
     t0 = fold(next((t for t in titles or [] if t), ''))
     # F700: a companion title's answers from before F700 (asked with the cut title: the novel's year) are asked again
-    return t0 + ' | ' + ' '.join(surnames(authors)) + (' | c700' if RE_COMPANION700.search(t0) else '')
+    return t0 + ' | ' + ' '.join(surnames(authors)) + (' | c700' if RE_COMPANION700.search(t0) else '') + (
+        ' | a718' if RE_ABBR718_FOLD.search(t0) else '')  # F718: asked again with the period variant
 
 
 def _fresh(e, field):
