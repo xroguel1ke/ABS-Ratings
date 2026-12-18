@@ -7519,6 +7519,14 @@ def get_audible_data(asin, language, skip=()):
         if res == 'missing':
             missing.append(domain.replace('www.audible.', '.'))
             continue
+        # F719 (import 2026-12-18 'Die Henkerstochter' 1-3: no language on the new book, .com asked first, 18 / 10 / 5 ratings on .com
+        # instead of Audible.de's numbers - user rule: German books Audible.de): the product's OWN language picks the store when that
+        # store has it too
+        pl719_ = map_language((res.get('meta_raw') or {}).get('language'))
+        pd719_ = f"www.audible.{MARKET_BY_LANG[pl719_]}" if pl719_ in MARKET_BY_LANG else None
+        if pd719_ and pd719_ != domain and pd719_ in domains and isinstance(answers[domains.index(pd719_)], dict):
+            logging.info(f"      -> Audible API: {domain} has the product too, but it is a {pl719_} recording - {pd719_}'s numbers (F719)")
+            domain, res = pd719_, answers[domains.index(pd719_)]
         logging.info(f"      -> Audible API: found on {domain}" + (f" (not on {', '.join(missing)})" if missing else ""))
         if res['count'] > 0 and res.get('overall'):
             logging.info(f"        ✅ SUCCESS on {domain} (Count: {res['count']}, Rating: {round(safe_float(res['overall']), 2)})")
