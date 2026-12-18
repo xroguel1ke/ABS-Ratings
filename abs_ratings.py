@@ -3796,7 +3796,10 @@ def match_chapters(abs_chs, dur, aud):
         if shift and abs(-diff - shift) <= 3:
             off = intro if why != 'outro' else 0.0
             return mk([0.0] + [c[0] - off for c in chs[1:]], titles), f"the file lacks Audible's {why} ({diff:+.1f} s)"
-    if len(abs_chs or []) <= 1 and abs(diff) <= CH_LOOSE_SECONDS:
+    # F711 (live import 2026-12-18 'Death Troopers': 6 file parts 'Chapter 001 - 01:11:15' of ~70 min, Audible 46 chapters, -19 s): marks
+    # that are only download parts count as no chapters here - Audible's list (a few seconds off at worst) beats 70-minute blocks
+    import chapter_audio as CA711_
+    if (len(abs_chs or []) <= 1 or (CA711_.numbered_parts(abs_chs) and CA711_.coarse_parts(abs_chs, len(chs), dur))) and abs(diff) <= CH_LOOSE_SECONDS:
         # user 2026-11-24 (3 books by hand, ~30 s off): a file WITHOUT chapters of the same (verified) recording gets Audible's chapters
         # as they are - what ABS's own 'Find chapters' gives; a mark off by a few seconds beats no chapters at all
         starts = [c[0] for c in chs]
