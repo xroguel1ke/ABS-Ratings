@@ -6792,6 +6792,9 @@ def franchise_label_title700(title, series, texts=()):
         if t and (hit := _lbl700(t, series)): break
     if not hit: return None
     real, lab, h = hit
+    # F708 (live import 059339688X 2026-12-18: Audible 'Star Wars: Thrawn Ascendancy (Book II: Greater Good)', F692 took the head off first
+    # -> the title 'Thrawn Ascendancy (Book II: Greater Good)' was kept): the same label form without its franchise head is that form too
+    lf708_ = _nk700(re.sub(rf"(?i)^{re.escape(h)}(?:\s+legends)?\s*:\s*", '', re.sub(r'(?i)(?:\s*\((?:unabridged|ungek(?:ü|ue)rzt)\))+$', '', _f692_clean(t))))
     nt = _nk700(re.sub(r'(?i)(?:\s*\((?:unabridged|ungek(?:ü|ue)rzt)\))+$', '', _f692_clean(title)))
     if not nt or nt == _nk700(real): return None
     only_ = {_nk700(lab), _nk700(f"{h} {lab}"), _nk700(f"{h} Legends {lab}")}
@@ -6801,7 +6804,7 @@ def franchise_label_title700(title, series, texts=()):
             rest = c[2].split(': ', 1)[1]
             only_ |= {_nk700(c[2]), _nk700(rest), _nk700(re.sub(r'(?i)^the\s+', '', rest)), _nk700(_short695(rest))}
     only_.discard('')
-    return real if (nt in only_ or _lbl700(title, series)) else None
+    return real if (nt in only_ or nt == lf708_ or _lbl700(title, series)) else None
 
 
 def franchise_books692(ctx, records):
