@@ -1511,6 +1511,20 @@ def folder_number666(item_data):
     return strip_lead0(m_.group(1)) if m_ else None
 
 
+def folder_series_parts710(item_data, series_list):
+    """F710 (live imports 2026-12-18, 8 Ender books on the review list: folder 'The Ender Saga/06 - Shadow of the Hegemon' vs Audible's
+    'The Enderverse' #8 / "Ender's Shadow" #2): the Audible series entries the book folder's number may be compared with - the ones named
+    like the folder's series (the folder above the book folder, ' - ' = ':'); all of them when the folder names no series."""
+    ps_ = [p_ for p_ in str((item_data or {}).get('relPath') or '').replace('\\', '/').strip('/').split('/') if p_]
+    sers_ = [s_ for s_ in series_list or [] if isinstance(s_, dict)]
+    if len(ps_) < 3: return sers_
+    k_ = lambda v_: re.sub(r'(?i)\b(?:the|series|saga|reihe)\b|[^a-z0-9]', '', fold_accents(str(v_ or '')).lower())
+    fk_ = k_(ps_[-2].replace(' - ', ': '))
+    if not fk_: return sers_
+    return [s_ for s_ in sers_ if (sk_ := k_(s_.get('name') or s_.get('title'))) and (sk_ == fk_ or ((sk_ in fk_ or fk_ in sk_) and min(len(sk_), len(fk_)) >= 0.6 * max(len(sk_), len(fk_)))
+                                                                                    or difflib.SequenceMatcher(None, sk_, fk_).ratio() >= 0.8)]
+
+
 RE_ED_BRACKET666 = re.compile(r'(?i)\s*[(\[][^()\[\]]*\b(?:edition|ausgabe|version)\b[^()\[\]]*[)\]]\s*$')  # F666: '(German Edition)', '[Deutsche Ausgabe]'
 RE_MARKET_ED683 = re.compile(r'(?i)\s*[(\[](?:german|english|deutsche|englische)\s+(?:edition|ausgabe)[)\]]\s*$')  # F683: '(German edition)' (preferred_twin query)
 
@@ -15353,7 +15367,7 @@ def process_queue(work_queue, history, failed, recheck):
                                     add_review(key, title, 'series', f"{x['name']} #{x.get('sequence')}", "series from the file tags / ABS's match: Audible's verified edition lists no series and no other library volume backs it")
                                 # the book folder's 'NN - ' number is a cross-check only: another number than Audible's -> review list
                                 fq666_ = folder_number666(item_data)
-                                aq666_ = {strip_lead0(m_.group(1)) for s_ in series_list if isinstance(s_, dict) and s_.get('part')
+                                aq666_ = {strip_lead0(m_.group(1)) for s_ in folder_series_parts710(item_data, series_list) if isinstance(s_, dict) and s_.get('part')
                                           and (m_ := re.search(r'(\d+(?:\.\d+)?)', str(s_.get('part'))))}
                                 from abs_series import franchise_series692 as _fs698, franchise_fixed693 as _ff698
                                 fr698_ = bool(_ff698(abs_updates.get('title', title), authors, meta.get('publishedYear'))
