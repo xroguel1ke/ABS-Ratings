@@ -2174,6 +2174,20 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
                 notes.append(f"'{n}' -> '{x['name']}' (not English/German; the series of the other books in this folder)")
                 continue
         if german_book and re.search(r'(?i)\b(der|die|das|des|und|von|vom|im)\b', n): continue  # a German book keeps its German series name
+        if listed(n) and (NEW_RULES_LIBRARY or recent_sc):
+            # F709b (Farewell Summer #3 'Green Town' on Audible, Something Wicked #2 'GreenTown' on Audible = one series): the library's spelling
+            # of the same series (same author, the name but for spaces / punctuation) wins when it holds more books - on a tie the spelling
+            # of the book's folder series (stable: the other book's own folder names its own spelling)
+            sq709b_ = lambda v_: re.sub(r'[^a-z0-9]', '', fold_accents(str(v_ or '')).lower())
+            lv709_ = [v for k_, v in SERIES_FACTS.items() if k_[0] == lib and v.get('name') and v['name'] != n and sq709b_(v['name']) == sq709b_(n)
+                      and (v.get('authors') or set()) & me and (v['n'] > fact(n)['n'] or (v['n'] == fact(n)['n'] and folder and same(v['name'], folder) and not same(n, folder)))]
+            if lv709_:
+                best_ = max(lv709_, key=lambda v: v['n'])['name']
+                if any(y is not x and same(y['name'], best_) for y in out):
+                    out.remove(x); notes.append(f"'{n}' removed (the library's spelling '{best_}' of the same series is on the book)")
+                else:
+                    x['name'] = best_; notes.append(f"'{n}' -> '{best_}' (Audible's series, spelled as in the library)")
+                continue
         if listed(n):
             a = next(a['name'] for a in aud_series if same(n, a['name']))
             lib_a = SERIES_FACTS.get((lib, a.strip().lower()))
@@ -2186,7 +2200,7 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
         variant_dup = any(y is not x and _k(y['name']) == _k(n) and _v(n) - book_variant for y in out)  # 'X (Omnibus)'/'X Manga' next to 'X'
         # F709 (Farewell Summer: 'GreenTown' #3 next to Audible's 'Green Town' #3): the same name but for spaces / punctuation next to Audible's
         sq709_ = lambda v_: re.sub(r'[^a-z0-9]', '', fold_accents(str(v_ or '')).lower())
-        variant_dup = variant_dup or (not listed(n) and any(y is not x and listed(y['name']) and y['name'] != n and sq709_(y['name']) == sq709_(n) for y in out))
+        variant_dup = variant_dup or (not listed(n) and fact(n)['n'] < 2 and any(y is not x and listed(y['name']) and y['name'] != n and sq709_(y['name']) == sq709_(n) for y in out))
         if aud_series and others_ok and (variant_dup or non_latin_name(n) or _ffb(n, book_lang)):  # NOT by book count: 'Skyward Flight' is real
             missing = [a for a in aud_series if not any(same(y['name'], a['name']) for y in out)]
             near = [a for a in missing if non_latin_name(n) or _ffb(n, book_lang) or difflib.SequenceMatcher(None, _k(n), _k(a['name'])).ratio() >= 0.75]
@@ -2235,8 +2249,11 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
                     and (not x.get('sequence') or not a.get('sequence') or strip_lead0(str(x['sequence'])) == strip_lead0(str(a['sequence']))):
                 # F709 (live import 2026-12-18 'Farewell Summer': tag 'GreenTown' #3 + Audible's 'Green Town' #3 were kept side by side): the
                 # same name but for spaces / punctuation is Audible's series - Audible's spelling replaces it
-                x['name'], x['sequence'] = canon, x.get('sequence') or a.get('sequence')
-                notes.append(f"'{n}' -> '{canon}' (Audible's spelling of the same series)")
+                if fact(n)['n'] >= 2:  # F709b: the library's spelling (another book holds it) stays, nothing added
+                    notes.append(f"'{n}' kept (the library's spelling of Audible's '{canon}')")
+                else:
+                    x['name'], x['sequence'] = canon, x.get('sequence') or a.get('sequence')
+                    notes.append(f"'{n}' -> '{canon}' (Audible's spelling of the same series)")
             elif not any(same(y['name'], canon) for y in out) and not (__import__("abs_series").covered_by_series(canon, a.get('sequence'), out) and not ((SERIES_FACTS.get((lib, canon.strip().lower())) or {}).get('n', 0) and re.fullmatch(r'\d+(?:\.\d+)?', str(a.get('sequence') or '').strip()))):  # ADD: 'Chains of the Fallen' is a real sub-series of Audible's 'Soul Force Saga'; F497 (round 48): not when the book step's rule says the book's series already name it (Warbreaker / The Cosmere)
                 out.append({'name': canon, 'sequence': a.get('sequence')})
                 notes.append(f"'{canon}' #{a.get('sequence') or '-'} added (Audible's series; '{n}' stays)")
