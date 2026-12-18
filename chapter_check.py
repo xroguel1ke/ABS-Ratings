@@ -226,6 +226,7 @@ def main():
     force = os.getenv('CHAPTER_RECHECK', '').lower() == 'true'
     open_ch = open_chapter_entries() if AUTO_ALIGN else {}  # F631
     auto = set()  # F631: keys with an open chapter entry that this run compared
+    refine_ = A.refine_load712()  # F712: books with Audible's list as listed (a few seconds off) - laid on the file's pauses here
     SETTLED.clear()
     logging.info(f"Audio reads: {'allowed now (AUDIO_READ_ANYTIME - this run only)' if CA.AUDIO_ANYTIME else ('cached pauses only (outside 02:00-06:00)' if CA.cache_only() else 'allowed (02:00-06:00 window)')}"
                  + (f"; {len(open_ch)} book(s) with an open chapter review entry get an alignment attempt (F631)" if open_ch else ''))
@@ -295,6 +296,8 @@ def main():
                 replaced.add(key)
                 if what == 'ok': what, why = 'audio', f"open review entry: {CHANGED} ({why})"
             if key in open_ch: auto.add(key)
+            if what == 'ok' and key in refine_:
+                what, why = 'audio', f"Audible's chapters as listed ({str((refine_[key] or {}).get('why') or '')[:70]}): laid on the file's pauses (F712)"
             if what == 'ok':  # (a file without Audible's bonus excerpt / end credits is no redownload: Witch King, Holly ... 2026-11-26)
                 if fix_tail(d, key, title, chs0, dur, aud, f"{title} [{len(chs0)} chapters, {why}]", st): st['ok'] -= 1  # (counted as written)
                 # night 2026-12-01 (F122): no settled() here - 'marks at Audible's starts' says nothing about the REPLACED file's audio. The
@@ -338,6 +341,7 @@ def main():
                 if sil is None:
                     # F180 (parallel review 2026-12-02): the new file's print was saved although its audio was never read - never checked again
                     st['unreadable'] += 1; seen.pop(key, None); logging.info(f"{pre}: ⚠️ {why}"); continue
+                if key in refine_: A.refine_update712(drop=[key])  # F712: the pauses were read - decided (aligned, or Audible's list stays)
                 # (0.5 s, not 3 s - loop 2026-11-29: The Bare Hunt's list 1.3 s off the pauses was kept; a start 1-3 s late cuts the chapter's
                 # first words. Only the 'moved' list below uses 3 s: it moves the old chapters by the file's own marks, which sit at no pause)
                 own_first = False

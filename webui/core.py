@@ -1017,6 +1017,9 @@ def chapter_auto_keys(s, listing=None):
     q = _load_json(os.path.join(CONFIG_DIR, 'review_queue.json'), [])
     keys = [x['key'] for x in (q if isinstance(q, list) else []) if isinstance(x, dict) and x.get('kind') == 'chapters'
             and x.get('status', 'open') == 'open' and x.get('key')]
+    # F712 (user 2026-12-18): books whose chapters are Audible's list as listed (a few seconds off) - laid on the file's pauses at night
+    ref_ = _load_json(os.path.join(CONFIG_DIR, 'cache', 'chapter_refine.json'), {})
+    keys += [k for k in (ref_ if isinstance(ref_, dict) else {}) if k]
     prints = _load_json(CHAPTER_FILES, {})
     emb, upd = EN.load(EN.embedded_file(CONFIG_DIR)), {}  # F633
     ipaths = _load_json(os.path.join(CONFIG_DIR, 'item_paths.json'), {})

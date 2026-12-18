@@ -189,7 +189,10 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None):
     oy = (ol or {}).get('y') if isinstance(ol, dict) else None
     agree = bool(hy and oy and hy == oy and MIN_YEAR <= hy <= hi)
     if wy:
-        if agree and hy < wy:
+        # F713 (user 2026-12-18 'so richtig wie möglich'; all 6 live cases): 1 year earlier = mostly the magazine serial / an announcement
+        # (The Valley of Fear 1914, Sad Cypress 1939, Malorie 2019 - only Oliver Twist 1838 was right), 4+ years = a data error (Shadow of
+        # the Giant 2000 for 2005); 2-3 years = Wikidata's later edition (The Last Full Measure 1998 for 2000) - only then Hardcover + Open Library win
+        if agree and 2 <= wy - hy <= 3:
             return hy, 'year_hc_ol', f"Hardcover and Open Library agree on {hy}, before Wikidata's {wy} ({wq})"
         return wy, 'year_wikidata', f"Wikidata {wq}: first publication {wy}"
     if agree:

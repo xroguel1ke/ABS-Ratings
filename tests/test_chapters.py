@@ -47,7 +47,10 @@ def test_anchor_marks_past_the_end():
 def test_anchor_needs_matching_marks():
     marks = [{'start': 0, 'end': 500, 'title': '1'}, {'start': 500, 'end': 1500, 'title': '2'}, {'start': 1500, 'end': 3170, 'title': '3'}]
     new, why = A.match_chapters(marks, 3170.0, AUD)
-    assert new is None, why
+    # F712 (user 2026-12-18): numbered-only marks no longer block Audible's NAMED list within 60 s (the night run puts it on the pauses)
+    assert new and why.startswith("the file's marks are only numbers"), why
+    named = [dict(m, title=t) for m, t in zip(marks, ('Prologue', 'The Start', 'The End'))]
+    assert A.match_chapters(named, 3170.0, AUD)[0] is None, 'named own marks are never replaced loosely'
 
 
 def test_chapters_ending_early_are_poor():
@@ -66,7 +69,10 @@ def test_small_difference_without_chapters_takes_audibles():
     one = [{'start': 0, 'end': 3230, 'title': 'Book'}]
     assert A.match_chapters(one, 3230.0, AUD)[0], 'a single chapter counts as none'
     own = [{'start': 0, 'end': 500, 'title': '1'}, {'start': 500, 'end': 1500, 'title': '2'}, {'start': 1500, 'end': 3230, 'title': '3'}]
-    assert A.match_chapters(own, 3230.0, AUD)[0] is None, "the file's own (different) marks are not overwritten loosely"
+    # F712 (user 2026-12-18): numbered-only own marks take Audible's NAMED list within 60 s; named own marks are not overwritten loosely
+    assert A.match_chapters(own, 3230.0, AUD)[1].startswith("the file's marks are only numbers")
+    own_named = [dict(c, title=t) for c, t in zip(own, ('Prologue', 'The Start', 'The End'))]
+    assert A.match_chapters(own_named, 3230.0, AUD)[0] is None, "the file's own (different) named marks are not overwritten loosely"
     short = ([(0.0, 40.0, 'a'), (40.0, 3100.0, 'b'), (3140.0, 60.0, 'c')], 0, 0)
     new, why = A.match_chapters([], 3150.0, short)  # -50 s: every start lies inside the file
     assert new and [c['start'] for c in new] == [0.0, 40.0, 3140.0] and new[-1]['end'] == 3150.0, why

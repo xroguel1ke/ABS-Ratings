@@ -3799,6 +3799,15 @@ def match_chapters(abs_chs, dur, aud):
     # F711 (live import 2026-12-18 'Death Troopers': 6 file parts 'Chapter 001 - 01:11:15' of ~70 min, Audible 46 chapters, -19 s): marks
     # that are only download parts count as no chapters here - Audible's list (a few seconds off at worst) beats 70-minute blocks
     import chapter_audio as CA711_
+    # F712 (user 2026-12-18: 'lieber die Audible-Kapitel, die sehr wahrscheinlich fast richtig sind'; 25 library books, Gerald's Game, Duma
+    # Key ...): marks that are only numbers while Audible's list has real names - Audible's names win too (the night run puts them on the
+    # file's pauses, chapter_refine)
+    aud_named712_ = not all(RE_GENERIC_CH.match(t or '') for t in titles) and not CA711_.numbered_parts([{'title': t} for t in titles])
+    own_nums712_ = bool(abs_chs) and len(abs_chs) > 1 and (all(RE_GENERIC_CH.match(str(c.get('title') or '')) for c in abs_chs) or CA711_.numbered_parts(abs_chs))
+    if own_nums712_ and aud_named712_ and abs(diff) <= CH_LOOSE_SECONDS and max(float(c.get('end') or 0) for c in abs_chs) <= dur + 2:
+        starts = [c[0] for c in chs]
+        keep = [i for i, st in enumerate(starts) if st < dur - 1]
+        return mk([starts[i] for i in keep], [titles[i] for i in keep]), f"the file's marks are only numbers, length within {CH_LOOSE_SECONDS:g} s of Audible ({diff:+.1f} s)"
     if (len(abs_chs or []) <= 1 or (CA711_.numbered_parts(abs_chs) and CA711_.coarse_parts(abs_chs, len(chs), dur))) and abs(diff) <= CH_LOOSE_SECONDS:
         # user 2026-11-24 (3 books by hand, ~30 s off): a file WITHOUT chapters of the same (verified) recording gets Audible's chapters
         # as they are - what ABS's own 'Find chapters' gives; a mark off by a few seconds beats no chapters at all
@@ -3808,7 +3817,33 @@ def match_chapters(abs_chs, dur, aud):
     return None, f"length differs by {diff:+.0f} s and no reliable alignment"
 
 CH_LOOSE_SECONDS = 60
-CHAPTER_AUDIO = os.getenv('CHAPTER_AUDIO', 'true').lower() == 'true'  # Audible's chapters on the file's own pauses (chapter_audio.py, 2026-11-25)
+# F712 (user 2026-12-18: chapters exactly on their place, even for small differences): books whose chapters are Audible's list AS LISTED on a
+# file that is not exactly Audible's length (loose / intro / length rules, written by day without the pauses) - the night chapter check
+# (chapter_check) lays them on the file's pauses; a book leaves the list once its audio was read
+CHAPTER_REFINE_FILE = os.path.join(SCRIPT_DIR, 'cache', 'chapter_refine.json')
+RE_REFINE_WHY712 = re.compile(r"^(?:the file has no chapters, length within|the file's marks are only numbers, length within|the file lacks Audible's|length matches Audible)")
+
+def refine_load712():
+    try:
+        with open(CHAPTER_REFINE_FILE, encoding='utf-8') as f_: d_ = json.load(f_)
+        return d_ if isinstance(d_, dict) else {}
+    except (OSError, ValueError): return {}
+
+def refine_update712(add=None, drop=()):
+    """F712: chapter_refine.json - add {key: why} / drop keys (read-modify-write, atomic replace)."""
+    if DRY_RUN or not (add or drop): return
+    with IO_LOCK:
+        d_ = refine_load712()
+        for k_, w_ in (add or {}).items(): d_[k_] = {'ts': int(time.time()), 'why': str(w_)[:200]}
+        for k_ in drop or (): d_.pop(k_, None)
+        try:
+            os.makedirs(os.path.dirname(CHAPTER_REFINE_FILE), exist_ok=True)
+            tmp_ = CHAPTER_REFINE_FILE + '.tmp'
+            with open(tmp_, 'w', encoding='utf-8') as f_: json.dump(d_, f_, indent=1)
+            os.replace(tmp_, CHAPTER_REFINE_FILE)
+        except OSError as e: logging.warning(f"        ⚠️ chapter_refine.json not saved: {e}")
+
+CHAPTER_AUDIO =os.getenv('CHAPTER_AUDIO', 'true').lower() == 'true'  # Audible's chapters on the file's own pauses (chapter_audio.py, 2026-11-25)
 SILENCE_CACHE_DIR = os.path.join(SCRIPT_DIR, 'cache', 'silences')
 
 def audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch, source='audible_chapters_audio', verified=False, same_rec=None):
@@ -16363,7 +16398,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 new_chs, why_c = None, "Audible's chapters are the book's chapters already"
                             au0_ = None
                             if new_chs and (why_c.startswith('the file has no chapters, length within') or why_c.startswith("the file lacks Audible's")
-                                            or why_c.startswith('length matches Audible')) \
+                                            or why_c.startswith('length matches Audible') or why_c.startswith("the file's marks are only numbers")) \
                                     and 'lock_chapters' not in tags \
                                     and (au0_ := audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch, verified=cover_verified))[0]:
                                 # 2026-11-26: Audible's list as it is can be up to a minute off; on the file's pauses it is exact.
@@ -16372,7 +16407,8 @@ def process_queue(work_queue, history, failed, recheck):
                                 # ('Fairy Tale': 'length matches Audible (-3.2 s)' put chapters up to 10.6 s off, the pauses 34/35): that one too
                                 stats['chapters'] += 1
                                 ch_done_ = True
-                            elif new_chs and au0_ and (au0_[1] == SAME_CH_WHY or (poor == 'only numbered chapters without names' and (str(au0_[1]).endswith('kept') or 'no names either' in str(au0_[1])))):  # F366/F367: 'keep' only for the names case
+                            elif new_chs and au0_ and (au0_[1] == SAME_CH_WHY or (poor == 'only numbered chapters without names' and not why_c.startswith("the file's marks are only numbers")
+                                                                              and (str(au0_[1]).endswith('kept') or 'no names either' in str(au0_[1])))):  # F366/F367: 'keep' only for the names case; F712: Audible's NAMES beat numbered marks
                                 logging.info(f"        ℹ️ Chapters kept: {au0_[1]}")  # never Audible's raw list over its aligned one (F367: the real verdict)
                             elif new_chs and au0_ is not None and au0_[1] in ('the audio file cannot be read here', 'pause analysis failed') \
                                     and (why_c.startswith("the file lacks Audible's") or why_c.startswith('length matches Audible')):  # F363: only when the audio was NOT read
@@ -16383,6 +16419,8 @@ def process_queue(work_queue, history, failed, recheck):
                                 stats['chapters'] += 1
                                 ch_done_ = True
                                 logging.info(f"        📑 Chapters {'would be ' if DRY_RUN else ''}taken from Audible: {len(new_chs)} (before: {poor}; {why_c})")
+                                if RE_REFINE_WHY712.match(why_c):  # F712: Audible's list as listed - the night chapter check lays it on the file's pauses
+                                    refine_update712(add={key: why_c}); logging.info("        🌙 Chapters go on the night list: laid on the file's pauses in the 02:00-06:00 window (F712)")
                             elif not new_chs and 'lock_chapters' not in tags and (au_ := audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch, verified=cover_verified))[0]:
                                 stats['chapters'] += 1
                                 ch_done_ = True
