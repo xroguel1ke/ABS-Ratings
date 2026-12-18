@@ -2184,6 +2184,9 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
         others_ok = any(listed(y['name']) or (folder and same(y['name'], folder)) for y in others)
         from abs_series import foreign_for_book as _ffb
         variant_dup = any(y is not x and _k(y['name']) == _k(n) and _v(n) - book_variant for y in out)  # 'X (Omnibus)'/'X Manga' next to 'X'
+        # F709 (Farewell Summer: 'GreenTown' #3 next to Audible's 'Green Town' #3): the same name but for spaces / punctuation next to Audible's
+        sq709_ = lambda v_: re.sub(r'[^a-z0-9]', '', fold_accents(str(v_ or '')).lower())
+        variant_dup = variant_dup or (not listed(n) and any(y is not x and listed(y['name']) and y['name'] != n and sq709_(y['name']) == sq709_(n) for y in out))
         if aud_series and others_ok and (variant_dup or non_latin_name(n) or _ffb(n, book_lang)):  # NOT by book count: 'Skyward Flight' is real
             missing = [a for a in aud_series if not any(same(y['name'], a['name']) for y in out)]
             near = [a for a in missing if non_latin_name(n) or _ffb(n, book_lang) or difflib.SequenceMatcher(None, _k(n), _k(a['name'])).ratio() >= 0.75]
@@ -2228,6 +2231,12 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
                 # Brother" #1 was a second copy of one series - Audible's longer name of the folder series replaces it
                 x['name'], x['sequence'] = canon, a.get('sequence') or x.get('sequence')
                 notes.append(f"'{n}' -> '{canon}' (the folder's short name of Audible's series)")
+            elif re.sub(r'[^a-z0-9]', '', fold_accents(n).lower()) == re.sub(r'[^a-z0-9]', '', fold_accents(canon).lower()) and n != canon \
+                    and (not x.get('sequence') or not a.get('sequence') or strip_lead0(str(x['sequence'])) == strip_lead0(str(a['sequence']))):
+                # F709 (live import 2026-12-18 'Farewell Summer': tag 'GreenTown' #3 + Audible's 'Green Town' #3 were kept side by side): the
+                # same name but for spaces / punctuation is Audible's series - Audible's spelling replaces it
+                x['name'], x['sequence'] = canon, x.get('sequence') or a.get('sequence')
+                notes.append(f"'{n}' -> '{canon}' (Audible's spelling of the same series)")
             elif not any(same(y['name'], canon) for y in out) and not (__import__("abs_series").covered_by_series(canon, a.get('sequence'), out) and not ((SERIES_FACTS.get((lib, canon.strip().lower())) or {}).get('n', 0) and re.fullmatch(r'\d+(?:\.\d+)?', str(a.get('sequence') or '').strip()))):  # ADD: 'Chains of the Fallen' is a real sub-series of Audible's 'Soul Force Saga'; F497 (round 48): not when the book step's rule says the book's series already name it (Warbreaker / The Cosmere)
                 out.append({'name': canon, 'sequence': a.get('sequence')})
                 notes.append(f"'{canon}' #{a.get('sequence') or '-'} added (Audible's series; '{n}' stays)")
@@ -11596,7 +11605,14 @@ def author_name_sub705(sub, authors):
 
 def hc_sub_bad705(sub, authors):
     """F705: a Hardcover subtitle that is only the author's name or a 'Featuring ...' character line."""
-    return bool(re.match(r'(?i)^\s*featuring\b', str(sub or ''))) or author_name_sub705(sub, authors)
+    return bool(re.match(r'(?i)^\s*featuring\b', str(sub or ''))) or author_name_sub705(sub, authors) or hc_sub_weak709(sub)
+
+
+def hc_sub_weak709(sub):
+    """F709 (live import 2026-12-18 'Wayward' got 'Salaisuus' = the Finnish edition's subtitle of Hardcover's record): one word, or a line
+    that is not English / German, is no subtitle Hardcover alone backs or fills ('Opium―Caffeine―Mescaline' counts 3 words)."""
+    s_ = str(sub or '').strip()
+    return bool(s_) and (len(re.findall(r"[^\W\d_]+", s_)) < 2 or __import__('abs_series').foreign_series_name(s_))
 
 
 def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
@@ -11604,6 +11620,10 @@ def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
     filled): Hardcover's subtitle for a new book passes the same new-book subtitle check as Audible's (series label, shop / ad / edition /
     publisher line; the book's series + Audible's series of the product) - a line that check drops or cuts is not taken (None)."""
     if not hs: return hs
+    # F709 (live import 2026-12-18 'Wayward' got 'Salaisuus' = the Finnish edition's subtitle of Hardcover's record 'Wayward: Salaisuus')
+    if hc_sub_weak709(hs):
+        logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: one word / not English or German (F709)")
+        return None
     # F704 (live import 2026-12-16 Redwall got Hardcover's 'Book One: The Wall' = the heading of the novel's first part): a line that opens
     # with a volume / part label ('Book One:', 'Part 2 -', 'Volume III:') is no subtitle Hardcover alone may fill
     if RE_PART_HEAD704.match(str(hs)):
