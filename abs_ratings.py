@@ -11615,6 +11615,9 @@ def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
         logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: the author's name / a character line (F705)")
         return None
     md_ = (aud_data or {}).get('meta_raw') or {} if isinstance(aud_data, dict) else {}
+    if __import__('abs_series').franchise_label_sub708(hs, list((meta or {}).get('series') or []) + [s_ for s_ in (md_.get('series') or []) if isinstance(s_, dict)]):
+        logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: the book's franchise line label (F708)")
+        return None
     pub_ = (md_.get('publisher') or {}).get('name') if isinstance(md_.get('publisher'), dict) else md_.get('publisher')
     nb_ = new_book_subtitle(hs,(meta or {}).get('series') or [], md_.get('series'), lang, title,
                             authors=list(authors or []) + list((aud_data or {}).get('authors_raw') or [] if isinstance(aud_data, dict) else []), publisher=pub_)
@@ -16082,6 +16085,8 @@ def process_queue(work_queue, history, failed, recheck):
                             n692_.append(f"title '{t692_}' -> '{lt700_}' (the series label was the title, the real title followed it)"); t692_ = lt700_
                             if st692_ and normalize_title_text(re.sub(r'(?i),?\s*\(?\s*(?:book|vol\.?|volume)\s+[\divxlc]+\s*\)?$', '', str(st692_))) == normalize_title_text(lt700_):
                                 n692_.append(f"subtitle '{st692_}' -> '' (it is the title)"); st692_ = ''
+                        if st692_ and __import__('abs_series').franchise_label_sub708(st692_, s692_):
+                            n692_.append(f"subtitle '{st692_}' -> '' (the book's line label, F708)"); st692_ = ''
                         for n_ in (n692_ if len(n692_) > 1 else []): logging.info(f"        🎬 Franchise: {n_}")
                         if 'lock_title' not in tags and t692_ != t0692_:
                             log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]

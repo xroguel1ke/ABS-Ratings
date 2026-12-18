@@ -6779,6 +6779,21 @@ def _lbl700(text, series):
     return None
 
 
+def franchise_label_sub708(sub, series):
+    """F708 (live rerun 'Greater Good' got Hardcover's subtitle 'Thrawn Ascendancy'): a short subtitle (<= 4 words) that holds every word
+    of one of the book's OWN franchise sub-series and nothing but that line label ('Thrawn Ascendancy' on 'Star Wars: The Ascendancy
+    Trilogy') is the label, no subtitle. True = drop it."""
+    s_ = re.sub(r'(?i)^(?:star\s+wars(?:\s+legends)?\s*:\s*)', '', _f692_clean(sub))
+    sw_ = re.findall(r'[a-z0-9]+', fold_accents(s_).lower())
+    if not sw_ or len(sw_) > 4: return False
+    for x in series or []:
+        c = franchise_series692((x or {}).get('name')) if isinstance(x, dict) else None
+        if c and c[0] == 'sub':
+            ws = set(re.findall(r'[a-z0-9]+', fold_accents(c[2].split(': ', 1)[1]).lower())) - _SUBWORDS_OFF700
+            if ws and ws <= set(sw_) and len(set(sw_) - ws - _SUBWORDS_OFF700) <= 1: return True
+    return False
+
+
 def franchise_label_title700(title, series, texts=()):
     """F700 (live import 0593215389 2026-12-15: Audible 'Star Wars: Thrawn Ascendancy' + subtitle 'Chaos Rising, Book 1' became the title
     'Thrawn Ascendancy' + Hardcover's subtitle 'Chaos Rising'): a franchise book whose title is only its line label / own sub-series name
