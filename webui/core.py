@@ -1024,10 +1024,25 @@ def chapter_auto_keys(s, listing=None):
     emb, upd = EN.load(EN.embedded_file(CONFIG_DIR)), {}  # F633
     ipaths = _load_json(os.path.join(CONFIG_DIR, 'item_paths.json'), {})
     ipaths = ipaths if isinstance(ipaths, dict) else {}
+    # F714 (user 2026-12-18: 'die Kapitel für ALLE Bücher so gut wie möglich'): Audible's chapter lists were cached only by the one library-wide
+    # chapter check of 2026-11-25..30 - books added later / a failed answer were never compared again. Every night the books whose cached
+    # list is missing or due (30 days; a failed answer after 1 day) join the follow-up, at most CHAPTER_ROLL_MAX (300) - the whole library
+    # in about two weeks, then kept current. A book whose chapters already fit only costs the list request (no audio read)
+    acache_ = _load_json(os.path.join(CONFIG_DIR, 'cache', 'audible_chapters.json'), {})
+    acache_ = acache_ if isinstance(acache_, dict) else {}
+    try: roll_max_ = max(0, int(os.getenv('CHAPTER_ROLL_MAX', '300') or 300))
+    except ValueError: roll_max_ = 300
+    now_, roll_ = time.time(), []
     for lib in [l.strip() for l in (s.get('LIBRARY_IDS') or '').replace(';', ',').split(',') if l.strip()]:
         try: items = (listing or {}).get(lib) if listing is not None else (abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or [])
         except (requests.RequestException, ValueError): continue  # the review entries still go
         for it in items or []:
+            asin_ = str((((it.get('media') or {}).get('metadata') or {}).get('asin')) or '').strip().upper()
+            if asin_ and roll_max_:
+                e_ = acache_.get(asin_)
+                age_ = now_ - float((e_ or {}).get('ts') or 0) if isinstance(e_, dict) else 1e12
+                if not isinstance(e_, dict) or age_ > 30 * 86400 or (not e_.get('aud') and age_ > 86400):
+                    roll_.append((-age_, f"{lib}_{it.get('id')}"))
             k, fp = f"{lib}_{it.get('id')}", file_print(it)
             if not fp or not isinstance(prints, dict) or k not in prints or prints[k] == fp: continue
             if EN.embed_only_change(k, prints[k], fp, emb): upd[k] = fp; continue  # F633: our embed (same length), no replaced file
@@ -1037,6 +1052,7 @@ def chapter_auto_keys(s, listing=None):
     if upd:  # F633: the embedded file's print is stored - no chapter run for it
         try: cur_ = _load_json(CHAPTER_FILES, {}); cur_ = cur_ if isinstance(cur_, dict) else {}; cur_.update(upd); _save_json(CHAPTER_FILES, cur_)
         except (OSError, RuntimeError): pass
+    keys += [k for _, k in sorted(roll_)[:roll_max_]]  # F714: never-compared (missing list) first, then the oldest lists
     return list(dict.fromkeys(keys))
 
 
