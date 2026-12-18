@@ -6836,6 +6836,8 @@ def parse_messy_title(t, abs_series_names=None):
 RE_FILE_JUNK = re.compile(r'(?i)\[(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{6,12}\]|[\[(]\s*(?:audiobook|h(?:ö|oe)rbuch|mp3|m4b|m4a|(?:un)?abridged|ungek(?:ü|ue)rzt|(?:19|20)\d\d|\d{2,3}\s?k(?:bps|b/s)?)\s*[\])]|\{[^}]*\}'
                           r'|\b\d{2,3}\s?k(?:bps|b/s)\b|\b(?:mp3|m4b|m4a)\b')
 
+RE_DISC_SUFFIX715 = re.compile(r'(?i)[\s,\-–(\[]+(?:disk|disc|cd)\s*0*\d{1,3}(?:\s*(?:of|von|/)\s*\d{1,3})?[)\]]?\s*$')  # F715: 'Hickory Dickory Dock Disk 01'
+
 def strip_title_junk(title, people=(), keep_format=False):
     """A file-name style title without format junk ('[Audiobook] [2022]', '64kbps', 'mp3') and without the given people's names
     ('Red Rising - Tim Gerard Reynolds - 64kbps', 'He Who Fights with Monsters 7 Shirtaloon'). Returns (clean title, set of the people
@@ -14213,6 +14215,14 @@ def process_queue(work_queue, history, failed, recheck):
                                 log_updates.append(f"Subtitle: '{meta.get('subtitle') or ''}' -> '' (the radio-play series label, new book)")
                             abs_updates['series'] = [{'name': rs2_658[2], 'sequence': rs2_658[3]}]
                             log_updates.append(f"Series: '{rs2_658[2]}' #{rs2_658[3]} (Audible's radio-play series without number; the label names it)")
+                    elif 'lock_title' not in tags and RE_DISC_SUFFIX715.search(title) and len(RE_DISC_SUFFIX715.sub('', title).strip()) >= 2:
+                        # F715 (live import 2026-12-18 'Hickory Dickory Dock Disk 01' = the first CD's tag of a merged rip; user: 'das sollte eine
+                        # Standard-Titelbereinigung sein'): a disc / CD / track label at the end is never part of a title - it goes, on every book
+                        # (Audible or not); when the rest is Audible's title, Audible's spelling
+                        rest715_ = RE_DISC_SUFFIX715.sub('', title).strip(' -–,:')
+                        new715_ = aud_title if aud_title and normalize_title_text(rest715_) == normalize_title_text(aud_title) else rest715_
+                        abs_updates['title'] = new715_
+                        log_updates.append(f"Title: '{title}' -> '{new715_}' (the rip's disc / track label)")
                     elif aud_title and aud_title != title and same_recording(abs_dur, meta.get('narrators'), aud_data) and (
                             re.sub(r'(?i)\s*\((?:unabridged|ungek(?:ü|ue)rzt)\)\s*$', '', title) == aud_title
                             # import check 2026-11-28 ('Invent Audiobook', Audible 'Invent'): the word 'Audiobook' / 'Hörbuch' from the file name

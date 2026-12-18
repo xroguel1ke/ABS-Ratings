@@ -690,12 +690,21 @@ def decide_lists(abs_chs, dur, aud, sil):
     core_ = [c for c in chs if float(c[1] or 0) >= 0.5]
     if len(core_) >= 4 and len(core_) < len(chs): chs = core_
     al = silence_align(chs, dur, sil) or piecewise_align(chs, dur, sil) or prop_align(chs, dur, sil) or drift_align(chs, dur, sil)
+    relaxed716_ = False
+    if not al:
+        # F716 (user 2026-12-18, 78 books 'do not line up': Redwall / Narnia full casts, The Opal Deception 33/39 at -10.8 s, The Moon Is a
+        # Harsh Mistress 28/32 at +72 s): chapters that start on music or without a long pause - one offset (intro / outro cut differently) or
+        # one slow drift that puts >= 60 % of the starts on a pause far beyond chance (< 1e-12, no rival offset) pins the whole list; the
+        # starts without a pause follow the same offset / drift
+        al = silence_align(chs, dur, sil, need=0.6) or drift_align(chs, dur, sil, need=0.6)
+        relaxed716_ = bool(al)
     if not al: return None, "Audible's chapters do not line up with the pauses of the file"
     new = build(chs, al['starts'], dur)
     seg = (', offsets ' + ' / '.join(f"{o:+.0f} s" for _, _, o in al['segments'])) if al.get('segments') else \
         (f", chapter by chapter on the longest pauses, file {1 + al['rate']:.3f} x Audible's length" if al.get('proportional') else
          f", offset {al['offset']:+.1f} s, drift {al['rate'] * 100:+.3f} %" if al.get('lines') else f", offset {al['offset']:+.1f} s")
-    why = f"{al['hit']}/{al['total']} chapter starts on the file's pauses ({seg[2:]}, chance {al['chance']:.0e})"
+    why = f"{al['hit']}/{al['total']} chapter starts on the file's pauses ({seg[2:]}, chance {al['chance']:.0e})" + (
+        "; the other starts follow the same offset (F716)" if relaxed716_ else '')
     if len(abs_chs or []) <= 1: return new, why
     past = sum(float(c.get('start') or 0) >= dur - 1 for c in abs_chs)
     if past:  # own marks past the end of the file: a list for a longer edition, wrong long before the end (2026-11-26: 64 books)
