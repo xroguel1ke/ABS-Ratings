@@ -763,4 +763,9 @@ def decide_lists(abs_chs, dur, aud, sil):
         # numbered marks at some of Audible's chapter starts (file parts at chapter ends, 2026-11-26 'And Another Thing' 9 of 15): Audible's
         # finer, named list keeps every own mark
         return new, why + f"; the file's own {len(abs_chs)} numbered marks sit at Audible's chapter starts: Audible's finer list with names"
+    if generic and not all(RE_GENERIC.match(str(c.get('title') or '')) for c in new) and not numbered_parts(new):
+        # F717 (user 2026-12-18 'die kapitel so gut wie moeglich': Poirot's Early Cases 18/18, Truman 84 marks '002' vs Audible's 26 named,
+        # Life 3.0, Murtagh - same recording, Audible's starts at the own marks at -2.5 s): own marks that are only numbers lose to
+        # Audible's NAMED list once it sits on the file's pauses (accepted alignment above) - the names are the better chapters
+        return new, why + f"; the file's own {len(abs_chs)} marks are only numbers: Audible's named chapters on the pauses (F717)"
     return None, f"the file's own {len(abs_chs)} chapters sit at its pauses ({share:.0%}): kept"
