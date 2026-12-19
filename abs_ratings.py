@@ -1888,6 +1888,34 @@ def odd_series_core679(name):
     return c if c != n and len(re.sub(r'\W', '', c)) >= 3 else None
 
 
+RE_SERLABEL720 = re.compile(r"(?i)(?!.*\beditions?\b)(?!an?\s)(?:the\s+)?(?:[^\W\d_][\w'’&-]*\s+){1,5}(?:series|saga|trilogy)")
+
+
+def series_label_sub720(sub, series):
+    """F720 (live import 2026-12-19 'Good Wives' + Audible's subtitle 'The March Family Series', Little Women #2): a NEW book's subtitle that
+    is only an unnumbered '<Name> Series / Saga / Trilogy' label says nothing about the book when the book HAS a numbered series - it goes.
+    Without a numbered series the label stays (F678: then it is the only series hint); 'A LitRPG Saga' / 'An Epic Fantasy Series' is a genre
+    tagline, no label (F617 keeps it)."""
+    t = str(sub or '').strip()
+    return bool(t) and RE_SERLABEL720.fullmatch(t) is not None \
+        and any(isinstance(x, dict) and str(x.get('sequence') or '').strip() for x in series or [])
+
+
+def audible_series_name720(x, aud_ser, same, other_volumes):
+    """F720 (live import 2026-12-19 'Dark Witch': import series "Cousins O'Dwyer" without a number, Audible's "The Cousins O'Dwyer
+    Trilogy" #1): an import series that is Audible's series under a shorter / other spelling (same() - article, generic word) with the same
+    or no number gets Audible's name on a NEW book - when no other library volume carries the import's name (then the library's spelling
+    stays). -> Audible's series dict or None."""
+    if other_volumes: return None
+    q = str(x.get('sequence') or '').strip().lstrip('0')
+    for a_ in aud_ser or []:
+        n_ = str(a_.get('name') or '').strip()
+        if not n_ or n_.lower() == str(x.get('name') or '').strip().lower() or not same(x.get('name'), n_): continue
+        aq = str(a_.get('sequence') or '').strip().lstrip('0')
+        if not q or not aq or q == aq: return a_
+    return None
+
+
 def caps_title654(t, lang=None, min_words=3):
     """F654: a NEW English book's title written all in capitals (3+ words, no lower-case letter at all) -> title case; acronyms (list
     above, vowel-less 2-5 letter words, Roman numerals, 'U.S.' forms, words with digits) stay; small words lower case inside. None = no
@@ -15399,11 +15427,14 @@ def process_queue(work_queue, history, failed, recheck):
                                     core679_ = odd_series_core679(x['name'])
                                     a_ = next((a_ for a_ in aud_ser if core679_ and same(core679_, a_['name'])
                                                and (not x.get('sequence') or not a_.get('sequence') or strip_lead0(str(x['sequence'])) == strip_lead0(str(a_['sequence'])))), None)
+                                    tail720_ = "the import's had an odd tail"
+                                    if not a_ and (a_ := audible_series_name720(x, aud_ser, same, any(b_.get('key') != key for b_ in SERIES_BOOKS.get((lib_id, str(x['name']).strip().lower())) or []))):
+                                        tail720_ = "the import's name is another spelling of it and no other volume here carries that (F720)"
                                     if not a_: continue
                                     y679_ = {'name': a_['name'], 'sequence': x.get('sequence') or a_.get('sequence')}
                                     new_list = [y for y in new_list if y is not x and not same(y['name'], a_['name'])]
                                     new_list.insert(min(i679_, len(new_list)), y679_)
-                                    logging.info(f"        🧹 Series '{x['name']}' -> '{a_['name']}' #{y679_['sequence'] or '-'} (Audible's name of this series, the import's had an odd tail)")
+                                    logging.info(f"        🧹 Series '{x['name']}' -> '{a_['name']}' #{y679_['sequence'] or '-'} (Audible's name of this series, {tail720_})")
                             if recent_ and 'lock_series' not in tags and (ux665_ := unverified_series665(new_list, aud_ser, abs_updates.get('title', title), lib_id, key, same)):
                                 # F665 (live imports 2026-12-12: 'Drama-Poirot 01' next to 'A Hercule Poirot Mystery' #20, 'Genghis' next to 'Conqueror'
                                 # #5): an unnumbered series from the import that Audible does not list, beside a numbered one Audible does
@@ -15488,6 +15519,13 @@ def process_queue(work_queue, history, failed, recheck):
                                 abs_updates['subtitle'] = ''
                                 log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
                                 log_updates.append(f"Subtitle: '{s671_}' -> '' (only the series name + label '{x671_['name']}')")
+                            # F720 (live 'Good Wives' + 'The March Family Series' on Little Women #2): a NEW book's subtitle that is only an
+                            # unnumbered '<Name> Series' label goes when the book has a numbered series
+                            if new_book and new_list and not ({'lock_series', 'lock_subtitle', 'lock_title', 'lock_all'} & set(tags)) \
+                                    and series_label_sub720(s720_ := (abs_updates.get('subtitle', meta.get('subtitle')) or '').strip(), new_list):
+                                abs_updates['subtitle'] = ''
+                                log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
+                                log_updates.append(f"Subtitle: '{s720_}' -> '' (only a series label; the book is in {new_list[0]['name']!r} (F720))")
                             # a number that three or more DIFFERENT books share is rescan junk ('Mushoku Tensei Web Novel' #3 on 18 books):
                             # when Audible's series of the same recording was added, the junk series goes
                             junk = [x for x in new_list if x in base_list and x.get('sequence')
