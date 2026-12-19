@@ -15548,9 +15548,9 @@ def process_queue(work_queue, history, failed, recheck):
                             log_updates.append("Series: " + ", ".join(f"'{x['name']}'" + (f" #{x['sequence']}" if x.get('sequence') else '') for x in cleared))
                     else: logging.info("        🔒 Series Update Skipped (Locked)")
                     # F720 (live 'Good Wives' + 'The March Family Series' on Little Women #2 - a series Audible does not list, so after the
-                    # whole series step): a NEW book's subtitle that is only an unnumbered '<Name> Series' label goes when the book has a numbered series
+                    # whole series step): a recently added book's subtitle (like F679: also on the re-run after a fix) that is only an unnumbered '<Name> Series' label goes when the book has a numbered series
                     ser720_ = abs_updates.get('series') if 'series' in abs_updates else [{'name': x.get('name'), 'sequence': x.get('sequence')} for x in (meta.get('series') or []) if x.get('name')]
-                    if new_book and ser720_ and not ({'lock_series', 'lock_subtitle', 'lock_title', 'lock_all', 'lock_metadata'} & set(tags)) \
+                    if recent_ and ser720_ and not ({'lock_series', 'lock_subtitle', 'lock_title', 'lock_all', 'lock_metadata'} & set(tags)) \
                             and series_label_sub720(s720_ := (abs_updates.get('subtitle', meta.get('subtitle')) or '').strip(), ser720_):
                         abs_updates['subtitle'] = ''
                         log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]

@@ -43,6 +43,7 @@ def test_wired_in():
     assert 'audible_series_name720(x, aud_ser, same,' in SRC
     assert 'series_label_sub720(s720_ :=' in SRC
     assert SRC.index('series_label_sub720(s720_ :=') > SRC.index('Series Update Skipped (Locked)')  # also without Audible's series
+    assert "if recent_ and ser720_ and not" in SRC  # also on the re-run of a recent import
 
 
 def test_genre_tagline_is_no_label():
