@@ -52,6 +52,25 @@ def own_named(chs):
     return len(chs or []) >= 4 and not all(CA.RE_GENERIC.match(str(c.get('title') or '')) for c in chs) and not CA.numbered_parts(chs)
 
 
+def file_own721(fch, chs0, dur, sil, numbers_ok=False, lang=None):
+    """F721 (chain swaps 2026-12-19 'The God Delusion' / 'Dawn': the new m4b brought 69 / 4 named chapters, the book kept the old file's
+    'Part 001 of 233' list that ran past the new file's end - and was handed back to the chain): a replaced file's OWN embedded chapter
+    list is the book's list when it is named (own_named), starts at the file's start, ends at its end (±30 s) and its marks sit at the
+    file's pauses (>= 60 %). numbers_ok: also a list of numbers only (then 'Chapter N') - numbers at the right places beat names at
+    the wrong ones (user 2026-12-18). -> the list (start / end / title) or None."""
+    f = [c for c in fch or [] if isinstance(c, dict)]
+    if not f or not dur or not (own_named(f) or (numbers_ok and len(f) >= 2)): return None
+    if float(f[0].get('start') or 0) > 1.0 or abs(float(f[-1].get('end') or 0) - float(dur)) > 30: return None
+    if CA.on_pause_share(f, sil) < 0.6: return None
+    out = [{'start': float(c.get('start') or 0), 'end': float(c.get('end') or 0), 'title': str(c.get('title') or '')} for c in f]
+    out[-1]['end'] = min(out[-1]['end'], float(dur))
+    if numbers_ok and not own_named(f):
+        # numbers only ('001 Hoofdstuk 1', 'The Skies of Pern_01'): plain 'Chapter N' / 'Kapitel N' in the book's language
+        w_ = 'Kapitel' if str(lang or '').lower().startswith(('german', 'de')) else 'Chapter'
+        out = [dict(c, title=f"{w_} {i + 1}") for i, c in enumerate(out)]
+    return out
+
+
 def tags_of(d):
     md = (d.get('media') or {}).get('metadata') or {}
     raw = (d.get('tags') or []) + ((d.get('media') or {}).get('tags') or []) + (md.get('tags') or [])
@@ -360,13 +379,26 @@ def main():
                     poor = A.chapters_poor(chs0, dur)
                     tot, sh = sum(float(c[1]) for c in aud[0]), CA.on_pause_share(chs0, sil)
                     if key in replaced and 'kept' not in why and sh < 0.6:
-                        moved, mwhy = CA.realign_own(chs0, dur, sil)  # the old chapters are good, only at the old file's times
+                        fch = [c for f in sorted((d.get('media') or {}).get('audioFiles') or [], key=lambda f: f.get('index') or 0)[:1]
+                               for c in f.get('chapters') or []] if len((d.get('media') or {}).get('audioFiles') or []) == 1 else []
+                        f721_ = file_own721(fch, chs0, dur, sil)
+                        w721_ = f"the new file's own {len(f721_ or [])} named chapters, on its pauses (F721)"
+                        # F721: old marks without names ('Part 001 of 233') give way to the new file's named list at once
+                        moved, mwhy = (f721_, w721_) if f721_ and not own_named(chs0) else CA.realign_own(chs0, dur, sil)  # the old chapters are good, only at the old file's times
                         if not moved:
-                            fch = [c for f in sorted((d.get('media') or {}).get('audioFiles') or [], key=lambda f: f.get('index') or 0)[:1]
-                                   for c in f.get('chapters') or []] if len((d.get('media') or {}).get('audioFiles') or []) == 1 else []
                             own_why_ = mwhy
                             moved, mwhy = CA.realign_on_marks(chs0, fch, dur)
+                            if not moved and f721_: moved, mwhy = f721_, w721_
                             if not moved: logging.info(f"{pre}: ℹ️ own chapters not moved: {own_why_}; {mwhy}")  # F631: the reason was not logged
+                        # F721: nothing fits but the new file's own marks are numbers at its pauses: they replace the old list at the wrong places
+                        # (no review entry); the chain still looks for a file with Audible's chapters
+                        if not moved and (n721_ := file_own721(fch, chs0, dur, sil, numbers_ok=True, lang=((d.get('media') or {}).get('metadata') or {}).get('language'))) \
+                                and CA.on_pause_share(n721_, sil) > sh and (w_ := A.abs_set_chapters(d['id'], key, title, n721_, chs0, 'chapter_check')):
+                            st['written'] += 1; st['kept' if 'kept' in why or 'no names either' in why else 'not_aligned'] -= 1
+                            chapters_present(key, len(n721_)); settled(key)
+                            logging.info(f"{pre}: 📑 {'would take' if A.DRY_RUN else 'took'} the new file's own {len(n721_)} marks (numbers, on its pauses - the old chapters sat at only {sh:.0%}) (F721)")
+                            flag(key, d, 'chapters', "the new file's marks are only numbers; Audible's chapters do not line up with its pauses", pre, full=True); st['redownload'] += 1
+                            continue
                         if moved and A.same_chapters(moved, chs0, tol=3.0):
                             # 564 dry run 2026-11-29 (Catching Fire, Mockingjay, Syl: Catalysis): the old chapters moved by a steady 0-3 s are the
                             # book's list - nothing to write (settled like a write: the replaced file's check is done)
