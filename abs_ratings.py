@@ -15519,13 +15519,6 @@ def process_queue(work_queue, history, failed, recheck):
                                 abs_updates['subtitle'] = ''
                                 log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
                                 log_updates.append(f"Subtitle: '{s671_}' -> '' (only the series name + label '{x671_['name']}')")
-                            # F720 (live 'Good Wives' + 'The March Family Series' on Little Women #2): a NEW book's subtitle that is only an
-                            # unnumbered '<Name> Series' label goes when the book has a numbered series
-                            if new_book and new_list and not ({'lock_series', 'lock_subtitle', 'lock_title', 'lock_all'} & set(tags)) \
-                                    and series_label_sub720(s720_ := (abs_updates.get('subtitle', meta.get('subtitle')) or '').strip(), new_list):
-                                abs_updates['subtitle'] = ''
-                                log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
-                                log_updates.append(f"Subtitle: '{s720_}' -> '' (only a series label; the book is in {new_list[0]['name']!r} (F720))")
                             # a number that three or more DIFFERENT books share is rescan junk ('Mushoku Tensei Web Novel' #3 on 18 books):
                             # when Audible's series of the same recording was added, the junk series goes
                             junk = [x for x in new_list if x in base_list and x.get('sequence')
@@ -15554,6 +15547,14 @@ def process_queue(work_queue, history, failed, recheck):
                             abs_updates['series'] = cleared
                             log_updates.append("Series: " + ", ".join(f"'{x['name']}'" + (f" #{x['sequence']}" if x.get('sequence') else '') for x in cleared))
                     else: logging.info("        🔒 Series Update Skipped (Locked)")
+                    # F720 (live 'Good Wives' + 'The March Family Series' on Little Women #2 - a series Audible does not list, so after the
+                    # whole series step): a NEW book's subtitle that is only an unnumbered '<Name> Series' label goes when the book has a numbered series
+                    ser720_ = abs_updates.get('series') if 'series' in abs_updates else [{'name': x.get('name'), 'sequence': x.get('sequence')} for x in (meta.get('series') or []) if x.get('name')]
+                    if new_book and ser720_ and not ({'lock_series', 'lock_subtitle', 'lock_title', 'lock_all', 'lock_metadata'} & set(tags)) \
+                            and series_label_sub720(s720_ := (abs_updates.get('subtitle', meta.get('subtitle')) or '').strip(), ser720_):
+                        abs_updates['subtitle'] = ''
+                        log_updates[:] = [x for x in log_updates if not x.startswith('Subtitle:')]
+                        log_updates.append(f"Subtitle: '{s720_}' -> '' (only a series label; the book is in {ser720_[0]['name']!r} (F720))")
                     # F647 (corpus batch 3, cat. E): a NEW book in an Audible.de series that is a genre line ('Ein Wolf-Gestaltwandler-Liebesroman'
                     # #2, 'Ein Polarkreis-Krimi' #5) whose Audible subtitle names the real series with the SAME number ('Rune Moon Wolves, Book 2',
                     # 'Die Åre-Morde, Band 5') -> that name (the number stays)
