@@ -63,7 +63,7 @@ def test_sibling_split_and_dup_title():
         A.SERIES_BOOKS.clear()
     # #2 Genghis = Conqueror #3 B002V8MNEA: Hardcover 'Genghis: Bones of the Hills' (same series and number) -> subtitle
     assert A.hc_title_tail('Genghis: Bones of the Hills', 'Genghis', [{'name': 'Conqueror', 'sequence': '3'}], 'English') == 'Bones of the Hills'
-    assert 'if (nb_sub_ or dup665_) and not str(meta.get(\'subtitle\')' in SRC and "hc_data.get('_cc_ok')" in SRC[SRC.index('dup665_ = bool('):][:300]
+    assert 'if (nb_sub_ or dup665_) and not lbl722_ and not str(meta.get(\'subtitle\')' in SRC and "hc_data.get('_cc_ok')" in SRC[SRC.index('dup665_ = bool('):][:300]
 
 
 def test_subtitles():

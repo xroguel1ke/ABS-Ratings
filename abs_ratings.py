@@ -11722,6 +11722,19 @@ def hc_sub_weak709(sub):
     return bool(s_) and (len(re.findall(r"[^\W\d_]+", s_)) < 2 or __import__('abs_series').foreign_series_name(s_))
 
 
+def aud_label_only722(aud_data, meta, lang, title, authors=None):
+    """F722 (live import 2026-12-19 'Perfect Shadow': Audible's subtitle 'A Night Angel Novella' was refused as a series label, then
+    Hardcover's 'The Perfect Killer Has No Past' (a cover tagline) was filled): Audible's own subtitle of the verified product is ONLY a
+    series label / shop line (the new-book subtitle check drops it whole) = Audible says the book has no subtitle -> Hardcover fills none."""
+    if not isinstance(aud_data, dict): return False
+    s_ = str(aud_data.get('subtitle_raw') or '').strip()
+    if not s_: return False
+    md_ = aud_data.get('meta_raw') or {}
+    pub_ = (md_.get('publisher') or {}).get('name') if isinstance(md_.get('publisher'), dict) else md_.get('publisher')
+    return not new_book_subtitle(s_, (meta or {}).get('series') or [], md_.get('series'), lang, title,
+                                 authors=list(authors or []) + list(aud_data.get('authors_raw') or []), publisher=pub_)
+
+
 def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
     """F697 (user 2026-12-15, Pines: Audible's 'Wayward Pines: 1' was refused as a series label, then Hardcover's 'Wayward Pines: 2' was
     filled): Hardcover's subtitle for a new book passes the same new-book subtitle check as Audible's (series label, shop / ad / edition /
@@ -16789,7 +16802,8 @@ def process_queue(work_queue, history, failed, recheck):
                     # Hills') also when the strict new-book title rule did not run (file 213 s off)
                     dup665_ = bool(recent_ and not nb_sub_ and hc_data.get('_cc_ok') and normalize_title_text(meta.get('title') or title)
                                    and any(normalize_title_text(t_) == normalize_title_text(meta.get('title') or title) for t_, _s in series_siblings665(lib_id, key, meta.get('series'))))
-                    if (nb_sub_ or dup665_) and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data) \
+                    lbl722_ = bool(recent_ and not dup665_ and hc_data and aud_data and aud_label_only722(aud_data, meta, meta.get('language') or lang, meta.get('title') or title, authors))  # F665: a title shared with a sibling keeps Hardcover's subtitle
+                    if (nb_sub_ or dup665_) and not lbl722_ and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data) \
                             and (hs_ := hc_sub_ok697(hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                                  or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang),  # F697
                                                meta, aud_data, meta.get('language') or lang, meta.get('title') or title, authors)) \
@@ -16805,6 +16819,16 @@ def process_queue(work_queue, history, failed, recheck):
                         # subtitle of its verified Hardcover title ('Babel' + 'Or the Necessity of Violence: ...'); labels / marketing never
                         logging.info(f"        📚 Subtitle from Hardcover: '{hs_}'{' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = hs_
+                    # F722 follow-up: a recent book that already got Hardcover's subtitle this way (an earlier run) loses it again - only when the
+                    # subtitle is exactly what the fill would write (no file tag, no lock), so a subtitle of another source stays
+                    if lbl722_ and (cur722_ := str(meta.get('subtitle') or '').strip()) and not ({'lock_subtitle', 'lock_title', 'lock_all', 'lock_metadata'} & set(tags)) \
+                            and not file_tag_subtitle(item_data) \
+                            and (hc722_ := (hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
+                                            or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang))) \
+                            and normalize_title_text(hc722_) == normalize_title_text(cur722_) \
+                            and abs_update(iid, key, title, {'subtitle': ''}, meta, 'audible_meta'):
+                        logging.info(f"        🧹 Subtitle: '{cur722_}' -> '' (Hardcover's; Audible's own subtitle is only a series label = no subtitle (F722)){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                        meta['subtitle'] = ''
                 if hc_data and hc_data.get('genre_votes') is not None:
                     from abs_series import canonical_genre as _cg3
                     gv_ = {'Fantasy': 0, 'Science Fiction': 0}
