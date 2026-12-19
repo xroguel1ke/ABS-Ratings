@@ -312,5 +312,38 @@ def lookup(key, titles, authors, want_ol=False, live=True):
     return e, got
 
 
+LANG_Q723 = {'Q1860': 'English', 'Q188': 'German'}
+
+
+def author_lang723(name, live=True):
+    """F723 (user 2026-12-19, mixed-language series): the author's writing language from Wikidata - P6886 'writing language', else P1412
+    'languages spoken, written or signed' - 'English' / 'German' when exactly one known language is named, '' when none / several / other
+    (unknown), None = no answer (not asked, network, budget; asked again later). Cached in year_cache.json under 'author_lang723:<name>'."""
+    k = 'author_lang723:' + fold(name)
+    with _CLOCK: e = dict(CACHE.get(k) or {})
+    if _fresh(e, 'wd'): return e.get('wd') or ''
+    if not (ENABLED and live and fold(name)): return None
+    n = str(name).strip()
+    q = ('SELECT ?a ?sl ?p ?l WHERE { VALUES ?n { ' + ' '.join(f'{_lit(n)}@{l}' for l in ('en', 'de', 'mul')) + ' } '
+         '?a rdfs:label ?n ; wdt:P31 wd:Q5 ; wikibase:sitelinks ?sl . '
+         '{ ?a wdt:P6886 ?l . BIND("w" AS ?p) } UNION { ?a wdt:P1412 ?l . BIND("s" AS ?p) } } LIMIT 200')
+    d = _get(WD_URL, {'query': q, 'format': 'json'}, 'application/sparql-results+json')
+    if d is None: return None
+    # several people share the name (Stephen King, Kai Meyer): the best-known one (most Wikipedia sitelinks, at least twice the next one's)
+    rows, sl = [], {}
+    for b in ((d or {}).get('results') or {}).get('bindings') or []:
+        g = lambda x: (b.get(x) or {}).get('value') or ''
+        try: sl[g('a')] = int(g('sl') or 0)
+        except ValueError: sl[g('a')] = 0
+        rows.append((g('a'), g('p'), LANG_Q723.get(g('l').rsplit('/', 1)[-1], 'other')))
+    top = sorted(sl.items(), key=lambda kv: -kv[1])
+    who = top[0][0] if top and (len(top) == 1 or top[0][1] >= 2 * max(top[1][1], 1)) else None
+    w = {l_ for a_, p_, l_ in rows if a_ == who and p_ == 'w'}; sp = {l_ for a_, p_, l_ in rows if a_ == who and p_ == 's'}
+    langs = w or sp
+    r = next(iter(langs)) if who and len(langs) == 1 and next(iter(langs)) in LANG_Q723.values() else ''
+    with _CLOCK: CACHE[k] = {'wd': r, 'wd_ts': int(time.time())}; _DIRTY[0] = True
+    return r
+
+
 def cached(key):
     with _CLOCK: return dict(CACHE.get(key) or {})

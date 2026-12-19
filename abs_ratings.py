@@ -2132,6 +2132,34 @@ def _title_item651(item_data, title):
     return {**item_data, 'media': {**(item_data.get('media') or {}), 'metadata': md}}
 
 
+LANG_TAG723 = {'German': 'Deutsch', 'English': 'English'}
+RE_LANG_TAG723 = re.compile(r'\s*\((?:Deutsch|English)\)\s*$')
+
+
+def lang_split_name723(lib, name, book_lang, book_authors):
+    """F723 (user 2026-12-19, 'Perfect Shadow' (English) in 'Night Angel' next to 3 German volumes - Audible names the series the same in
+    both languages, so the 2026-11-09 language rule had no other name): a series whose library books are in English AND German keeps its
+    name for the ORIGINAL language (the author's writing language, Wikidata); the other language's books get '<name> (Deutsch)' /
+    '<name> (English)'. Returns the series name for this book, None (no split / no answer yet) or '?' (original language unknown)."""
+    bl = map_language(book_lang)
+    if bl not in LANG_TAG723: return None
+    base = RE_LANG_TAG723.sub('', str(name or '')).strip()
+    if not base: return None
+    tagged = {l_: f"{base} ({t_})" for l_, t_ in LANG_TAG723.items()}
+    langs = {bl}
+    for n_ in [base] + list(tagged.values()):
+        langs |= {b_.get('lang') for b_ in SERIES_BOOKS.get((lib, n_.lower())) or [] if b_.get('lang') in LANG_TAG723}
+    if len(langs) < 2:
+        # the other language's books left: a book of a series already split keeps / joins its tagged name
+        return tagged[bl] if SERIES_BOOKS.get((lib, tagged[bl].lower())) and not SERIES_BOOKS.get((lib, base.lower())) else None
+    au_ = next((str(a_).strip() for a_ in book_authors or [] if str(a_).strip()), None)
+    if not au_: return '?'
+    ol_ = __import__('year_source').author_lang723(au_)
+    if ol_ is None: return None
+    if ol_ not in LANG_TAG723: return '?'
+    return base if bl == ol_ else tagged[bl]
+
+
 def series_cleanup(lib, item_data, series, aud_series, book_authors, book_variant, verified, book_lang=None):
     """Series that do not belong to the book (user findings 2026-11-08), decided with Audible's list for the SAME book.
     series: current [{'name','sequence'}]; aud_series: Audible's [{'name','sequence'}] (already same edition). Returns (new list, notes)."""
@@ -2325,6 +2353,19 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
                 out.pop(i_)  # Audible's series is already there (English: another Audible-listed series of the book stays, the foreign one goes)
             else: out[i_] = {'name': canon, 'sequence': a.get('sequence') or x.get('sequence')}
             notes.append(f"'{x['name']}' -> '{canon}' #{a.get('sequence') or x.get('sequence') or '-'} ({other} book(s) of that series are in another language; Audible's {bl} series)")
+    # F723 (user 2026-12-19): a series with English AND German books here and the same name in both languages - the original language
+    # keeps the name, the other language's books get '<name> (Deutsch)' / '<name> (English)' (lang_split_name723)
+    for x in list(out):
+        if x not in out: continue
+        nn_ = lang_split_name723(lib, x['name'], book_lang, book_authors)
+        if nn_ == '?':
+            notes.append(f"'{x['name']}' left as it is: it holds English and German books, the author's original language is unknown (F723)")
+        elif nn_ and nn_ != x['name']:
+            i_ = out.index(x)
+            if any(same(y['name'], nn_) for y in out if y is not x): out.pop(i_)
+            else: out[i_] = {'name': nn_, 'sequence': x.get('sequence')}
+            notes.append(f"'{x['name']}' -> '{nn_}' #{x.get('sequence') or '-'} (the series holds English and German books; "
+                         f"'{RE_LANG_TAG723.sub('', nn_)}' is the original language's (F723))")
     # big run 2026-11-28 ('The God Is Not Willing': 'Witness' #1 added next to 'Tales of Witness (Malazan Universe)' #1): an ADDED series whose
     # name a series the book already had holds as words, with the same number, is that series under a longer name - not added
     orig_ = [dict(y) for y in series]
@@ -15430,6 +15471,9 @@ def process_queue(work_queue, history, failed, recheck):
                                        if (s_.get('name') or '').strip() and not (_svar(s_['name']) - book_variant)]
                             new_list, cl_notes = series_cleanup(lib_id, _title_item651(item_data, lbl651_t), new_list, aud_ser, authors, book_variant, same_book, abs_updates.get('language') or lang)
                             for n_ in cl_notes: logging.info(f"        🧹 Series {n_}")
+                            for n_ in cl_notes:
+                                if n_.endswith("the author's original language is unknown (F723)"):
+                                    add_review(key, title, 'series', n_.split("'")[1], "the series holds English and German books and the author's original language is unknown - which language keeps the name? (F723)")
                             if recent_ and same_book and 'lock_series' not in tags and aud_ser:
                                 # F679 (messy corpus b33: 'Rachael O'Brien (English)' #7, '... [publication order]', 'X Series' kept next to Audible's
                                 # 'Rachael O'Brien' #7 - 11 of 20 odd names): on a new book with a verified edition, an import series whose name is
@@ -15437,6 +15481,8 @@ def process_queue(work_queue, history, failed, recheck):
                                 # and the same (or no) number is Audible's series - Audible's name wins (Audible authority on new imports)
                                 for i679_, x in enumerate(list(new_list)):
                                     if any(x['name'].strip().lower() == a_['name'].strip().lower() for a_ in aud_ser): continue
+                                    # F723: a '(Deutsch)' / '(English)' tag the language split gave is no odd tail
+                                    if RE_LANG_TAG723.search(x['name']) and lang_split_name723(lib_id, x['name'], abs_updates.get('language') or lang, authors) == x['name']: continue
                                     core679_ = odd_series_core679(x['name'])
                                     a_ = next((a_ for a_ in aud_ser if core679_ and same(core679_, a_['name'])
                                                and (not x.get('sequence') or not a_.get('sequence') or strip_lead0(str(x['sequence'])) == strip_lead0(str(a_['sequence'])))), None)
