@@ -11776,11 +11776,20 @@ def aud_label_only722(aud_data, meta, lang, title, authors=None):
                                  authors=list(authors or []) + list(aud_data.get('authors_raw') or []), publisher=pub_)
 
 
+# F724 (live import 2026-12-19 'Night Angel Nemesis' got Hardcover's 'Kylar Chronicles Bk 1' - Audible: Night Angel '1, Kylar Chronicles'):
+# '<Name> Book / Bk / Vol. / Band / Teil / Part / # N' is a series label, also of a series the book does not carry here
+RE_SERNUM724 = re.compile(r"(?i)^(?:the\s+)?[^\W\d_][\w'’&.-]*(?:\s+[^\W\d_][\w'’&.-]*){0,5},?\s+"
+                          r"(?:(?:book|bk\.?|volume|vol\.?|band|teil|part)\s*#?|#)\s*\d+(?:\.\d+)?$")
+
+
 def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
     """F697 (user 2026-12-15, Pines: Audible's 'Wayward Pines: 1' was refused as a series label, then Hardcover's 'Wayward Pines: 2' was
     filled): Hardcover's subtitle for a new book passes the same new-book subtitle check as Audible's (series label, shop / ad / edition /
     publisher line; the book's series + Audible's series of the product) - a line that check drops or cuts is not taken (None)."""
     if not hs: return hs
+    if RE_SERNUM724.match(str(hs).strip()):
+        logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: a series label with a volume number (F724)")
+        return None
     # F709 (live import 2026-12-18 'Wayward' got 'Salaisuus' = the Finnish edition's subtitle of Hardcover's record 'Wayward: Salaisuus')
     if hc_sub_weak709(hs):
         logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: one word / not English or German (F709)")
@@ -16867,13 +16876,16 @@ def process_queue(work_queue, history, failed, recheck):
                         meta['subtitle'] = hs_
                     # F722 follow-up: a recent book that already got Hardcover's subtitle this way (an earlier run) loses it again - only when the
                     # subtitle is exactly what the fill would write (no file tag, no lock), so a subtitle of another source stays
-                    if lbl722_ and (cur722_ := str(meta.get('subtitle') or '').strip()) and not ({'lock_subtitle', 'lock_title', 'lock_all', 'lock_metadata'} & set(tags)) \
+                    # F724: also when the line itself is a series label with a number ('Kylar Chronicles Bk 1')
+                    if (lbl722_ or (recent_ and not dup665_ and RE_SERNUM724.match(str(meta.get('subtitle') or '').strip()))) \
+                            and (cur722_ := str(meta.get('subtitle') or '').strip()) and not ({'lock_subtitle', 'lock_title', 'lock_all', 'lock_metadata'} & set(tags)) \
                             and not file_tag_subtitle(item_data) \
                             and (hc722_ := (hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                                             or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang))) \
                             and normalize_title_text(hc722_) == normalize_title_text(cur722_) \
                             and abs_update(iid, key, title, {'subtitle': ''}, meta, 'audible_meta'):
-                        logging.info(f"        🧹 Subtitle: '{cur722_}' -> '' (Hardcover's; Audible's own subtitle is only a series label = no subtitle (F722)){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                        why722_ = "Audible's own subtitle is only a series label = no subtitle (F722)" if lbl722_ else 'a series label with a volume number (F724)'
+                        logging.info(f"        🧹 Subtitle: '{cur722_}' -> '' (Hardcover's; {why722_}){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = ''
                 if hc_data and hc_data.get('genre_votes') is not None:
                     from abs_series import canonical_genre as _cg3
