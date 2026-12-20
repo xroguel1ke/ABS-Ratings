@@ -789,7 +789,7 @@ FIELDS_SOURCE733 = 'ebook_fields733'
 FIELDS_VERSION733 = 733
 RE_BAD_TITLE733 = re.compile(r'(?i)^\(eng\)|microsoft word|\.(?:epub|mobi|azw3?|pdf|rtf|docx?)\b|^cr!|\(v\d[\d.]*\)|\((?:retail|mobi|epub)\)|'
                              r'\(\d{10,13}\)|\s[a-z]{2,4}-\d{1,3}$|\((?:[a-z0-9-]+\.)+(?:cc|com|org|net|ru)\)|\s/\s*ebook\b|\sebook$|'
-                             r'[a-z0-9]_[a-z0-9]|^\d+\)\s')
+                             r'[a-z0-9]_[a-z0-9]|^\d+\)\s|^\d{1,3}(?:\.\d+)?\s*-\s+(?=\S)|#\d+\s*-\s|\s\d{2}\s+-\s')  # '8 - Monster ...', 'Shannara Saga #13 - Heritage 01 - '
 RE_BAD_AUTHOR733 = re.compile(r'(?i)@|\belib\b|^(?:star wars|warhammer[\w ]*|lucasfilm[\w ]*)$|\.(?:cc|com|net|org)\b|microsoft word|authors?_sort|^<?unknown>?$|\(v\d|\[[^\]]*\]|calibre|'
                               r'\(\d{4}\)|\(mobi\)|^star wars$')
 
@@ -878,22 +878,71 @@ def fields_fix733(title, authors, ref):
     return up, why
 
 
+# F736 (review round 1, 2026-12-20, 40 random e-books): 'To Sleep in a Sea of Stars' year 0101 (calibre's empty date), 'Beneath the Dragoneye
+# Moons: Mandate of Heaven' #1 in the folder '11 - Mandate of Heaven', 'Time's Divide (The Chronos Files Book 3)', 'Azarinth Healer Book
+# Seven: A LitRPG Adventure'. The folder (made by the chain from the audiobook) is again the guard.
+RE_SERIES_PAREN736 = re.compile(r'(?i)\s*\((?=[^()]*\b(?:book|vol(?:ume)?|series|saga|sextet|quartet|trilogy|cycle|chronicles?|novel|#\s*\d)\b)[^()]{2,80}\)\s*$')
+
+
+def folder_series736(it):
+    """(series folder name, volume number) of 'Author/Series/NN - Title', else (None, None)."""
+    parts = str(it.get('path') or '').rstrip('/').split('/')
+    root_ = next((i for i, p in enumerate(parts) if p in ('ebooks', 'non_fiction_books')), None)
+    if root_ is None or len(parts) - root_ < 4: return None, None
+    m_ = re.match(r'^(\d+(?:\.\d+)?) - ', parts[-1])
+    return parts[-2], (num(m_.group(1)) if m_ else None)
+
+
+def polish736(title, year, series, it, ref):
+    """-> ({'title'?, 'publishedYear'?, 'series'?}, [reasons]). series: [(name, seq)]."""
+    up, why = {}, []
+    y = str(year or '').strip()
+    if y and (not re.fullmatch(r'\d{4}', y) or not 1000 <= int(y) <= int(time.strftime('%Y')) + 1):
+        up['publishedYear'] = ''; why.append(f"year '{y}' is no year - cleared (the year step fills it)")
+    if ref and title:
+        t2 = RE_SERIES_PAREN736.sub('', clean_search_title(title)).strip(' -:')
+        if t2 and t2 != title and not RE_BAD_TITLE733.search(t2) and (core_title(t2) == core_title(ref[1]) or _words(t2) == _words(ref[1])):  # never a shorter title ('Azarinth Healer: Book Two')
+            up['title'] = t2; why.append(f"title '{title[:60]}' -> '{t2}' (series label / shop tagline)")
+    fs_, fn_ = folder_series736(it)
+    t_ = up.get('title', title)
+    fits_ = bool(ref and t_ and (core_title(t_) == core_title(ref[1]) or (_words(t_) and (_words(t_) <= _words(ref[1]) or _words(ref[1]) <= _words(t_)))))  # 'Half the World' in '01 - Half a King': no
+    if fs_ and fn_ and series and fits_:
+        new = [(n, fn_ if fold(n) == fold(fs_) and num(q) != fn_ else q) for n, q in series]  # the same series ONLY ('The Witcher' is not '... (Publication order)')
+        if new != series:
+            up['series'] = new; why.append(f"series number -> #{fn_} (folder '{fs_}/{fn_:>02} - ...')")
+    return up, why
+
+
+def _fields_all733(title, authors, year, series, it):
+    ref = folder_ref733(it)
+    up, why = fields_fix733(title, authors, ref)
+    up2, why2 = polish736(up.get('title', title), year, series, it, ref)
+    if 'title' in up2: up['title'] = up2.pop('title')
+    up.update(up2)
+    return up, why + why2
+
+
 def fields_step733(lid, it, dry, st):
-    """Stage 0 for one e-book: F733 title / author repair from the folder. Updates the listing item. -> True when written."""
+    """Stage 0 for one e-book: F733 title / author repair from the folder + F736 polish (year, series label, folder number). Updates the
+    listing item. -> True when written."""
     m = (it.get('media') or {}).get('metadata') or {}
-    up, why = fields_fix733(m.get('title'), author_list732(m.get('authorName')) if m.get('authorName') else [], folder_ref733(it))
+    up, why = _fields_all733(m.get('title'), author_list732(m.get('authorName')) if m.get('authorName') else [], m.get('publishedYear'),
+                             A.split_series_name(m.get('seriesName'), lib_series_names732(lid)), it)
     if not up: return False
     f_ = full(it['id']); em = f_['media']['metadata']
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if 'lock_all' in locks: return False
-    up, why = fields_fix733(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], folder_ref733(it))
-    up = {k: v for k, v in up.items() if f"lock_{k}" not in locks}
+    up, why = _fields_all733(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], em.get('publishedYear'),
+                             [(s.get('name'), str(s.get('sequence') or '')) for s in em.get('series') or [] if s.get('name')], it)
+    up = {k: v for k, v in up.items() if f"lock_{k}" not in locks and not (k == 'publishedYear' and 'lock_year' in locks)}
     if not up: return False
     logging.info(f"   📕 '{em.get('title')}': {'; '.join(why)}")
     st['fields'] = st.get('fields', 0) + 1
     if 'authors' in up: up['authors'] = [{'name': a} for a in up['authors']]
+    if 'series' in up: up['series'] = [{'name': n, 'sequence': q or None} for n, q in up['series']]
     ok_ = bool(A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, FIELDS_SOURCE733)) and not dry
     m.update({k: v for k, v in (('title', up.get('title')), ('authorName', ', '.join(a['name'] for a in up.get('authors') or []))) if v})
+    if 'series' in up: m['seriesName'] = ', '.join(s['name'] + (f" #{s['sequence']}" if s.get('sequence') else '') for s in up['series'])
     return ok_
 
 

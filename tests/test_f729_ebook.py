@@ -291,3 +291,41 @@ def test_f735_goodreads_ebook_turns(monkeypatch, tmp_path):
     assert A.gr_ebook_next735('AB_x', {'today': 2}, set()) is None
     assert A.gr_ebook_next735('AB_x', {'today': 3}, set()) == 'EB_nohc'
     assert A.gr_ebook_next735(None, {'today': 2}, set()) == 'EB_nohc'
+
+
+def test_f733_number_prefix():
+    ref = E.folder_ref733({'path': '/data/media/books/ebooks/Larry Correia/Monster Hunter/08 - Monster Hunter Bloodlines'})
+    assert E.fields_fix733('8 - Monster Hunter Bloodlines: Monster Hunter International', ['Larry Correia'], ref)[0] == \
+        {'title': 'Monster Hunter Bloodlines: Monster Hunter International'}  # the number goes; the series tail is the search's job
+    ref = E.folder_ref733({'path': '/data/media/books/ebooks/George Orwell/1984'})
+    assert E.fields_fix733('1984', ['George Orwell'], ref)[0] == {}
+
+
+def test_f736_polish(monkeypatch):
+    it = lambda p: {'path': '/data/media/books/ebooks/' + p}
+    def f(t, y, s, p):
+        i_ = it(p); return E.polish736(t, y, s, i_, E.folder_ref733(i_))[0]
+    assert f('To Sleep in a Sea of Stars', '0101', [], 'Christopher Paolini/Fractalverse/01 - To Sleep in a Sea of Stars') == {'publishedYear': ''}
+    assert f('X', '2015', [], 'A B/X') == {}
+    assert f("Time's Divide (The Chronos Files Book 3)", '2015', [('The Chronos Files', '3')], "Rysa Walker/The Chronos Files/03 - Time's Divide") == \
+        {'title': "Time's Divide"}
+    assert f('The Last Shadow (Ender Sextet)', '2021', [('The Ender Saga', '19')], 'Orson Scott Card/The Ender Saga/19 - The Last Shadow') == \
+        {'title': 'The Last Shadow'}
+    assert f('Azarinth Healer Book Seven: A LitRPG Adventure', '2026', [('Azarinth Healer', '7')], 'Rhaegar/Azarinth Healer/07 - Azarinth Healer Book Seven') == \
+        {'title': 'Azarinth Healer Book Seven'}
+    assert f('Beneath the Dragoneye Moons: Mandate of Heaven', '2023', [('Beneath the Dragoneye Moons', '1')],
+             'Selkie Myth/Beneath the Dragoneye Moons/11 - Mandate of Heaven') == {'series': [('Beneath the Dragoneye Moons', '11')]}
+    # another series than the folder's keeps its number; a box set folder ('1-16.5') gives none
+    assert f('Y', '2020', [('Other', '2')], 'A B/Some Series/05 - Y') == {}
+    assert f('Galaxy Outlaws', '2020', [('Black Ocean: Galaxy Outlaws', '1')], 'J. S. Morin/Black Ocean Galaxy Outlaws/1-16.5 - Galaxy Outlaws') == {}
+    # the title with junk in the middle goes to the folder's
+    assert E.fields_fix733('Shannara Saga #13 - Heritage 01 - The Scions of Shannara', ['Terry Brooks'],
+                           ('Terry Brooks', 'The Scions of Shannara'))[0] == {'title': 'The Scions of Shannara'}
+
+
+def test_f736_guards():
+    def f(t, s, p):
+        i_ = {'path': '/data/media/books/ebooks/' + p}; return E.polish736(t, '2020', s, i_, E.folder_ref733(i_))[0]
+    assert f('Azarinth Healer: Book Two - A LitRPG Adventure', [], 'Rhaegar/Azarinth Healer/02 - Azarinth Healer Book Two') == {}
+    assert f('Half the World', [('Shattered Sea', '2')], 'Joe Abercrombie/Shattered Sea/01 - Half a King') == {}
+    assert f('Season of Storms', [('The Witcher', '0.5')], 'Andrzej Sapkowski/The Witcher (Publication order)/08 - Season of Storms') == {}
