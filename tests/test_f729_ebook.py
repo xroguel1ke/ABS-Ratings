@@ -246,3 +246,29 @@ def test_f733_fields_from_folder():
     assert f('Annihilation', ['Philip Athans'], "R. A. Salvatore/War of the Spider Queen/04 - Annihilation") == {}
     assert f('Crown of Midnight', ['Sarah J. Maas'], 'Sarah J Mass/Throne of Glass/02 - Crown of Midnight') == {}
     assert f('The Hobbit', ['J. R. R. Tolkien'], 'Tolkien, J.R.R/Middle Earth/1 - The Hobbit') == {}
+
+
+def test_f734_google_books_pick():
+    v = lambda t, a, lang='en', d='A long description of the book that is surely long enough to be taken as the description.': \
+        {'volumeInfo': {'title': t, 'authors': a, 'language': lang, 'description': d}}
+    p = lambda items, lang='english': E.gb_pick734(items, 'Longitude', ['Dava Sobel'], lang)
+    assert p([v('Longitude', ['Dava Sobel'])]).startswith('A long description')
+    assert p([v('Longitude', ['Someone Else'])]) is None                     # other author
+    assert p([v('Latitude', ['Dava Sobel'])]) is None                        # other title
+    assert p([v('Longitude', ['Dava Sobel'], 'de')]) is None                 # other language
+    assert p([v('Longitude', ['Dava Sobel'], d='short')]) is None            # no real description
+    assert p([v('Longitude', ['Dava Sobel'], d='Unabridged audiobook narrated by X, a long listening experience for everyone here.')]) is None
+
+
+def test_f734_no_hc_still_year_and_desc(monkeypatch):
+    calls = []
+    monkeypatch.setattr(E, 'gb_description734', lambda key, t, a, lang: 'From Google Books: the description of this book, long enough.')
+    monkeypatch.setattr(A, 'abs_update', lambda iid, key, t, up, em, src: calls.append(('w', src, sorted(up))) or True)
+    monkeypatch.setattr(A, 'year690', lambda *a, **k: calls.append(('year', a[8])))
+    monkeypatch.setattr(A.YS, '_STATE', {})
+    em = {'title': 'Longitude', 'description': '', 'language': 'en'}
+    assert E.no_hc734('L_1', '1', em, set(), 'Longitude', ['Dava Sobel'], {}) is None
+    assert ('w', E.GB_SOURCE734, ['description']) in calls and ('year', None) in calls
+    calls.clear()
+    E.no_hc734('L_1', '1', dict(em, description='Has one.'), set(), 'Longitude', ['Dava Sobel'], {})
+    assert not [c for c in calls if c[0] == 'w']                              # an existing description stays
