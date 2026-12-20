@@ -294,7 +294,7 @@ def test_single_chapter_is_not_rewritten_with_a_single_chapter():
 
 
 def test_no_ping_pong_between_book_step_and_series_task():
-    assert "if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language'): continue" in SRC  # F689: + subtitle; F691: + year / publisher / language
+    assert "if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language', 'isbn'): continue" in SRC  # F689: + subtitle; F691: + year / publisher / language; F727: + isbn
     assert "Genres kept: set by the series task" in SRC and "str(lg_.get('source') or '') == 'genre_series'" in SRC
     assert "str(id_year) if id_year and not (cur_y_ and int(cur_y_.group(1)) <= int(id_year)) else None" in SRC
 

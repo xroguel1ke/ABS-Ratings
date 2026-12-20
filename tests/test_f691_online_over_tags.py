@@ -154,4 +154,4 @@ def test_wiring():
     # every journaled write of the book's run counts as the tool's value (abs_update fills the per-book dict)
     assert "_TL.w691 = {'_key': key}" in SRC and "w691_.update(updates or {})" in SRC
     # the journal remembers our last year / publisher / language writes (tag_origin691)
-    assert "'subtitle', 'publishedYear', 'publisher', 'language'): continue" in SRC
+    assert "'subtitle', 'publishedYear', 'publisher', 'language', 'isbn'): continue" in SRC  # F727: + isbn

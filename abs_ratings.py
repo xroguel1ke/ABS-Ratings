@@ -751,6 +751,9 @@ def unnum_desc_rest654(title):
     return bool(m and RE_DESC_REST654.match(m.group(1)))
 
 
+RE_LECTURE727 = re.compile(r"(?i)^\s*(?:the\s+)?(?:great\s+courses|teaching\s+company|modern\s+scholar|wondrium)\b")
+
+
 def publisher_line643(name, sequence, publisher, authors=()):
     """F643: an UNNUMBERED Audible series that is a publisher line: an imprint / format word (RE_PUBLISHER_SERIES640: "BBC Children's
     Classics"), or the name starts with the book's publisher (after an article and at most one word: 'Greek Innovative Language Learning')
@@ -9360,6 +9363,14 @@ def hc_series(meta, aud):
 
 def hc_audible_crosscheck(hc, aud):
     """Is the Hardcover book the same book as the Audible product? Returns (ok, why). Title similar AND author matching; both missing = mismatch."""
+    # F727 (import 2026-12-20 'How Jesus Became God', The Great Courses: the lecture course took the subtitle, ISBN and rating of Bart
+    # Ehrman's print book of the same name): a lecture course is never the book of the same title - only Hardcover's record of the course
+    # itself (its full title = the course's full title) is accepted
+    pub727_ = str(((aud.get('meta_raw') or {}).get('publisher') or {}).get('name') or '')
+    if RE_LECTURE727.search(pub727_):
+        full_a_ = normalize_title_text(' '.join(x for x in (aud.get('title_raw'), aud.get('subtitle_raw')) if x))
+        if normalize_title_text(hc.get('title') or '') not in (full_a_, normalize_title_text(aud.get('title_raw') or '')) or ':' in str(hc.get('title') or '') and ':' not in str(aud.get('title_raw') or '') and not aud.get('subtitle_raw'):
+            return False, f"a lecture course ({pub727_}): Hardcover's '{hc.get('title')}' is the book of the same name, not this course (F727)"
     # F357 (parallel review round 13): clean_title cuts after ':' - 'The Remaining: Allegiance' = 'The Remaining: Aftermath' (1.15) also switched
     # off the other-number check. Not when both have a head and their tails differ
     ht_, at_ = str(hc.get('title') or ''), str(aud.get('title_raw') or '')
@@ -12724,7 +12735,7 @@ def journal_last(key, field):
                     if e.get('field') == 'subtitle' and str(e.get('old') or '').strip() and not str(e.get('new') or '').strip() \
                             and 'undo' not in str(e.get('source') or '') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in _undone_ids():
                         _SUB_DROPPED672.setdefault(e.get('key'), set()).add(normalize_title_text(str(e.get('old'))))  # F672
-                    if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language'): continue  # F689: + subtitle (own_write_refused689); F691: + year / publisher / language (tag_origin691)  # genres / chapters: who decided them last (F59)
+                    if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language', 'isbn'): continue  # F689: + subtitle (own_write_refused689); F691: + year / publisher / language (tag_origin691)  # genres / chapters: who decided them last (F59)
                     if 'undo' in str(e.get('source') or ''): _JOURNAL_LAST.pop((e.get('key'), e['field']), None); continue
                     if f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in _undone_ids(): continue  # F226: an undone write does not count
                     _JOURNAL_LAST[(e.get('key'), e['field'])] = e
@@ -15524,6 +15535,14 @@ def process_queue(work_queue, history, failed, recheck):
                                 # #5): an unnumbered series from the import that Audible does not list, beside a numbered one Audible does
                                 new_list = [x for x in new_list if x not in ux665_]
                                 logging.info(f"        🧹 Series {', '.join(repr(x['name']) for x in ux665_)} removed (no number, not on Audible, no other volume here, not in the title; Audible's numbered series is there)")
+                            pub726_ = (md_raw.get('publisher') or {}).get('name') or meta.get('publisher')
+                            if 'lock_series' not in tags and (pl726_ := [x for x in new_list if str(x.get('sequence') or '').strip() in ('', '0')
+                                                                        and any(same(x['name'], n) for n in aud_names)
+                                                                        and publisher_line643(x['name'], '', pub726_, authors)]):
+                                # F726 (import 2026-12-20 'How Jesus Became God': 'The Great Courses: Christianity' #0 from the import stayed): a
+                                # publisher line Audible lists WITHOUT a number is no series - also when the book already carries it (#0 / no number)
+                                new_list = [x for x in new_list if x not in pl726_]
+                                logging.info(f"        🧹 Series {', '.join(repr(x['name']) for x in pl726_)} removed (a publisher line, Audible lists it without a number (F726))")
                             if new_book and 'lock_series' not in tags and not item.get('_manual_trigger') \
                                     and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_):
                                 # F666 A (user 2026-12-13): the VERIFIED Audible edition decides a NEW book's series - one Audible does not list
@@ -16603,6 +16622,7 @@ def process_queue(work_queue, history, failed, recheck):
                 # F440 / F441: the book language for Hardcover's year / ISBN - ABS, this run's, the (other) Audible edition's (same language,
                 # F262), else the first author's library language (F390: >= 2 books, 90 %) - only for these Hardcover checks, never written
                 hc_bl_ = map_language(meta.get('language') or lang or ((aud_data or {}).get('meta_raw') or {}).get('language'))                     or (author_language(lib_id, authors) if authors else None)
+                hc_prev727_ = (HC_CACHE.get(key) or {}).get('id')  # F727: the Hardcover book earlier runs used (its fills go when it is another work)
                 if hc_data and aud_data and aud_data.get('title_raw') and not aud_data.get('related_edition') and not skip_meta:  # every Hardcover hit is cross-checked against the Audible product
                     cc_ok, cc_why = hc_audible_crosscheck(hc_data, aud_data)
                     if not cc_ok and hc_data.get('source') == 'cache':  # the cached id came from earlier (wrong) data: forget it, search again
@@ -16630,7 +16650,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # F630: '[^\s,]' - '\S+' took 'author ✓,' when more followed (', other number of the same series'), so another
                         # volume of the series (Death: Genesis 12 -> #7, Five Ways -> Four Ways to Forgiveness) landed on the review list
                         m_cc = re.search(r'title ([\d.]+), author ([^\s,]+)', cc_why)
-                        other_ = bool(m_cc and float(m_cc.group(1)) < 0.5 and m_cc.group(2) == '✓') \
+                        other_ = '(F727)' in cc_why or bool(m_cc and float(m_cc.group(1)) < 0.5 and m_cc.group(2) == '✓') \
                             or bool(m_cc and m_cc.group(2) == '✓' and 'other number of the same series' in cc_why)
                         # (import check 2026-11-29 'The Remaining: Aftermath': the search landed on #1 'Allegiance' of the same author and
                         # series - another book for certain, no question for the review list)
@@ -16640,6 +16660,20 @@ def process_queue(work_queue, history, failed, recheck):
                                      f"{' (another book of the author)' if other_ else ' (review list)'}")
                         if not other_ and not ('other volume' in cc_why or 'discarded' in cc_why):  # F290
                             add_review(key, title, 'hardcover', hc_data.get('url'), f"Hardcover book differs from the Audible product ({cc_why})")
+                        if hc_prev727_ and hc_prev727_ == hc_data.get('id'):
+                            # F727 (How Jesus Became God: the course kept the print book's subtitle and ISBN after its Hardcover match was found
+                            # wrong): what OUR earlier runs filled from this very Hardcover book goes with it - the subtitle written from
+                            # Hardcover and the print ISBN, each only when it is still our value (no lock)
+                            rm727_ = {}
+                            if 'lock_subtitle' not in tags and str(meta.get('subtitle') or '').strip() and (j_ := journal_last(key, 'subtitle')) \
+                                    and str(j_.get('source') or '') == 'hardcover_subtitle' and normalize_title_text(str(j_.get('new') or '')) == normalize_title_text(str(meta.get('subtitle'))):
+                                rm727_['subtitle'] = None
+                            if 'lock_isbn' not in tags and str(meta.get('isbn') or '').strip() and (j_ := journal_last(key, 'isbn')) \
+                                    and str(j_.get('source') or '') == 'isbn_fill_print' and normalize_isbn(str(j_.get('new') or '')) == normalize_isbn(meta.get('isbn')):
+                                rm727_['isbn'] = None
+                            if rm727_ and abs_update(iid, key, title, rm727_, meta, 'hc_wrong727'):
+                                logging.info(f"        🧹 {' and '.join(rm727_)} of Hardcover's other book '{hc_data.get('title')}' removed (F727)")
+                                meta.update(rm727_)
                         if HC_CACHE.get(key, {}).get('id') == hc_data.get('id'): HC_CACHE.pop(key, None)
                         hc_data = None; LOOKUP_HITS['hardcover'] = None; hc_wrong = True; hc_status = 'not_found'  # F277
                     elif hc_data:
