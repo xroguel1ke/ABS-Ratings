@@ -13249,6 +13249,17 @@ def gr_next_due(skip=()):
     return best[1] if best else None
 
 
+def gr_ebook_next735(audio_key, st, skip):
+    """F735: every second Goodreads turn (or when no audiobook is due) the next e-book without a Goodreads line - None otherwise."""
+    if not EBOOK_LIBRARY_IDS or (audio_key and not int(st.get('today') or 0) % 2): return None
+    try:
+        import ebook_meta, sys as sys_
+        ebook_meta.A = sys_.modules[__name__]
+        return ebook_meta.gr_next_due735(skip)
+    except Exception as e:
+        logging.warning(f"📕 Goodreads: no e-book picked ({type(e).__name__}: {e})"); return None
+
+
 def _gr_sleep(seconds):
     """Sleeps, but wakes at once when the web UI stops the mode (a scan starts)."""
     _GR_STOP.wait(max(0.0, seconds))
@@ -13287,6 +13298,8 @@ def goodreads_background():
             if due and due > now:
                 _gr_sleep((due - now).total_seconds()); continue
         key = gr_next_due(bad)
+        ek_ = gr_ebook_next735(key, st, bad)  # F735: every second turn an e-book
+        if ek_: key = ek_
         if not key:
             logging.info("📖 Goodreads background mode: no book due - checking again in an hour", extra={'now': True})
             _gr_sleep(3600); continue
@@ -13298,7 +13311,9 @@ def goodreads_background():
         try:
             # F339 (parallel review round 9): a pass that records nothing (lock_all, skipped) or a DRY_RUN (no state written) picked the
             # SAME book every cycle - the whole daily budget on one book. Each book once per process then
-            if not rating_only_pass({'id': iid, '_lib': lib, '_rating_only': ['goodreads']}, key, st['today'], GR_MODE_DAILY) or DRY_RUN: bad.add(key)
+            if ek_:
+                if not __import__('ebook_meta').gr_ebook_step735(key) or DRY_RUN: bad.add(key)
+            elif not rating_only_pass({'id': iid, '_lib': lib, '_rating_only': ['goodreads']}, key, st['today'], GR_MODE_DAILY) or DRY_RUN: bad.add(key)
         except Exception as e:  # e.g. the book is gone from ABS: not again in this process
             logging.warning(f"   Goodreads background mode: {key} skipped ({type(e).__name__}: {e})", extra={'now': True})
             bad.add(key)

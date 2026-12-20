@@ -272,3 +272,21 @@ def test_f734_no_hc_still_year_and_desc(monkeypatch):
     calls.clear()
     E.no_hc734('L_1', '1', dict(em, description='Has one.'), set(), 'Longitude', ['Dava Sobel'], {})
     assert not [c for c in calls if c[0] == 'w']                              # an existing description stays
+
+
+def test_f735_goodreads_ebook_turns(monkeypatch, tmp_path):
+    monkeypatch.setattr(A, 'SCRIPT_DIR', str(tmp_path))
+    monkeypatch.setattr(A, 'EBOOK_LIBRARY_IDS', ['EB'])
+    gr_line = '─── Ratings &amp; Infos ───<br />Goodreads (10):<br />⭐⭐⭐⭐ 4.0 / 5 - Rating<br />───────────────<br />Text'
+    lib = [{'id': i, 'media': {'metadata': {'description': d}}} for i, d in (('has_gr', gr_line), ('hc', 'x'), ('nohc', 'x'), ('asked', 'x'))]
+    monkeypatch.setattr(E, 'items', lambda lid: lib)
+    monkeypatch.setattr(E, '_GR735', {'list': None, 'at': 0.0})
+    monkeypatch.setattr(A, 'HC_CACHE', {'EB_hc': {'id': 5}, 'EB_has_gr': {'id': 6}})
+    A.rw_json(str(tmp_path / 'ebook_gr_state.json'), {'EB_asked': {'ts': int(time.time()), 'st': 'not_found'}})
+    assert E.gr_next_due735() == 'EB_nohc'                  # problem book (no Hardcover match) first
+    assert E.gr_next_due735({'EB_nohc'}) == 'EB_hc'          # then the others; a Goodreads line or a recent miss: not again
+    assert E.gr_next_due735({'EB_nohc', 'EB_hc'}) is None
+    # every second turn an e-book; always when no audiobook is due
+    assert A.gr_ebook_next735('AB_x', {'today': 2}, set()) is None
+    assert A.gr_ebook_next735('AB_x', {'today': 3}, set()) == 'EB_nohc'
+    assert A.gr_ebook_next735(None, {'today': 2}, set()) == 'EB_nohc'

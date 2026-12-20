@@ -958,3 +958,67 @@ def no_hc734(key, iid, em, tags, title, authors, st):
     if A.YS._STATE.get('stopped'): return 'pending'
     A.year690(iid, key, title, dict(em), tags, A.year690_titles(title, title.split(':')[0].strip()), authors, None, None, True)
     return None
+
+
+# F735 (stage 4, user 2026-12-20: 'mit goodreads dann natürlich auch wieder nur langsam in dem drip mode und dann die problembücher
+# zuerst'): the Goodreads background mode takes every second turn an e-book without a Goodreads line - books without a sure Hardcover
+# match first, then the others; a miss is asked again after GR_EBOOK_RETRY_DAYS. Same pace / daily cap / block pauses as the audiobooks.
+GR_SOURCE735 = 'ebook_gr735'
+GR_EBOOK_RETRY_DAYS = 60
+_GR735 = {'list': None, 'at': 0.0}
+
+
+def _gr_state_file735(): return os.path.join(A.SCRIPT_DIR, 'ebook_gr_state.json')
+
+
+def gr_next_due735(skip=()):
+    """The next e-book key ('lib_item') for Goodreads, or None. The listing is reloaded at most hourly."""
+    if not getattr(A, 'EBOOK_LIBRARY_IDS', None): return None
+    if _GR735['list'] is None or time.time() - _GR735['at'] > 3600:
+        lst = []
+        for lid in A.EBOOK_LIBRARY_IDS:
+            try: lst += [(lid, it) for it in items(lid)]
+            except Exception as e: logging.info(f"   📕 Goodreads: e-book library {lid} not listed ({type(e).__name__})")
+        _GR735.update(list=lst, at=time.time())
+    st = A.rw_json(_gr_state_file735(), track=False) or {}
+    best = None
+    for lid, it in _GR735['list']:
+        key = f"{lid}_{it['id']}"
+        if key in skip: continue
+        d = ((it.get('media') or {}).get('metadata') or {}).get('description') or ''
+        if 'Goodreads' in A.parse_rating_block(d): continue
+        e = st.get(key) or {}
+        if e.get('ts') and time.time() - e['ts'] < GR_EBOOK_RETRY_DAYS * 86400: continue
+        rank = (0 if not (A.HC_CACHE.get(key) or {}).get('id') else 1, 0 if not e else 1, e.get('ts', 0))
+        if best is None or rank < best[0]: best = (rank, key)
+    return best[1] if best else None
+
+
+def gr_ebook_step735(key):
+    """One e-book's Goodreads lookup (sure match by the tool's page check) -> True when it was worked (also a miss), False = skip it."""
+    lid, iid = key.split('_', 1)
+    f_ = full(iid); em = f_['media']['metadata']
+    tags = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+    if {'lock_all', 'lock_description'} & tags: return False
+    cur = em.get('description') or ''
+    if 'Goodreads' in A.parse_rating_block(cur): return False
+    title = em.get('title') or ''; authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
+    if not title or not authors: return False
+    logging.info(f"📕 Goodreads (e-book): '{title}' - {', '.join(authors)}", extra={'now': True})
+    hc_ = A.HC_CACHE.get(key) or {}
+    hc_gids = A.hc_fetch_gr_ids(hc_['id']) if hc_.get('id') and not A.GR_STATE['blocked'] else []
+    A.GR_CTX['series'] = [(s.get('name'), s.get('sequence')) for s in em.get('series') or [] if s.get('name') and s.get('sequence')]
+    A.GR_CTX['manual'] = None
+    gr, status = A.get_goodreads_data(em.get('isbn'), clean_search_title(title) or title, authors, authors[0], A.GR_CACHE.get(key), hc_gids)
+    if status in ('blocked', 'deferred', 'disabled'): return True  # asked again later (a block pauses the mode)
+    st = A.rw_json(_gr_state_file735(), track=False) or {}
+    st[key] = {'ts': int(time.time()), 'st': 'found' if gr else status}
+    A.rw_json(_gr_state_file735(), st)
+    if not gr: logging.info("      -> ℹ️ No Goodreads match"); return True
+    if gr.get('url') and not A.DRY_RUN: A.GR_CACHE[key] = gr['url']
+    nd = A.build_description(cur, {'Goodreads': gr}, A.parse_rating_block(cur))
+    if A.normalize_desc(nd) != A.normalize_desc(cur) and A.abs_update(iid, key, title, {'description': nd}, em, GR_SOURCE735):
+        logging.info("      -> ✅ Goodreads line written")
+        for _, it in _GR735['list'] or []:
+            if it['id'] == iid: it.setdefault('media', {}).setdefault('metadata', {})['description'] = nd
+    return True
