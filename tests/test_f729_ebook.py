@@ -72,6 +72,8 @@ def test_run_task_due_selection(monkeypatch, tmp_path):
     monkeypatch.setattr(E, 'items', lambda lid: lib if lid == 'EB' else [])
     monkeypatch.setattr(E, 'twin_step', lambda lid, it, *a: seen.append(('twin', it['id'])))
     monkeypatch.setattr(E, 'hc_step', lambda lid, iid, st: seen.append(('hc', iid)) or ('pending' if iid == 'new' else None))
+    monkeypatch.setattr(E, 'series_step732', lambda *a: None)
+    monkeypatch.setattr(E, 'lib_series_names732', lambda lid: set())
     monkeypatch.setattr(E, 'load_year_journal', lambda: {})
     monkeypatch.setattr(A, 'LIBRARY_IDS', ['AB'])
     monkeypatch.setattr(A, 'HARDCOVER_ENABLED', True)
@@ -119,6 +121,11 @@ def test_f730_ebook_only_series_gaps(monkeypatch):
     monkeypatch.setattr(E, 'find_series_asin730', lambda name, books, host: 'S1' if name == 'Tower of Power' else None)
     members = [{'num': str(n), 'title': t, 'asin': f'X{n}', 'release': '2020-01-01', 'language': 'English'} for n, t in ((1, 'Guild Master'), (2, 'The Goblin Horde'), (3, 'The Grand Tournament'))]
     monkeypatch.setattr(A, 'series_members_full', lambda h, sa, c: members)
+    lst = os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json')
+    if os.path.exists(lst): os.remove(lst)
+    assert E.ebook_series_gaps730(A, ['EB'], ['AU'], {})[0] == []      # no chain list: no e-book series gaps
+    A.rw_json(lst, [{'series': 'Tower of Power', 'author': 'Ivan Kal'}])
+    members.append({'num': '4', 'title': 'The World of the Tower', 'asin': 'X4', 'release': '2020-01-01', 'language': 'English'})
     out, st = E.ebook_series_gaps730(A, ['EB'], ['AU'], {})
     assert st['series'] == 1                                   # Mistborn is an audiobook series: not e-book-only
     assert [x['series'] for x in out] == ['Tower of Power'] and out[0]['lib'] == 'EB' and out[0]['ebook_only']
@@ -148,3 +155,66 @@ def test_f731_repair_only_when_opf_fits(monkeypatch):
     up = calls[0][3]
     assert up['title'] == 'The Hobbit' and up['authors'] == [{'name': 'J. R. R. Tolkien'}] and up['genres'] == [] and up['subtitle'] == ''
     assert it2['media']['metadata']['title'] == 'The Hobbit'
+
+
+def test_f731_swapped_title_author(monkeypatch):
+    it = {'id': 'r', 'path': "/data/media/books/ebooks/John Flanagan/Ranger's Apprentice (chronological order)/08 - The Kings of Clonmel", 'media': {'metadata': {'title': 'John Flanagan'}}}
+    monkeypatch.setattr(E, 'read_opf731', lambda iid: "<dc:title>John Flanagan</dc:title><dc:creator>Ranger's Apprentice 08 - The Kings of Clonmel (v5)</dc:creator>")
+    monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': {'title': 'John Flanagan', 'authors': [{'name': "Ranger's Apprentice 08 - The Kings of Clonmel (v5)"}]}, 'tags': []}})
+    calls = []
+    monkeypatch.setattr(A, 'abs_update', lambda *a, **k: calls.append(a) or True)
+    assert E.repair_from_opf731('L', it, dry=False)
+    assert calls[0][3]['title'] == 'The Kings of Clonmel' and calls[0][3]['authors'] == [{'name': 'John Flanagan'}]
+    # a creator that fits the folder but a title that is no author-folder name: nothing swapped
+    it2 = {'id': 's', 'path': '/data/media/books/ebooks/Ursula K. Le Guin/The Hainish Cycle/02 - Planet of Exile', 'media': {'metadata': {'title': 'Ursula K. Leguin'}}}
+    monkeypatch.setattr(E, 'read_opf731', lambda iid: '<dc:title>Something Else</dc:title><dc:creator>Planet of Exile</dc:creator>')
+    assert not E.repair_from_opf731('L', it2, dry=True)
+
+
+def test_f732_series_fix(monkeypatch):
+    monkeypatch.setattr(A, 'split_series_name', A.split_series_name)
+    idx = E.audio_series_index732([('AB', {'media': {'metadata': {'authorName': a, 'seriesName': s}}}) for a, s in [
+        ('Tom Clancy', 'A Jack Ryan Novel (chronological order) #3'), ('Terry Pratchett', 'Discworld: Death #1'),
+        ('Brandon Sanderson', 'Alcatraz versus the Evil Librarians #1'), ('Brent Weeks', 'Night Angel #1'),
+        ('Brent Weeks', 'Night Angel (Deutsch) #1'), ('Natsume Akatsuki', "Konosuba: God's Blessing on This Wonderful World! #1"),
+        ('Troy Denning', 'Star Wars Legends: Fate of the Jedi #3'), ('Troy Denning', 'Star Wars Legends'), ('Diana Wynne Jones', "Howl's Castle #1")]])
+    monkeypatch.setattr(E, 'lib_series_names732', lambda lid: set())
+    f = lambda t, a, s, tw=None, only=(): E.series_fix732(t, a, s, idx, {}, tw, only)[0]
+    assert f('Patriot Games', ['Tom Clancy'], [('Jack Ryan', '2')]) == [('A Jack Ryan Novel (chronological order)', '2')]
+    assert f('Mort', ['Terry Pratchett'], [('Death', '1')]) == [('Discworld: Death', '1')]
+    assert f('Alcatraz vs. the Shattered Lens', ['Brandon Sanderson'], [('Alcatraz', '4')]) == [('Alcatraz versus the Evil Librarians', '4')]
+    assert f('Der Weg in die Schatten', ['Brent Weeks'], [('Night Angel (Deutsch)', '1')]) is None       # German series stays German
+    assert f('Konosuba 3', ['Natsume Akatsuki and Kurone Mishima', 'Kurone Mishima'],
+             [("Konosuba - God's Blessing on This Wonderful World!", '3')]) == [("Konosuba: God's Blessing on This Wonderful World!", '3')]
+    assert f('Abyss', ['Troy Denning'], [('Star Wars Legends: Fate of the Jedi', '3'), ('Star Wars Legends', '')]) is None  # umbrella stays
+    # junk removed, the author's name is no series
+    assert f('No Country for Old Men', ['Cormac McCarthy'], [('NEW', '25')]) == []
+    assert f('Never Let Me Go', ['Kazuo Ishiguro'], [('Ishiguro Bibliography', '')]) == []
+    assert f('We Have Always Lived in the Castle', ['Shirley Jackson'], [('S. Jackson', '2')]) == []
+    assert f('Road Brothers', ['Mark Lawrence'], [('Broken Empire #[14 short stories]', '')]) == []
+    # a single novel naming its own series loses it - not a real series (volume in the title, the chain's list, another e-book)
+    assert f('BLACKOUT - Morgen ist es zu spät', ['Marc Elsberg'], [('BLACKOUT', '1.0')]) == []
+    assert f('Shadow Slave - Vol. 1 - Child of Shadows', ['Guiltythree'], [('Shadow Slave', '1')]) is None
+    assert f('Perfect State', ['Brandon Sanderson'], [('Perfect State', '1')], only=['Perfect State']) is None
+    assert E.series_fix732('Unique', ['A B'], [('Unique', '1')], idx, {E.series_key732('Unique'): 2})[0] is None
+    # the audiobook twin's series wins when the e-book carries another one; the same series is no change
+    assert f('Malice', ['John Gwynne'], [('Banished Lands', '1')], [('The Faithful and the Fallen', '1')]) == [('The Faithful and the Fallen', '1')]
+    assert f('The Girl and the Moon', ['Mark Lawrence'], [('Book of the Ice', '3')], [('Book of the Ice', '3')]) is None
+    assert f("Howl's Moving Castle", ['Diana Wynne Jones'], [("Howl's Moving Castle", '1')], [("Howl's Castle", '1')]) == [("Howl's Castle", '1')]
+
+
+def test_f732_franchise_not_guessed(monkeypatch):
+    idx = E.audio_series_index732([('AB', {'media': {'metadata': {'authorName': 'Timothy Zahn', 'seriesName': s}}}) for s in
+                                   ('Star Wars Legends: The Thrawn Trilogy #1', 'Star Wars: The Ascendancy Trilogy #1')])
+    monkeypatch.setattr(E, 'lib_series_names732', lambda lid: set())
+    f = lambda s: E.series_fix732('Thrawn: Alliances', ['Timothy Zahn'], s, idx, {})[0]
+    assert f([('Thrawn', '2')]) is None                                       # canon or Legends: not guessed
+    assert f([('Star Wars - The Ascendancy Trilogy', '2')]) == [('Star Wars: The Ascendancy Trilogy', '2')]
+
+
+def test_f732_number_from_name_and_unsure_twin(monkeypatch):
+    idx = E.audio_series_index732([('AB', {'media': {'metadata': {'authorName': 'Thomas Mays', 'seriesName': 'Guild Mage #1'}}})])
+    monkeypatch.setattr(E, 'lib_series_names732', lambda lid: set())
+    assert E.series_fix732('The Lady of Winter', ['Thomas Mays'], [('Guild Mage 06', '1')], idx, {})[0] == [('Guild Mage', '6')]
+    # an audiobook of that title exists but is not surely the same book: the self-named series is not removed
+    assert E.series_fix732("Howl's Moving Castle", ['Diana Wynne Jones'], [("Howl's Moving Castle", '1')], {}, {}, None, (), True)[0] is None

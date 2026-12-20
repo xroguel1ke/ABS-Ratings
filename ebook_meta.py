@@ -317,6 +317,15 @@ def repair_from_opf731(lid, it, dry):
     rescan cannot help (ABS's own stored metadata wins over the OPF). When the e-book's OWN OPF title fits its folder, the book takes
     the OPF's title / authors / series / language / ISBN / description; the other book's subtitle, genres and year go. -> True when repaired."""
     o = parse_opf731(read_opf731(it['id']))
+    fits_ = lambda t: bool(t) and not folder_mismatch({'path': it.get('path'), 'relPath': it.get('relPath'), 'media': {'metadata': {'title': t}}})
+    if not fits_(o['title']) and len(o['authors']) == 1 and fits_(re.sub(r'\s*\((?:v[\d.]+|mobi|epub)\)', '', re.sub(r'^.*?\b\d{1,3}\s+-\s+', '', o['authors'][0]), flags=re.I)):
+        # the OPF swapped title and author ('Erak's Ransom' by 'John Flanagan' as title 'John Flanagan', creator 'Erak's Ransom'): the
+        # title must be a name of the author folder
+        parts_ = str(it.get('path') or '').rstrip('/').split('/')
+        auth_dir = next((parts_[i + 1] for i, x in enumerate(parts_) if x in ('ebooks', 'non_fiction_books') and i + 1 < len(parts_)), '')
+        if _words(o['title']) and _words(o['title']) <= _words(auth_dir) | {'jr', 'sr'}:
+            t_ = re.sub(r'\s*\((?:v[\d.]+|mobi|epub)\)', '', re.sub(r'^.*?\b\d{1,3}\s+-\s+', '', o['authors'][0]), flags=re.I).strip()
+            o = dict(o, title=t_, authors=[o['title']])
     if not o['title'] or folder_mismatch({'path': it.get('path'), 'relPath': it.get('relPath'), 'media': {'metadata': {'title': o['title']}}}): return False
     f_ = full(it['id']); em = f_['media']['metadata']
     tags = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
@@ -418,7 +427,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         listed.add(lid); all_ += [(lid, it) for it in its]
         for it in its:
             s_ = state.get(it['id']) or {}
-            mm_old_ = s_.get('mm') and s_.get('mm') != MM_VERSION  # skipped by an older check: the OPF repair (F731) tries once
+            # skipped by an older check, or processed BEFORE the folder check existed (2026-12-20: The Hobbit 'Season of Storms' stayed
+            # 'done' from the bulk pass): the OPF repair (F731) tries once
+            mm_old_ = s_.get('mm') != MM_VERSION and (s_.get('mm') or folder_mismatch(it))
             if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or now - s_.get('t', 0) > refresh_days * 86400000:
                 due.append((lid, it))
     if listed == set(lib_ids):  # wrong copies -> the chain's order list (review.json, export_review); only from complete listings
@@ -431,8 +442,12 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         due = [x for x in due if f"{x[0]}_{x[1]['id']}" not in ff_]
         for k_, v_ in ff_.items():
             if k_ not in old_: logging.warning(f"   📕 '{v_['title']}': {v_['reason']} -> download order for the chain")
+    faulty_ = set(ff_) if listed == set(lib_ids) else set()
     st['due'] = len(due)
-    if not due: logging.info("📕 E-books: nothing due"); return st
+    # F732: books processed before the series fix get it once (pre-checked on the listing, only proposed changes read the item)
+    sweep_ = [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and (state.get(i_['id']) or {}).get('sv') != SERIES_VERSION732
+              and f"{l_}_{i_['id']}" not in faulty_]
+    if not due and not sweep_: logging.info("📕 E-books: nothing due"); return st
     due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('t', 0)))  # new books first
     due = due[:max_books]
     logging.info(f"📕 E-books: {st['due']} due, this run {len(due)} (Hardcover + Goodreads only, audiobook twins)")
@@ -444,6 +459,10 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     for alid, it in audio.values():
         m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
     links, journal = plan_links(), load_year_journal()
+    from collections import Counter
+    ctx732 = {'idx': audio_series_index732(list(audio.values())), 'by_title': by_title,
+              'only': only_names732(os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json')),
+              'eb_counts': Counter(series_key732(sn) for l_, it_ in all_ for sn, _ in A.split_series_name(((it_.get('media') or {}).get('metadata') or {}).get('seriesName'), lib_series_names732(l_)))}
     for n, (lid, it) in enumerate(due, 1):
         if A.HARDCOVER_ENABLED and A.HC_STATE.get('disabled'):
             logging.info(f"📕 E-books: Hardcover stopped ({A.HC_STATE['disabled']}) - the other {len(due) - n + 1} books follow next run"); break
@@ -456,15 +475,28 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             continue
         try:
             yp_only = (state.get(it['id']) or {}).get('yp') and (it.get('updatedAt') or 0) <= state[it['id']].get('t', 0)
-            if not yp_only: twin_step(lid, it, audio, by_title, links, journal, dry, st)
+            if not yp_only:
+                twin_step(lid, it, audio, by_title, links, journal, dry, st)
+                series_step732(lid, it, ctx732, dry, st)
             if A.HARDCOVER_ENABLED: res = hc_step(lid, it['id'], st)
             else: res = None
         except Exception as e:
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1
         if not dry:
-            state[it['id']] = {'t': int(time.time() * 1000) + 5000, **({'yp': True} if res == 'pending' else {})}
+            state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, **({'yp': True} if res == 'pending' else {})}
             if n % 25 == 0: A.rw_json(state_file, state)
+    done_ = {it['id'] for _, it in due}
+    for lid, it in sweep_:
+        if it['id'] in done_ or folder_mismatch(it): continue
+        m = it['media']['metadata']; ser = A.split_series_name(m.get('seriesName'), lib_series_names732(lid))
+        if ser:
+            tw = _same_twin(m, {}, by_title, {}, None)[0]
+            tws = A.split_series_name(tw[1]['media']['metadata'].get('seriesName'), lib_series_names732(tw[0])) if tw else None
+            if series_fix732(m.get('title'), author_list732(m.get('authorName')), ser, ctx732['idx'], ctx732['eb_counts'], tws, ctx732['only'])[0] is not None:
+                try: series_step732(lid, it, ctx732, dry, st)
+                except Exception as e: logging.warning(f"   📕 '{m.get('title')}': series fix failed ({type(e).__name__}: {e}) - again next run"); continue
+        if not dry: state.setdefault(it['id'], {})['sv'] = SERIES_VERSION732
     if not dry: A.rw_json(state_file, state)
     logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")
     return st
@@ -501,6 +533,21 @@ if __name__ == '__main__':
 
 # ---------------------------------------------------------------- F730 e-book-only series -> audiobook gaps
 AUDIO_HOSTS730 = {'german': ['api.audible.de'], 'english': ['api.audible.com', 'api.audible.co.uk']}
+
+
+RE_COMPANION730 = re.compile(r'(?i)\b(guide|journal|index|companion|cookbook|colou?ring|handbook|encyclopedia|atlas|art of)\b|^the world of\b')
+
+
+def only_series730(path):
+    """series_key set of the chain's list ebook_only_series.json (a list of names, of {'series'|'name': ...}, or a dict keyed by name)."""
+    from abs_series import series_key
+    d = A.rw_json(path, track=False) if os.path.exists(path) else None
+    if isinstance(d, dict): d = d.get('series') if isinstance(d.get('series'), list) else list(d)
+    out = set()
+    for x in d or []:
+        n = x if isinstance(x, str) else (x.get('series') or x.get('name') or '') if isinstance(x, dict) else ''
+        if n: out.add(series_key(n))
+    return out
 
 
 def ebook_series730(lib_items, audio_series_keys):
@@ -556,6 +603,10 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
     audio_asins = {((it.get('media') or {}).get('metadata') or {}).get('asin') for _, it in audio_items} - {None, ''}
     audio_titles = {(fold(((it.get('media') or {}).get('metadata') or {}).get('title')), surname((((it.get('media') or {}).get('metadata') or {}).get('authorName') or '').split(',')[0])) for _, it in audio_items}
     series = ebook_series730([(l, it) for l in ebook_ids for it in items(l)], audio_keys)
+    # the chain's checked list (2026-12-20: of 147 'e-book-only' series 12 were real - the rest were twins with a variant / junk series
+    # name): only its series; no list = no e-book series gaps
+    allowed = only_series730(os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json'))
+    series = {k: v for k, v in series.items() if series_key(k[1]) in allowed}
     out, st = [], {'series': len(series), 'no_audible': 0, 'unknown': 0}
     for (lid, name), books in sorted(series.items()):
         lang = max({b['lang'] for b in books}, key=[b['lang'] for b in books].count)
@@ -570,10 +621,153 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
         if not members: continue
         miss = MS.compare([], members, series_variant(name), lang.capitalize(), with_novellas)
         author = books[0].get('author')
-        miss = [m for m in miss if m.get('asin') not in audio_asins and (fold(m.get('title')), surname(author)) not in audio_titles]
+        miss = [m for m in miss if m.get('asin') not in audio_asins and (fold(m.get('title')), surname(author)) not in audio_titles
+                and not RE_COMPANION730.search(m.get('title') or '')]  # user: no companion books
         if miss:
             out.append({'lib': lid, 'series': name, 'author': author, 'language': lang.capitalize(), 'have': 0, 'have_ebooks': len(books),
                         'store': host.replace('api.', 'www.'), 'ebook_only': True, 'missing': miss})
     st['gaps'] = sum(len(x['missing']) for x in out); st['with_gaps'] = len(out)
     logging.info(f"📚 E-book-only series: {st}")
     return out, st
+
+
+# F732 (stage 3, 2026-12-20, the chain's list of 322 e-books whose series no audiobook series matches): the e-book's series in the
+# spelling of the audiobook series of the same author ('Jack Ryan' -> 'A Jack Ryan Novel (chronological order)', 'Death' -> 'Discworld:
+# Death', 'Alcatraz' -> 'Alcatraz versus the Evil Librarians'); the series of the e-book's audiobook twin when it carries another one
+# ('Malice' in 'Banished Lands' -> 'The Faithful and the Fallen' #1); junk series from the OPF removed ('Pulitzer Prize Winner',
+# 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
+# it, not on the chain's list of real e-book-only series) loses it
+SERIES_SOURCE732 = 'ebook_series732'
+SERIES_VERSION732 = 732  # state 'sv': the series fix ran on this book
+RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
+                               r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
+RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
+                                r'mystery|books?|universe|of|and|chronological|publication|reading|order)\b')
+
+
+def series_key732(n):
+    n = re.sub(r'\([^)]*\)', ' ', str(n or ''))
+    return re.sub(r'\s+', '', RE_SERIES_WORDS732.sub(' ', re.sub(r'\bvs\b', 'versus', fold(n))))
+
+
+def series_keys732(n):
+    """The name's key and the key of its part after the last ':' ('Discworld: Death' -> also 'death')."""
+    ks = {series_key732(n)}
+    if ':' in str(n or ''): ks.add(series_key732(str(n).rsplit(':', 1)[1]))
+    return {k for k in ks if len(k) >= 4}
+
+
+def author_list732(s):
+    """'A and B, C' (listing authorName) -> ['A', 'B', 'C']."""
+    return [a.strip() for p in str(s or '').split(', ') for a in re.split(r'\s+(?:and|&|und)\s+', p) if a.strip()]
+
+
+def lib_series_names732(lid):
+    if lid not in A.LIB_SERIES_NAMES: A.load_series_names(lid)
+    return A.LIB_SERIES_NAMES.get(lid)
+
+
+def audio_series_index732(audio_items):
+    """{author surname: {series name: number of audiobooks}} from the audiobook listings [(lib, item)] (names with recording labels left
+    out)."""
+    out = {}
+    for lid, it in audio_items:
+        m = (it.get('media') or {}).get('metadata') or {}
+        for sn, _ in A.split_series_name(m.get('seriesName'), lib_series_names732(lid)):
+            if not sn or RE_AUDIO_SUB.search(sn) or re.search(r'(?i)gesprochen|sprecher', sn): continue
+            for s_ in {surname(a) for a in author_list732(m.get('authorName'))}:
+                out.setdefault(s_, {})[sn] = out.get(s_, {}).get(sn, 0) + 1
+    return out
+
+
+def _audio_match732(name, surs, idx):
+    """The audiobook series (same author) that is this e-book series in another spelling: equal key, equal part after ':', or one key
+    containing the other (>= 7 letters). -> name or None (none / two different series)."""
+    ks = series_keys732(name)
+    if not ks: return None
+    hits = {}
+    for s_ in surs:
+        for an, cnt in (idx.get(s_) or {}).items():
+            if __import__('abs_series').umbrella_series692(an): continue  # never the bare franchise ('Star Wars')
+            # a franchise sub-series only in the same words ('Thrawn' is Legends' Thrawn Trilogy or the canon Thrawn - not guessed)
+            if __import__('abs_series').franchise_series692(an) and series_key732(an) != series_key732(name): continue
+            aks = series_keys732(an)
+            if ks & aks or any(min(len(k), len(a)) >= 7 and (k in a or a in k) for k in ks for a in aks): hits[an] = hits.get(an, 0) + cnt
+    if not hits: return None
+    same_ = [n for n in hits if n.lower() == str(name).lower()]  # 'Night Angel (Deutsch)' stays itself next to 'Night Angel'
+    if same_: return same_[0]
+    top = sorted(hits.items(), key=lambda x: (-x[1], x[0]))[0][0]
+    return top if all(series_keys732(n) & series_keys732(top) or series_key732(n) == series_key732(top) for n in hits) else None
+
+
+def _is_author_name732(name, authors):
+    f_ = fold(name).split()
+    for a in authors:
+        fa = fold(' '.join(reversed(str(a).split(', '))) if ',' in str(a) else a).split()
+        if f_ == fa or (f_ and fa and f_[-1] == fa[-1] and all(len(t) == 1 for t in f_[:-1]) and len(f_) > 1): return True
+    return False
+
+
+def only_names732(path):
+    """The series names on the chain's list ebook_only_series.json (same formats as only_series730)."""
+    d = A.rw_json(path, track=False) if os.path.exists(path) else None
+    if isinstance(d, dict): d = d.get('series') if isinstance(d.get('series'), list) else list(d)
+    return [x if isinstance(x, str) else (x.get('series') or x.get('name') or '') for x in d or [] if isinstance(x, (str, dict))]
+
+
+def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only_series=(), unsure_twin=False):
+    """-> (new series [(name, seq)] or None when nothing changes, [reasons]). series: [(name, seq)]; eb_counts: {series key: number of
+    e-books carrying it}; twin_series: the series [(name, seq)] of the e-book's sure audiobook twin (None = no twin)."""
+    if not series: return None, []
+    surs = {surname(x) for a in authors if a for x in author_list732(a)} - {''}
+    only_ = {series_key732(n) for n in only_series}
+    new, why = [], []
+    if twin_series:  # the twin's series wins when none of its series is the e-book's
+        tk = set().union(*({series_key732(n)} | series_keys732(n) for n, _ in twin_series))
+        if not any(({series_key732(n)} | series_keys732(n)) & tk or _audio_match732(n, surs, idx) in {t for t, _ in twin_series} for n, _ in series):
+            return list(twin_series), [f"series {', '.join(n for n, _ in series)} -> the audiobook twin's {', '.join(n for n, _ in twin_series)}"]
+    for name, seq in series:
+        if RE_SERIES_JUNK732.search(name) or (_is_author_name732(name, authors) and fold(name) not in fold(title)):
+            why.append(f"junk series '{name}' removed"); continue
+        if __import__('abs_series').umbrella_series692(name): new.append((name, seq)); continue  # 'Star Wars' next to its sub-series stays
+        best = _audio_match732(name, surs, idx)
+        if best:
+            if best != name: why.append(f"'{name}' -> audiobook spelling '{best}'")
+            if (m_ := re.search(r'\s0*(\d+)$', name)) and series_key732(name[:m_.start()]) == series_key732(best): seq = m_.group(1)  # 'Guild Mage 06' #1
+            new.append((best, seq)); continue
+        k_ = series_key732(name)
+        t_ = re.sub(r'(?i)^\s*book\s*\d+\s*-\s*|,?\s*\d+\s+of\s+\d+\s*$', '', str(title or ''))
+        t_ = re.split(r'\s*(?::|\s-\s)\s*', t_)[0]
+        if num(seq) in ('', '1', '0') and eb_counts.get(k_, 0) <= 1 and k_ and k_ not in only_ and not twin_series and not unsure_twin \
+           and k_ == series_key732(t_) and not re.search(r'(?i)\b(?:vol(?:ume)?|book|band|teil|part)\.?\s*\d', str(title or '')):
+            why.append(f"single novel '{name}' is no series - removed"); continue
+        new.append((name, seq))
+    seen_ = {}
+    for n, q in new:  # one entry per series (the numbered one)
+        if n not in seen_ or (num(q) and not num(seen_[n])): seen_[n] = q
+    new = [(n, seen_[n]) for n in dict.fromkeys(n for n, _ in new)]
+    if [(n, num(q)) for n, q in new] == [(n, num(q)) for n, q in series]: return None, why
+    return new, why
+
+
+def series_step732(lid, it, ctx, dry, st):
+    """Stage 3 for one e-book (fresh metadata): F732 series fix. ctx: {'idx', 'eb_counts', 'by_title', 'only'}. -> True when written."""
+    f_ = full(it['id']); em = f_['media']['metadata']
+    locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+    if {'lock_all', 'lock_series'} & locks: return False
+    series = [(s.get('name'), str(s.get('sequence') or '')) for s in em.get('series') or [] if s.get('name')]
+    if not series: return False
+    tws = None
+    unsure_ = False
+    tw = _same_twin({'title': em.get('title'), 'authorName': ', '.join(a.get('name') or '' for a in em.get('authors') or [])}, {}, ctx['by_title'], {}, None)[0]
+    if tw:
+        am = full(tw[1]['id'])['media']['metadata']
+        if same_book(em, am)[0]: tws = [(s.get('name'), str(s.get('sequence') or '')) for s in am.get('series') or [] if s.get('name')]
+        else: unsure_ = True
+    new, why = series_fix732(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], series, ctx['idx'],
+                             ctx['eb_counts'], tws, ctx['only'], unsure_)
+    if new is None: return False
+    logging.info(f"   📕 '{em.get('title')}': series {'; '.join(why)}")
+    st['series'] = st.get('series', 0) + 1
+    up = {'series': [{'name': n, 'sequence': q or None} for n, q in new]}
+    return bool(A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, SERIES_SOURCE732)) and not dry
