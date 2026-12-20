@@ -82,3 +82,26 @@ def test_run_task_due_selection(monkeypatch, tmp_path):
     assert ('twin', 'yp') not in seen                       # year pending only: no twin step again
     s = A.rw_json(sf)
     assert s['new'].get('yp') and not s['yp'].get('yp')     # the year waits / was done
+
+
+def test_folder_mismatch():
+    it = lambda path, t, rel='': {'path': path, 'relPath': rel, 'media': {'metadata': {'title': t}}}
+    assert E.folder_mismatch(it('/data/media/books/ebooks/Tolkien, J.R.R/Middle Earth/1 - The Hobbit', 'Season of Storms'))
+    assert E.folder_mismatch(it('/data/media/books/ebooks/pirateaba/The Wandering Inn (Web)/4 - The Wandering Inn Volume 4', 'Storm Front'))
+    assert not E.folder_mismatch(it('/data/media/books/ebooks/Tolkien, J.R.R/Middle Earth/1 - The Hobbit', 'The Hobbit, or There and Back Again'))
+    assert not E.folder_mismatch(it('/data/media/books/ebooks/Reki Kawahara/Sword Art Online/10 - Sword Art Online 10', 'Sword Art Online 10: Alicization Running'))
+    assert not E.folder_mismatch(it('/data/media/books/ebooks/Robert Blaise/1% Lifesteal/05 - 1% Lifesteal (Volume 5) A LitRPG Adventure', '1% Lifesteal: A LitRPG Adventure'))
+
+
+def test_file_faults_same_file_twice():
+    it = lambda i, path, size, added: {'id': i, 'path': path, 'size': size, 'addedAt': added, 'media': {'metadata': {'title': i, 'authorName': 'Robert Blaise'}}}
+    base = '/data/media/books/ebooks/Robert Blaise/1% Lifesteal/'
+    day = 86400000
+    ff = E.file_faults([('L', it('b1', base + '01 - 1% Lifesteal', 2661139, 1 * day)), ('L', it('b5', base + '05 - 1% Lifesteal (Volume 5)', 2661139, 30 * day)),
+                        ('L', it('b2', base + '02 - 1% Lifesteal, Volume 2', 999999, 30 * day))])
+    assert list(ff) == ['L_b5'] and ff['L_b5']['kind'] == 'ebook_wrong_file' and '01 - 1% Lifesteal' in ff['L_b5']['reason']
+    fp = '/data/media/books/ebooks/Kanata Yanagino/The Faraway Paladin/'   # copied together: both wrong
+    ff = E.file_faults([('L', it('p1', fp + '03.1 - Primus', 33786368, 30 * day)), ('L', it('p2', fp + '03.2 - Secundus', 33786368, 30 * day + 1000))])
+    assert set(ff) == {'L_p1', 'L_p2'}
+    # same size, other author: no fault
+    assert not E.file_faults([('L', it('x', '/data/media/books/ebooks/A/S/1 - X', 422380, 1)), ('L', it('y', '/data/media/books/ebooks/B/T/4 - Y', 422380, 2))])

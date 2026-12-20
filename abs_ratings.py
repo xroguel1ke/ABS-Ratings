@@ -148,6 +148,7 @@ EBOOK_PER_RUN = int(os.getenv('EBOOK_PER_RUN', '300') or 300)
 
 # DATA_DIR: where history, caches, logs and reports live (the container sets it to /config).
 SCRIPT_DIR = os.getenv('DATA_DIR') or os.path.dirname(os.path.abspath(__file__))
+EBOOK_FAULTS_FILE = os.path.join(SCRIPT_DIR, 'ebook_faults.json')  # F729b: e-book wrong copies (ebook_meta.file_faults) -> review.json orders
 LOG_DIR = os.path.join(SCRIPT_DIR, "logs")
 REPORT_DIR = os.path.join(SCRIPT_DIR, "reports")
 HISTORY_FILE = os.path.join(SCRIPT_DIR, "rating_history.json")
@@ -4404,6 +4405,13 @@ def export_review():
                 out[k].update(kind='incomplete', reason=why_, fix='download')
             if not any(e.get('reason') == why_ for e in out[k]['review']):
                 out[k]['review'].append({'kind': 'incomplete', 'reason': why_, 'candidate': 'broken_audio'})
+        # F729b (user 2026-12-20: 'gibt abs ratings solche fehler an shelfhound weiter ... automatisch ohne dich'): an e-book volume that holds
+        # another volume's file is a download order of its own kind ('ebook_wrong_file', media 'ebook': the chain loads the E-BOOK, never the audiobook)
+        if EBOOK_LIBRARY_IDS:
+            for k, v in (rw_json(EBOOK_FAULTS_FILE, track=False) or {}).items():
+                if k not in out and isinstance(v, dict):
+                    out[k] = dict(v, fix='download', updated=v.get('since'), narrators=[], asin=None,
+                                  review=[{'kind': v.get('kind'), 'reason': v.get('reason'), 'candidate': 'ebook'}])
         rw_json(REVIEW_EXPORT_FILE, out)
 
 def redownload_clear(key, kinds=None):

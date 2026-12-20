@@ -226,6 +226,45 @@ def hc_same_book(eb, hc):
 
 
 
+def _words(t): return {w for w in fold(t).split() if len(w) > 2 and not w.isdigit()}
+
+
+def folder_mismatch(it):
+    """Review 2026-12-20 (user: Faraway Paladin twice, 1% Lifesteal 5 holds book 1): ABS can show ANOTHER book's metadata on an item
+    ('1 - The Hobbit/The Hobbit.epub' titled 'Season of Storms'). The e-book's title must share a word with its folder, its series folder
+    or its file name - else nothing is taken (neither audiobook twin nor Hardcover: both would follow the wrong title). -> reason or ''."""
+    parts = str(it.get('path') or '').rstrip('/').split('/')
+    ref = _words(re.sub(r'^[\d.]+(?:-[\d.]+)? - ', '', parts[-1])) | (_words(parts[-2]) if len(parts) > 5 else set()) | _words(os.path.splitext(os.path.basename(str(it.get('relPath') or '')))[0])
+    t = (it.get('media') or {}).get('metadata', {}).get('title') or ''
+    tw = _words(t)
+    if not tw or not ref or tw & ref: return ''
+    return f"title '{t[:60]}' does not fit its folder '{parts[-1][:60]}'"
+
+
+def file_faults(lib_items, now_iso=''):
+    """Review 2026-12-20 (user: '1% Lifesteal book 5 mit book 1 drin', Faraway Paladin 3.1 = 3.2): one file in two volume folders of the
+    same author = a wrong copy. Same size (> 50 kB) under the same author folder: the copies added within 10 min of the newest are wrong
+    (an older copy is the original; copied together = all wrong). -> {key: download order for the chain (kind 'ebook_wrong_file')}."""
+    groups = {}
+    for lid, it in lib_items:
+        sz, parts = it.get('size') or 0, str(it.get('path') or '').rstrip('/').split('/')
+        if sz > 50000 and len(parts) > 2: groups.setdefault((lid, sz, '/'.join(parts[:-2]) if len(parts) > 6 else '/'.join(parts[:-1])), []).append((lid, it))
+    out = {}
+    for (lid, _, _), g in groups.items():
+        if len(g) < 2: continue
+        g.sort(key=lambda x: x[1].get('addedAt') or 0)
+        newest = g[-1][1].get('addedAt') or 0
+        bad = [x for x in g if newest - (x[1].get('addedAt') or 0) <= 600000]
+        if len(bad) == len(g) and len(g) > 1 and (g[-1][1].get('addedAt') or 0) - (g[0][1].get('addedAt') or 0) > 600000: bad = g[1:]
+        for l_, it in bad:
+            others = [x[1]['path'].rstrip('/').split('/')[-1] for x in g if x[1]['id'] != it['id']]
+            m = (it.get('media') or {}).get('metadata') or {}
+            out[f"{l_}_{it['id']}"] = {'item_id': it['id'], 'title': m.get('title'), 'authors': [a for a in str(m.get('authorName') or '').split(', ') if a],
+                                      'path': it.get('path'), 'media': 'ebook', 'kind': 'ebook_wrong_file', 'since': now_iso,
+                                      'reason': f"the same file as '{'; '.join(others)[:120]}' - another volume: load this volume's e-book"}
+    return out
+
+
 def _same_twin(m, audio, by_title, links, path):
     tw = audio.get(links.get(path, '')); how = 'plan'
     if not tw:
@@ -303,14 +342,25 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     A = mod
     st, now = {'due': 0, 'done': 0}, int(time.time() * 1000)
     state = A.rw_json(state_file) or {}
-    due = []
+    due, all_, listed = [], [], set()
     for lid in lib_ids:
         try: its = items(lid)
         except Exception as e: logging.warning(f"E-book library {lid}: listing failed ({type(e).__name__}) - skipped"); continue
+        listed.add(lid); all_ += [(lid, it) for it in its]
         for it in its:
             s_ = state.get(it['id']) or {}
             if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or now - s_.get('t', 0) > refresh_days * 86400000:
                 due.append((lid, it))
+    if listed == set(lib_ids):  # wrong copies -> the chain's order list (review.json, export_review); only from complete listings
+        ff_ = file_faults(all_, time.strftime('%Y-%m-%d %H:%M'))
+        old_ = A.rw_json(A.EBOOK_FAULTS_FILE) or {}
+        for k_, v_ in ff_.items(): v_['since'] = (old_.get(k_) or {}).get('since') or v_['since']
+        if not dry: A.rw_json(A.EBOOK_FAULTS_FILE, ff_)
+        st['wrong_files'] = len(ff_)
+        for k_ in ff_: state.pop(k_.split('_', 1)[-1], None)
+        due = [x for x in due if f"{x[0]}_{x[1]['id']}" not in ff_]
+        for k_, v_ in ff_.items():
+            if k_ not in old_: logging.warning(f"   📕 '{v_['title']}': {v_['reason']} -> download order for the chain")
     st['due'] = len(due)
     if not due: logging.info("📕 E-books: nothing due"); return st
     due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('t', 0)))  # new books first
@@ -327,6 +377,11 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     for n, (lid, it) in enumerate(due, 1):
         if A.HARDCOVER_ENABLED and A.HC_STATE.get('disabled'):
             logging.info(f"📕 E-books: Hardcover stopped ({A.HC_STATE['disabled']}) - the other {len(due) - n + 1} books follow next run"); break
+        if (mm_ := folder_mismatch(it)):
+            logging.warning(f"   📕 skipped: {mm_} - ABS shows another book's metadata (rescan the item in ABS)")
+            st['folder_mismatch'] = st.get('folder_mismatch', 0) + 1
+            if not dry: state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'mm': True}
+            continue
         try:
             yp_only = (state.get(it['id']) or {}).get('yp') and (it.get('updatedAt') or 0) <= state[it['id']].get('t', 0)
             if not yp_only: twin_step(lid, it, audio, by_title, links, journal, dry, st)
