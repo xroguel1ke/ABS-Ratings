@@ -898,63 +898,81 @@ def fields_step733(lid, it, dry, st):
 
 
 # F734 (stage 4, 2026-12-20: 866 e-books without a sure Hardcover match, 505 without a description): the first-publication year step
-# (Wikidata / Open Library, F690) runs for them too, and an EMPTY description comes from Google Books - identity only (no ratings), sure
-# match only (title core + author surname + language), at most GB_PER_RUN live requests per run, answers cached (GB_CACHE734).
-GB_URL = 'https://www.googleapis.com/books/v1/volumes'
-GB_SOURCE734 = 'ebook_gb734'
-GB_PER_RUN, GB_GAP, GB_DAYS = 150, 1.5, 60
-_GB = {'live': 0, 'last': 0.0, 'stopped': None}
+# (Wikidata / Open Library, F690) runs for them too, and an EMPTY description comes from Open Library (the work's description) - identity
+# only (no ratings), sure match only (title core + author surname + language), at most OL_PER_RUN live requests per run, answers cached.
+# (Google Books was tried first: without an own API key its shared daily quota is used up - HTTP 429 on the first request.)
+OL_SEARCH, OL_BASE = 'https://openlibrary.org/search.json', 'https://openlibrary.org'
+DESC_SOURCE734 = 'ebook_ol734'
+OL_PER_RUN, OL_GAP, OL_DAYS = 200, 3.0, 60
+_OL734 = {'live': 0, 'last': 0.0, 'stopped': None, 'cache': None}
 
 
-def gb_pick734(items, title, authors, lang):
-    """The sure Google Books volume of the book -> description or None."""
+def ol_pick734(docs, title, authors, lang):
+    """The sure Open Library work of the book -> its key ('/works/OL..W') or None."""
     ct, surs = core_title(clean_search_title(title)), {surname(x) for a in authors for x in author_list732(a)} - {''}
-    for v in items or []:
-        vi = v.get('volumeInfo') or {}
-        vt = core_title(vi.get('title'))
+    for d in docs or []:
+        vt = core_title(d.get('title'))
         if not ct or not vt or (vt != ct and difflib.SequenceMatcher(None, vt, ct).ratio() < 0.92): continue
-        if not surs & {surname(a) for a in vi.get('authors') or []}: continue
-        if lang and vi.get('language') and lang_of(vi['language']) != lang: continue
-        d = re.sub(r'<[^>]+>', ' ', str(vi.get('description') or '')).strip()
-        if len(d) >= 80 and not RE_AUDIO_TEXT.search(d): return re.sub(r'\s+', ' ', d)
+        if not surs & {surname(a) for a in d.get('author_name') or []}: continue
+        ls = {lang_of(x) for x in d.get('language') or []} - {''}
+        if lang and ls and lang not in ls: continue
+        if d.get('key'): return d['key']
     return None
 
 
-def gb_description734(key, title, authors, lang):
-    if _GB.get('cache') is None: _GB['cache'] = A.rw_json(os.path.join(A.SCRIPT_DIR, 'gb_cache734.json'), track=False) or {}
-    cache = _GB['cache']
-    e = cache.get(key)
-    if e and time.time() - e.get('ts', 0) < GB_DAYS * 86400: return e.get('desc')
-    if _GB['stopped'] or _GB['live'] >= GB_PER_RUN: return None
+def ol_text734(w):
+    d = w.get('description') if isinstance(w, dict) else None
+    d = d.get('value') if isinstance(d, dict) else d
+    d = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', str(d or ''))).strip()
+    d = re.split(r'\s-{3,}\s|\s\*\*\s|\(\[source\]', d)[0].strip()  # OL appends '----------' link lists / sources
+    return d if len(d) >= 80 and not RE_AUDIO_TEXT.search(d) else None
+
+
+def _ol_get734(url, params=None):
+    if _OL734['stopped'] or _OL734['live'] >= OL_PER_RUN: return None, False
     import requests
-    wait = GB_GAP - (time.time() - _GB['last'])
+    wait = OL_GAP - (time.time() - _OL734['last'])
     if wait > 0: time.sleep(wait)
-    _GB['live'] += 1
-    q = f'intitle:"{clean_search_title(title)}" inauthor:"{surname(authors[0]) if authors else ""}"'
+    _OL734['live'] += 1
     try:
-        r = requests.get(GB_URL, params={'q': q, 'maxResults': 10, 'printType': 'books'},
-                         headers={'User-Agent': 'abs-ratings/1.0 (audiobook metadata tool)'}, timeout=30)
+        r = requests.get(url, params=params, headers={'User-Agent': 'abs-ratings/1.0 (audiobook metadata tool)'}, timeout=30)
     except requests.RequestException as e_:
-        logging.info(f"        ℹ️ Google Books: no answer ({type(e_).__name__}) - asked again later"); return None
-    finally: _GB['last'] = time.time()
-    if r.status_code in (403, 429):
-        _GB['stopped'] = f"HTTP {r.status_code}"; logging.info(f"        ℹ️ Google Books paused for this run (HTTP {r.status_code})"); return None
-    if r.status_code != 200: return None
-    try: d = gb_pick734(r.json().get('items'), title, authors, lang)
-    except ValueError: return None
-    cache[key] = {'ts': int(time.time()), 'desc': d}
-    A.rw_json(os.path.join(A.SCRIPT_DIR, 'gb_cache734.json'), cache)
+        logging.info(f"        ℹ️ Open Library: no answer ({type(e_).__name__}) - asked again later"); return None, False
+    finally: _OL734['last'] = time.time()
+    if r.status_code in (403, 429) or r.status_code >= 500:
+        _OL734['stopped'] = f"HTTP {r.status_code}"; logging.info(f"        ℹ️ Open Library descriptions paused for this run (HTTP {r.status_code})")
+        return None, False
+    try: return (r.json() if r.status_code == 200 else None), True
+    except ValueError: return None, False
+
+
+def ol_description734(key, title, authors, lang):
+    if _OL734['cache'] is None: _OL734['cache'] = A.rw_json(os.path.join(A.SCRIPT_DIR, 'ol_desc_cache734.json'), track=False) or {}
+    cache = _OL734['cache']
+    e = cache.get(key)
+    if e and time.time() - e.get('ts', 0) < OL_DAYS * 86400: return e.get('desc')
+    s_, ok = _ol_get734(OL_SEARCH, {'title': clean_search_title(title) or title, 'author': surname(authors[0]) if authors else '',
+                                    'fields': 'key,title,author_name,language', 'limit': 10})
+    if not ok: return None
+    wk = ol_pick734((s_ or {}).get('docs'), title, authors, lang)
+    d = None
+    if wk:
+        w, ok = _ol_get734(f"{OL_BASE}{wk}.json")
+        if not ok: return None
+        d = ol_text734(w)
+    cache[key] = {'ts': int(time.time()), 'desc': d, 'work': wk}
+    A.rw_json(os.path.join(A.SCRIPT_DIR, 'ol_desc_cache734.json'), cache)
     return d
 
 
 def no_hc734(key, iid, em, tags, title, authors, st):
-    """An e-book without a sure Hardcover match: empty description from Google Books, the year from Wikidata / Open Library."""
+    """An e-book without a sure Hardcover match: empty description from Open Library, the year from Wikidata / Open Library."""
     if 'lock_description' not in tags and not A.strip_rating_block(em.get('description') or '').strip() and title and authors:
-        d = gb_description734(key, title, authors, lang_of(em.get('language')))
+        d = ol_description734(key, title, authors, lang_of(em.get("language")))
         if d:
             nd = A.build_description(d, {}, A.parse_rating_block(em.get('description') or ''))
-            if nd and A.abs_update(iid, key, title, {'description': nd}, em, GB_SOURCE734):
-                logging.info(f"   📕 '{title}': description from Google Books"); st['gb_desc'] = st.get('gb_desc', 0) + 1
+            if nd and A.abs_update(iid, key, title, {"description": nd}, em, DESC_SOURCE734):
+                logging.info(f"   📕 '{title}': description from Open Library"); st["ol_desc"] = st.get("ol_desc", 0) + 1
     if A.YS._STATE.get('stopped'): return 'pending'
     A.year690(iid, key, title, dict(em), tags, A.year690_titles(title, title.split(':')[0].strip()), authors, None, None, True)
     return None
