@@ -105,3 +105,7 @@ def test_file_faults_same_file_twice():
     assert set(ff) == {'L_p1', 'L_p2'}
     # same size, other author: no fault
     assert not E.file_faults([('L', it('x', '/data/media/books/ebooks/A/S/1 - X', 422380, 1)), ('L', it('y', '/data/media/books/ebooks/B/T/4 - Y', 422380, 2))])
+
+    # standalone books (no series folder) of two authors with the same size: no fault; one author's standalone twice: fault
+    assert not E.file_faults([('L', it('s1', '/data/media/books/ebooks/A/Alone', 500000, 1)), ('L', it('s2', '/data/media/books/ebooks/B/Other', 500000, 2))])
+    assert E.file_faults([('L', it('k1', '/data/media/books/ebooks/Stephen King/Everything\'s Eventual', 500000, 1)), ('L', it('k2', '/data/media/books/ebooks/Stephen King/Blood and Smoke', 500000, 30 * 86400000))])

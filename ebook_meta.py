@@ -248,7 +248,10 @@ def file_faults(lib_items, now_iso=''):
     groups = {}
     for lid, it in lib_items:
         sz, parts = it.get('size') or 0, str(it.get('path') or '').rstrip('/').split('/')
-        if sz > 50000 and len(parts) > 2: groups.setdefault((lid, sz, '/'.join(parts[:-2]) if len(parts) > 6 else '/'.join(parts[:-1])), []).append((lid, it))
+        # the AUTHOR folder: the one after the library folder (/data/media/books/<library>/<author>/...); a standalone book has no series folder
+        root_ = next((i for i, x in enumerate(parts) if x in ('ebooks', 'non_fiction_books') and i + 2 < len(parts)), None)
+        auth_ = '/'.join(parts[:root_ + 2]) if root_ is not None else '/'.join(parts[:-1])
+        if sz > 50000 and len(parts) > 2: groups.setdefault((lid, sz, auth_), []).append((lid, it))
     out = {}
     for (lid, _, _), g in groups.items():
         if len(g) < 2: continue
