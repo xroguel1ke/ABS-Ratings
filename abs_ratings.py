@@ -4530,6 +4530,21 @@ def save_reports():
 
 TASK_FAILED = set()  # F339: library tasks that crashed in this run (run summary = error)
 
+PUSH_ONCE_FILE = os.path.join(SCRIPT_DIR, 'push_once.json')
+PUSH_ONCE_HOURS = 24.0
+
+def push_once725(sub, icon, head, body, now=None):
+    """F725 (user 2026-12-20 'SO WENIG BENACHRICHTIGUNGEN WIE MOEGLICH': 2 phone pushes 'Start failed' in 10 min - the ABS backup was too
+    big, every run of the hour failed again): the SAME problem (subject + header + text without numbers) reaches the phone once per 24 h;
+    a repeat within that time is 'normal' (web UI only, marked 'again'). -> (subject, icon)."""
+    now = time.time() if now is None else now
+    k = re.sub(r'\d+', '#', f"{sub}|{head}|{body}")[:300]
+    st = rw_json(PUSH_ONCE_FILE) or {}
+    st = {k_: t_ for k_, t_ in st.items() if isinstance(t_, (int, float)) and now - t_ < PUSH_ONCE_HOURS * 3600}
+    if k in st: return f"{sub} (again - phone push already sent)", 'normal'
+    st[k] = now; rw_json(PUSH_ONCE_FILE, st)
+    return sub, icon
+
 def write_env_file(log_file, start_time, error=None):
     dur = f"{int((datetime.now() - start_time).total_seconds() // 60)}m {int((datetime.now() - start_time).total_seconds() % 60)}s"
     if error: sub, icon, head = "ABS Ratings: Start failed ❌", "alert", "Error"
@@ -4555,7 +4570,8 @@ def write_env_file(log_file, start_time, error=None):
     if NEW_VOLUMES: body += f" | 📚 New volumes of your series: {', '.join(NEW_VOLUMES[:5])}{' …' if len(NEW_VOLUMES) > 5 else ''}"
     if DRY_RUN: body += " | DRY RUN"
     if error: body = error.replace("'", "")
-    
+    if icon in ('alert', 'warning') and not DRY_RUN: sub, icon = push_once725(sub, icon, head, body)
+
     try:
         with open(ENV_OUTPUT_FILE, 'w', encoding='utf-8') as f:
             f.write(f"ABS_SUBJECT='{sub}'\nABS_ICON='{icon}'\nABS_HEADER='{head}'\nABS_DURATION='{dur}'\nABS_REPORT_BODY='{body}'\nABS_LOG_FILE='{os.path.basename(log_file)}'\n")
@@ -17695,7 +17711,7 @@ def main():
             rw_json(RESULTS_FILE, RESULTS)
         return
     if ABS_BACKUP and not DRY_RUN and not create_abs_backup():
-        return fail_early(log_file, start_time, "ABS backup failed - nothing was written. Check ABS: Settings -> Backups (backup path, disk space) or set ABS_BACKUP=false to run without a backup.")
+        return fail_early(log_file, start_time, "ABS backup failed - nothing was written. Check ABS: Settings -> Backups (maximum backup size - the library grew -, backup path, disk space) or set ABS_BACKUP=false to run without a backup.")
     if REWRITE_RATING_SYMBOLS:
         rewrite_symbols_pass()
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
