@@ -218,3 +218,31 @@ def test_f732_number_from_name_and_unsure_twin(monkeypatch):
     assert E.series_fix732('The Lady of Winter', ['Thomas Mays'], [('Guild Mage 06', '1')], idx, {})[0] == [('Guild Mage', '6')]
     # an audiobook of that title exists but is not surely the same book: the self-named series is not removed
     assert E.series_fix732("Howl's Moving Castle", ['Diana Wynne Jones'], [("Howl's Moving Castle", '1')], {}, {}, None, (), True)[0] is None
+
+
+def test_f732_twin_without_series():  # Piranesi carried 'Battlemage Farmer #3' from a mixed-up OPF; its Audible twin has no series
+    assert E.series_fix732('Piranesi', ['Susanna Clarke'], [('Battlemage Farmer', '3')], {}, {}, [])[0] == []
+    assert E.series_fix732('Piranesi', ['Susanna Clarke'], [('Battlemage Farmer', '3')], {}, {}, None)[0] is None   # no twin: kept
+    assert E.series_fix732('The Sword of Kaigen: A Theonite War Story', ['M. L. Wang'], [('Theonite War', '1')], {}, {}, [])[0] is None  # named in the title
+
+
+def test_f733_fields_from_folder():
+    ref = lambda p: E.folder_ref733({'path': '/data/media/books/ebooks/' + p})
+    assert ref('Naomi Novik/Temeraire/05 - Victory of Eagles') == ('Naomi Novik', 'Victory of Eagles')
+    assert ref('Kal, Ivan/Infinite Realm/6 - The Runesmith') == ('Ivan Kal', 'The Runesmith')
+    assert ref('Lone File.epub') is None
+    f = lambda t, a, p: E.fields_fix733(t, a, ref(p))[0]
+    # title and author swapped by a file-name import
+    assert f('(eng) Naomi Novik - Temeraire 05', ['Victory of Eagles'], 'Naomi Novik/Temeraire/05 - Victory of Eagles') == \
+        {'title': 'Victory of Eagles', 'authors': ['Naomi Novik']}
+    assert f('Magic Bites kd-1', ['Ilona  Andrews'], 'Ilona Andrews/Kate Daniels/01 - Magic Bites') == {'title': 'Magic Bites', 'authors': ['Ilona Andrews']}
+    assert f('The Tiger and the Wolf', ['kindle@netgalley.com'], 'Adrian Tchaikovsky/Echoes of the Fall/01 - The Tiger and the Wolf') == \
+        {'authors': ['Adrian Tchaikovsky']}
+    assert f('The Kite Runner Khaled Hosseini', ['Khaled Hosseini'], 'Khaled Hosseini/The Kite Runner') == {'title': 'The Kite Runner'}
+    assert f("Allan's Wife, by H. Rider Haggard", ['H. Rider Haggard'], "H. Rider Haggard/Allan Quatermain/03 - Allan's Wife") == {'title': "Allan's Wife"}
+    assert f('The Three-Body Problem', ['Liu Cixin'], "Cixin Liu/Remembrance of Earth's Past/1 - The Three-Body Problem") == {'authors': ['Cixin Liu']}
+    assert f('Rama Revealed', ['Arthur C. Clarke;Gentry Lee'], 'Arthur C. Clarke/Rama/04 - Rama Revealed') == {'authors': ['Arthur C. Clarke', 'Gentry Lee']}
+    # real co-authors and other credits stay; clean titles stay
+    assert f('Annihilation', ['Philip Athans'], "R. A. Salvatore/War of the Spider Queen/04 - Annihilation") == {}
+    assert f('Crown of Midnight', ['Sarah J. Maas'], 'Sarah J Mass/Throne of Glass/02 - Crown of Midnight') == {}
+    assert f('The Hobbit', ['J. R. R. Tolkien'], 'Tolkien, J.R.R/Middle Earth/1 - The Hobbit') == {}

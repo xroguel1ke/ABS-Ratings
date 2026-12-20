@@ -466,6 +466,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     for n, (lid, it) in enumerate(due, 1):
         if A.HARDCOVER_ENABLED and A.HC_STATE.get('disabled'):
             logging.info(f"📕 E-books: Hardcover stopped ({A.HC_STATE['disabled']}) - the other {len(due) - n + 1} books follow next run"); break
+        try: fields_step733(lid, it, dry, st)  # F733 first: the folder's title / author for file junk (then the twin is found)
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': field repair failed ({type(e).__name__}: {e})")
         if (mm_ := folder_mismatch(it)) and repair_from_opf731(lid, it, dry):
             st['opf_repaired'] = st.get('opf_repaired', 0) + 1; mm_ = ''
         if mm_:
@@ -488,7 +490,10 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             if n % 25 == 0: A.rw_json(state_file, state)
     done_ = {it['id'] for _, it in due}
     for lid, it in sweep_:
-        if it['id'] in done_ or folder_mismatch(it): continue
+        if it['id'] in done_: continue
+        try: fields_step733(lid, it, dry, st)
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': field repair failed ({type(e).__name__}: {e}) - again next run"); continue
+        if folder_mismatch(it): continue
         m = it['media']['metadata']; ser = A.split_series_name(m.get('seriesName'), lib_series_names732(lid))
         if ser:
             tw = _same_twin(m, {}, by_title, {}, None)[0]
@@ -638,7 +643,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 732  # state 'sv': the series fix ran on this book
+SERIES_VERSION732 = 733  # state 'sv': the stage-3 fixes (F733 fields, F732 series) ran on this book (733: fields added)
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -736,6 +741,8 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
             if (m_ := re.search(r'\s0*(\d+)$', name)) and series_key732(name[:m_.start()]) == series_key732(best): seq = m_.group(1)  # 'Guild Mage 06' #1
             new.append((best, seq)); continue
         k_ = series_key732(name)
+        if twin_series == [] and k_ and k_ not in only_ and k_ not in series_key732(title):  # Piranesi 'Battlemage Farmer #3': the sure (Audible) twin has no series
+            why.append(f"'{name}' removed - the audiobook twin has no series and no audiobook series of the author is it"); continue
         t_ = re.sub(r'(?i)^\s*book\s*\d+\s*-\s*|,?\s*\d+\s+of\s+\d+\s*$', '', str(title or ''))
         t_ = re.split(r'\s*(?::|\s-\s)\s*', t_)[0]
         if num(seq) in ('', '1', '0') and eb_counts.get(k_, 0) <= 1 and k_ and k_ not in only_ and not twin_series and not unsure_twin \
@@ -771,3 +778,120 @@ def series_step732(lid, it, ctx, dry, st):
     st['series'] = st.get('series', 0) + 1
     up = {'series': [{'name': n, 'sequence': q or None} for n, q in new]}
     return bool(A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, SERIES_SOURCE732)) and not dry
+
+
+# F733 (stage 3, 2026-12-20: 73 e-books with file junk in title / author - '(eng) Naomi Novik - Temeraire 05' titled with the real title
+# 'Victory of Eagles' in the AUTHOR field, 'kindle@netgalley.com', 'authors_sort', 'Magic Bites kd-1', 'Night Angel Nemesis
+# (9780316554916)', 'CR!HMW3...azw'): the item folder (Author/Series/NN - Title, made by the chain from the audiobook) is the reference.
+# A broken title is cleaned when the cleaned title is the folder's, else the folder title is taken; an author that shares no name with
+# the author folder (or carries junk) becomes the folder's author. Afterwards the twin / Hardcover steps work on the clean values.
+FIELDS_SOURCE733 = 'ebook_fields733'
+FIELDS_VERSION733 = 733
+RE_BAD_TITLE733 = re.compile(r'(?i)^\(eng\)|microsoft word|\.(?:epub|mobi|azw3?|pdf|rtf|docx?)\b|^cr!|\(v\d[\d.]*\)|\((?:retail|mobi|epub)\)|'
+                             r'\(\d{10,13}\)|\s[a-z]{2,4}-\d{1,3}$|\((?:[a-z0-9-]+\.)+(?:cc|com|org|net|ru)\)|\s/\s*ebook\b|\sebook$|'
+                             r'[a-z0-9]_[a-z0-9]|^\d+\)\s')
+RE_BAD_AUTHOR733 = re.compile(r'(?i)@|\belib\b|^(?:star wars|warhammer[\w ]*|lucasfilm[\w ]*)$|\.(?:cc|com|net|org)\b|microsoft word|authors?_sort|^<?unknown>?$|\(v\d|\[[^\]]*\]|calibre|'
+                              r'\(\d{4}\)|\(mobi\)|^star wars$')
+
+
+def folder_ref733(it):
+    """(author, title) from the item folder, or None when the path is no Author/.../Title folder."""
+    parts = str(it.get('path') or '').rstrip('/').split('/')
+    root_ = next((i for i, p in enumerate(parts) if p in ('ebooks', 'non_fiction_books')), None)
+    if root_ is None or len(parts) - root_ < 3: return None
+    au = parts[root_ + 1].strip()
+    if re.fullmatch(r"[^,]+,\s*[^,]+", au): au = ' '.join(reversed([x.strip() for x in au.split(',', 1)]))  # 'Kal, Ivan' -> 'Ivan Kal'
+    au = re.sub(r'(?<=\b[A-Z])\.(?=[A-Z])', '. ', re.sub(r'\.$', '', au) if re.search(r'\b[A-Z]\.[A-Z]$', au) else au)  # 'J.R.R' stays
+    t = re.sub(r'^[\d.]+(?:-[\d.]+)? - ', '', parts[-1]).strip()
+    t = re.sub(r'_ ', ': ', t).replace('_', ' ').strip()
+    return (au, t) if au and t else None
+
+
+def clean_title733(t):
+    t = str(t or '')
+    t = re.sub(r'(?i)\s*\((?:v\d[\d.]*|retail|mobi|epub|\d{10,13})\)', '', t)
+    t = re.sub(r'(?i)\s*\((?:[a-z0-9-]+\.)+(?:cc|com|org|net|ru)\)', '', t)
+    t = re.sub(r'(?i)\s*/\s*ebook\b.*$|\s+ebook$', '', t)
+    t = re.sub(r'\s+[a-z]{2,4}-\d{1,3}$', '', t)
+    t = re.sub(r'^(?:19|20)\d\d\s+(?=\S)', '', t)  # 'John Grisham - 1991 The Firm'
+    t = re.sub(r'^\d{1,3}\s*-\s+', '', t)  # '03 - Road of the Patriarch'
+    t = re.sub(r':\s*(?=\()', ' ', t)
+    return re.sub(r'\s+', ' ', t).strip(' -:')
+
+
+def _split_authors733(authors):
+    """'A;B' -> A, B; '(ed)' / '(Narrator)' / '(science Fiction Author)' notes off; narrators dropped; spacing normalized."""
+    out = []
+    for a in authors:
+        for x in re.split(r'\s*;\s*', str(a or '')):
+            if re.search(r'(?i)\(narr|narrator|read by', x): continue
+            x = re.sub(r'\s+', ' ', re.sub(r'\s*\((?:ed|eds|editor|[a-z ]*author|as [^)]*)\.?\)', '', x, flags=re.I)).strip()
+            if re.fullmatch(r"[^,]{2,40}, [^,]{2,30}", x) and not re.search(r'(?i),\s*(?:jr|sr|phd|md|ii|iii)\.?$', x):
+                x = ' '.join(reversed(x.split(', ', 1)))  # 'Anderson, Brian D.' -> 'Brian D. Anderson'
+            if x and x not in out: out.append(x)
+    return out
+
+
+def strip_author733(t, author):
+    """The author's name off a title: 'X, by H. Rider Haggard', 'Treason - Timothy Zahn', 'Kadrey, Richard - 03 Sandman Slim - Aloha', 'Iain
+    Banks - Matter', 'The Kite Runner Khaled Hosseini'."""
+    t, sn = str(t or ''), surname(author)
+    if not sn: return t
+    nm = r'(?:[\w.''’-]+[ ,.]+){0,3}?' + re.escape(sn) + r'(?:,? [\w.]+){0,3}?'
+    for p in (rf'(?i),?\s+by\s+{nm}\s*(?=$|\(|:)', rf'(?i)^\s*{nm}\s*[-–:.]\s*', rf'(?i)\s*[-–]\s*{nm}\s*$'):
+        t2 = re.sub(p, ' ' if p.startswith('(?i),?') else '', t, count=1).strip()
+        if t2 and t2 != t and surname(author) not in fold(t2).split(): return t2.strip(' -:')
+    aw = fold(author).replace('.', ' ').split(); tw = t.split()
+    t2 = re.sub(r'\s*\(\s*' + re.escape(str(author)) + r'\s*\)', '', t, flags=re.I).strip()
+    if t2 != t: return t2
+    if aw and len(tw) > len(aw) and fold(' '.join(tw[-len(aw):])).replace('.', ' ').split() == aw: return ' '.join(tw[:-len(aw)]).strip(' -:,')
+    return t
+
+
+def fields_fix733(title, authors, ref):
+    """-> ({'title': ..., 'authors': [...]} with only the changed fields, [reasons]). ref: folder_ref733(). An author is replaced by the
+    folder's only when it is broken (junk, the folder author in another word order, or a title in the author field) - a real
+    co-author or another credit stays."""
+    if not ref: return {}, []
+    fa, ft = ref
+    up, why = {}, []
+    fw, tw_ = set(fold(fa).replace('.', ' ').split()), _words(ft) | _words(title)
+    fs = surname(fa)
+    t_bad = bool(title and (RE_BAD_TITLE733.search(title) or set(fold(title).split()) == fw
+                            or (fs and len(fs) > 2 and fs in fold(title).split() and fs not in fold(ft).split())))
+    if t_bad:
+        c_ = clean_title733(strip_author733(clean_title733(title), fa))
+        cw_, fw_t = _words(c_), _words(ft)
+        if c_ and not RE_BAD_TITLE733.search(c_) and (core_title(c_) == core_title(ft) or (cw_ and cw_ <= fw_t)): new_t = c_
+        elif fs not in fold(ft).split(): new_t = ft  # the folder title is clean (no author name in it)
+        else: new_t = c_ if c_ and not RE_BAD_TITLE733.search(c_) and fs not in fold(c_).split() else title
+        if new_t != title: up['title'] = new_t; why.append(f"title '{title[:50]}' -> '{new_t}' (file junk / author in the title)")
+    norm_, new_a, broken_ = _split_authors733(authors), [], False
+    for a in norm_:
+        aw = set(fold(a).replace('.', ' ').split()); aw_ = _words(a)
+        if RE_BAD_AUTHOR733.search(a) or (aw == fw and fold(a).replace('.', ' ').split() != fold(fa).replace('.', ' ').split()) or (aw_ and aw_ <= tw_ and not aw & fw) or re.search(r'\s-\s.*\d', a):
+            broken_ = True; a = fa
+        if a not in new_a: new_a.append(a)
+    if not norm_: new_a, broken_ = [fa], True
+    if (broken_ or new_a != authors) and new_a != authors and not ('_' in fa or ' - ' in fa):
+        up['authors'] = new_a; why.append(f"author {authors} -> {new_a} (folder '{fa}')")
+    return up, why
+
+
+def fields_step733(lid, it, dry, st):
+    """Stage 0 for one e-book: F733 title / author repair from the folder. Updates the listing item. -> True when written."""
+    m = (it.get('media') or {}).get('metadata') or {}
+    up, why = fields_fix733(m.get('title'), author_list732(m.get('authorName')) if m.get('authorName') else [], folder_ref733(it))
+    if not up: return False
+    f_ = full(it['id']); em = f_['media']['metadata']
+    locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+    if 'lock_all' in locks: return False
+    up, why = fields_fix733(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], folder_ref733(it))
+    up = {k: v for k, v in up.items() if f"lock_{k}" not in locks}
+    if not up: return False
+    logging.info(f"   📕 '{em.get('title')}': {'; '.join(why)}")
+    st['fields'] = st.get('fields', 0) + 1
+    if 'authors' in up: up['authors'] = [{'name': a} for a in up['authors']]
+    ok_ = bool(A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, FIELDS_SOURCE733)) and not dry
+    m.update({k: v for k, v in (('title', up.get('title')), ('authorName', ', '.join(a['name'] for a in up.get('authors') or []))) if v})
+    return ok_
