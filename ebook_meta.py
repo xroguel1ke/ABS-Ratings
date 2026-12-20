@@ -268,6 +268,72 @@ def file_faults(lib_items, now_iso=''):
     return out
 
 
+OPF_SOURCE731 = 'ebook_opf731'
+MM_VERSION = 731  # state 'mm': the folder check version that skipped the book
+
+
+def parse_opf731(xml):
+    """The book's own metadata from its OPF: title, authors (dc:creator, role aut or none), series (calibre:series / EPUB3
+    belongs-to-collection) + number, language, ISBN, description."""
+    import html as _h
+    x = str(xml or '')
+    g = lambda pat: [_h.unescape(re.sub(r'<[^>]+>', '', v)).strip() for v in re.findall(pat, x, re.S | re.I)]
+    title = (g(r'<dc:title[^>]*>(.*?)</dc:title>') or [''])[0]
+    auth = []
+    for attrs, v in re.findall(r'<dc:creator([^>]*)>(.*?)</dc:creator>', x, re.S | re.I):
+        role = re.search(r'role="([^"]+)"', attrs)
+        if role and role.group(1).lower() not in ('aut', 'author'): continue
+        v = _h.unescape(re.sub(r'<[^>]+>', '', v)).strip()
+        if v and v not in auth: auth.append(v)
+    ser = re.search(r'name="calibre:series"\s+content="([^"]+)"', x) or re.search(r'content="([^"]+)"\s+name="calibre:series"', x)
+    idx = re.search(r'name="calibre:series_index"\s+content="([^"]+)"', x) or re.search(r'content="([^"]+)"\s+name="calibre:series_index"', x)
+    if not ser and (m3 := re.search(r'<meta[^>]*property="belongs-to-collection"[^>]*>([^<]+)</meta>', x)): ser = m3
+    series = []
+    if ser:
+        n = _h.unescape(ser.group(1)).strip(); q = idx.group(1).strip() if idx else ''
+        try: q = num(q) if q and float(q) > 0 else ''
+        except ValueError: q = ''
+        if n: series = [{'name': n, 'sequence': q or None}]
+    isbn = next((re.sub(r'[^0-9Xx]', '', v) for v in g(r'<dc:identifier[^>]*>(.*?)</dc:identifier>') if re.fullmatch(r'(?:urn:)?(?:isbn:)?\s*97[89][\d-]{10,14}', v.strip(), re.I)), '')
+    lang = (g(r'<dc:language[^>]*>(.*?)</dc:language>') or [''])[0]
+    desc = (re.findall(r'<dc:description[^>]*>(.*?)</dc:description>', x, re.S | re.I) or [''])[0]
+    return {'title': title, 'authors': auth, 'series': series, 'isbn': isbn, 'language': lang, 'description': __import__('html').unescape(desc).strip()}
+
+
+def read_opf731(iid):
+    """The e-book file through ABS (no library mount needed) -> its OPF text, or '' (no EPUB / unreadable)."""
+    import io, zipfile
+    try:
+        r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/ebook", timeout=180)
+        if r.status_code != 200 or not r.content[:2] == b'PK': return ''
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        opf = next((n for n in z.namelist() if n.lower().endswith('.opf')), None)
+        return z.read(opf).decode('utf-8', 'replace') if opf else ''
+    except Exception: return ''
+
+
+def repair_from_opf731(lid, it, dry):
+    """F731 (user 2026-12-20: 'ebooks mit vertauschten daten sollen neu eingelesen werden'): ABS shows another book's metadata and a
+    rescan cannot help (ABS's own stored metadata wins over the OPF). When the e-book's OWN OPF title fits its folder, the book takes
+    the OPF's title / authors / series / language / ISBN / description; the other book's subtitle, genres and year go. -> True when repaired."""
+    o = parse_opf731(read_opf731(it['id']))
+    if not o['title'] or folder_mismatch({'path': it.get('path'), 'relPath': it.get('relPath'), 'media': {'metadata': {'title': o['title']}}}): return False
+    f_ = full(it['id']); em = f_['media']['metadata']
+    tags = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+    if 'lock_all' in tags: return False
+    up = {'title': o['title'], 'subtitle': '', 'genres': [], 'publishedYear': '', 'series': o['series'], 'isbn': o['isbn'],
+          'description': o['description']}
+    if o['authors']: up['authors'] = [{'name': a} for a in o['authors']]
+    if o['language']: up['language'] = A.map_language(o['language']) or o['language']
+    up = {k: v for k, v in up.items() if f"lock_{k}" not in tags and v != em.get(k) and not (k == 'authors' and [x['name'] for x in v] == [x.get('name') for x in em.get('authors') or []])}
+    logging.warning(f"   📕 '{em.get('title')}' -> '{o['title']}': ABS showed another book's metadata - the e-book's own data (OPF) restored ({', '.join(sorted(up))})")
+    if not dry and up: A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, OPF_SOURCE731)
+    md = it.setdefault('media', {}).setdefault('metadata', {})
+    md.update(title=o['title'], authorName=', '.join(o['authors']) or md.get('authorName'),
+              seriesName=', '.join(f"{x['name']}" + (f" #{x['sequence']}" if x.get('sequence') else '') for x in o['series']))
+    return True
+
+
 def _same_twin(m, audio, by_title, links, path):
     tw = audio.get(links.get(path, '')); how = 'plan'
     if not tw:
@@ -352,7 +418,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         listed.add(lid); all_ += [(lid, it) for it in its]
         for it in its:
             s_ = state.get(it['id']) or {}
-            if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or now - s_.get('t', 0) > refresh_days * 86400000:
+            mm_old_ = s_.get('mm') and s_.get('mm') != MM_VERSION  # skipped by an older check: the OPF repair (F731) tries once
+            if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or now - s_.get('t', 0) > refresh_days * 86400000:
                 due.append((lid, it))
     if listed == set(lib_ids):  # wrong copies -> the chain's order list (review.json, export_review); only from complete listings
         ff_ = file_faults(all_, time.strftime('%Y-%m-%d %H:%M'))
@@ -380,10 +447,12 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     for n, (lid, it) in enumerate(due, 1):
         if A.HARDCOVER_ENABLED and A.HC_STATE.get('disabled'):
             logging.info(f"📕 E-books: Hardcover stopped ({A.HC_STATE['disabled']}) - the other {len(due) - n + 1} books follow next run"); break
-        if (mm_ := folder_mismatch(it)):
+        if (mm_ := folder_mismatch(it)) and repair_from_opf731(lid, it, dry):
+            st['opf_repaired'] = st.get('opf_repaired', 0) + 1; mm_ = ''
+        if mm_:
             logging.warning(f"   📕 skipped: {mm_} - ABS shows another book's metadata (rescan the item in ABS)")
             st['folder_mismatch'] = st.get('folder_mismatch', 0) + 1
-            if not dry: state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'mm': True}
+            if not dry: state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'mm': MM_VERSION}
             continue
         try:
             yp_only = (state.get(it['id']) or {}).get('yp') and (it.get('updatedAt') or 0) <= state[it['id']].get('t', 0)
@@ -428,3 +497,83 @@ if __name__ == '__main__':
     else:
         print(run_task(_A, ids_, sf_, max_books=a_.limit, refresh_days=_A.REFRESH_DAYS, dry=a_.dry, force_all=a_.all))
         _A.rw_json(_A.HC_CACHE_FILE, {**(_A.rw_json(_A.HC_CACHE_FILE) or {}), **_A.HC_CACHE}); _A.rw_json(_A.HC_USAGE_FILE, _A.HC_USAGE); _A.YS.save()
+
+
+# ---------------------------------------------------------------- F730 e-book-only series -> audiobook gaps
+AUDIO_HOSTS730 = {'german': ['api.audible.de'], 'english': ['api.audible.com', 'api.audible.co.uk']}
+
+
+def ebook_series730(lib_items, audio_series_keys):
+    """{(lib, series name): [book dicts like SERIES_BOOKS]} of the series that exist ONLY in the e-book libraries (no audiobook series of
+    that name). lib_items: [(lib id, minified listing item)]."""
+    from abs_series import series_key
+    out = {}
+    for lid, it in lib_items:
+        m = (it.get('media') or {}).get('metadata') or {}
+        for sn, q in A.split_series_name(m.get('seriesName')):
+            if not sn or series_key(sn) in audio_series_keys or __import__('abs_series').umbrella_series692(sn): continue
+            out.setdefault((lid, sn), []).append({'name': sn, 'num': q, 'title': m.get('title'), 'author': (str(m.get('authorName') or '').split(', ') or [''])[0],
+                                                  'lang': lang_of(m.get('language')) or 'english', 'asin': None})
+    return out
+
+
+def find_series_asin730(name, books, host):
+    """Audible's series of this e-book series: a catalog search for its volumes (title + first author) whose series name is the same
+    (series_key) and whose author matches. -> series ASIN or None (no answer: '' = unknown)."""
+    from abs_series import series_key
+    for b in sorted(books, key=lambda b: num_of_(b.get('num')))[:3]:
+        if not b.get('title') or not b.get('author'): continue
+        A.throttle('audible_api', host)
+        try:
+            r = A.requests.get(f"https://{host}/1.0/catalog/products", params={'title': clean_search_title(b['title']), 'author': b['author'], 'num_results': 20,
+                               'response_groups': 'series,contributors,product_attrs'}, headers={'User-Agent': A.FIXED_USER_AGENT, 'Accept': 'application/json'}, timeout=15)
+            prods = (r.json().get('products') or []) if r.status_code == 200 else None
+        except (A.requests.RequestException, ValueError): prods = None
+        if prods is None: return ''
+        for p in prods:
+            if not A.match_author([b['author']], ', '.join(a_.get('name') or '' for a_ in p.get('authors') or [])): continue
+            for s in p.get('series') or []:
+                if s.get('asin') and series_key(s.get('title') or '') == series_key(name): return s['asin']
+    return None
+
+
+def num_of_(q):
+    try: return float(q)
+    except (TypeError, ValueError): return 999.0
+
+
+def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
+    """F730 (user 2026-12-20 via the chain: 'auch Reihen, die ich als E-Book habe und nicht als Hörbuch, sollen vervollständigt werden -
+    am besten soll auch das Audiobook dazu geladen werden'): every volume of an e-book-only series that Audible has as an audiobook in the
+    e-books' language is missing - also the volumes held as e-book (the audiobook is wanted). Volumes the audiobook libraries already hold
+    (ASIN, or same title by the same author) are no gap. -> report entries like missing_in_series_task ('lib' = the e-book library)."""
+    global A
+    A = mod
+    import missing_series as MS
+    from abs_series import series_key, series_variant
+    audio_items = [(l, it) for l in audio_ids for it in items(l)]
+    audio_keys = {series_key(sn) for _, it in audio_items for sn, _ in A.split_series_name(((it.get('media') or {}).get('metadata') or {}).get('seriesName')) if sn}
+    audio_asins = {((it.get('media') or {}).get('metadata') or {}).get('asin') for _, it in audio_items} - {None, ''}
+    audio_titles = {(fold(((it.get('media') or {}).get('metadata') or {}).get('title')), surname((((it.get('media') or {}).get('metadata') or {}).get('authorName') or '').split(',')[0])) for _, it in audio_items}
+    series = ebook_series730([(l, it) for l in ebook_ids for it in items(l)], audio_keys)
+    out, st = [], {'series': len(series), 'no_audible': 0, 'unknown': 0}
+    for (lid, name), books in sorted(series.items()):
+        lang = max({b['lang'] for b in books}, key=[b['lang'] for b in books].count)
+        hosts = AUDIO_HOSTS730.get(lang)
+        if not hosts: continue
+        sa, host = None, None
+        for h in hosts:
+            sa = find_series_asin730(name, books, h)
+            if sa: host = h; break
+        if not sa: st['unknown' if sa == '' else 'no_audible'] += 1; continue
+        members = A.series_members_full(host, sa, cache)
+        if not members: continue
+        miss = MS.compare([], members, series_variant(name), lang.capitalize(), with_novellas)
+        author = books[0].get('author')
+        miss = [m for m in miss if m.get('asin') not in audio_asins and (fold(m.get('title')), surname(author)) not in audio_titles]
+        if miss:
+            out.append({'lib': lid, 'series': name, 'author': author, 'language': lang.capitalize(), 'have': 0, 'have_ebooks': len(books),
+                        'store': host.replace('api.', 'www.'), 'ebook_only': True, 'missing': miss})
+    st['gaps'] = sum(len(x['missing']) for x in out); st['with_gaps'] = len(out)
+    logging.info(f"📚 E-book-only series: {st}")
+    return out, st

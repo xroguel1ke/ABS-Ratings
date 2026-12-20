@@ -145,6 +145,7 @@ LIBRARY_IDS = [l.strip() for l in os.getenv('LIBRARY_IDS', '').replace(';', ',')
 # F729 (user 2026-12-20): e-book libraries - Hardcover + Goodreads only (never Audible), audiobook twins share their book data; after the run
 EBOOK_LIBRARY_IDS = [l.strip() for l in os.getenv('EBOOK_LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip() and l.strip() not in LIBRARY_IDS]
 EBOOK_PER_RUN = int(os.getenv('EBOOK_PER_RUN', '300') or 300)
+EBOOK_SERIES_AUDIO = os.getenv('EBOOK_SERIES_AUDIO', 'false').lower() == 'true'  # F730: e-book-only series -> their audiobooks on the missing list
 
 # DATA_DIR: where history, caches, logs and reports live (the container sets it to /config).
 SCRIPT_DIR = os.getenv('DATA_DIR') or os.path.dirname(os.path.abspath(__file__))
@@ -12994,6 +12995,13 @@ def missing_in_series_task():
                     if f"{name} #{m['num']}" not in NEW_VOLUMES and not (m.get('asin') and m['asin'] in NEW_ASINS_): NEW_VOLUMES.append(f"{name} #{m['num']}")  # F336: umbrella + sub-series once
                     if m.get('asin'): NEW_ASINS_.add(m['asin'])
         if miss: out.append({'lib': lib, 'series': name, 'author': books[0].get('author_name') or books[0].get('author'), 'language': lang, 'have': len(books), 'store': store, 'missing': miss})
+    if EBOOK_LIBRARY_IDS and EBOOK_SERIES_AUDIO and USE_AUDIBLE_API:  # F730: series held only as e-books - their audiobooks are wanted too
+        try:
+            import ebook_meta, sys as sys_
+            eb_out_, _ = ebook_meta.ebook_series_gaps730(sys_.modules[__name__], EBOOK_LIBRARY_IDS, LIBRARY_IDS, cache, MISSING_NOVELLAS)
+            out += [x for x in eb_out_ if f"{x['lib']}|{x['series']}" not in hidden_s_ and x['series'] not in hidden_s_]
+            checked += [x['series'] for x in eb_out_]
+        except Exception as e: logging.warning(f"Missing volumes of e-book-only series skipped ({type(e).__name__}: {e})")
     rw_json(SERIES_MEMBERS_FILE, cache)
     rw_json(os.path.join(REPORT_DIR, 'missing_in_series.json'), {'generated': datetime.now().strftime('%Y-%m-%d %H:%M'), 'series': out, 'checked': sorted(set(checked))})
     logging.info(f"📚 Missing volumes: {sum(len(x['missing']) for x in out)} in {len(out)} series (series lists checked: {asked})"

@@ -109,3 +109,42 @@ def test_file_faults_same_file_twice():
     # standalone books (no series folder) of two authors with the same size: no fault; one author's standalone twice: fault
     assert not E.file_faults([('L', it('s1', '/data/media/books/ebooks/A/Alone', 500000, 1)), ('L', it('s2', '/data/media/books/ebooks/B/Other', 500000, 2))])
     assert E.file_faults([('L', it('k1', '/data/media/books/ebooks/Stephen King/Everything\'s Eventual', 500000, 1)), ('L', it('k2', '/data/media/books/ebooks/Stephen King/Blood and Smoke', 500000, 30 * 86400000))])
+
+
+def test_f730_ebook_only_series_gaps(monkeypatch):
+    li = lambda i, t, sn, a='Ivan Kal', asin=None: {'id': i, 'media': {'metadata': {'title': t, 'seriesName': sn, 'authorName': a, 'language': 'English', 'asin': asin}}}
+    audio = [li('a1', 'Mistborn', 'Mistborn #1', 'Brandon Sanderson', 'B01')]
+    ebooks = [li('e1', 'The Goblin Horde', 'Tower of Power #2'), li('e2', 'The Grand Tournament', 'Tower of Power #3'), li('e3', 'The Well of Ascension', 'Mistborn #2', 'Brandon Sanderson')]
+    monkeypatch.setattr(E, 'items', lambda lid: audio if lid == 'AU' else ebooks)
+    monkeypatch.setattr(E, 'find_series_asin730', lambda name, books, host: 'S1' if name == 'Tower of Power' else None)
+    members = [{'num': str(n), 'title': t, 'asin': f'X{n}', 'release': '2020-01-01', 'language': 'English'} for n, t in ((1, 'Guild Master'), (2, 'The Goblin Horde'), (3, 'The Grand Tournament'))]
+    monkeypatch.setattr(A, 'series_members_full', lambda h, sa, c: members)
+    out, st = E.ebook_series_gaps730(A, ['EB'], ['AU'], {})
+    assert st['series'] == 1                                   # Mistborn is an audiobook series: not e-book-only
+    assert [x['series'] for x in out] == ['Tower of Power'] and out[0]['lib'] == 'EB' and out[0]['ebook_only']
+    assert [m['num'] for m in out[0]['missing']] == ['1', '2', '3']   # also the volumes held as e-book (the audiobook is wanted)
+
+
+def test_f731_parse_opf():
+    x = '''<package><metadata><dc:title>The Hobbit</dc:title><dc:creator opf:role="aut">J. R. R. Tolkien</dc:creator>
+    <dc:creator opf:role="ill">Alan Lee</dc:creator><dc:identifier opf:scheme="ISBN">9780061952845</dc:identifier>
+    <dc:identifier>calibre:125</dc:identifier><dc:language>en</dc:language><dc:description>&lt;p&gt;In a hole&lt;/p&gt;</dc:description>
+    <meta name="calibre:series" content="Middle-earth"/><meta name="calibre:series_index" content="1.0"/></metadata></package>'''
+    o = E.parse_opf731(x)
+    assert o['title'] == 'The Hobbit' and o['authors'] == ['J. R. R. Tolkien'] and o['isbn'] == '9780061952845'
+    assert o['series'] == [{'name': 'Middle-earth', 'sequence': '1'}] and o['language'] == 'en' and 'In a hole' in o['description']
+    assert E.parse_opf731('<dc:title>X</dc:title><meta name="calibre:series_index" content="0"/>')['series'] == []
+
+
+def test_f731_repair_only_when_opf_fits(monkeypatch):
+    it = {'id': 'h', 'path': '/data/media/books/ebooks/Tolkien, J.R.R/Middle Earth/1 - The Hobbit', 'media': {'metadata': {'title': 'Season of Storms'}}}
+    monkeypatch.setattr(E, 'read_opf731', lambda iid: '<dc:title>Words of Radiance</dc:title>')
+    assert not E.repair_from_opf731('L', dict(it), dry=True)              # the file itself is another book: left alone
+    monkeypatch.setattr(E, 'read_opf731', lambda iid: '<dc:title>The Hobbit</dc:title><dc:creator>J. R. R. Tolkien</dc:creator>')
+    monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': {'title': 'Season of Storms', 'subtitle': 'x', 'genres': ['Fantasy'], 'authors': [{'name': 'Andrzej Sapkowski'}]}, 'tags': []}})
+    calls = []
+    monkeypatch.setattr(A, 'abs_update', lambda *a, **k: calls.append(a) or True)
+    it2 = dict(it); assert E.repair_from_opf731('L', it2, dry=False)
+    up = calls[0][3]
+    assert up['title'] == 'The Hobbit' and up['authors'] == [{'name': 'J. R. R. Tolkien'}] and up['genres'] == [] and up['subtitle'] == ''
+    assert it2['media']['metadata']['title'] == 'The Hobbit'

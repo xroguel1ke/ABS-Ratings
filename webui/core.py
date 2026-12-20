@@ -86,6 +86,7 @@ FIELDS = [
     ('MISSING_SERIES', 'List missing volumes of your series', 'bool', True, 'Compares your series with Audible after every scan', 'Series & authors'),
     ('SERIES_LIST_DAYS', 'Missing volumes: refresh Audible series lists after (days)', 'int', 1, 'New volumes on Audible show up at the latest after this time (1 = daily)', 'Series & authors'),
     ('MISSING_NOVELLAS', 'Missing volumes: include novellas (0.5, 2.5 ...)', 'bool', False, '', 'Series & authors'),
+    ('EBOOK_SERIES_AUDIO', 'Missing volumes: also series held only as e-books', 'bool', False, 'Their audiobooks count as missing (all volumes Audible has in the e-books\' language). Needs e-book libraries', 'Series & authors'),
     ('GENRE_CLEANUP', 'Clean up genres', 'bool', True, 'One spelling per genre; drops number-only and foreign-script genres', 'Series & authors'),
     ('REMOVE_EMPTY_AUTHORS', 'Remove empty authors', 'bool', True, 'Deletes ABS authors without books (left over after merges)', 'Series & authors'),
     ('LIBRARY_REPORT', 'Create the library report', 'bool', True, '', 'Series & authors'),
@@ -123,7 +124,7 @@ SUBHEADS = {'DRY_RUN': 'Scope', 'REFRESH_DAYS': 'Refresh', 'RUN_MODE': 'Selectio
 DEPENDS = {'NEW_RELEASE_DAYS': 'NEW_RELEASE_REFRESH', 'NEW_RELEASE_REFRESH_DAYS': 'NEW_RELEASE_REFRESH',
            'HARDCOVER_TOKEN': 'HARDCOVER_ENABLED', 'HARDCOVER_PAID': 'HARDCOVER_ENABLED',
            'GR_MODE_MINUTES': 'GOODREADS_ENABLED', 'GR_MODE_DAILY': 'GOODREADS_ENABLED',
-           'SERIES_LIST_DAYS': 'MISSING_SERIES', 'MISSING_NOVELLAS': 'MISSING_SERIES',
+           'SERIES_LIST_DAYS': 'MISSING_SERIES', 'MISSING_NOVELLAS': 'MISSING_SERIES', 'EBOOK_SERIES_AUDIO': 'MISSING_SERIES',
            'GCAL_CALENDAR_ID': 'GCAL_ENABLED', 'GCAL_KEY': 'GCAL_ENABLED'}
 def section_slug(name): return re.sub(r'[^a-z0-9]+', '-', name.lower().replace('&', 'and')).strip('-')
 # cards that belong to a data source: colour dot
