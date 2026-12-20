@@ -25,6 +25,7 @@ FIELDS = [
     ('ABS_URL', 'Audiobookshelf URL', 'str', '', 'e.g. http://192.168.50.16:13378', 'Connection'),
     ('API_TOKEN', 'ABS API token', 'secret', '', 'ABS: Settings → Users → API token', 'Connection'),
     ('LIBRARY_IDS', 'Libraries', 'libraries', '', 'Which ABS libraries are processed', 'Connection'),
+    ('EBOOK_LIBRARY_IDS', 'E-book libraries', 'libraries', '', 'Processed after every scan: ratings from Hardcover and Goodreads only (no Audible), book data from the matching audiobook, first-publication year', 'Connection'),
     ('ABS_TIMEOUT', 'ABS timeout (s)', 'int', 30, '', 'Connection'),
 
     ('DRY_RUN', 'Scheduled scans as test run only', 'bool', True, 'On = nothing is written to ABS, changes are only planned', 'Run'),

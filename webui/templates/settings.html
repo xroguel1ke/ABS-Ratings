@@ -3,7 +3,7 @@
 {% macro field(key, label, ftype, default, help_) %}{% set dep = depends.get(key) %}
  {% if ftype == 'libraries' %}
  <div class="f fx{{ ' adv-row' if key in adv }}"{% if dep %} data-dep="{{ dep }}"{% endif %}><span class="fl"><span class="fn">{{ _(label) }}</span><span class="h">{{ _(help_) }}</span></span>
-  <span class="fc">{% if libs %}<span class="row" style="gap:8px">{% for l in libs %}<label class="badge"><input type="checkbox" name="{{ key }}" value="{{ l.id }}" {{ 'checked' if l.id in selected }}> {{ l.name }}</label>{% endfor %}</span>
+  <span class="fc">{% if libs %}<span class="row" style="gap:8px">{% for l in libs %}<label class="badge"><input type="checkbox" name="{{ key }}" value="{{ l.id }}" {{ 'checked' if l.id in ((s[key] or '').replace(';', ',').split(',')|map('trim')|list) }}> {{ l.name }}</label>{% endfor %}</span>
   {% else %}<input type="text" name="{{ key }}_manual" value="{{ s[key] }}" placeholder="{{ _('Library ids, comma separated (the list appears after a successful connection)') }}">{% endif %}</span></div>
  {% else %}{% set wide = ftype == 'text' or ftype == 'secret' or ftype.startswith('order:') %}
  <label class="f fx{{ ' wide' if wide }}{{ ' bool' if ftype == 'bool' }}{{ ' adv-row' if key in adv }}"{% if dep %} data-dep="{{ dep }}"{% endif %}><span class="fl"><span class="fn">{{ _(label) }}</span>{% if help_ %}<span class="h">{{ _(help_) }}</span>{% endif %}</span>

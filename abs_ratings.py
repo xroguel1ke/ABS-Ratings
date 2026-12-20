@@ -142,6 +142,9 @@ if (_abs_host := urllib.parse.urlsplit(ABS_URL).hostname):
     _HOST_LOCKS[_abs_host] = threading.BoundedSemaphore(int(os.getenv('ABS_PARALLEL', '6') or 1))  # 2026-11-16: 6 (series task loading)
 API_TOKEN, _TOKEN_REMOVED = clean_env('API_TOKEN', r'A-Za-z0-9._\-')  # JWT: only these characters
 LIBRARY_IDS = [l.strip() for l in os.getenv('LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip()]  # F347: ';' as in the web UI
+# F729 (user 2026-12-20): e-book libraries - Hardcover + Goodreads only (never Audible), audiobook twins share their book data; after the run
+EBOOK_LIBRARY_IDS = [l.strip() for l in os.getenv('EBOOK_LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip() and l.strip() not in LIBRARY_IDS]
+EBOOK_PER_RUN = int(os.getenv('EBOOK_PER_RUN', '300') or 300)
 
 # DATA_DIR: where history, caches, logs and reports live (the container sets it to /config).
 SCRIPT_DIR = os.getenv('DATA_DIR') or os.path.dirname(os.path.abspath(__file__))
@@ -17849,6 +17852,13 @@ def main():
         if series_result or ONLY_ITEMS: SERIES_BOOKS.clear()
         try: missing_in_series_task()
         except Exception as e: logging.exception(f"Missing-volumes report failed: {e}"); TASK_FAILED.add('missing-volumes report failed')
+    if EBOOK_LIBRARY_IDS and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F729: the e-book libraries (new / changed / due books)
+        try:
+            import ebook_meta, sys as sys_
+            wait_for_abs_scan('the e-book task')
+            ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), EBOOK_PER_RUN, REFRESH_DAYS, DRY_RUN)
+            save_source_caches(force=True); YS.save()
+        except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
     if not ONLY_ITEMS:  # source traffic light for the web UI overview (user 2026-11-09)
         st_ = lambda s_, on: ({'status': 'off', 'why': SOURCE_DOWN[s_]} if s_ in SOURCE_DOWN else {'status': 'ok' if on else 'disabled'})
         sh_ = {'ts': datetime.now().strftime('%Y-%m-%d %H:%M'), 'audible': st_('audible', USE_AUDIBLE_API),

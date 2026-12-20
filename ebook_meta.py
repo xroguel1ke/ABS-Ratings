@@ -1,0 +1,372 @@
+"""F729 e-book libraries (user 2026-12-20: 'genau so gute Metadaten, bereinigte Reihen, Autoren wie in der Audiobook-Library'; Manga
+left out; ratings Hardcover + Goodreads only, never Audible; the year only when it is surely the first publication).
+
+Per e-book (new, changed, or older than REFRESH_DAYS), after the normal run:
+ 1. TWIN TRANSFER: an e-book whose audiobook twin abs_ratings already processed takes the values that belong to the BOOK (title,
+    subtitle, authors, series + number, description, genres, print ISBN, language, Hardcover / Goodreads rating lines) - never the
+    RECORDING's (audio publisher, ASIN, narrators, Audible rating, square cover, chapters). The twin's year only when it is a verified
+    first publication. Every pair passes the same-book check (title, author, language, series / volume numbers, title tail).
+ 2. HARDCOVER (sure match only): rating line (the Goodreads line stays), print ISBN, EMPTY description / genres / subtitle, and the
+    tool's first-publication year step (F690: Wikidata / Hardcover + Open Library).
+abs_ratings.py calls run_task(<its own module>, ...) - this module never imports abs_ratings itself (the running script is __main__).
+CLI (in the container): python ebook_meta.py [--dry] [--limit N] [--all]"""
+import os, re, json, sys, logging, argparse, unicodedata, difflib, time
+
+A = None  # the abs_ratings module (bound by run_task)
+
+
+TWIN_SOURCE = 'ebook_twin725'
+# review 2026-12-20 (Der Krieg der Zwerge: 'book_year' 2001 of 2026-11-15, the book is from 2004): Hardcover's plain year before the
+# first-publication step (F690) is not sure enough - only Wikidata / Hardcover + Open Library / your own value, or a confirmation in the last log
+YEAR_OK_SOURCES = ('year_wikidata', 'year_hc_ol', 'year_ol697', 'manual', 'applied:', 'review')
+PLAN_FILES = [p for p in os.getenv('EB_PLAN_FILES', '').split(',') if p]  # optional: a distribution plan {eb_target, ab_target} (e-book copied FOR that audiobook)
+AUDIO_GENRES = {'audiobook', 'audiobooks', 'hörbuch', 'hörbücher', 'audio drama', 'hörspiel'}
+RE_TAGLINE = re.compile(r'(?i)\b(novel|novella|litrpg|gamelit|adventure|fantasy|saga|book|volume|vol|series|epic|thriller|progression|memoir|'
+                        r'chronicles?|trilogy|cultivation|isekai|dungeon|romance|mystery|stor(?:y|ies)|edition|tale|cozy|sci-fi|apocalypse|'
+                        r'harem|wuxia|xianxia|roman|band|teil|reihe)\b')
+# review 2026-12-20 (A Christmas Carol: 'A Signature Performance by Tim Curry'; The Thousand Orcs: 'Legend of Drizzt: Hunter's Blade
+# Trilogy, Book 1'): a subtitle about the RECORDING or a series label is no subtitle of the e-book
+RE_AUDIO_SUB = re.compile(r'(?i)\b(performance|performed|narrat\w*|read by|gelesen|dramati[sz]\w*|full[- ]cast|bbc|audible|radio|'
+                          r'unabridged|abridged|hörspiel|lesung|audio)\b|\b(?:book|volume|vol\.?|band|teil|part|folge)\s*#?\d|#\d')
+RE_AUDIO_TEXT = re.compile(r'(?i)\b(audiobook|audio book|hörbuch|narrated by|gelesen von|performed by|listen(ing)? (to|experience)|unabridged|ungekürzt)\b')
+
+
+def fold(s):
+    s = unicodedata.normalize('NFKD', str(s or '')).encode('ascii', 'ignore').decode().lower()
+    s = re.sub(r'\b(the|a|an|der|die|das)\b', ' ', s)
+    return re.sub(r'[^a-z0-9]+', ' ', s).strip()
+
+
+def core_title(t):
+    """Title without volume prefix / '(Volume 5)' / subtitle after ':' - for the same-book check only."""
+    t = re.sub(r'^\s*\d+(\.\d+)?\s*-\s*', '', str(t or ''))
+    t = re.split(r'\s*[:]\s*', t)[0]
+    return fold(re.sub(r'\((?:vol(?:ume)?|book|band|teil)\.?\s*\d+[^)]*\)', ' ', t, flags=re.I))
+
+
+def surname(n):
+    """Last name; 'Williams, Tad' (library-style e-book metadata) -> 'williams'."""
+    n = str(n or '')
+    if ',' in n and len(n.split(',')[0].split()) <= 2: return (fold(n.split(',')[0]).split() or [''])[-1]
+    return (fold(n).split() or [''])[-1]
+
+
+def lang_of(x):
+    x = str(x or '').strip()
+    if not x or x.lower() in ('und', 'unknown', 'mul', 'zxx'): return ''
+    return str(A.map_language(x) or x).lower()
+
+
+def num(x):
+    t = '' if x is None else str(x).strip()
+    return str(float(t)).rstrip('0').rstrip('.') if re.fullmatch(r'\d+(?:\.\d+)?', t) else t
+
+
+def same_book(eb, ab):
+    """(ok, why). eb / ab: expanded ABS metadata. Title core equal or >= 0.9 similar, first author's surname shared, same language when
+    both are set, series numbers equal when both carry the same series."""
+    te, ta = core_title(eb.get('title')), core_title(ab.get('title'))
+    if not te or not ta: return False, 'no title'
+    sim = difflib.SequenceMatcher(None, te, ta).ratio()
+    if te != ta and sim < 0.9 and not (len(te) > 6 and len(ta) > 6 and (te in ta or ta in te)): return False, f"titles differ ({sim:.2f})"
+    ae = {surname(a.get('name')) for a in eb.get('authors') or []}; aa = {surname(a.get('name')) for a in ab.get('authors') or []}
+    if ae and aa and not (ae & aa): return False, 'no shared author'
+    le, la = lang_of(eb.get('language')), lang_of(ab.get('language'))
+    if le and la and le != la: return False, f"language {le} vs {la}"
+    se = {fold(s.get('name')): num(s.get('sequence')) for s in eb.get('series') or []}
+    for s in ab.get('series') or []:
+        n_ = fold(s.get('name'))
+        if n_ in se and se[n_] and num(s.get('sequence')) and se[n_] != num(s.get('sequence')):
+            return False, f"series number {se[n_]} vs {num(s.get('sequence'))}"
+    # review 2026-12-20 ('Melody of Mana 5' = audiobook 'Melody of Mana' #1): every volume number in the e-book's title is the twin's
+    # (its title / subtitle numbers or series numbers), and the twin's title numbers are the e-book's
+    nums_ = lambda t: {int(x) for x in re.findall(r'(?<![\d.])(\d{1,4})(?![\d.])', str(t or ''))}
+    tw_ = nums_(ab.get('title')) | nums_(ab.get('subtitle')) | {int(float(num(s.get('sequence')))) for s in ab.get('series') or [] if re.fullmatch(r'\d+(?:\.\d+)?', num(s.get('sequence')))}
+    eb_ = nums_(eb.get('title')) | {int(float(num(s.get('sequence')))) for s in eb.get('series') or [] if re.fullmatch(r'\d+(?:\.\d+)?', num(s.get('sequence')))}
+    if nums_(eb.get('title')) - tw_: return False, f"volume number {sorted(nums_(eb.get('title')) - tw_)} not the twin's"
+    if nums_(ab.get('title')) - eb_ - nums_(eb.get('subtitle')): return False, f"twin's volume number {sorted(nums_(ab.get('title')) - eb_)} not in the e-book"
+    # review 2026-12-20 ('Space Team: The Search for Splurt' = audiobook 'Space Team' #1): a title tail after ':' that is no tagline must be
+    # the twin's subtitle / title tail
+    tail_ = str(eb.get('title') or '').split(':', 1)[1] if ':' in str(eb.get('title') or '') else ''
+    if fold(tail_) and not RE_TAGLINE.search(tail_):
+        full_ = fold(f"{ab.get('title') or ''} {ab.get('subtitle') or ''}")
+        if fold(tail_) not in full_ and difflib.SequenceMatcher(None, fold(tail_), fold(ab.get('subtitle'))).ratio() < 0.8:
+            return False, f"title tail '{tail_.strip()[:40]}' is not the twin's"
+    return True, f"title {sim:.2f}, author ✓"
+
+
+def year_verified(akey, year, journal):
+    """True when the twin's current year is a verified first publication: the latest publishedYear journal entry that set this value came
+    from a first-publication source (or you), or the last run's log confirmed it ('= the first publication')."""
+    if not year: return False
+    for e in reversed(journal.get(akey, [])):
+        if str(e.get('new')) == str(year): return str(e.get('source') or '').startswith(YEAR_OK_SOURCES)
+        break  # a later value replaced it
+    log = (A.RESULTS.get(akey) or {}).get('log') or []
+    return any(re.search(rf"(?:✓ Year {re.escape(str(year))} = the first publication|-> '{re.escape(str(year))}' \(first publication)", l_) for l_ in log)
+
+
+def load_year_journal():
+    out = {}
+    with open(A.CHANGES_FILE, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            if '"publishedYear"' not in line: continue
+            try: e = json.loads(line)
+            except ValueError: continue
+            if e.get('field') == 'publishedYear' and not e.get('dry_run'): out.setdefault(e.get('key'), []).append(e)
+    return out
+
+
+def items(lib_id):
+    return A.abs_session.get(f"{A.ABS_URL}/api/libraries/{lib_id}/items", params={'limit': 0}, timeout=600).json()['results']
+
+
+def full(iid): return A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}", params={'expanded': 1}, timeout=60).json()
+
+
+def plan_links():
+    """{e-book item folder: audiobook item folder} from the chain's distribution plans (container paths /data/media/books/...)."""
+    out = {}
+    for p in PLAN_FILES:
+        try: rows = json.load(open(p, encoding='utf-8'))
+        except (OSError, ValueError): continue
+        for r in rows:
+            ab = os.path.dirname(r.get('ab_target') or '')
+            eb = r.get('eb_target') or (r.get('src') if '/media/books/ebooks/' in str(r.get('src') or '') or '/media/books/non_fiction_books/' in str(r.get('src') or '') else None)
+            if ab and eb: out[os.path.dirname(eb)] = ab
+    return out
+
+
+def ebook_updates(eb, ab, akey, journal):
+    """The fields the e-book takes from its twin (only real changes). -> (updates, notes)."""
+    up, notes = {}, []
+    if ab.get('title') and ab['title'] != eb.get('title'): up['title'] = ab['title']
+    if ab.get('subtitle') and ab.get('subtitle') != eb.get('subtitle'):
+        if RE_AUDIO_SUB.search(ab['subtitle']) or any(fold(s.get('name')) and fold(s.get('name')) in fold(ab['subtitle']) for s in ab.get('series') or []):
+            notes.append(f"subtitle '{ab['subtitle']}' not taken (recording / series label)")
+        else: up['subtitle'] = ab['subtitle']
+    au = [{'name': a['name']} for a in ab.get('authors') or [] if a.get('name')]
+    if au and [a['name'] for a in au] != [a.get('name') for a in eb.get('authors') or []]: up['authors'] = au
+    se = [{'name': s['name'], 'sequence': s.get('sequence')} for s in ab.get('series') or [] if s.get('name')]
+    if se and [(s['name'], str(s['sequence'] or '')) for s in se] != [(s.get('name'), str(s.get('sequence') or '')) for s in eb.get('series') or []]:
+        up['series'] = se
+    g = [x for x in ab.get('genres') or [] if str(x).strip().lower() not in AUDIO_GENRES]
+    if g and g != list(eb.get('genres') or []): up['genres'] = g
+    if ab.get('isbn') and not eb.get('isbn'): up['isbn'] = ab['isbn']
+    if ab.get('language') and not eb.get('language'): up['language'] = ab['language']
+    y = ab.get('publishedYear')
+    if y and str(y) != str(eb.get('publishedYear') or ''):
+        if year_verified(akey, y, journal): up['publishedYear'] = str(y)
+        else: notes.append(f"year {y} not taken (not a verified first publication)")
+    # description: the twin's text with only the Hardcover / Goodreads lines of its rating block (never Audible's)
+    atext = A.strip_rating_block(ab.get('description') or '')
+    if atext and not RE_AUDIO_TEXT.search(atext):
+        old = {k: v for k, v in A.parse_rating_block(ab.get('description') or '').items() if k in ('Hardcover', 'Goodreads')}
+        nd = A.build_description(A.RE_RATING_BLOCK.sub('', ab.get('description') or ''), {}, old)
+        if nd and A.normalize_desc(nd) != A.normalize_desc(eb.get('description') or ''): up['description'] = nd
+    elif atext: notes.append('description not taken (it speaks of the audiobook)')
+    return up, notes
+
+
+HC_SOURCE2 = 'ebook_hc725'
+RE_JUNK_GENRE = re.compile(r'(?i)^(kindle|unread|to-read|ebook|e-book|general|fiction|nonfiction|non-fiction|adult|audiobooks?|\w+_\w+.*|.*;.*)$')
+
+
+def hc_genres(votes):
+    """Hardcover's confirmed genre votes (the tool's F666b thresholds) as library genres (genre rules + canonical names)."""
+    from abs_series import canonical_genre as cg
+    vs = []
+    for v in votes or []:
+        try: vs.append((str(v[0] or '').strip(), int(v[1] or 0)))
+        except (TypeError, ValueError, IndexError): continue
+    if not vs or sum(c for _, c in vs) < A.HC_CONFIRM666B_TOTAL: return []
+    top, out = max(c for _, c in vs), []
+    for t, c in vs:
+        if not t or c < A.HC_CONFIRM666B_MIN or c < A.HC_CONFIRM666B_SHARE * top: continue
+        g = cg(A.apply_genre_rules(A.de_genre_en(t)) or t)
+        if g and g not in out and 'audiobook' not in g.lower() and 'hörbuch' not in g.lower(): out.append(g)
+    return out
+
+
+RE_PROMO_SUB = re.compile(r'(?i)\s*[:(\[]\s*(?:an?\s+)?(?:[\w\' -]{0,40}\s)?(?:litrpg|gamelit|isekai|progression fantasy|cultivation|harem|system apocalypse)[^:)\]]*[)\]]?\s*$')
+
+
+def clean_search_title(t):
+    """Search title without shop taglines (': A LitRPG Adventure', '(An Isekai LitRPG)'), '(Songs of Chaos Book 4)' series brackets,
+    file-name junk ('(elib.cc)', ' kd-5', 'Series [02] - ', 'Series 01: ')."""
+    t = str(t or '')
+    t = re.sub(r'\((?:[a-z0-9-]+\.)+(?:cc|com|org|net|ru)\)', '', t, flags=re.I)
+    t = re.sub(r'\s+[a-z]{2,4}-\d{1,3}$', '', t)
+    for _ in range(2): t = RE_PROMO_SUB.sub('', t).strip()
+    t = re.sub(r'\s*\([^()]*\b(?:book|vol(?:ume)?|band)\s*\d+[^()]*\)\s*$', '', t, flags=re.I)
+    t = re.sub(r'^[^:\[]{2,40}?\s*(?:\[\d{1,3}\]|#?\d{1,3})\s*[-:]\s+', '', t)
+    return t.strip(' -:')
+
+
+def hc_same_book(eb, hc):
+    """The Hardcover book is this e-book: the tool's sure match (ISBN / close title + author), the volume numbers of the title agree with
+    Hardcover's title / series position, no other series number."""
+    title, authors = eb.get('title') or '', [x.get('name') for x in eb.get('authors') or [] if x.get('name')]
+    if not A.hc_sure_match(hc, title, authors) and not A.hc_sure_match(hc, core_title(title), authors) and not A.hc_sure_match(hc, clean_search_title(title), authors): return False, 'no sure match'
+    if authors and hc.get('authors') and not A.match_author(authors, ', '.join(hc.get('authors') or [])): return False, 'author differs'
+    if re.search(r'(?i)\bweb\s*serial\b', str(hc.get('title') or '')) and not re.search(r'(?i)\bweb\s*serial\b', title): return False, 'Hardcover entry is the web serial'
+    ROM_ = {'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6, 'vii': 7, 'viii': 8, 'ix': 9, 'x': 10, 'xi': 11, 'xii': 12, 'xiii': 13, 'xiv': 14, 'xv': 15}
+    nums_ = lambda t: {int(x) for x in re.findall(r'(?<![\d.])(\d{1,4})(?![\d.])', str(t or ''))} | {ROM_[x.lower()] for x in re.findall(r'(?<![\w\'])([IVX]{2,4}|V|X)(?=\s*(?::|$|\(|-))', str(t or '')) if x.lower() in ROM_}
+    hpos = {int(float(p)) for _, p in hc.get('series') or [] if p is not None and re.fullmatch(r'\d+(?:\.\d+)?', str(p))}
+    snum_ = set().union(*[nums_(x.get('name')) for x in eb.get('series') or []], *[nums_(hn) for hn, _ in hc.get('series') or []], nums_(re.sub(r'[:(].*', '', str(hc.get('title') or ''))) if re.match(r'^\d', str(hc.get('title') or '')) else set())
+    if nums_(title) - nums_(hc.get('title')) - hpos - snum_: return False, f"volume number {sorted(nums_(title) - nums_(hc.get('title')) - hpos)} not Hardcover's"
+    for s in eb.get('series') or []:
+        for hn, hp in hc.get('series') or []:
+            if hn and hp is not None and s.get('sequence') and difflib.SequenceMatcher(None, fold(hn), fold(s.get('name'))).ratio() >= 0.85 and num(hp) != num(s.get('sequence')):
+                return False, f"series number {s.get('sequence')} vs Hardcover {hp}"
+    le, hl = lang_of(eb.get('language')), ''
+    if le and A.hc_foreign697(hc.get('title'), eb.get('language')): return False, 'Hardcover entry is a foreign-language edition'
+    return True, 'sure match'
+
+
+
+
+def _same_twin(m, audio, by_title, links, path):
+    tw = audio.get(links.get(path, '')); how = 'plan'
+    if not tw:
+        c_ = by_title.get((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), [])
+        tw = c_[0] if len(c_) == 1 else None; how = 'title'
+    return tw, how
+
+
+def twin_step(lid, it, audio, by_title, links, journal, dry, st):
+    """Stage 1 for one e-book. -> True when something was written."""
+    m = it['media']['metadata']
+    tw, how = _same_twin(m, audio, by_title, links, it.get('path'))
+    if not tw: return False
+    alid, ait = tw; akey = f"{alid}_{ait['id']}"
+    if (A.RESULTS.get(akey) or {}).get('status') not in ('ok', 'other_edition'): return False
+    ebf, abf = full(it['id']), full(ait['id'])
+    em, am = ebf['media']['metadata'], abf['media']['metadata']
+    ok, why = same_book(em, am)
+    if not ok:
+        logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken"); return False
+    up, notes = ebook_updates(em, am, akey, journal)
+    locks = __import__('abs_series').expand_locks({t.strip() for t in ebf['media'].get('tags') or [] if isinstance(t, str)})
+    for k_ in [k_ for k_ in up if f"lock_{k_}" in locks or 'lock_all' in locks]: up.pop(k_)
+    if not up: return False
+    logging.info(f"   📕 '{em.get('title')}': from the audiobook ({how}): {', '.join(sorted(up))}" + (f" ({'; '.join(notes)})" if notes else ''))
+    st['twin'] = st.get('twin', 0) + 1
+    return bool(A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, TWIN_SOURCE)) and not dry
+
+
+def hc_step(lid, iid, st):
+    """Stage 2 for one e-book (fresh metadata). -> 'pending' when the year step waits for Wikidata, else None."""
+    f_ = full(iid); em = f_['media']['metadata']; key = f"{lid}_{iid}"
+    tags = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+    if 'lock_all' in tags: return None
+    title = em.get('title') or ''; authors = [x.get('name') for x in em.get('authors') or [] if x.get('name')]
+    clean_ = clean_search_title(title)
+    targets = list(dict.fromkeys(t for t in (title, re.sub(r'\s*\([^)]*\)\s*$', '', title), clean_, title.split(':')[0].strip()) if t))
+    hc, _ = A.get_hardcover_data(key, targets, authors, None, em.get('isbn'), lang=lang_of(em.get('language')).capitalize() or None, abs_title=clean_ or title)
+    if not hc: st['hc_none'] = st.get('hc_none', 0) + 1; return None
+    ok, why = hc_same_book(em, hc)
+    if not ok:
+        logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}' not taken ({why})")
+        if (A.HC_CACHE.get(key) or {}).get('id') == hc.get('id'): A.HC_CACHE.pop(key, None)
+        st['hc_rejected'] = st.get('hc_rejected', 0) + 1; return None
+    st['hc_found'] = st.get('hc_found', 0) + 1
+    if hc.get('id'): A.HC_CACHE[key] = A.hc_cache_entry(key, hc)
+    up = {}
+    old = {k: v for k, v in A.parse_rating_block(em.get('description') or '').items() if k == 'Goodreads'}
+    base = em.get('description') or ''
+    if not A.strip_rating_block(base) and hc.get('description') and 'lock_description' not in tags: base = hc['description']
+    nd = A.build_description(base, {'Hardcover': hc}, old)
+    if 'lock_description' not in tags and nd and A.normalize_desc(nd) != A.normalize_desc(em.get('description') or ''): up['description'] = nd
+    g = [x for x in em.get('genres') or [] if not RE_JUNK_GENRE.match(str(x))]
+    if not g and 'lock_genres' not in tags and (hg := hc_genres(hc.get('genre_votes'))): up['genres'] = hg
+    if not str(em.get('isbn') or '').strip() and 'lock_isbn' not in tags:
+        try: fx = A.hc_replacement_isbn(hc, None, None, A.map_language(em.get('language')) or 'English')
+        except Exception: fx = None
+        if fx and not (A.ISBN_OWNERS.get(fx[0], set()) - {key}): up['isbn'] = fx[0]
+    if not str(em.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & tags):
+        hs = A.hc_subtitle_fill666(hc, title, em.get('series') or [], em.get('language'))
+        if hs and not RE_AUDIO_SUB.search(hs) and not A.sub_repeats667(hs, title): up['subtitle'] = hs
+    if up:
+        logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}': {', '.join(sorted(up))}")
+        if A.abs_update(iid, key, title, up, em, HC_SOURCE2): st['written'] = st.get('written', 0) + 1
+    if A.YS._STATE.get('stopped'): return 'pending'  # Wikidata blocks (429): the year waits for a later run
+    A.year690(iid, key, title, dict(em), tags, A.year690_titles(title, title.split(':')[0].strip()), authors, None, hc.get('year'), True,
+              hc_weak=A.hc_weak697(hc, em.get('language')))
+    return None
+
+
+def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False, force_all=False):
+    """F729: the e-book libraries after the normal run. State {item id: {'t': ms, 'yp': year pending}}: a book is due when it is new,
+    changed in ABS since (updatedAt), its year waits, or it is older than refresh_days. -> stats dict."""
+    global A
+    A = mod
+    st, now = {'due': 0, 'done': 0}, int(time.time() * 1000)
+    state = A.rw_json(state_file) or {}
+    due = []
+    for lid in lib_ids:
+        try: its = items(lid)
+        except Exception as e: logging.warning(f"E-book library {lid}: listing failed ({type(e).__name__}) - skipped"); continue
+        for it in its:
+            s_ = state.get(it['id']) or {}
+            if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or now - s_.get('t', 0) > refresh_days * 86400000:
+                due.append((lid, it))
+    st['due'] = len(due)
+    if not due: logging.info("📕 E-books: nothing due"); return st
+    due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('t', 0)))  # new books first
+    due = due[:max_books]
+    logging.info(f"📕 E-books: {st['due']} due, this run {len(due)} (Hardcover + Goodreads only, audiobook twins)")
+    audio, by_title = {}, {}
+    for alid in A.LIBRARY_IDS:
+        try:
+            for it in items(alid): audio[it['path']] = (alid, it)
+        except Exception as e: logging.warning(f"Audiobook library {alid}: listing failed ({type(e).__name__}) - no twins from it")
+    for alid, it in audio.values():
+        m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
+    links, journal = plan_links(), load_year_journal()
+    for n, (lid, it) in enumerate(due, 1):
+        if A.HARDCOVER_ENABLED and A.HC_STATE.get('disabled'):
+            logging.info(f"📕 E-books: Hardcover stopped ({A.HC_STATE['disabled']}) - the other {len(due) - n + 1} books follow next run"); break
+        try:
+            yp_only = (state.get(it['id']) or {}).get('yp') and (it.get('updatedAt') or 0) <= state[it['id']].get('t', 0)
+            if not yp_only: twin_step(lid, it, audio, by_title, links, journal, dry, st)
+            if A.HARDCOVER_ENABLED: res = hc_step(lid, it['id'], st)
+            else: res = None
+        except Exception as e:
+            logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
+        st['done'] += 1
+        if not dry:
+            state[it['id']] = {'t': int(time.time() * 1000) + 5000, **({'yp': True} if res == 'pending' else {})}
+            if n % 25 == 0: A.rw_json(state_file, state)
+    if not dry: A.rw_json(state_file, state)
+    logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")
+    return st
+
+
+def seed_state(mod, lib_ids, state_file, pending_ids=()):
+    """One-off (bulk pass of 2026-12-20 done): every current e-book counts as processed now; pending_ids keep their year due."""
+    global A
+    A = mod
+    now, pend, state = int(time.time() * 1000) + 5000, set(pending_ids), {}
+    for lid in lib_ids:
+        for it in items(lid): state[it['id']] = {'t': now, **({'yp': True} if it['id'] in pend else {})}
+    A.rw_json(state_file, state)
+    return len(state)
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser(); ap.add_argument('--dry', action='store_true'); ap.add_argument('--limit', type=int, default=300)
+    ap.add_argument('--all', action='store_true'); ap.add_argument('--seed', default='', help='file of item ids whose year is still pending')
+    a_ = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout, format='%(asctime)s %(message)s')
+    if a_.dry: os.environ['DRY_RUN'] = 'true'
+    import abs_ratings as _A
+    _A.RESULTS.update(_A.rw_json(_A.RESULTS_FILE)); _A.LAST_WRITTEN.update(_A.rw_json(_A.LAST_WRITTEN_FILE) or {}); _A.MANUAL_FIELDS.update(_A.rw_json(_A.MANUAL_FIELDS_FILE) or {})
+    _A.HC_CACHE.update(_A.rw_json(_A.HC_CACHE_FILE) or {}); _A.HC_USAGE.update(_A.rw_json(_A.HC_USAGE_FILE) or {}); _A.YS.load(_A.SCRIPT_DIR)
+    ids_ = _A.EBOOK_LIBRARY_IDS
+    sf_ = os.path.join(_A.SCRIPT_DIR, 'ebook_state.json')
+    if a_.seed is not None and a_.seed != '':
+        print(seed_state(_A, ids_, sf_, open(a_.seed).read().split() if os.path.exists(a_.seed) else ()))
+    else:
+        print(run_task(_A, ids_, sf_, max_books=a_.limit, refresh_days=_A.REFRESH_DAYS, dry=a_.dry, force_all=a_.all))
+        _A.rw_json(_A.HC_CACHE_FILE, {**(_A.rw_json(_A.HC_CACHE_FILE) or {}), **_A.HC_CACHE}); _A.rw_json(_A.HC_USAGE_FILE, _A.HC_USAGE); _A.YS.save()

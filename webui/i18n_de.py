@@ -7,7 +7,7 @@ add({
     'Logs': 'Logs', 'Schedule': 'Zeitplan', 'Notifications': 'Benachrichtigungen', 'Interface': 'Oberfläche',
     'Audiobookshelf URL': 'Audiobookshelf-URL', 'e.g. http://192.168.50.16:13378': 'z.B. http://192.168.50.16:13378',
     'ABS API token': 'ABS-API-Token', 'ABS: Settings → Users → API token': 'ABS: Einstellungen → Benutzer → API-Token',
-    'Libraries': 'Bibliotheken', 'Which ABS libraries are processed': 'Welche ABS-Bibliotheken bearbeitet werden',
+    'Libraries': 'Bibliotheken', 'Which ABS libraries are processed': 'Welche ABS-Bibliotheken bearbeitet werden', 'E-book libraries': 'E-Book-Bibliotheken', 'Processed after every scan: ratings from Hardcover and Goodreads only (no Audible), book data from the matching audiobook, first-publication year': 'Nach jedem Scan bearbeitet: Bewertungen nur von Hardcover und Goodreads (kein Audible), Buchdaten vom passenden Hörbuch, Jahr der Erstveröffentlichung',
     'ABS timeout (s)': 'ABS-Timeout (s)',
     'Scheduled scans as test run only': 'Geplante Scans nur als Testlauf',
     'On = nothing is written to ABS, changes are only planned': 'An = nichts wird in ABS geschrieben, Änderungen werden nur geplant',
