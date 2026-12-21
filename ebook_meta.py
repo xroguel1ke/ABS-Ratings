@@ -2287,6 +2287,16 @@ def _get750(url, params=None, gap_state=None, gap=0.0, per_run=None):
     return r if r.status_code == 200 else None
 
 
+def same_tail768(title, track):
+    """The shop title's part after ':' is only a tagline / label ('A Novel', 'Book One of ...', 'An Isekai LitRPG', '(Series Book 2)') or is
+    in the e-book's title too - a real tail names another volume."""
+    tr_ = re.sub(r'\s*[(\[][^()\[\]]*[)\]]\s*$', '', str(track or ''))
+    if ':' not in tr_: return True
+    tail = fold(tr_.split(':', 1)[1]).strip()
+    if not tail or tail in fold(title): return True
+    return bool(re.search(r'(?i)\b(?:novels?|novella|roman|memoir|thriller|story|stories|tale|litrpg|gamelit|romance|mystery|adventure|edition|anniversary|book (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)|volume|classics?|the original|a true)\b', tail))
+
+
 def same_volume767(a, b):
     """Both titles carry the same volume numbers (1 - 3 digits, zeros off; a year or no number at all is fine)."""
     n_ = lambda t: {int(x) for x in re.findall(r'(?<![\d.])(\d{1,3})(?![\d.]*\d|[^\W\d_])', str(t or ''))}
@@ -2315,6 +2325,7 @@ def apple_cover750(title, authors, lang):
         tt = core_title(x.get('trackName'))
         if not tt or (tt != ct and difflib.SequenceMatcher(None, tt, ct).ratio() < 0.92 and not tt.endswith(' ' + ct)): continue
         if not surs & {surname(a) for a in re.split(r'\s*(?:,|&| and | und )\s*', str(x.get('artistName') or ''))}: continue
+        if not same_tail768(title, x.get('trackName')): continue  # 'Genghis: Lords of the Bow' for 'Genghis'
         if not same_volume767(title, x.get('trackName')): continue  # 'Mushoku Tensei ... Vol. 17' for volume 4
         dl_ = A.text_language(str(x.get('description') or ''))  # Apple names no language: an Italian 'Tanequil' / 'Isaac Newton'
         if dl_ and lang and lang_of(dl_) != lang: continue

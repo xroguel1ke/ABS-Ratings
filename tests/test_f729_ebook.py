@@ -1151,3 +1151,8 @@ def test_f767_volume_and_edition_title():
     assert v('Mushoku Tensei: Vol. 4', 'Mushoku Tensei, Vol. 04') and not v('Mushoku Tensei: Vol. 4', 'Mushoku Tensei: Vol. 17') and not v('Theft of Decks', 'Theft of Decks 2') and v('1984', '1984')
     assert t('The Hidden Life of Trees', 'The Hidden Life of Trees') and not t('La vie secrète des arbres', 'The Hidden Life of Trees') and not t(None, 'X')
     assert t('Der Name des Windes: Roman', 'Der Name des Windes') and not t('The Name of the Wind', 'Der Name des Windes') and not t('Overlord, Vol. 5', 'Overlord, Vol. 4')
+
+
+def test_f768_shop_title_tail():
+    t = E.same_tail768
+    assert not t('Genghis', 'Genghis: Lords of the Bow') and t('Genghis: Lords of the Bow', 'Genghis: Lords of the Bow') and t('Circe', 'Circe: A Novel') and t('Dual Class', 'Dual Class: A LitRPG Adventure') and t('Dune', 'Dune') and t('Dune', 'Dune (Dune Chronicles, Book 1)')
