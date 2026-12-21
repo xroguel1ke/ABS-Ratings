@@ -626,11 +626,6 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
     review758(f"{lid}_{it['id']}", 'twin', None)
     up, notes = ebook_updates(em, am, akey, journal)
     if lang761_: up['language'] = lang761_
-    # F761: an audiobook year BEFORE the e-book's: the book existed then, the later year is no first publication (537 e-books had the year of
-    # a later edition: 'The Dark Half' 2010s for 1989). Not over a verified first publication of the e-book itself
-    ey_, ay_ = str(em.get('publishedYear') or ''), str(am.get('publishedYear') or '')
-    if 'publishedYear' not in up and re.fullmatch(r'\d{4}', ey_) and re.fullmatch(r'\d{4}', ay_) and 1000 <= int(ay_) < int(ey_) \
-            and not year_verified(f"{lid}_{it['id']}", ey_, journal): up['publishedYear'] = ay_
     # user 2026-12-21 ('120 Reihen mehr als bei den Hörbüchern'): the sure twin has NO series -> the e-book keeps none either ('Fight Club',
     # 'Jaws', 'Tigana'), except a real e-book-only series on the chain's list
     if not [s for s in am.get('series') or [] if s.get('name')] and em.get('series') and 'series' not in up:
@@ -645,6 +640,53 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
     logging.info(f"   📕 '{em.get('title')}': from the audiobook ({how}): {', '.join(sorted(up))}" + (f" ({'; '.join(notes)})" if notes else ''))
     st['twin'] = st.get('twin', 0) + 1
     return bool(A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, TWIN_SOURCE)) and not dry
+
+
+_PATH766 = {}  # item id -> folder of the listed e-books (run_task)
+
+
+def twin_year766(em, path):
+    """F766 (user 2026-12-21: take a year from the audiobook 'nur wenn es sicher das Buch-Release-Jahr ist und nicht das des Hörbuchs'): the
+    first publication PROVEN for the audiobook twin - the stored answers of its own year search (Wikidata's first publication, or Hardcover
+    and Open Library naming the same year) through the same decision, never the audiobook's displayed year. 2,764 e-books waited for the
+    same slow lookups. -> (year, source, why) or (None, None, '')."""
+    tw = _AUDIO_BY750.get(('__folder__', folder_key739(path)))
+    if not tw: return None, None, ''
+    akey = f"{tw[0]}_{tw[1]['id']}"; am = (tw[1].get('media') or {}).get('metadata') or {}; e_ = A.YS.cached(akey)
+    if 'wd' not in e_ and 'ol' not in e_: return None, None, ''
+    ab = {'title': am.get('title'), 'subtitle': am.get('subtitle'), 'language': am.get('language'), 'authors': [{'name': a} for a in author_list732(am.get('authorName'))],
+          'series': [{'name': n_, 'sequence': q_} for n_, q_ in A.split_series_name(am.get('seriesName'), lib_series_names732(tw[0]))] if am.get('seriesName') else []}
+    if not (same_book(em, ab)[0] or folder_twin761(em, ab, (folder_ref733({'path': path}) or ('',))[0])[0]): return None, None, ''
+    cmp_ = ((A.RESULTS.get(akey) or {}).get('compare') or {}).get('Jahr') or []
+    ay_ = int(cmp_[1]) if len(cmp_) > 1 and str(cmp_[1] or '').isdigit() else None
+    y_, src_, why_ = A.YS.decide(e_.get('wd'), (A.HC_CACHE.get(akey) or {}).get('y'), e_.get('ol'), ay_)
+    return (str(y_), src_, why_) if y_ and src_ in ('year_wikidata', 'year_hc_ol') else (None, None, '')
+
+
+def hc_year767(hc, em):
+    """Hardcover's year after all of the audiobook library's checks (first / majority edition, plausible, language) for a book first
+    published 2005 or later: such books have no Wikidata entry (LitRPG, light novels ...) and Hardcover is the trusted source (user
+    2026-12-15). Older books wait for Wikidata: Hardcover often dates them by a reprint. -> 'YYYY' or None."""
+    if not hc or not hc.get('year'): return None
+    ln = A.is_light_novel(em.get('genres') or [])
+    y_ = A.hc_fill_year(hc, None, True, ln, A.map_language(em.get('language')) or 'English')
+    eys = hc.get('edition_years') or []
+    if not y_ or int(y_) < 2005 or not eys or (not ln and min(eys) < int(y_)): return None  # an earlier edition: unclear, Wikidata decides
+    return str(y_)
+
+
+def year_step766(iid, key, em, tags, path, hc=None):
+    """-> True when the twin's proven first publication decided the year (written or already right)."""
+    if 'lock_year' in tags or 'lock_publishedYear' in tags: return False
+    y_, src_, why_ = twin_year766(em, path)
+    if not y_ and (y_ := hc_year767(hc, em)): src_, why_ = 'year_hc767', f"Hardcover's first year {y_}, no earlier edition"
+    if not y_: return False
+    cur_ = str(em.get('publishedYear') or '').strip()
+    if cur_ != y_:
+        if A.user_year666(key, cur_, False): return False
+        if not A.abs_update(iid, key, em.get('title'), {'publishedYear': y_}, em, src_): return False
+        logging.info(f"   📕 '{em.get('title')}': year '{cur_}' -> '{y_}' (first publication: {why_})"); em['publishedYear'] = y_
+    return True
 
 
 def hc_step(lid, iid, st):
@@ -686,6 +728,7 @@ def hc_step(lid, iid, st):
     if up:
         logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}': {', '.join(sorted(up))}")
         if A.abs_update(iid, key, title, up, em, HC_SOURCE2): st['written'] = st.get('written', 0) + 1
+    if year_step766(iid, key, em, tags, f_.get('path'), hc): return None
     if A.YS._STATE.get('stopped'): return 'pending'  # Wikidata blocks (429): the year waits for a later run
     A.year690(iid, key, title, dict(em), tags, A.year690_titles(title, title.split(':')[0].strip()), authors, None, hc.get('year'), True,
               hc_weak=A.hc_weak697(hc, em.get('language')))
@@ -763,6 +806,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     global _CVSTATE765
     _CVSTATE765 = state
     _PUB_NAMES761.clear(); pn_ = {}
+    _PATH766.clear(); _PATH766.update({i_['id']: i_.get('path') for _, i_ in all_}); _EDS766.clear()
     _COVERLIST763.update(d=A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763)) or {}, changed=False)
     for _, it_ in all_:
         if p_ := re.sub(r'\s+', ' ', str(((it_.get('media') or {}).get('metadata') or {}).get('publisher') or '')).strip():
@@ -907,6 +951,13 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             if not dry:
                 if iv_ok: state.setdefault(it['id'], {})['iv'] = ISBN_VERSION755
                 else: state.setdefault(it['id'], {})['ivf'] = ivf_ + 1
+        if (state.get(it['id']) or {}).get('yp'):
+            try:
+                f7_ = full(it['id']); t7_ = __import__('abs_series').expand_locks({t.strip() for t in f7_['media'].get('tags') or [] if isinstance(t, str)})
+                if 'lock_all' in t7_ or year_step766(it['id'], f"{lid}_{it['id']}", f7_['media']['metadata'], t7_, it.get('path')):
+                    st['year_twin'] = st.get('year_twin', 0) + 1
+                    if not dry: state[it['id']].pop('yp', None)
+            except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': year step failed ({type(e).__name__}: {e})")
         if not dry: state.setdefault(it['id'], {})['sv'] = SERIES_VERSION732
         if not dry and (sw_n_ := sw_n_ + 1) % 50 == 0: A.rw_json(state_file, state)
     if not dry:
@@ -1173,11 +1224,8 @@ def edition_audio755(e):
     return bool(e.get('audio_seconds') or e.get('reading_format_id') == 2 or publisher_clean755(((e.get('publisher') or {}).get('name')))[1] == 'audio')
 
 
-HC_EDITIONS755 = ("query($id:Int!, $i13:String!, $i10:String!){ books_by_pk(id:$id){ description } "
-                  "editions(where:{book_id:{_eq:$id}}, order_by:{users_count:desc_nulls_last}, limit:60){ isbn_13 isbn_10 audio_seconds "
-                  "reading_format_id users_count publisher{ name } language{ language } } "
-                  "own: editions(where:{_or:[{isbn_13:{_eq:$i13}}, {isbn_10:{_eq:$i10}}]}, limit:5){ book_id book{ title } isbn_13 isbn_10 audio_seconds "
-                  "reading_format_id publisher{ name } language{ language } } }")
+HC_OWN766 = ("query($i13:String!, $i10:String!){ own: editions(where:{_or:[{isbn_13:{_eq:$i13}}, {isbn_10:{_eq:$i10}}]}, limit:5){ book_id book{ title } isbn_13 isbn_10 "
+             "audio_seconds reading_format_id publisher{ name } language{ language } } }")  # which book Hardcover knows the e-book's ISBN from
 
 
 def edition_pick755(eds, lang, taken=lambda i: False, prefer=None):
@@ -1220,9 +1268,9 @@ def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, t
     if own_ed and edition_audio755(own_ed): ist = 'audio'
     # F761 (audit: 21 e-books shared an ISBN with another book - 'He Who Fights with Monsters 4' held The Book Thief's): Hardcover lists the
     # ISBN, but only at a book with another title -> it is not this book's (hc_id / title: the e-book's sure Hardcover book)
-    elif ist == 'ok' and hc_id and title and own and all(e.get('book_id') not in (None, hc_id) and other_title761(((e.get('book') or {}).get('title')), title) for e in own):
+    elif ist == 'ok' and hc_id and title and own and all(e.get('book_id') != hc_id and other_title761(((e.get('book') or {}).get('title')), title) for e in own):
         ist, own_ed = 'other', None
-    if ist == 'ok' and taken(isb) and not (own and any(e.get('book_id') == hc_id for e in own)) and eds: ist = 'other'
+    if ist == 'ok' and taken(isb) and not (own and any(e.get('book_id') == hc_id for e in own)) and not any(isb in (isbn13_755(e.get('isbn_13')), isbn13_755(e.get('isbn_10'))) for e in eds or []) and eds: ist = 'other'
     if ist in ('empty', 'bad', 'audio', 'other'):
         new_ed = edition_pick755(eds, lang, taken, isbn_clean755(twin_isbn)[0] or None) if eds else None
         if new_ed:
@@ -1299,7 +1347,11 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
     if hid and A.HARDCOVER_ENABLED and fails < IV_MAX_FAILS755:
         hc_ok = False
         if not A.HC_STATE.get('disabled'):
-            try: data = hc_ask760(HC_EDITIONS755, {'id': int(hid), 'i13': cur or '0', 'i10': isbn10_755(cur) or '0'})
+            try:
+                data = editions766(int(hid))
+                if data is not None and cur and not any(cur in (isbn13_755(e.get('isbn_13')), isbn13_755(e.get('isbn_10'))) for e in data.get('editions') or []):
+                    ow_ = hc_ask760(HC_OWN766, {'i13': cur, 'i10': isbn10_755(cur) or '-'})  # not among the book's editions: whose ISBN is it?
+                    data = None if ow_ is None else {**data, 'own': ow_.get('own') or []}
             except Exception as e:
                 logging.info(f"   📕 '{em.get('title')}': Hardcover editions failed ({type(e).__name__})"); data = None
             if data is not None:
@@ -1909,6 +1961,7 @@ def no_hc734(key, iid, em, tags, title, authors, st):
             nd = A.build_description(d, {}, A.parse_rating_block(em.get('description') or ''))
             if nd and A.abs_update(iid, key, title, {"description": nd}, em, DESC_SOURCE734):
                 logging.info(f"   📕 '{title}': description from Open Library"); st["ol_desc"] = st.get("ol_desc", 0) + 1
+    if year_step766(iid, key, em, tags, _PATH766.get(iid)): return None
     if A.YS._STATE.get('stopped'): return 'pending'
     A.year690(iid, key, title, dict(em), tags, A.year690_titles(title, title.split(':')[0].strip()), authors, None, None, True)
     return None
@@ -2234,6 +2287,22 @@ def _get750(url, params=None, gap_state=None, gap=0.0, per_run=None):
     return r if r.status_code == 200 else None
 
 
+def same_volume767(a, b):
+    """Both titles carry the same volume numbers (1 - 3 digits, zeros off; a year or no number at all is fine)."""
+    n_ = lambda t: {int(x) for x in re.findall(r'(?<![\d.])(\d{1,3})(?![\d.]*\d|[^\W\d_])', str(t or ''))}
+    return n_(a) == n_(b)
+
+
+def edition_title_fits767(e, em):
+    """The Hardcover edition carries the e-book's own title (its cover shows it): equal, one inside the other, or 0.85 similar - and the
+    same volume numbers when both have some. Hardcover's language field alone let a French 'La Vie secrète des arbres' through."""
+    t_, o_ = core_title(e.get('title')), core_title(em.get('title'))
+    if not t_ or not o_: return False
+    na, nb = [{int(x) for x in re.findall(r'(?<![\d.])(\d{1,3})(?![\d.]*\d|[^\W\d_])', str(x_ or ''))} for x_ in (e.get('title'), em.get('title'))]
+    if na and nb and na != nb: return False
+    return t_ == o_ or difflib.SequenceMatcher(None, t_, o_).ratio() >= 0.85 or (len(min(t_, o_, key=len)) >= 5 and re.search(r'\b' + re.escape(min(t_, o_, key=len)) + r'\b', max(t_, o_, key=len)) is not None)
+
+
 def apple_cover750(title, authors, lang):
     """The publisher's cover from Apple Books (sure match: title core + author surname) -> (url, bytes) or None."""
     ct = core_title(clean_search_title(title)); surs = {surname(x) for a in authors for x in author_list732(a)} - {''}
@@ -2246,6 +2315,9 @@ def apple_cover750(title, authors, lang):
         tt = core_title(x.get('trackName'))
         if not tt or (tt != ct and difflib.SequenceMatcher(None, tt, ct).ratio() < 0.92 and not tt.endswith(' ' + ct)): continue
         if not surs & {surname(a) for a in re.split(r'\s*(?:,|&| and | und )\s*', str(x.get('artistName') or ''))}: continue
+        if not same_volume767(title, x.get('trackName')): continue  # 'Mushoku Tensei ... Vol. 17' for volume 4
+        dl_ = A.text_language(str(x.get('description') or ''))  # Apple names no language: an Italian 'Tanequil' / 'Isaac Newton'
+        if dl_ and lang and lang_of(dl_) != lang: continue
         u = re.sub(r'/\d+x\d+bb\.(?:jpg|png)$', '/3000x3000bb.jpg', str(x.get('artworkUrl100') or ''))
         if re.search(r'(?i)/coverArt\.', u): continue  # Apple's own generated placeholder (title on a plain background)
         im = _get750(u) if u else None
@@ -2362,7 +2434,8 @@ def _file_cover763(iid):
 # size, 1600 x 2560) is asked first, then Apple Books, then the pictures of ALL Hardcover editions in the book's language. A cover of the
 # wrong FORMAT (squat like 600 x 800 = cut off top and bottom, square, over-tall) or under 500 px is replaced when a right one is found; else it is
 # asked again after 7, 30, 90 days (state 'cv': [time, tries]).
-AMZ_GAP765, AMZ_PER_RUN765 = 2.0, 1500
+AMZ_GAP765, AMZ_PER_RUN765 = 1.0, 6000
+LOWRES766 = 900  # user 2026-12-21 'gerne auch niedrige Auflösungen durch bessere Cover ersetzen': under this height a clearly larger one is looked for
 _AMZ765 = {'live': 0, 'last': 0.0, 'stopped': None}
 CV_DAYS765 = (7, 30, 90)
 RATIO765 = (1.38, 1.75)
@@ -2397,15 +2470,30 @@ def amazon_cover765(asin):
     return None
 
 
+_EDS766 = {}  # Hardcover book id -> answer of HC_EDITIONS766 (this run)
+HC_EDITIONS766 = ("query($id:Int!){ books_by_pk(id:$id){ description } editions(where:{book_id:{_eq:$id}}, order_by:{users_count:desc_nulls_last}, limit:60){ "
+                  "isbn_13 isbn_10 asin title audio_seconds reading_format_id users_count publisher{ name } language{ language } image{ url width height } } }")
+
+
+def editions766(hid):
+    """All data of the sure book's editions, asked once per run -> dict or None (Hardcover did not answer)."""
+    if hid not in _EDS766:
+        d_ = hc_ask760(HC_EDITIONS766, {'id': int(hid)})
+        if d_ is None: return None
+        _EDS766[hid] = d_
+    return _EDS766[hid]
+
+
 def best_cover765(em, hid, bad=lambda d_: False):
     """The best right-format cover of the SURE book -> (bytes, source) or (None, ''). bad(data): the picture must not be this one."""
     lang = lang_of(em.get('language')); eds = []
     if hid:
-        d_ = hc_ask760('query($id:Int!){ editions(where:{book_id:{_eq:$id}}, order_by:{users_count:desc_nulls_last}, limit:60){ asin title reading_format_id audio_seconds users_count '
-                       'image{ url width height } language{ language } } }', {'id': int(hid)})
+        d_ = editions766(int(hid))
         eds = [e for e in (d_ or {}).get('editions') or [] if isinstance(e, dict) and not e.get('audio_seconds') and e.get('reading_format_id') != 2]
     el = lambda e: lang_of(str(((e.get('language') or {}).get('language')) or ''))
-    fits = lambda e: el(e) == lang or (not el(e) and lang == 'english') or (not el(e) and core_title(e.get('title')) == core_title(em.get('title')))
+    grp = lambda e: A.isbn_group_fits(isbn13_755(e.get('isbn_13')) or isbn13_755(e.get('isbn_10')) or '', (lang or 'english').capitalize()) if (e.get('isbn_13') or e.get('isbn_10')) else None
+    # the edition shows the e-book's title, in its language; without a language the ISBN group (or, for Kindle, the title alone) decides
+    fits = lambda e: edition_title_fits767(e, em) and grp(e) is not False and (el(e) == lang or (not el(e) and (grp(e) or str(e.get('asin') or '').startswith('B0'))))
     small = None
     for e in [e for e in eds if fits(e) and e.get('reading_format_id') in (4, None)][:4]:
         c_ = amazon_cover765(e.get('asin'))
@@ -2444,14 +2532,16 @@ def cover_check763(lid, it, dry, st, new=False):
         if ok_ and ent and not dry: _COVERLIST763['d'].pop(key, None); _COVERLIST763['changed'] = True; review758(key, 'cover', None)
         return ok_ and not dry
     fine = lambda d_: bool(d_) and not cover_bad750(d_) and not (cur and same_picture763(d_, cur))
-    if fine(own) and (not ent or not cover_format765(own)): return put(own, "the e-book file's own cover")
+    if fine(own) and (not ent or (ent['code'] in ('WRONG', 'AUDIO', 'SQUARE') and not cover_format765(own))): return put(own, "the e-book file's own cover")
     if not ent: return None
     c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(cur and same_picture763(d_, cur)))
     if c_: return put(c_, src_)
+    if fine(own) or (own and ent['code'] in ('WRONG', 'AUDIO', 'SQUARE') and cover_format765(own) in ('', 'tiny') and (image_size742(own) or (0, 0))[1] >= 350 and not (cur and same_picture763(own, cur))):
+        return put(own, "the e-book file's own cover")
     # a small file cover of the right book beats another book's picture and the audiobook artwork (user: 'lieber ein Cover mit nur 500px Höhe')
     if own and cover_bad750(own) == 'tiny' and (image_size742(own) or (0, 0))[1] >= 350 and not (cur and same_picture763(own, cur)): return put(own, "the e-book file's own (small) cover")
     tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
-    if tw and ent['code'] in ('WRONG', 'BROKEN', 'SQUARE', 'LOWRES', 'PLAIN') and (ra := _abs_cover763(tw[1]['id'])) and min(image_size742(ra) or (0,)) >= 500 and (pt := portrait_from_square750(ra)) \
+    if tw and ent['code'] in ('WRONG', 'BROKEN') and (ra := _abs_cover763(tw[1]['id'])) and min(image_size742(ra) or (0,)) >= 500 and (pt := portrait_from_square750(ra)) \
             and not (cur and same_picture763(pt, cur)):
         if not dry: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()), 1, 'artwork']
         return put(pt, 'the audiobook artwork as a portrait')
@@ -2473,7 +2563,8 @@ def cover_step742(lid, it, dry, st):
         try:
             rb = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
             if rb.status_code != 200: return False
-            why_ = cover_bad750(rb.content) or cover_format765(rb.content) or ('audiobook artwork' if len(cv_) > 2 else '')
+            sz_ = image_size742(rb.content) or (0, 0)
+            why_ = cover_bad750(rb.content) or cover_format765(rb.content) or ('audiobook artwork' if len(cv_) > 2 else '') or ('low resolution' if sz_[1] < LOWRES766 else '')
             soft_ = why_ and not cover_bad750(rb.content)  # only the format / size is wrong: a found cover must be the right format; else it stays
             if not why_ or why_ == 'unreadable': return False  # a decent cover stays (never swapped for resolution alone)
         except Exception: return False
@@ -2481,7 +2572,8 @@ def cover_step742(lid, it, dry, st):
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if {'lock_all', 'lock_cover'} & locks: return False
     got, src = None, ''
-    c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(has_ and why_ == 'text-like' and same_picture763(d_, rb.content)))
+    c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(has_ and (why_ == 'text-like' and same_picture763(d_, rb.content)
+                              or why_ in ('low resolution', 'tiny') and (image_size742(d_) or (0, 0))[1] < 1.3 * sz_[1])))
     if c_:
         logging.info(f"   📕 '{em.get('title')}': {why_} cover -> {src_} cover"); st['cover'] = st.get('cover', 0) + 1; st[f'cover {src_}'] = st.get(f'cover {src_}', 0) + 1
         ok_ = set_cover_bytes750(iid, key, em.get('title'), c_, COVER_SOURCE742, has_) and not dry

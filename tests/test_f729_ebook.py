@@ -1105,13 +1105,13 @@ def test_f765_format_and_due():
 def test_f765_best_cover(monkeypatch):
     full_, small_ = _png765(1600, 2560), _png765(333, 500)
     monkeypatch.setattr(E, 'text_like750', lambda d: False); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
-    eds = [{'asin': 'B0AUDIO000', 'reading_format_id': 2}, {'asin': 'B0GERMAN00', 'reading_format_id': 4, 'language': {'language': 'German'}},
-           {'asin': 'B0KINDLE00', 'reading_format_id': 4, 'language': {'language': 'English'}},
-           {'asin': None, 'reading_format_id': 1, 'language': {'language': 'English'}, 'image': {'url': 'hc', 'width': 800, 'height': 1200}}]
+    eds = [{'asin': 'B0AUDIO000', 'title': 'X Book', 'reading_format_id': 2}, {'asin': 'B0GERMAN00', 'title': 'X Book', 'reading_format_id': 4, 'language': {'language': 'German'}},
+           {'asin': 'B0KINDLE00', 'title': 'X Book', 'reading_format_id': 4, 'language': {'language': 'English'}},
+           {'asin': None, 'title': 'X Book', 'reading_format_id': 1, 'language': {'language': 'English'}, 'image': {'url': 'hc', 'width': 800, 'height': 1200}}]
     monkeypatch.setattr(E, 'hc_ask760', lambda q, v=None: {'editions': eds})
     asked = []; ans = {'B0KINDLE00': full_}
     monkeypatch.setattr(E, 'amazon_cover765', lambda a: asked.append(a) or ans.get(a)); monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, _png765(800, 1200)))
-    em = {'title': 'X', 'language': 'English', 'authors': [{'name': 'A B'}]}
+    em = {'title': 'X Book', 'language': 'English', 'authors': [{'name': 'A B'}]}; monkeypatch.setattr(E, '_EDS766', {})
     assert E.best_cover765(em, 5) == (full_, 'Kindle (Amazon)') and asked == ['B0KINDLE00']   # never the audiobook's or another language's
     ans['B0KINDLE00'] = small_
     assert E.best_cover765(em, 5)[1] == 'Hardcover edition'                                  # the larger right-format picture
@@ -1124,3 +1124,30 @@ def test_f765_amazon_asin(monkeypatch):
     class R: content = b'x' * 43
     monkeypatch.setattr(E, '_get750', lambda *a, **k: R())
     assert E.amazon_cover765('B0KINDLE00') is None and E.amazon_cover765('1234567890') is None and E.amazon_cover765(None) is None
+
+
+def test_f766_year_only_when_proven(monkeypatch):
+    p_ = '/data/media/books/ebooks/Stephen King/The Dark Half'
+    tw = {'id': 'a', 'path': p_, 'media': {'metadata': {'title': 'The Dark Half', 'authorName': 'Stephen King', 'language': 'English', 'publishedYear': '2016'}}}
+    monkeypatch.setattr(E, '_AUDIO_BY750', {('__folder__', E.folder_key739(p_)): ('al', tw)}); monkeypatch.setattr(A, 'RESULTS', {}); monkeypatch.setattr(A, 'HC_CACHE', {})
+    em = {'title': 'The Dark Half', 'authors': [{'name': 'Stephen King'}], 'language': 'English', 'publishedYear': '2020'}
+    monkeypatch.setattr(A.YS, 'cached', lambda k: {})
+    assert E.twin_year766(em, p_)[0] is None                                                 # 2016 is only the audiobook's year: never taken
+    monkeypatch.setattr(A.YS, 'cached', lambda k: {'wd': 'x'}); monkeypatch.setattr(A.YS, 'decide', lambda *a, **k: (1989, 'year_wikidata', 'Wikidata Q1'))
+    assert E.twin_year766(em, p_)[0] == '1989'
+    monkeypatch.setattr(A.YS, 'decide', lambda *a, **k: (2001, 'year_ol697', 'weak')); assert E.twin_year766(em, p_)[0] is None
+    assert E.twin_year766(dict(em, title='Another Book'), p_)[0] is None
+    up, _ = E.ebook_updates(em, tw['media']['metadata'] | {'authors': [{'name': 'Stephen King'}]}, 'al_a', {}); assert 'publishedYear' not in up
+
+
+def test_f767_hc_year(monkeypatch):
+    monkeypatch.setattr(A, 'hc_year_language_ok', lambda *a: True)
+    f = lambda y, eys: E.hc_year767({'year': y, 'edition_years': eys}, {'language': 'English', 'genres': []})
+    assert f(2021, [2021, 2022]) == '2021' and f(1989, [1989, 2016]) is None and f(2021, [2019, 2021]) is None and f(2021, []) is None and f(None, [2021]) is None
+
+
+def test_f767_volume_and_edition_title():
+    v, t = E.same_volume767, lambda a, b: E.edition_title_fits767({'title': a}, {'title': b})
+    assert v('Mushoku Tensei: Vol. 4', 'Mushoku Tensei, Vol. 04') and not v('Mushoku Tensei: Vol. 4', 'Mushoku Tensei: Vol. 17') and not v('Theft of Decks', 'Theft of Decks 2') and v('1984', '1984')
+    assert t('The Hidden Life of Trees', 'The Hidden Life of Trees') and not t('La vie secrète des arbres', 'The Hidden Life of Trees') and not t(None, 'X')
+    assert t('Der Name des Windes: Roman', 'Der Name des Windes') and not t('The Name of the Wind', 'Der Name des Windes') and not t('Overlord, Vol. 5', 'Overlord, Vol. 4')
