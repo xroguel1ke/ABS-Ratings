@@ -2057,6 +2057,32 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
         for sp in spellings:
             if sp != canon and sp not in fixes and not kept_apart(decisions, 'author', '', sp, canon):
                 fixes[sp] = canon
+    # F782 (user 2026-12-21, 'Anthony J Melchiorri' seen twice; the check of all e-book authors found three pairs no rule merged): the same letters
+    # with other gaps ('J R R Tolkien', 'Ravens Dagger' / 'RavensDagger'), and one or two letters apart WITHIN the same series ('Ikuto
+    # Yameshita' / 'Ikuto Yamashita' on Neon Genesis Evangelion: ANIMA) -> the spelling of more books. A tie stays as it is
+    if seed is not None:
+        tot_ = {k: sum(v.values()) for k, v in count.items()}; glued_ = defaultdict(list); ser2_ = defaultdict(set)
+        for r in records:
+            for a in r['authors']:
+                for x in r.get('series') or []: ser2_[author_key(a)].add(str((x.get('name') if isinstance(x, dict) else x) or '').strip().lower())
+        roles2_ = {author_key(x) for x in role_names or ()}; pairs_ = []
+        for k in count: glued_[re.sub(r'[^a-z0-9]', '', k)].append(k)
+        for g_, ks in glued_.items():
+            if len(ks) > 1 and len(g_) >= 8: big = max(ks, key=lambda k: (tot_[k], k)); pairs_ += [(k, big) for k in ks if k != big]
+        by1_ = defaultdict(list)
+        for k in count:
+            if len(k.split()) >= 2: by1_[k.split()[0]].append(k)
+        for ks in by1_.values():
+            for i, a in enumerate(ks):
+                for b in ks[i + 1:]:
+                    if tot_[a] != tot_[b] and (ser2_[a] & ser2_[b]) - {''} and len(a.split()[-1]) >= 6 and letter_variant676(a, b) \
+                            and not any({a, b} <= {author_key(x) for x in r['authors']} for r in records):
+                        pairs_.append((a, b) if tot_[a] < tot_[b] else (b, a))
+        for small, big in pairs_:
+            if small in roles2_ or big in roles2_: continue
+            canon = max(count[big], key=lambda n: (n not in fixes, count[big][n], n))
+            for sp in count[small]:
+                if not kept_apart(decisions, 'author', '', sp, canon): fixes[sp] = canon; logging.info(f"   Same author, other spelling: '{sp}' -> '{canon}'")
     # Proof 1: the same Audible author record (author ASIN) was seen behind both spellings (single-author books only, see abs_ratings.note_author_links).
     by_asin = defaultdict(set)
     for name, asins in (links or {}).items():

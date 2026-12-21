@@ -1240,3 +1240,4 @@ def test_f778_comic_version():
     assert c('Prodigy', 'Prodigy: The Graphic Novel') and c('American Gods', 'American Gods', ['Comics & Graphic Novels', 'Books']) and c('X, Vol. 1', 'X, Vol. 1 (manga)')
     assert c('The Midnight Library', 'The Midnight Library', ['Fiction & Literature'], 'A stunning graphic novel of the bestseller')
     assert not c('Prodigy', 'Prodigy', ['Dystopian Fiction for Young Adults'], 'A novel.') and not c('X', 'X', ['Light Novels']) and not c('Comic Timing', 'Comic Timing')
+    assert not c('White Sand, Volume 2', 'White Sand Volume 2', ['Comics & Graphic Novels'])   # F780: the e-book IS the comic

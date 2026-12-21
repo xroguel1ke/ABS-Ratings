@@ -87,6 +87,29 @@ def load(path):
     return out
 
 
+def undo_author(sess, url, e, force=False):
+    """F773: put one author field back (authors_meta.write_author) -> ('ok' | 'gone' | 'skip' | 'fail', message). Text / ID: the old value;
+    a new photo is removed, a replaced one loaded again from its old web address. A value changed since is kept (unless force)."""
+    import html
+    base, f = f"{url}/api/authors/{str(e['item']).split(':', 1)[-1]}", e['field']
+    try:
+        r = sess.get(base, timeout=30)
+        if r.status_code == 404: return 'gone', 'ℹ️ the author is no longer in ABS - nothing to undo'
+        if r.status_code != 200: return 'skip', '⏭️ the author could not be read (ABS busy?) - skipped, undo again later'
+        cur = r.json()
+        if f == 'author_image':
+            if e.get('old'): r = sess.post(f"{base}/image", json={'url': e['old']}, timeout=120)
+            elif not cur.get('imagePath'): return 'ok', ''
+            else: r = sess.delete(f"{base}/image", timeout=30)
+        else:
+            k = {'author_description': 'description', 'author_asin': 'asin'}[f]
+            n_ = lambda v: re.sub(r'\s+', ' ', html.unescape(str(v or ''))).strip()
+            if not force and n_(cur.get(k)) not in (n_(e.get('new')), n_(e.get('old'))): return 'skip', '⏭️ changed again since this change - skipped (use --force)'
+            r = sess.patch(base, json={k: e.get('old') or None}, timeout=30)
+        return ('ok', '') if r.status_code == 200 else ('fail', f"❌ HTTP {r.status_code}: {r.text[:150]}")
+    except (requests.RequestException, ValueError, KeyError) as ex: return 'fail', f"❌ {ex}"
+
+
 def entry_id(e): return f"{e['run']}|{e['item']}|{e['field']}|{e['ts']}"
 
 
@@ -146,7 +169,7 @@ def main():
     # F335 (parallel review round 8): newest first by time AND journal position - two writes of one field in the same second (19 pairs:
     # folder_series + subseries_number, merge remove + add) were undone in file order: the older skipped, the field ended on the middle value
     for e in sorted(sel, key=lambda x: (x['ts'], pos.get(id(x), 0)), reverse=True):  # newest first
-        old_show = e['old'] if e['field'] != 'description' else f"<{len(e['old'] or '')} chars>"
+        old_show = e['old'] if e['field'] not in ('description', 'author_description') else f"<{len(e['old'] or '')} chars>"
         print(f"  [{e['run']}] {e['title']}: {e['field']} -> {json.dumps(old_show, ensure_ascii=False)[:120]}")
         if not a.apply: continue
         if e['field'] == 'author':  # an EMPTY author object was deleted (no book had it) - nothing to restore
@@ -156,6 +179,14 @@ def main():
             print("     ⏭️ a newer cover was set since - skipped (newer cover kept; undo the newer change first or use --force)"); skipped += 1; continue
         if e['field'] == 'file_tags':  # 2026-12-06 (EMBED_NEW_BOOKS): ABS embedded the metadata into the audio files
             print("     ℹ️ metadata embedded into the audio files - not undone here (since F634 without a backup copy; earlier embeds: ABS kept one in its metadata folder)"); mark_done(e); continue  # F493 (round 46): settled, like F335 'author'
+        if str(e['field']).startswith('author_'):  # F773: one field of an ABS author object (item 'author:<id>')
+            res_, msg_ = undo_author(sess, url, e, a.force)
+            print(f"     {msg_}") if msg_ else None
+            if res_ == 'ok': ok += 1; mark_done(e)
+            elif res_ == 'gone': mark_done(e)
+            elif res_ == 'skip': skipped += 1
+            else: fail += 1
+            continue
         if e['field'] != 'cover' and not a.force:
             cur = now_value(e['item'], e['field'])
             if cur == '__gone__':

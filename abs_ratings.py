@@ -176,6 +176,7 @@ GENRE_MAX = int(os.getenv('GENRE_MAX', '6') or 0)  # user 2026-11-15: at most 10
 GENRE_CLEANUP = os.getenv('GENRE_CLEANUP', 'true').lower() == 'true'  # one spelling per genre, no number-only / foreign-script genres (abs_series.normalize_genres)
 REMOVE_ROLE_CREDITS = os.getenv('REMOVE_ROLE_CREDITS', 'true').lower() == 'true'  # only real authors: remove 'X - illustrator', 'Y - translator', ...
 REMOVE_EMPTY_AUTHORS = os.getenv('REMOVE_EMPTY_AUTHORS', 'true').lower() == 'true'  # delete ABS author objects with 0 books
+AUTHOR_META = os.getenv('AUTHOR_META', 'true').lower() == 'true'  # F773: photo + biography for authors without one (authors_meta.py)
 ROLE_NAMES_FILE = os.path.join(SCRIPT_DIR, 'role_credits.json')  # names seen with a role suffix on Audible ('Kurone Mishima - illustrator')
 ROLE_NAMES = set()
 SERIES_ALIASES_FILE = os.path.join(SCRIPT_DIR, "series_aliases.json")  # {library: {"alias name": "series name"}} (editable)
@@ -17983,6 +17984,12 @@ def main():
             ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), EBOOK_PER_RUN, REFRESH_DAYS, DRY_RUN)
             save_source_caches(force=True); YS.save()
         except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
+    if AUTHOR_META and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F773: photo + biography of new authors (after every author merge)
+        try:
+            import authors_meta, sys as sys_
+            wait_for_abs_scan('the author task')
+            authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN)
+        except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
     if not ONLY_ITEMS:  # source traffic light for the web UI overview (user 2026-11-09)
         st_ = lambda s_, on: ({'status': 'off', 'why': SOURCE_DOWN[s_]} if s_ in SOURCE_DOWN else {'status': 'ok' if on else 'disabled'})
         sh_ = {'ts': datetime.now().strftime('%Y-%m-%d %H:%M'), 'audible': st_('audible', USE_AUDIBLE_API),

@@ -256,7 +256,7 @@ _HCF760 = {'failed': False, 'row': 0}
 _HC_POP760 = set()  # cache keys whose Hardcover book was rejected in this run (not taken back from the file when saving)
 
 
-def hc_ask760(query, variables=None):
+def hc_ask760(query, variables=None, wait=60):
     """A.hc_query that waits for the per-minute limit. -> data dict or None (then _HCF760['failed'] is set)."""
     while True:
         if A.HC_STATE.get('disabled'): _HCF760['failed'] = True; return None
@@ -270,7 +270,7 @@ def hc_ask760(query, variables=None):
             if _HCF760['row'] > 8:
                 A.HC_STATE['disabled'] = f"per-minute limit ({e}), 8 waits in a row"; _HCF760['failed'] = True
                 logging.warning(f"   📕 Hardcover {A.HC_STATE['disabled']} - off for the rest of this run, the open books follow next run"); return None
-            logging.info(f"   ⏸️ Hardcover per-minute limit ({e}): waiting 60 s ({_HCF760['row']}/8)"); time.sleep(60)
+            logging.info(f"   ⏸️ Hardcover per-minute limit ({e}): waiting {wait} s ({_HCF760['row']}/8)"); time.sleep(wait)
 
 
 def save_hc760():
@@ -2420,10 +2420,13 @@ _APPLEHITS770 = {}  # (title, first author, language) -> entries of this run
 RE_COMIC778 = re.compile(r'(?i)\bgraphic novels?\b|\bmanga\b|\bcomics?\b|\bcomic[- ]?(?:book|adaption|adaptation)\b')
 
 
+RE_OWNCOMIC780 = re.compile(r'(?i)^white sand\b')  # user 2026-12-21: these comics stay in the e-book library - their comic cover is the right one
+
+
 def comic_of778(title, name, genres=(), desc=''):
     """F778: the shop entry / edition is the COMIC version of the novel ('Prodigy: The Graphic Novel', 'The Midnight Library' drawn by Fred
     Fordham) - its cover and text are not the novel's. Not when the e-book itself is called so."""
-    if RE_COMIC778.search(str(title or '')): return False
+    if RE_COMIC778.search(str(title or '')) or RE_OWNCOMIC780.search(str(title or '')): return False
     return bool(RE_COMIC778.search(str(name or '')) or any(RE_COMIC778.search(str(g)) for g in genres or []) or re.search(r'(?i)\bgraphic novel\b', str(desc or '')))
 
 
