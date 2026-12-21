@@ -215,11 +215,23 @@ def hc_same_book(eb, hc):
     return _hc_checks759(eb, hc)
 
 
+# F764: an ordinal in Hardcover's title that the e-book's lacks is another book ('Mountain Man Prequel' / 'Mountain Man: 2nd Prequel',
+# 'Foundation' / 'Second Foundation'); not 'The First Book of a Pitiless Rain' (a subtitle's own count), 'Second Edition'
+RE_ORDINAL764 = re.compile(r'(?i)\b(\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|zweite[rsn]?|dritte[rsn]?|vierte[rsn]?)\b(?!\s+(?:book|novel|volume|edition|part|in\b|installment|buch|band|teil))')
+
+
+def ordinal_differs764(eb, hc):
+    o_ = lambda t: {fold(x) for x in RE_ORDINAL764.findall(str(t or ''))}
+    own = o_(eb.get('title')) | o_(eb.get('subtitle')) | {w for s_ in eb.get('series') or [] for w in o_(s_.get('name'))}
+    return lang_of(eb.get('language')) != 'german' and bool(o_(hc.get('title')) - own)
+
+
 def _hc_checks759(eb, hc, series_ok=False):
     """hc_same_book after its title gate: author, web serial, volume / series numbers, foreign-language entry. series_ok=True (F759): the
     series NUMBER differs only in the numbering scheme (proved by the caller) - every other check stays."""
     title, authors = eb.get('title') or '', [x.get('name') for x in eb.get('authors') or [] if x.get('name')]
     if authors and hc.get('authors') and not A.match_author(authors, ', '.join(hc.get('authors') or [])): return False, 'author differs'
+    if ordinal_differs764(eb, hc): return False, "Hardcover's title counts another book (2nd / second ...)"
     if re.search(r'(?i)\bweb\s*serial\b', str(hc.get('title') or '')) and not re.search(r'(?i)\bweb\s*serial\b', title): return False, 'Hardcover entry is the web serial'
     ROM_ = {'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6, 'vii': 7, 'viii': 8, 'ix': 9, 'x': 10, 'xi': 11, 'xii': 12, 'xiii': 13, 'xiv': 14, 'xv': 15}
     nums_ = lambda t: {int(x) for x in re.findall(r'(?<![\d.])(\d{1,4})(?![\d.])', str(t or ''))} | {ROM_[x.lower()] for x in re.findall(r'(?<![\w\'])([IVX]{2,4}|V|X)(?=\s*(?::|$|\(|-))', str(t or '')) if x.lower() in ROM_}

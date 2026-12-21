@@ -1076,3 +1076,10 @@ def test_f763_cover_check(monkeypatch):
     assert E.cover_check763('l', it, False, {}) is False and 'l_i|cover' in E._REVIEW755       # the file itself has the wrong one, nothing better: listed
     monkeypatch.setattr(E, 'apple_cover750', lambda *a: ('u', b'apple'))
     assert E.cover_check763('l', it, False, {}) is True and done[-1] == b'apple' and E._COVERLIST763 == {'d': {}, 'changed': True} and not E._REVIEW755
+
+
+def test_f764_ordinal():
+    f = lambda a, b, ser=(), l='English': E.ordinal_differs764({'title': a, 'language': l, 'series': [{'name': n} for n in ser]}, {'title': b})
+    assert f('Mountain Man Prequel', 'Mountain Man: 2nd Prequel') and f('Foundation', 'Second Foundation')
+    assert not f('Second Foundation', 'Second Foundation') and not f('Lies Weeping', 'Lies Weeping: The First Book of a Pitiless Rain') and not f('The City', 'The City: The 13th Paladin', ['The 13th Paladin'])
+    assert not f('Der Krieg der Zwerge', 'The Second War', l='German')
