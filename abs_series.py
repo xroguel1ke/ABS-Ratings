@@ -2008,7 +2008,7 @@ def letter_variant676(a, b):
     return 0 < d_ <= 2
 
 
-def find_author_fixes(records, decisions=None, links=None, role_names=(), initials=False):
+def find_author_fixes(records, decisions=None, links=None, role_names=(), initials=False, seed=None):
     """Spelling variants of the same author ('R. A. Salvatore' / 'R.A. Salvatore'): a spelling with accents wins over the same name
     without them, otherwise the spelling used by more books (tie: alphabetical). Returns ({variant: canonical}, counts, review list).
     Uncertain pairs ('J. Smith' / 'John Smith') go to the review list; your decisions win."""
@@ -2016,6 +2016,12 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
     count = defaultdict(lambda: defaultdict(int))
     for r in records:
         for a in r['authors']: count[author_key(a)][a] += 1
+    # F769 (user 2026-12-21 'keine Dopplungen durch ähnliche Reihen, Autoren'; 24 authors were spelled one way on the audiobooks and another
+    # way on the e-books: 'CasualFarmer' / 'Casualfarmer', 'XKarnation' / 'Xkarnation'): seed = {spelling: weight} of the OTHER libraries -
+    # both sides choose the same spelling. Only spellings of this library's books are renamed
+    own_ = {a for r in records for a in r['authors']}
+    for a_, n_ in (seed or {}).items():
+        if author_key(a_) in count: count[author_key(a_)][a_] += n_
     fixes = {}
     # F662B (review300_g20 #209 B0HPNBKDSB: three books with Audible's escaped 'Mark O&#39;Neill' outvoted 'Mark O'Neill' behind the same
     # Audible author record): a spelling with an HTML entity is never the canonical one - it becomes the plain spelling
@@ -2157,6 +2163,7 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
         if c == v: del fixes[v]
         else: fixes[v] = c
     review = [r for r in review if r["series"] not in fixes]  # already resolved by proof
+    if seed: fixes = {a_: c_ for a_, c_ in fixes.items() if a_ in own_}
     return fixes, count, review
 
 
@@ -6924,7 +6931,7 @@ def run(ctx):
     if not ctx['dry_run']: write_series_index(ctx, records, merges if ctx['merge'] else [])  # F359: a test run's planned renames are no index
     fixes, author_review = {}, []
     if ctx.get('author_normalize'):
-        fixes, count, author_review = find_author_fixes(records, ctx['decisions'], ctx.get('author_links'), ctx.get('role_names') or (),
+        fixes, count, author_review = find_author_fixes(records, ctx['decisions'], ctx.get('author_links'), ctx.get('role_names') or (), seed=ctx.get('author_seed'),
                                                         initials=bool(ctx.get('new_rules_library')))
         logging.info(f"   Author spelling variants: {len(fixes)} (review: {len(author_review)})")
         authors_changed = apply_author_fixes(ctx, records, fixes, count)

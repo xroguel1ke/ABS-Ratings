@@ -319,8 +319,30 @@ def _eb_forms759(eb):
     return {_n759(x) for x in (t, clean_search_title(t), RE_LN759.sub('', t)) if x} - {''}
 
 
+def series_head771(eb, hc):
+    """Hardcover's title is the e-book's own series (with or without a number) in front of the e-book's title: 'Guild Mage: Journeyman',
+    'Darkblade Savior', 'The Beginning After The End (Book 11): Providence', "A Soldier's Life: Book 4: The Hounds" -> True. The number in
+    that head, and Hardcover's series position, must be the e-book's."""
+    import html as _h
+    h_, t_ = _h.unescape(str(hc.get('title') or '')), fold(eb.get('title'))
+    if len(t_) < 3: return False
+    names = {fold(s.get('name')) for s in eb.get('series') or [] if s.get('name')} | {fold(n) for n, _ in hc.get('series') or [] if n}
+    names |= {re.sub(r'^(?:the|a|an) ', '', n) for n in names} | {re.sub(r' (?:series|saga|chronicles|trilogy)$', '', n) for n in names}
+    es_ = {num(s.get('sequence')) for s in eb.get('series') or [] if s.get('sequence')}; hp_ = {num(p_) for _, p_ in hc.get('series') or [] if p_ is not None}
+    if es_ and hp_ and not es_ & hp_: return False
+    f_ = fold(h_)
+    m_ = re.match(r'^(.*?)\b' + re.escape(t_) + r'(?: (.*))?$', f_)
+    if not m_ or not m_.group(1).strip(): return False
+    head, tail = m_.group(1).strip(), (m_.group(2) or '').strip()
+    n_ = re.findall(r'\d+(?:\.\d+)?', head); head = re.sub(r'\b(?:book|volume|vol|part|star wars|legends)\b|\d+(?:\.\d+)?', ' ', head); head = re.sub(r'\s+', ' ', re.sub(r'^(?:the|a|an) ', '', head.strip())).strip()
+    if n_ and es_ and not {num(x) for x in n_} & es_: return False
+    if head and head not in names and not any(head == re.sub(r'\b(?:star wars|legends)\b', ' ', n).strip() for n in names): return False
+    return not tail or bool(RE_TAGLINE.search(tail)) or all(w in ' '.join(names) or w.isdigit() or w in ('a', 'the', 'book', 'novel', 'litrpg', 'adventure', 'fantasy', 'progression') for w in tail.split())
+
+
 def title_form759(eb, hc):
     """b) the e-book's title is one of Hardcover's title forms (whole, light-novel label off, part before ':' / ', or')."""
+    if series_head771(eb, hc): return True
     ef = _eb_forms759(eb)
     return bool(ef & _hc_forms759(hc.get('title'))) and any(len(x) >= 4 for x in ef & _hc_forms759(hc.get('title')))
 
@@ -435,6 +457,64 @@ def hc_book759(hc_id):
         logging.info(f"      ⚠️ Hardcover book {hc_id} not read ({type(e).__name__})"); return None
     b_ = ((d_ or {}).get('books') or [None])[0]
     return A.hc_result(b_, 'twin') if b_ else None
+
+
+VERIFY_DAYS771 = 14
+
+
+def verify_matches771(all_, state, dry, st):
+    """F771 (full check 2026-12-21: 11 of 4,340 stored Hardcover matches were another book - 'Dune' = 'Sisterhood of Dune', three Space Team
+    volumes = volume 1; stored ids were never looked at again): every VERIFY_DAYS771 days all stored ids are read in bulk (100 per
+    request) and judged with today's rules. A match no rule supports is dropped: its rating line goes, the book is searched again."""
+    if dry or not A.HARDCOVER_ENABLED or A.HC_STATE.get('disabled'): return
+    vf_ = os.path.join(A.SCRIPT_DIR, 'ebook_hc_verify.json'); d_ = A.rw_json(vf_) or {}
+    if time.time() - (d_.get('t') or 0) < VERIFY_DAYS771 * 86400 and d_.get('v') == HC_VERSION740: return
+    mine = {f"{l_}_{it['id']}": (l_, it) for l_, it in all_ if (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id')}
+    ids = sorted({A.HC_CACHE[k]['id'] for k in mine}); books = {}
+    for n in range(0, len(ids), 100):
+        r_ = hc_ask760(f"query($ids:[Int!]){{ books(where:{{id:{{_in:$ids}}}}, limit:100){{ {A.HC_BOOK_FIELDS} }} }}", {'ids': ids[n:n + 100]})
+        if r_ is None: logging.info("   📕 Hardcover matches not verified (no answer) - next run"); return
+        books.update({b['id']: b for b in r_.get('books') or []})
+    bad = []
+    for k, (l_, it) in mine.items():
+        b_ = books.get(A.HC_CACHE[k]['id']); m = (it.get('media') or {}).get('metadata') or {}
+        if not b_ or not m.get('title') or not m.get('authorName'): continue
+        em = {'title': m['title'], 'subtitle': m.get('subtitle'), 'language': m.get('language'), 'authors': [{'name': a} for a in author_list732(m['authorName'])],
+              'series': [{'name': n_, 'sequence': q_} for n_, q_ in A.split_series_name(m.get('seriesName'), lib_series_names732(l_))] if m.get('seriesName') else []}
+        hc = A.hc_result(b_, 'cache'); ok, why = hc_same_book(em, hc)
+        if not ok and not why.startswith('series number') and lang_of(m.get('language')) != 'german': ok = title_form759(em, hc) and _hc_checks759(em, hc)[0]
+        if not ok and why.startswith('series number') and _n759(em['title']) in _hc_forms759(hc.get('title')): ok = True  # another numbering scheme, the same title
+        if not ok and lang_of(m.get('language')) == 'german': continue  # a translation's title is proved by its edition (edition_tie759), not here
+        if not ok and not other_or_volume771(em, hc): continue  # only a spelling the rules cannot place: no proof against it
+        if not ok: bad.append((k, l_, it, hc, why))
+    for k, l_, it, hc, why in bad:
+        t_ = it['media']['metadata'].get('title'); logging.info(f"   📕 '{t_}': stored Hardcover book '{hc.get('title')}' is another book ({why}) - dropped, searched again")
+        A.HC_CACHE.pop(k, None); _HC_POP760.add(k); state.setdefault(it['id'], {})['hv'] = 0; state[it['id']].pop('iv', None)
+        em = full(it['id'])['media']['metadata']; blk = A.parse_rating_block(em.get('description') or '')
+        if 'Hardcover' in blk:
+            nd = A.build_description(A.strip_rating_block(em.get('description') or ''), {}, {a: b for a, b in blk.items() if a == 'Goodreads'})
+            A.abs_update(it['id'], k, t_, {'description': nd}, em, 'ebook_hc_verify771')
+    st['hc_verified'], st['hc_dropped'] = len(mine), len(bad); save_hc760(); A.rw_json(vf_, {'t': int(time.time()), 'v': HC_VERSION740})
+
+
+def other_or_volume771(em, hc):
+    """Positive evidence that Hardcover's book is another one: the title words differ on both sides, or one title is only part of the
+    other's ('Dune' in 'Sisterhood of Dune', 'Foundation' in 'Second Foundation', 'Slayer' in 'Paragon Slayer') without the series name."""
+    st_ = {'the', 'a', 'an', 'of', 'and', 'in', 'to', 'novel', 'book', 'volume', 'vol', 'part', 'light', 'litrpg', 'series'}
+    w_ = lambda t: {re.sub(r's$', '', x) for x in re.findall(r'[^\W_]+', fold(t)) if x not in st_}
+    ser_ = set().union(*[w_(s.get('name')) for s in em.get('series') or [] if s.get('name')], *[w_(n) for n, _ in hc.get('series') or [] if n]) if (em.get('series') or hc.get('series')) else set()
+    # Hardcover names the volume only by its series ('Mark of the Crijik 2' = 'Koshima Academy' #2, 'Dual Class I' = 'Dual Class' #1): the
+    # e-book's own number (none = the first volume) is no evidence against it
+    aw_ = set().union(*[w_(x.get('name')) for x in em.get('authors') or []]) if em.get('authors') else set(); rom_ = {'i': '1', 'ii': '2', 'iii': '3', 'iv': '4', 'v': '5'}
+    hw_ = [rom_.get(x, x) for x in re.findall(r'[^\W_]+', fold(str(hc.get('title') or '').split(':')[0].replace('_', ' ')))]
+    hn_ = {num(x) for x in hw_ if x.isdigit()}; es_ = {num(s.get('sequence')) for s in em.get('series') or [] if s.get('sequence')}
+    if es_ and not [x for x in hw_ if not x.isdigit() and re.sub(r's$', '', x) not in ser_ | aw_ | st_] and (hn_ & es_ if hn_ else '1' in es_): return False
+    a, b = w_(em.get('title')), w_(str(hc.get('title') or '').split(':')[0]) | w_(hc.get('title'))
+    if not a or not b: return False
+    if a <= b:  # Hardcover's extra words: only series words / a tagline after ':' are harmless
+        head = w_(str(hc.get('title') or '').split(':')[0]); return bool((head - a) - ser_) and a <= head
+    if a & b - ser_: return False
+    return True
 
 
 def split_twin759(hc_id, em):
@@ -837,6 +917,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     due = due[:max_books]
     logging.info(f"📕 E-books: {st['due']} due, this run {len(due)} (Hardcover + Goodreads only, audiobook twins)")
     links, journal = plan_links(), load_year_journal()
+    if not new_only:
+        try: verify_matches771(all_, state, dry, st)
+        except Exception as e: logging.warning(f"   📕 Hardcover verification failed ({type(e).__name__}: {e})")
     from collections import Counter
     # F759: the twin's Hardcover book (twin_hc759) and the split-edition guard (split_twin759: language + title core of every matched e-book)
     _CTX759.clear(); _CTX759.update(audio=audio, links=links, idx={})
@@ -1073,7 +1156,7 @@ def desc_choice755(cur, lang, opf='', hc='', twin=''):
     # a candidate must not be much shorter than the current text's clean part (a tagline instead of the plot)
     keep_ = _letters755(twin_paragraphs755(c_) or '') if A._plain_text(c_) else 0
     need_ = min(int(keep_ * 0.6), 600)
-    for name, cand in (("Hardcover's", hc_h), ("the audiobook's (audio paragraphs out)", tw_)):
+    for name, cand in (("Hardcover's", hc_h), ("Apple Books'", opf), ("the audiobook's (audio paragraphs out)", tw_)):
         cand = A.strip_rating_block(str(cand or '')).strip()
         if cand and desc_ok755(cand, lang) and _letters755(cand) >= need_ and not RE_DESC_MESSY755.search(A._plain_text(cand)):
             cand = A.strip_promo_lead(cand) or cand
@@ -1333,6 +1416,14 @@ def folder_faults758(lib_items, known, now_iso=''):
 IV_MAX_FAILS755 = 10  # Hardcover failed this often for a book: the step counts as done without Hardcover (no endless re-sweeps)
 
 
+def twin_goodreads772(cur_d, twin_d, lang, twin_lang):
+    """F772 (31 % of the e-books had no Goodreads rating, 15 % of the audiobooks): Goodreads rates the WORK, not the recording - the sure twin's
+    Goodreads line in the same language is the e-book's too. Only for an e-book without one. -> rating dict {'Goodreads': ...} or {}."""
+    a, b = A.parse_rating_block(cur_d or ''), A.parse_rating_block(twin_d or '')
+    if 'Goodreads' in a or 'Goodreads' not in b or (lang_of(lang) and lang_of(twin_lang) and lang_of(lang) != lang_of(twin_lang)): return {}
+    return {'Goodreads': b['Goodreads']}
+
+
 def isbn_pub_step755(lid, it, dry, st, fails=0):
     """F755 for one e-book: ISBN + publisher (isbn_pub755) and the description (desc_choice755). Hardcover's editions of the SURE book (the
     e-book's Hardcover id from hc_step) - no id: no ISBN search, only the local repairs. -> False when Hardcover could not be asked."""
@@ -1369,14 +1460,24 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
         au_ = {fold(a.get('name')) for a in em.get('authors') or []}
         nm_ = [n.strip() for n in str(twm.get('narratorName') or '').split(',') if len(n.strip()) >= 5 and ' ' in n.strip() and fold(n) not in au_]
         _NARR755['rx'] = re.compile(r'\b(?:' + '|'.join(re.escape(n) for n in nm_) + r')\b') if nm_ else None
-        try: nd_, dwhy, rev = desc_choice755(cur_d, lang, '', hdesc, twm.get('description') or '')
+        try:
+            nd_, dwhy, rev = desc_choice755(cur_d, lang, '', hdesc, '')
+            if not nd_ and (rev or not A._plain_text(A.strip_rating_block(cur_d))):  # F770: then Apple Books, then the audiobook's paragraphs
+                ap_ = apple_description770(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], lang_of(em.get('language'))) if em.get('authors') else ''
+                nd_, dwhy, rev = desc_choice755(cur_d, lang, ap_, hdesc, twm.get('description') or '')
         finally: _NARR755['rx'] = None
         review758(key, 'description', None)
+        gr_ = {}
+        if tw and twm:
+            ab_ = {'title': twm.get('title'), 'subtitle': twm.get('subtitle'), 'language': twm.get('language'), 'authors': [{'name': a} for a in author_list732(twm.get('authorName'))],
+                   'series': [{'name': n_, 'sequence': q_} for n_, q_ in A.split_series_name(twm.get('seriesName'), lib_series_names732(tw[0]))] if twm.get('seriesName') else []}
+            if same_book(em, ab_)[0] or folder_twin761(em, ab_, (folder_ref733(it) or ('',))[0])[0]: gr_ = twin_goodreads772(cur_d, twm.get('description'), em.get('language'), twm.get('language'))
+        if gr_ and not nd_ and A._plain_text(A.strip_rating_block(cur_d)): nd_, dwhy = A.strip_rating_block(cur_d), 'Goodreads rating of the audiobook'
         if nd_:
-            old_ = {k: v for k, v in A.parse_rating_block(cur_d).items() if k in ('Hardcover', 'Goodreads')}
+            old_ = {**{k: v for k, v in A.parse_rating_block(cur_d).items() if k in ('Hardcover', 'Goodreads')}, **gr_}
             built = A.build_description(nd_, {}, old_)
             if built and A.normalize_desc(built) != A.normalize_desc(cur_d): up['description'] = built; why.append(dwhy)
-        if not nd_ and rev: review758(key, 'description', rev, em.get('title'))
+        if rev: review758(key, 'description', rev, em.get('title'))
     for k_ in [k_ for k_ in up if f"lock_{k_}" in locks]: up.pop(k_)
     if 'isbn' in up:
         _EB_ISBN755.get(cur, set()).discard(key)
@@ -2313,14 +2414,21 @@ def edition_title_fits767(e, em):
     return t_ == o_ or difflib.SequenceMatcher(None, t_, o_).ratio() >= 0.85 or (len(min(t_, o_, key=len)) >= 5 and re.search(r'\b' + re.escape(min(t_, o_, key=len)) + r'\b', max(t_, o_, key=len)) is not None)
 
 
-def apple_cover750(title, authors, lang):
-    """The publisher's cover from Apple Books (sure match: title core + author surname) -> (url, bytes) or None."""
+_APPLEHITS770 = {}  # (title, first author, language) -> entries of this run
+
+
+def apple_hits770(title, authors, lang, store=''):
+    """Apple Books entries that surely are this book: title core, author surname, no foreign tail / volume number / language -> [entry]."""
     ct = core_title(clean_search_title(title)); surs = {surname(x) for a in authors for x in author_list732(a)} - {''}
-    if not ct or not surs: return None
+    if not ct or not surs: return []
+    k_ = (title, authors[0], lang, store)
+    if k_ in _APPLEHITS770: return _APPLEHITS770[k_]
     r = _get750('https://itunes.apple.com/search', {'term': f"{clean_search_title(title) or title} {authors[0]}", 'media': 'ebook', 'entity': 'ebook',
-                                                     'limit': 10, 'country': 'de' if lang == 'german' else 'us'}, _APPLE750, APPLE_GAP)
-    try: res = (r.json() if r is not None else {}).get('results') or []
-    except ValueError: return None
+                                                     'limit': 10, 'country': store or ('de' if lang == 'german' else 'us')}, _APPLE750, APPLE_GAP)
+    if r is None: return []
+    try: res = r.json().get('results') or []
+    except ValueError: return []
+    out = []
     for x in res:
         tt = core_title(x.get('trackName'))
         if not tt or (tt != ct and difflib.SequenceMatcher(None, tt, ct).ratio() < 0.92 and not tt.endswith(' ' + ct)): continue
@@ -2328,13 +2436,49 @@ def apple_cover750(title, authors, lang):
         if not same_tail768(title, x.get('trackName')): continue  # 'Genghis: Lords of the Bow' for 'Genghis'
         if not same_volume767(title, x.get('trackName')): continue  # 'Mushoku Tensei ... Vol. 17' for volume 4
         dl_ = A.text_language(str(x.get('description') or ''))  # Apple names no language: an Italian 'Tanequil' / 'Isaac Newton'
-        if dl_ and lang and lang_of(dl_) != lang: continue
+        if lang and (lang_of(dl_) != lang if dl_ else _letters755(x.get('description')) > 200): continue  # also a text in no language we know (Spanish 'Pachinko')
+        out.append(x)
+    _APPLEHITS770[k_] = out
+    return out
+
+
+def apple_cover750(title, authors, lang):
+    """The publisher's cover from Apple Books (sure match: apple_hits770) -> (url, bytes) or None."""
+    for x in apple_hits770(title, authors, lang):
         u = re.sub(r'/\d+x\d+bb\.(?:jpg|png)$', '/3000x3000bb.jpg', str(x.get('artworkUrl100') or ''))
         if re.search(r'(?i)/coverArt\.', u): continue  # Apple's own generated placeholder (title on a plain background)
         im = _get750(u) if u else None
         if im is not None and not cover_bad750(im.content): return u, im.content
     return None
 
+
+RE_SHOP770 = re.compile(r"(?i)\b(?:this (?:book|ebook|e-book|edition|title) (?:has been|is|was|contains|includes|features)|digitally|formatted|public domain|table of contents|illustrated edition|"
+                        r"complete (?:works|collection)|free (?:audio|ebook)|summary of|study guide|analysis of|unofficial|box(?:ed)? set|this is a reproduction|classics? (?:edition|collection|library)|vorliegende (?:übersetzung|ausgabe)|gemeinfrei|erste auflage|neu überarbeitet\w*|originalgetreu\w*|inhaltsverzeichnis)\b")
+
+
+def _two_stores770(title, authors, lang):
+    """The US store's entries, then the British one's (Pratchett, Reynolds ... have other publishers there) - asked only when needed."""
+    yield from apple_hits770(title, authors, lang)
+    yield from apple_hits770(title, authors, lang, 'gb')
+
+
+def apple_description770(title, authors, lang):
+    """F770: the publisher's description on Apple Books for a book whose own text speaks of the audiobook / is missing and Hardcover has none:
+    a print / e-book text by nature. Not a reprint shop's own ad ('This edition includes a table of contents', 'Study guide') -> HTML or ''."""
+    for x in apple_hits770(title, authors, lang) or [] if lang == 'german' else _two_stores770(title, authors, lang):
+        d_ = str(x.get('description') or '').strip()
+        if not d_ or RE_SHOP770.search(A._plain_text(d_)): continue
+        d_ = re.sub(r'(?i)<(?!/?(?:p|br|b|i|em|strong)\b)[^>]*>', ' ', d_)
+        if '<' not in d_: d_ = '<p>' + re.sub(r'\n\s*\n', '</p><p>', d_).replace('\n', '<br>') + '</p>'
+        d_ = re.sub(r"(?i)<(p|b|i|em|strong)\b[^>]*>\s*(?:at the publisher[’']s request,?\s*)?[^<]*?\b(?:DRM|digital rights management)\b[^<]*</\1>", '', d_)
+        d_ = re.sub(r"(?i)(?:at the publisher[’']s request,?\s*)?[^.<>]*\b(?:sold|provided|available)\s+without\s+(?:digital rights management|DRM)\b[^.<>]*\.?", '', d_)
+        # praise / backlist blocks at the end ('... — Library Journal', 'Witches Abroad Lords and Ladies') make it look cut off: they go
+        for _ in range(12):
+            if desc_ok755(d_, lang.capitalize() if lang else None): return d_
+            m_ = re.search(r'(?is)(?:<br\s*/?>|<p\b[^>]*>)(?:(?!<br\s*/?>|<p\b).)*$', d_)
+            if not m_ or m_.start() == 0 or _letters755(d_[:m_.start()]) < 250: break
+            d_ = re.sub(r'(?i)(?:\s|<br\s*/?>)+$', '', d_[:m_.start()])
+    return ''
 
 def _candidate_ok750(url):
     r = _get750(url)

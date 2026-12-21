@@ -3409,6 +3409,20 @@ GENRE_BLOCK_FICTION756 = frozenset(('authors', 'birthdays', 'unitedstates', 'bas
 _LIB_NF756 = {}  # library id -> True (non-fiction) / False (fiction); unknown library (test fakes, listing failed) = non-fiction (no block)
 
 
+def author_seed769(lib_ids, weight=1):
+    """F769: {author spelling: books x weight} of some libraries (listing only) - {} when a listing fails (then nothing is compared)."""
+    from collections import Counter
+    out = Counter()
+    try:
+        for l_ in lib_ids:
+            for it_ in abs_session.get(f"{ABS_URL}/api/libraries/{l_}/items", params={'limit': 0, 'minified': 1}, timeout=300).json().get('results') or []:
+                for a_ in re.split(r',\s+', str(((it_.get('media') or {}).get('metadata') or {}).get('authorName') or '')):
+                    if a_.strip(): out[a_.strip()] += weight
+    except Exception as e:
+        logging.warning(f"Author spellings of the other libraries not read ({type(e).__name__}) - not compared in this run"); return {}
+    return dict(out)
+
+
 def library_fiction756(lib_id):
     lib_id = str(lib_id or '')
     if lib_id not in _LIB_NF756 and not _LIB_NF756.get('_loaded'):
@@ -17899,7 +17913,7 @@ def main():
                 'decisions_file': os.path.join(SCRIPT_DIR, 'merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'merges.json'),
                 'review_file': os.path.join(SCRIPT_DIR, 'merge_review.json'), 'shared_desc_file': SHARED_DESC_FILE, 'summary_index': SUMMARY_INDEX,
                 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
-                'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_de_en': de_genre_en, 'genre_blocked': genre_blocked756, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
+                'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_de_en': de_genre_en, 'genre_blocked': genre_blocked756, 'author_seed': {a_: n_ / 2 for a_, n_ in author_seed769(EBOOK_LIBRARY_IDS).items()} if EBOOK_LIBRARY_IDS else None, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
                 'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'aud_authors': {k_: v_['compare']['Autor'][1] for k_, v_ in list(RESULTS.items()) if isinstance(v_, dict) and isinstance(v_.get('compare'), dict) and isinstance(v_['compare'].get('Autor'), list) and len(v_['compare']['Autor']) > 1 and v_['compare']['Autor'][1]},  # F676: each book's Audible author list (remove_role_credits)
                 'journal': journal_change,
                 'audible_series_names': set(SERIES_ASINS),
@@ -17940,7 +17954,8 @@ def main():
                     'summary_index': {}, 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
                     'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS,
                     'genre_cleanup': False, 'book_languages': [], 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES),
-                    'aud_authors': {}, 'journal': journal_change, 'audible_series_names': set(SERIES_ASINS), 'franchise_members': franchise_members692(),
+                    'aud_authors': {}, 'journal': journal_change, 'author_seed': author_seed769(LIBRARY_IDS, 2),  # F769: the audiobooks' spelling counts double
+                    'audible_series_names': set(SERIES_ASINS), 'franchise_members': franchise_members692(),
                     'genre_max': GENRE_MAX, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3), 'extra': {},
                 })
                 logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")

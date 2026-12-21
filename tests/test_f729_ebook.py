@@ -1156,3 +1156,44 @@ def test_f767_volume_and_edition_title():
 def test_f768_shop_title_tail():
     t = E.same_tail768
     assert not t('Genghis', 'Genghis: Lords of the Bow') and t('Genghis: Lords of the Bow', 'Genghis: Lords of the Bow') and t('Circe', 'Circe: A Novel') and t('Dual Class', 'Dual Class: A LitRPG Adventure') and t('Dune', 'Dune') and t('Dune', 'Dune (Dune Chronicles, Book 1)')
+
+
+def test_f770_apple_description(monkeypatch):
+    plot = 'The old woman tells the children the story of the frozen kingdom and its lost queen, and the boy sets out to find her. ' * 2
+    ent = [{'trackName': 'X Book', 'artistName': 'A B', 'description': 'This edition includes a table of contents. ' + plot}, {'trackName': 'X Book', 'artistName': 'A B', 'description': plot}]
+    asked = []
+    monkeypatch.setattr(E, 'apple_hits770', lambda t, a, l, store='': asked.append(store) or (ent if store == '' else [])); monkeypatch.setattr(A, 'description_is_reviews', lambda d: False)
+    d = E.apple_description770('X Book', ['A B'], 'english')
+    assert 'frozen kingdom' in d and 'table of contents' not in d and asked == ['']            # a reprint shop's ad is skipped, one store is enough
+    ent[1]['description'] = 'Narrated by Hugh Fraser. ' + plot
+    assert E.apple_description770('X Book', ['A B'], 'english') == '' and asked[-1] == 'gb'
+
+
+def test_f770_apple_tail(monkeypatch):
+    plot = 'The old woman tells the children the story of the frozen kingdom and its lost queen, and the boy sets out to find her. ' * 4
+    x = {'trackName': 'X Book', 'artistName': 'A B', 'description': plot + '<br><br>“Captivating. The best of the series.”— Library Journal<br>Witches Abroad<br>Lords and Ladies'}
+    monkeypatch.setattr(E, 'apple_hits770', lambda t, a, l, store='': [x]); monkeypatch.setattr(A, 'description_is_reviews', lambda d: False)
+    d = E.A._plain_text(E.apple_description770('X Book', ['A B'], 'english')); assert d.endswith('find her.') and 'Library Journal' not in d
+    x['description'] = plot + "At the Publisher's request, this title is sold without DRM (Digital Rights Management)."
+    assert 'DRM' not in E.apple_description770('X Book', ['A B'], 'english')
+
+
+def test_f771_series_head_and_other_book():
+    e = lambda t, s=None, q=None: {'title': t, 'authors': [{'name': 'A B'}], 'series': [{'name': s, 'sequence': q}] if s else []}
+    h = lambda t, s=None, q=None: {'title': t, 'series': [(s or '', q)]}
+    sh, ot = E.series_head771, E.other_or_volume771
+    assert sh(e('Journeyman', 'Guild Mage', '4'), h('Guild Mage: Journeyman', 'Guild Mage', 4.0)) and sh(e('Savior', 'Darkblade', '4'), h('Darkblade Savior', 'Darkblade', 4.0))
+    assert sh(e('Providence', 'The Beginning After the End', '11'), h('The Beginning After The End (Book 11): Providence', 'The Beginning After The End', 11.0))
+    assert sh(e('The Hounds', "A Soldier's Life", '4'), h("A Soldier's Life: Book 4: The Hounds")) and not sh(e('The Hounds', "A Soldier's Life", '4'), h("A Soldier's Life: Book 5: The Hounds"))
+    assert not sh(e('Dune', 'Dune', '1'), h('Sisterhood of Dune', 'The Great Schools of Dune', 1.0)) and not sh(e('Slayer', 'Darkblade', '3'), h('Paragon Slayer', 'Cerberus', 4.0))
+    for a, b in ((e('Dune', 'Dune', '1'), h('Sisterhood of Dune', 'The Great Schools of Dune', 1.0)), (e('Return of the Dead Guy', 'Space Team Saga', '6'), h('Space Team', 'Space Team', 1.0)),
+                 (e('Bring Up the Bodies', 'The Wolf Hall Trilogy', '2'), h('Wolf Hall', 'Thomas Cromwell', 1.0)), (e('Foundation', 'Foundation', '3'), h('Second Foundation', 'Foundation', 3.0))): assert ot(a, b), a
+    for a, b in ((e('Koshima Academy', 'Mark of the Crijik', '2'), h('Mark of the Crijik 2')), (e('Dual Class', 'Dual Class', '1'), h('Dual Class I: A LitRPG Adventure')),
+                 (e('Human Insanity', 'Outcast In Another World Series', '1'), h('An Outcast In Another World')), (e('Circe'), h('Circe: A Novel'))): assert not ot(a, b), a
+
+
+def test_f772_goodreads_of_the_twin(monkeypatch):
+    monkeypatch.setattr(A, 'parse_rating_block', lambda d: d if isinstance(d, dict) else {})
+    g = E.twin_goodreads772
+    assert g({'Hardcover': 1}, {'Goodreads': 4.1, 'Audible': 4.8}, 'English', 'English') == {'Goodreads': 4.1}     # never Audible's
+    assert g({'Goodreads': 3}, {'Goodreads': 4}, 'English', 'English') == {} and g({}, {'Audible': 5}, 'English', 'English') == {} and g({}, {'Goodreads': 4}, 'German', 'English') == {}
