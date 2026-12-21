@@ -153,7 +153,7 @@ def ebook_updates(eb, ab, akey, journal):
     g = [x for x in ab.get('genres') or [] if str(x).strip().lower() not in AUDIO_GENRES]
     if g and g != list(eb.get('genres') or []): up['genres'] = g
     if ab.get('isbn') and not eb.get('isbn'): up['isbn'] = ab['isbn']
-    if ab.get('language') and not eb.get('language'): up['language'] = ab['language']
+    if ab.get('language') and not lang_of(eb.get('language')) and str(ab['language']).strip().lower() not in ('und', 'unknown'): up['language'] = ab['language']  # review 5: 'und' = empty
     y = ab.get('publishedYear')
     if y and str(y) != str(eb.get('publishedYear') or ''):
         if year_verified(akey, y, journal): up['publishedYear'] = str(y)
@@ -688,7 +688,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 746  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 747  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'

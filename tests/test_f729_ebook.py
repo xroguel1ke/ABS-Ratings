@@ -549,3 +549,12 @@ def test_f746_square_cover_replaced(monkeypatch):
         def __init__(s, c): s.status_code, s.content = 200, c
     monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda self, *a, **k: R(png(1000, 1000))})())
     assert E.cover_step742('L', {'id': 'i', 'media': {'coverPath': '/c.jpg'}}, False, {}) and calls == [True]
+
+
+def test_f747_und_language_from_twin(monkeypatch):
+    monkeypatch.setattr(E, 'year_verified', lambda *a: False)
+    monkeypatch.setattr(A, 'strip_rating_block', lambda d: '')
+    up, _ = E.ebook_updates({'title': 'Morning Star', 'language': 'und'}, {'title': 'Morning Star', 'language': 'English'}, 'k', {})
+    assert up.get('language') == 'English'
+    up, _ = E.ebook_updates({'title': 'Morning Star', 'language': 'en'}, {'title': 'Morning Star', 'language': 'English'}, 'k', {})
+    assert 'language' not in up
