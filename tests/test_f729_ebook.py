@@ -619,3 +619,14 @@ def test_f750_apple_placeholder_rejected(monkeypatch):
         'artworkUrl100': 'https://is1/Publication1/v4/8f/coverArt.64f463.jpg/100x100bb.jpg'}]}) if 'itunes' in url else R(c=b'img'))
     monkeypatch.setattr(E, 'cover_bad750', lambda d: '')
     assert E.apple_cover750("Jo's Boys", ['Louisa May Alcott'], 'english') is None
+
+
+def test_f751_language(monkeypatch):
+    monkeypatch.setattr(E, 'text_language751', lambda iid: {'en_book': 'English', 'de_book': 'German', 'es_book': 'Spanish'}.get(iid, ''))
+    f = E.language751
+    assert f('eng', 'x') == f('en-US', 'x') == f('EN', 'x') == f('en_GB', 'x') == 'English'
+    assert f('deu', 'x') == f('de-DE', 'x') == f('ger', 'x') == 'German'
+    assert f('English', 'x') is None and f('German', 'x') is None              # already right
+    assert f('ar-SA', 'en_book') == 'English' and f('Ελληνικά', 'de_book') == 'German' and f('und', 'en_book') == 'English'
+    assert f('spa', 'es_book') == 'Spanish'                                     # a real other language: its name, never a code
+    assert f('nl', 'no_text') is None                                          # no readable text: never guessed

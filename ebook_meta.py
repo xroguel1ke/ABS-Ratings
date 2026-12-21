@@ -693,7 +693,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 750  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 751  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -990,12 +990,14 @@ def polish736(title, year, series, it, ref):
     return up, why
 
 
-def _fields_all733(title, authors, year, series, it):
+def _fields_all733(title, authors, year, series, it, language=False):
     ref = folder_ref733(it)
     up, why = fields_fix733(title, authors, ref)
     up2, why2 = polish736(up.get('title', title), year, series, it, ref)
     if 'title' in up2: up['title'] = up2.pop('title')
     up.update(up2)
+    if language is not False and (l_ := language751(language, it.get('id'))):  # F751
+        up['language'] = l_; why2 = why2 + [f"language '{language}' -> '{l_}'"]
     return up, why + why2
 
 
@@ -1004,13 +1006,13 @@ def fields_step733(lid, it, dry, st):
     listing item. -> True when written."""
     m = (it.get('media') or {}).get('metadata') or {}
     up, why = _fields_all733(m.get('title'), author_list732(m.get('authorName')) if m.get('authorName') else [], m.get('publishedYear'),
-                             A.split_series_name(m.get('seriesName'), lib_series_names732(lid)), it)
+                             A.split_series_name(m.get('seriesName'), lib_series_names732(lid)), it, m.get('language'))
     if not up: return False
     f_ = full(it['id']); em = f_['media']['metadata']
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if 'lock_all' in locks: return False
     up, why = _fields_all733(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], em.get('publishedYear'),
-                             [(s.get('name'), str(s.get('sequence') or '')) for s in em.get('series') or [] if s.get('name')], it)
+                             [(s.get('name'), str(s.get('sequence') or '')) for s in em.get('series') or [] if s.get('name')], it, em.get('language'))
     up = {k: v for k, v in up.items() if f"lock_{k}" not in locks and not (k == 'publishedYear' and 'lock_year' in locks)}
     if not up: return False
     logging.info(f"   📕 '{em.get('title')}': {'; '.join(why)}")
@@ -1475,3 +1477,44 @@ RE_REC_LABEL748 = re.compile(r'(?i)\s*(?:\((?=[^)]*\b(?:narrat\w*|full[- ]cast|r
 def ebook_series_name748(name):
     n = RE_REC_LABEL748.sub('', str(name or '')).strip()
     return n or str(name or '')
+
+
+# F751 (user 2026-12-21: 'bei den filtern sprachen ... da sollte es nur English und German geben'): the language field reads exactly
+# 'English' or 'German' like the audiobook library ('en', 'eng', 'EN-US', 'en-GB', 'deu', 'de-DE' ...). A value that is neither (e.g. 'ar-SA',
+# 'nl', 'pol', 'und', 'Ελληνικά' from the file - every one of 35 checked e-books was English or German text) is decided by the book's TEXT.
+_LANG751 = {}
+SW751 = {'English': 'the and of to was that it his he with you not for', 'German': 'der die und das nicht ist sie ich mit sich ein zu',
+         'Spanish': 'el la que los las por con una para', 'French': 'le les et des une est pas que dans', 'Dutch': 'het een van niet zijn dat ik je',
+         'Portuguese': 'não que uma com para os as do da', 'Polish': 'nie się jest że na do to jak', 'Swedish': 'och att det är inte som på för'}
+SW751 = {k: set(v.split()) for k, v in SW751.items()}
+
+
+def text_language751(iid):
+    """The language of the e-book's text (stop words of 60k characters) -> 'English' / 'German' / other name, or '' (no EPUB / unclear)."""
+    if iid in _LANG751: return _LANG751[iid]
+    import io, zipfile
+    out = ''
+    try:
+        r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/ebook", timeout=180)
+        if r.status_code == 200 and r.content[:2] == b'PK':
+            z = zipfile.ZipFile(io.BytesIO(r.content)); txt = ''
+            for n in sorted(z.namelist(), key=lambda n: -z.getinfo(n).file_size):
+                if n.lower().endswith(('.html', '.xhtml', '.htm')): txt += re.sub(r'<[^>]+>', ' ', z.read(n).decode('utf-8', 'replace'))
+                if len(txt) > 60000: break
+            w = re.findall(r'[a-zäöüßéèàçñãõąęłńśźżå]+', txt.lower())
+            sc = {k: sum(1 for x in w if x in s) for k, s in SW751.items()}
+            top = max(sc, key=sc.get)
+            if w and sc[top] >= 0.08 * len(w) and sc[top] >= 2 * max([v for k, v in sc.items() if k != top] or [0]): out = top
+    except Exception: out = ''
+    _LANG751[iid] = out
+    return out
+
+
+def language751(lang, iid):
+    """-> 'English' / 'German' for the field, or None (leave it)."""
+    m_ = A.map_language(lang) if lang else None
+    if m_ in ('English', 'German'): return m_ if lang != m_ else None
+    t_ = text_language751(iid) if iid else ''
+    # the text decides; a real other language keeps its English name ('Spanish'), never a code
+    if t_: return t_ if t_ != lang else None
+    return None  # no readable text: an unclear code stays (never guessed from a possibly wrong code)
