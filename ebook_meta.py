@@ -749,6 +749,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F758: before the fault check (twin-aware folder test)
     _EB_ISBN755.clear(); _REVIEW755.clear(); _CHECKED755.clear()
     _PUB_NAMES761.clear(); pn_ = {}
+    _COVERLIST763.update(d=A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763)) or {}, changed=False)
     for _, it_ in all_:
         if p_ := re.sub(r'\s+', ' ', str(((it_.get('media') or {}).get('metadata') or {}).get('publisher') or '')).strip():
             pn_.setdefault(pub_key761(p_), {}).setdefault(p_, 0); pn_[pub_key761(p_)][p_] += 1
@@ -769,7 +770,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     st['due'] = len(due)
     # F732: books processed before the series fix get it once (pre-checked on the listing, only proposed changes read the item)
     sweep_ = [] if new_only else [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and ((state.get(i_['id']) or {}).get('sv') != SERIES_VERSION732
-              or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755)
+              or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755 or f"{l_}_{i_['id']}" in _COVERLIST763['d'])
               and f"{l_}_{i_['id']}" not in faulty_]
     if not due and not sweep_: logging.info("📕 E-books: nothing due"); return st
     # new books first, then the ones still without a Hardcover match under the current match rules (F761), then the oldest
@@ -828,6 +829,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             if not yp_only:
                 twin_step(lid, it, audio, by_title, links, journal, dry, st)
                 series_step732(lid, it, ctx732, dry, st)
+                try: cover_check763(lid, it, dry, st, new=not (state.get(it['id']) or {}).get('t'))
+                except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover check failed ({type(e).__name__}: {e})")
                 try: cover_step742(lid, it, dry, st)
                 except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
                 try: genre_step761(lid, it, dry, st)
@@ -867,6 +870,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': OPF check failed ({type(e).__name__}: {e})")
         try: twin_step(lid, it, audio, by_title, links, journal, dry, st)  # F743: the audiobook twin's title / authors / series for the whole stock
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': twin step failed ({type(e).__name__}: {e})")
+        try: cover_check763(lid, it, dry, st)
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover check failed ({type(e).__name__}: {e})")
         try: cover_step742(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
         try: genre_step761(lid, it, dry, st)
@@ -892,6 +897,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if not dry and (sw_n_ := sw_n_ + 1) % 50 == 0: A.rw_json(state_file, state)
     if not dry:
         A.rw_json(state_file, state)
+        if _COVERLIST763['changed']: A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763), _COVERLIST763['d'])
         # F755: the review list - entries of the books judged in this run are replaced, all others stay; books gone from the library go
         rf_ = os.path.join(A.SCRIPT_DIR, 'ebook_review.json'); live_ = {f"{l_}_{i_['id']}" for l_, i_ in all_}
         old_r = {k_: v_ for k_, v_ in (A.rw_json(rf_) or {}).items() if '|' in k_ and k_ not in _CHECKED755 and (k_.split('|')[0] in live_ or listed != set(lib_ids))}
@@ -2273,6 +2279,109 @@ def set_cover_bytes750(iid, key, title, data, source, replace):
     return ok_
 
 
+# F763 (user 2026-12-21: 3 wrong covers in Artorian's Archives; all 4,872 covers looked at): ABS had kept ANOTHER book's picture on items
+# whose metadata was repaired after a mix-up ('Acme' with 'His Dark Materials'), while the e-book file holds the right one. Now
+#  - a NEW e-book: the picture ABS shows must be the file's own cover (compared once), else the file's cover is set;
+#  - ebook_cover_check.json {'<lib>_<item>': {'code', 'why'}} (from a visual check): the listed covers are replaced - the file's own cover
+#    first (unless it is the one complained about), then Apple Books, Hardcover, the audiobook artwork; the picture complained about is
+#    never set again. Handled entries leave the list; nothing better found -> review list.
+COVER_CHECK763 = 'ebook_cover_check.json'
+_COVERLIST763 = {'d': None, 'changed': False}
+
+
+def isbn_known763(isbn, hid):
+    """Hardcover lists this ISBN at the e-book's own sure book."""
+    i13 = isbn13_755(isbn)
+    if not hid or not i13: return False
+    d_ = hc_ask760('query($id:Int!, $i:[String!]!, $j:[String!]!){ editions(where:{book_id:{_eq:$id}, _or:[{isbn_13:{_in:$i}}, {isbn_10:{_in:$j}}]}, limit:1){ id } }',
+                   {'id': int(hid), 'i': [i13 or '-'], 'j': [isbn10_755(i13) or '-']}) if i13 else None
+    return bool((d_ or {}).get('editions'))
+
+
+def dhash763(data):
+    """256-bit difference hash of a picture, None when unreadable."""
+    im = _img750(data)
+    if im is None: return None
+    p_ = list(im.convert('L').resize((17, 16)).getdata())
+    return sum(1 << (r * 16 + c) for r in range(16) for c in range(16) if p_[r * 17 + c] > p_[r * 17 + c + 1])
+
+
+def same_picture763(a, b, limit=48):
+    x, y = dhash763(a), dhash763(b)
+    return x is not None and y is not None and bin(x ^ y).count('1') <= limit
+
+
+def epub_cover763(content):
+    """The cover picture inside an EPUB (OPF meta 'cover' / 'cover-image' / an image named cover) -> bytes or None."""
+    import io, zipfile, posixpath, urllib.parse
+    try:
+        z = zipfile.ZipFile(io.BytesIO(content)); names = z.namelist()
+        opf = next((n for n in names if n.lower().endswith('.opf')), None)
+        if not opf: return None
+        t = z.read(opf).decode('utf-8', 'replace'); items_ = []
+        for tag in re.findall(r'<(?:\w+:)?item\b[^>]*>', t): items_.append(dict((k.lower(), v) for k, v in re.findall(r'([\w:-]+)\s*=\s*["\']([^"\']*)', tag)))
+        cid = None
+        for tag in re.findall(r'<(?:\w+:)?meta\b[^>]*>', t):
+            g = dict((k.lower(), v) for k, v in re.findall(r'([\w:-]+)\s*=\s*["\']([^"\']*)', tag))
+            if g.get('name', '').lower() == 'cover': cid = g.get('content'); break
+        img = lambda g: g.get('media-type', '').startswith('image/') and 'svg' not in g.get('media-type', '')
+        c = next((g for g in items_ if cid and cid in (g.get('id'), g.get('href')) and img(g)), None) or next((g for g in items_ if 'cover-image' in g.get('properties', '') and img(g)), None) \
+            or next((g for g in items_ if img(g) and re.search(r'(?i)cover', g.get('id', '') + ' ' + posixpath.basename(g.get('href', '')))), None)
+        if not c: return None
+        n_ = posixpath.normpath(posixpath.join(posixpath.dirname(opf), urllib.parse.unquote(c.get('href', ''))))
+        return z.read(n_) if n_ in names else None
+    except Exception: return None
+
+
+def _abs_cover763(iid):
+    r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
+    return r.content if r.status_code == 200 else None
+
+
+def _file_cover763(iid):
+    r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/ebook", timeout=180)
+    return epub_cover763(r.content) if r.status_code == 200 and r.content[:2] == b'PK' else None
+
+
+def cover_check763(lid, it, dry, st, new=False):
+    """F763 for one e-book (see above). -> True when a cover was set, None when nothing was to do."""
+    iid = it['id']; key = f"{lid}_{iid}"
+    if _COVERLIST763['d'] is None: _COVERLIST763['d'] = A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763)) or {}
+    ent = _COVERLIST763['d'].get(key)
+    if not ent and not new: return None
+    f_ = full(iid); em = f_['media']['metadata']; title = em.get('title')
+    locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+    if {'lock_all', 'lock_cover'} & locks: return None
+    has_ = bool(f_['media'].get('coverPath')); cur = _abs_cover763(iid) if has_ else None
+    if has_ and cur is None: return False
+    own = _file_cover763(iid)
+    def put(data, src):
+        logging.info(f"   📕 '{title}': cover {'(' + ent['code'] + ': ' + str(ent.get('why'))[:80] + ') ' if ent else 'is another picture than the file has '}-> {src}")
+        st['cover_fixed'] = st.get('cover_fixed', 0) + 1
+        ok_ = set_cover_bytes750(iid, key, title, data, 'ebook_cover763', has_)
+        if ok_ and ent and not dry: _COVERLIST763['d'].pop(key, None); _COVERLIST763['changed'] = True; review758(key, 'cover', None)
+        return ok_ and not dry
+    fine = lambda d_: bool(d_) and not cover_bad750(d_) and not (cur and same_picture763(d_, cur))
+    if fine(own): return put(own, "the e-book file's own cover")
+    if not ent: return None
+    authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
+    try: ap = apple_cover750(title, authors, lang_of(em.get('language')))
+    except Exception: ap = None
+    if ap and fine(ap[1]): return put(ap[1], 'Apple Books')
+    if ent['code'] != 'LANG' and (hid := (A.HC_CACHE.get(key) or {}).get('id')):
+        d_ = hc_ask760('query($id:Int!){ books(where:{id:{_eq:$id}}, limit:1){ image { url width height } } }', {'id': int(hid)})
+        im_ = (((d_ or {}).get('books') or [{}])[0] or {}).get('image') or {}
+        c_ = _candidate_ok750(im_['url']) if im_.get('url') else None
+        if c_ and fine(c_[1]): return put(c_[1], 'Hardcover')
+    # a small file cover of the right book beats another book's picture and the audiobook artwork (user: 'lieber ein Cover mit nur 500px Höhe')
+    if own and cover_bad750(own) == 'tiny' and (image_size742(own) or (0, 0))[1] >= 350 and not (cur and same_picture763(own, cur)): return put(own, "the e-book file's own (small) cover")
+    tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
+    if tw and ent['code'] in ('WRONG', 'BROKEN', 'SQUARE', 'LOWRES', 'PLAIN') and (ra := _abs_cover763(tw[1]['id'])) and min(image_size742(ra) or (0,)) >= 500 and (pt := portrait_from_square750(ra)) \
+            and not (cur and same_picture763(pt, cur)): return put(pt, 'the audiobook artwork as a portrait')
+    review758(key, 'cover', f"cover {ent['code']}: {ent.get('why')}; no better one found (file, Apple Books, Hardcover, audiobook)", title)
+    return False
+
+
 def cover_step742(lid, it, dry, st):
     """F742 / F745 / F750: a bad e-book cover -> a good portrait one. -> True when a cover was set."""
     iid = it['id']; key = f"{lid}_{iid}"
@@ -2299,7 +2408,7 @@ def cover_step742(lid, it, dry, st):
             if im_.get('url') and cover_ok742((int(im_.get('width') or 0), int(im_.get('height') or 0))): got = _candidate_ok750(im_['url']); src = 'Hardcover'
         except Exception: pass
     isbn = re.sub(r'[^\dX]', '', str(em.get('isbn') or '').upper())
-    if not got and len(isbn) in (10, 13) and (u_ := _ol_cover742(f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false")):
+    if not got and len(isbn) in (10, 13) and isbn_known763(isbn, (A.HC_CACHE.get(key) or {}).get('id')) and (u_ := _ol_cover742(f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false")):
         got = _candidate_ok750(u_); src = 'Open Library'
     if not got and why_ != 'text-like':  # the artwork fallback only for a missing / tiny / square cover (a text-like one may be a real cover)
         tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))

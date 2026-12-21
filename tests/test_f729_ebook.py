@@ -488,6 +488,8 @@ def test_f743_title_rules():
 
 
 def test_f742_cover(monkeypatch):
+    monkeypatch.setattr(A, 'HC_CACHE', {})
+    known = [True]; monkeypatch.setattr(E, 'isbn_known763', lambda i, h: known[0])
     monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
     monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
     import struct
@@ -506,6 +508,8 @@ def test_f742_cover(monkeypatch):
         it = {'id': 'i', 'media': {'coverPath': '/x/cover.jpg' if cov else None}}
         assert E.cover_step742('L', it, False, {}) == want
         assert bool(calls) == want and (not calls or calls[0][1] == bool(cov))
+    known[0] = False; calls.clear(); monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda self, *a, **k: R(None)})())
+    assert not E.cover_step742('L', {'id': 'i', 'media': {'coverPath': None}}, False, {}) and not calls   # F763: an ISBN Hardcover does not know at the book gives no cover
 
 
 def test_f744_new_only(monkeypatch, tmp_path):
@@ -542,6 +546,7 @@ def test_f745_cover_from_hardcover(monkeypatch):
 
 
 def test_f746_square_cover_replaced(monkeypatch):
+    monkeypatch.setattr(E, 'isbn_known763', lambda i, h: True)
     monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
     monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
     import struct
@@ -1037,3 +1042,37 @@ def test_f761_series_genres():
     assert E.series_genres761(['Cradle'], v) == ['Fantasy', 'Epic Fantasy']                 # shared by 60 %+ of the volumes with genres
     assert E.series_genres761(['Other'], v) == [] and E.series_genres761([], v) == []
     assert E.series_genres761(['Other', 'Cradle'], v)[0] == 'Fantasy'
+
+
+def _epub763(cover=b'IMG', meta=True):
+    import io, zipfile
+    b = io.BytesIO(); z = zipfile.ZipFile(b, 'w')
+    z.writestr('OEBPS/content.opf', '<package><metadata>' + ('<meta name="cover" content="c1"/>' if meta else '') + '</metadata><manifest><item id="t" href="t.xhtml" media-type="application/xhtml+xml"/>'
+               '<item id="c1" href="images/my%20cover.jpg" media-type="image/jpeg"/></manifest></package>')
+    if cover: z.writestr('OEBPS/images/my cover.jpg', cover)
+    z.close(); return b.getvalue()
+
+
+def test_f763_epub_cover():
+    assert E.epub_cover763(_epub763()) == b'IMG' and E.epub_cover763(_epub763(meta=False)) == b'IMG'   # meta, else an image named cover
+    assert E.epub_cover763(_epub763(cover=None)) is None and E.epub_cover763(b'no zip') is None
+
+
+def test_f763_cover_check(monkeypatch):
+    done = []
+    it = {'id': 'i', 'path': '/x', 'media': {'metadata': {'title': 'Acme'}, 'coverPath': 'c'}}
+    monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': {'title': 'Acme', 'authors': [{'name': 'D V'}]}, 'coverPath': 'c', 'tags': []}})
+    monkeypatch.setattr(E, '_abs_cover763', lambda i: b'other book'); monkeypatch.setattr(E, '_file_cover763', lambda i: b'own')
+    monkeypatch.setattr(E, 'cover_bad750', lambda d: ''); monkeypatch.setattr(E, 'same_picture763', lambda a, b, limit=48: a == b)
+    monkeypatch.setattr(E, 'set_cover_bytes750', lambda i, k, t, data, src, rep: done.append(data) or True); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, '_REVIEW755', {}); monkeypatch.setattr(E, '_CHECKED755', set()); monkeypatch.setattr(E, '_AUDIO_BY750', {})
+    monkeypatch.setattr(A, 'HC_CACHE', {})
+    monkeypatch.setattr(E, '_COVERLIST763', {'d': {}, 'changed': False})
+    assert E.cover_check763('l', it, False, {}) is None and not done                          # not listed, not new: untouched
+    assert E.cover_check763('l', it, False, {}, new=True) is True and done == [b'own']        # a new book shows another picture than its file
+    monkeypatch.setattr(E, '_abs_cover763', lambda i: b'own')
+    assert E.cover_check763('l', it, False, {}, new=True) is None                             # the usual case
+    E._COVERLIST763['d'] = {'l_i': {'code': 'WRONG', 'why': 'x'}}
+    assert E.cover_check763('l', it, False, {}) is False and 'l_i|cover' in E._REVIEW755       # the file itself has the wrong one, nothing better: listed
+    monkeypatch.setattr(E, 'apple_cover750', lambda *a: ('u', b'apple'))
+    assert E.cover_check763('l', it, False, {}) is True and done[-1] == b'apple' and E._COVERLIST763 == {'d': {}, 'changed': True} and not E._REVIEW755
