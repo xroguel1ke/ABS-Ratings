@@ -524,3 +524,14 @@ def test_f744_new_only(monkeypatch, tmp_path):
     monkeypatch.setattr(A, 'HC_CACHE', {})
     E.run_task(A, ['EB'], sf, max_books=10, refresh_days=90, new_only=True)
     assert seen == ['new']                                       # quick mode: the never-processed book only, no sweep
+
+
+def test_f745_cover_from_hardcover(monkeypatch):
+    calls = []
+    monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': {'title': 'The Poppy War', 'isbn': '', 'authors': [{'name': 'R. F. Kuang'}]}, 'tags': []}})
+    monkeypatch.setattr(A, 'HC_CACHE', {'L_i': {'id': 143200}})
+    monkeypatch.setattr(A, 'HC_STATE', {})
+    monkeypatch.setattr(A, 'hc_query', lambda q, v: {'books': [{'image': {'url': 'https://hc/x.jpeg', 'width': 332, 'height': 500}}]})
+    monkeypatch.setattr(E, '_ol_get734', lambda *a, **k: (None, False))
+    monkeypatch.setattr(A, 'abs_set_cover', lambda iid, key, t, url, src, replace=False: calls.append(url) or True)
+    assert E.cover_step742('L', {'id': 'i', 'media': {'coverPath': None}}, False, {}) and calls == ['https://hc/x.jpeg']

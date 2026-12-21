@@ -688,7 +688,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 743  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 745  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -1315,8 +1315,16 @@ def cover_step742(lid, it, dry, st):
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if {'lock_all', 'lock_cover'} & locks: return False
     url = None
+    # review 2026-12-21 (211 tiny covers left, Open Library budget used up): Hardcover's cover of the matched book first (a portrait of
+    # 500 px+ by its stored size)
+    if (hid_ := (A.HC_CACHE.get(key) or {}).get('id')) and not A.HC_STATE.get('disabled'):
+        try:
+            d_ = A.hc_query('query($id:Int!){ books(where:{id:{_eq:$id}}, limit:1){ image { url width height } } }', {'id': hid_})
+            im_ = (((d_ or {}).get('books') or [{}])[0] or {}).get('image') or {}
+            if im_.get('url') and cover_ok742((int(im_.get('width') or 0), int(im_.get('height') or 0))): url = im_['url']
+        except Exception: pass
     isbn = re.sub(r'[^\dX]', '', str(em.get('isbn') or '').upper())
-    if len(isbn) in (10, 13): url = _ol_cover742(f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false")
+    if not url and len(isbn) in (10, 13): url = _ol_cover742(f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false")
     if not url:
         authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
         s_, ok = _ol_get734(OL_SEARCH, {'title': clean_search_title(em.get('title')) or em.get('title'), 'author': surname(authors[0]) if authors else '',
