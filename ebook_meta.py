@@ -239,6 +239,10 @@ def folder_mismatch(it):
     ref = _words(re.sub(r'^[\d.]+(?:-[\d.]+)? - ', '', parts[-1])) | (_words(parts[-2]) if len(parts) > 5 else set()) | _words(os.path.splitext(os.path.basename(str(it.get('relPath') or '')))[0])
     t = (it.get('media') or {}).get('metadata', {}).get('title') or ''
     tw = _words(t)
+    # F749 (user 2026-12-21: a Fitzek e-book showed the Greek 'Μάτια 2 - Ο κυνηγός'): a title in another script (Greek, Cyrillic, CJK ...)
+    # folds to no word at all - it never fitted a Latin folder, it was only never compared
+    if not tw and ref and re.search(r'[\u0370-\u03ff\u0400-\u04ff\u0590-\u06ff\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]', t):
+        return f"title '{t[:60]}' (another script) does not fit its folder '{parts[-1][:60]}'"
     if not tw or not ref or tw & ref: return ''
     return f"title '{t[:60]}' does not fit its folder '{parts[-1][:60]}'"
 
@@ -380,7 +384,7 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
         # F739b (chain 2026-12-21: 'Melody of Mana 5' in the folder of #1 IS volume 1 - the title came from an old ABS match, not the
         # file): the file's own OPF title decides
         o_ = parse_opf731(read_opf731(it['id'])) or {}; ot_ = o_.get('title') or ''
-        if ot_ and (ok3 := folder_twin_ok739(dict(em, title=ot_, series=o_.get('series') or []), am))[0]: ok, why = True, f"{ok3[1]} (the file's own title '{ot_[:40]}')"
+        if ot_ and (ok3 := folder_twin_ok739(dict(em, title=ot_, series=o_.get('series') or [], language=o_.get('language') or em.get('language')), am))[0]: ok, why = True, f"{ok3[1]} (the file's own title '{ot_[:40]}')"
     if not ok:
         logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken"); return False
     up, notes = ebook_updates(em, am, akey, journal)
@@ -491,6 +495,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
     links, journal = plan_links(), load_year_journal()
     from collections import Counter
+    _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F750: the audiobook artwork fallback
     ctx732 = {'idx': audio_series_index732(list(audio.values())), 'by_title': by_title,
               'only': only_names732(os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json')),
               'eb_counts': Counter(series_key732(sn) for l_, it_ in all_ for sn, _ in A.split_series_name(((it_.get('media') or {}).get('metadata') or {}).get('seriesName'), lib_series_names732(l_)))}
@@ -688,7 +693,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 748  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 750  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -1302,41 +1307,162 @@ def _ol_cover742(url):
     return url if r.status_code == 200 and cover_ok742(image_size742(r.content)) else None
 
 
+# F750 (user 2026-12-21: 'es gibt viele bücher die richtige mist cover haben ... text auf weiß' / 'lieber ein cover mit nur 500px höhe das
+# nach etwas aussieht als hochauflösender mist'): a sample of 150 showed calibre title pages (510x680 text on white) and pattern
+# placeholders. The cover is BAD when missing, tiny, not portrait, or 'text-like' (one colour fills most of it, few colours). A bad cover is
+# replaced from, in this order: Apple Books (the publisher's e-book cover, sure match by title + author), Hardcover, Open Library (both
+# only when the candidate itself is no text-like / blank image), and at last the audiobook twin's artwork as a portrait (blurred backdrop).
+# A decent cover is never swapped for resolution.
+_AUDIO_BY750 = {}  # by_title of run_task (folder keys -> audiobook twin), for the artwork fallback
+_APPLE750 = {'live': 0, 'last': 0.0, 'stopped': None}
+APPLE_PER_RUN, APPLE_GAP = 300, 3.5
+
+
+def _img750(data):
+    try:
+        from PIL import Image
+        import io
+        return Image.open(io.BytesIO(data)).convert('RGB')
+    except Exception: return None
+
+
+def text_like750(data):
+    """True for a title page / placeholder: one colour fills >= 60 % and the picture has <= 40 colours (Pillow; False without it)."""
+    im = _img750(data)
+    if im is None: return False
+    from collections import Counter
+    sm_ = im.resize((48, 72)); px = [sm_.getpixel((x, y)) for y in range(72) for x in range(48)]
+    dom = max(Counter((p[0] // 48, p[1] // 48, p[2] // 48) for p in px).values()) / len(px)  # coarse: a gradient counts as one colour
+    cols = len({(p[0] // 32, p[1] // 32, p[2] // 32) for p in px})
+    return dom >= 0.6 and cols <= 40
+
+
+def cover_bad750(data):
+    sz = image_size742(data)
+    if not sz: return 'unreadable'
+    if max(sz) < COVER_MIN742: return 'tiny'
+    if not sz[1] > sz[0] * 1.15: return 'not portrait'
+    if text_like750(data): return 'text-like'
+    return ''
+
+
+def _get750(url, params=None, gap_state=None, gap=0.0):
+    import requests
+    if gap_state is not None:
+        if gap_state['stopped'] or gap_state['live'] >= APPLE_PER_RUN: return None
+        w = gap - (time.time() - gap_state['last'])
+        if w > 0: time.sleep(w)
+        gap_state['live'] += 1
+    try: r = requests.get(url, params=params, headers={'User-Agent': 'abs-ratings/1.0 (audiobook metadata tool)'}, timeout=40)
+    except requests.RequestException: return None
+    finally:
+        if gap_state is not None: gap_state['last'] = time.time()
+    if r.status_code in (403, 429) and gap_state is not None: gap_state['stopped'] = f"HTTP {r.status_code}"
+    return r if r.status_code == 200 else None
+
+
+def apple_cover750(title, authors, lang):
+    """The publisher's cover from Apple Books (sure match: title core + author surname) -> (url, bytes) or None."""
+    ct = core_title(clean_search_title(title)); surs = {surname(x) for a in authors for x in author_list732(a)} - {''}
+    if not ct or not surs: return None
+    r = _get750('https://itunes.apple.com/search', {'term': f"{clean_search_title(title) or title} {authors[0]}", 'media': 'ebook', 'entity': 'ebook',
+                                                     'limit': 10, 'country': 'de' if lang == 'german' else 'us'}, _APPLE750, APPLE_GAP)
+    try: res = (r.json() if r is not None else {}).get('results') or []
+    except ValueError: return None
+    for x in res:
+        tt = core_title(x.get('trackName'))
+        if not tt or (tt != ct and difflib.SequenceMatcher(None, tt, ct).ratio() < 0.92 and not tt.endswith(' ' + ct)): continue
+        if not surs & {surname(a) for a in re.split(r'\s*(?:,|&| and | und )\s*', str(x.get('artistName') or ''))}: continue
+        u = re.sub(r'/\d+x\d+bb\.(?:jpg|png)$', '/3000x3000bb.jpg', str(x.get('artworkUrl100') or ''))
+        if re.search(r'(?i)/coverArt\.', u): continue  # Apple's own generated placeholder (title on a plain background)
+        im = _get750(u) if u else None
+        if im is not None and not cover_bad750(im.content): return u, im.content
+    return None
+
+
+def _candidate_ok750(url):
+    r = _get750(url)
+    return (url, r.content) if r is not None and not cover_bad750(r.content) else None
+
+
+def portrait_from_square750(data):
+    """The audiobook artwork as a 2:3 portrait: the picture in the middle, a blurred, darkened copy of it filling the backdrop -> jpg bytes."""
+    im = _img750(data)
+    if im is None: return None
+    from PIL import ImageFilter, ImageEnhance
+    import io
+    W, H = 1000, 1500
+    side = min(im.size); im = im.crop(((im.width - side) // 2, (im.height - side) // 2, (im.width + side) // 2, (im.height + side) // 2))
+    bg = ImageEnhance.Brightness(im.resize((H, H)).crop(((H - W) // 2, 0, (H + W) // 2, H)).filter(ImageFilter.GaussianBlur(40))).enhance(0.6)
+    bg.paste(im.resize((W, W)), (0, (H - W) // 2))
+    out = io.BytesIO(); bg.save(out, 'JPEG', quality=90)
+    return out.getvalue()
+
+
+def set_cover_bytes750(iid, key, title, data, source, replace):
+    """Upload a cover file (the old one backed up first, like abs_set_cover) -> True when ABS took it."""
+    if A.DRY_RUN: A.journal_change(iid, key, title, 'cover', '(dry run)', f'(file {source})', source); return True
+    old = None
+    if replace:
+        try:
+            rb = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
+            os.makedirs(os.path.join(A.SCRIPT_DIR, 'cover_backup'), exist_ok=True)
+            old = os.path.join(A.SCRIPT_DIR, 'cover_backup', f"{iid}_{A.RUN_ID}.{A.image_ext(rb.content)}")
+            if not os.path.exists(old):
+                with open(old, 'wb') as f: f.write(rb.content)
+        except Exception as e:
+            logging.warning(f"        ⚠️ Old cover of '{title}' could not be backed up ({e}): cover NOT replaced"); return False
+    try:
+        r = A.abs_session.post(f"{A.ABS_URL}/api/items/{iid}/cover", files={'cover': ('cover.jpg', data, 'image/jpeg')}, headers={'Content-Type': None}, timeout=120)
+        ok_ = r.status_code == 200 and bool((r.json() or {}).get('success'))
+    except Exception: ok_ = False
+    if ok_: A.journal_change(iid, key, title, 'cover', old, f'(file {source})', source)
+    return ok_
+
+
 def cover_step742(lid, it, dry, st):
-    """-> True when a better cover was set."""
+    """F742 / F745 / F750: a bad e-book cover -> a good portrait one. -> True when a cover was set."""
     iid = it['id']; key = f"{lid}_{iid}"
     has_ = bool((it.get('media') or {}).get('coverPath'))
+    why_ = 'no cover'
     if has_:
         try:
             rb = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
-            sz_ = image_size742(rb.content) if rb.status_code == 200 else None
-            if not sz_ or cover_ok742(sz_): return False  # a good portrait cover (or unreadable: left alone) - square / landscape ones (audiobook covers) go too
+            if rb.status_code != 200: return False
+            why_ = cover_bad750(rb.content)
+            if not why_ or why_ == 'unreadable': return False  # a decent cover stays (never swapped for resolution alone)
         except Exception: return False
     f_ = full(iid); em = f_['media']['metadata']
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if {'lock_all', 'lock_cover'} & locks: return False
-    url = None
-    # review 2026-12-21 (211 tiny covers left, Open Library budget used up): Hardcover's cover of the matched book first (a portrait of
-    # 500 px+ by its stored size)
-    if (hid_ := (A.HC_CACHE.get(key) or {}).get('id')) and not A.HC_STATE.get('disabled'):
+    authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
+    got, src = None, ''
+    try: got = apple_cover750(em.get('title'), authors, lang_of(em.get('language'))); src = 'Apple Books'
+    except Exception: got = None
+    if not got and (hid_ := (A.HC_CACHE.get(key) or {}).get('id')) and not A.HC_STATE.get('disabled'):
         try:
             d_ = A.hc_query('query($id:Int!){ books(where:{id:{_eq:$id}}, limit:1){ image { url width height } } }', {'id': hid_})
             im_ = (((d_ or {}).get('books') or [{}])[0] or {}).get('image') or {}
-            if im_.get('url') and cover_ok742((int(im_.get('width') or 0), int(im_.get('height') or 0))): url = im_['url']
+            if im_.get('url') and cover_ok742((int(im_.get('width') or 0), int(im_.get('height') or 0))): got = _candidate_ok750(im_['url']); src = 'Hardcover'
         except Exception: pass
     isbn = re.sub(r'[^\dX]', '', str(em.get('isbn') or '').upper())
-    if not url and len(isbn) in (10, 13): url = _ol_cover742(f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false")
-    if not url:
-        authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
-        s_, ok = _ol_get734(OL_SEARCH, {'title': clean_search_title(em.get('title')) or em.get('title'), 'author': surname(authors[0]) if authors else '',
-                                        'fields': 'key,title,author_name,language,cover_i', 'limit': 10}) if em.get('title') and authors else (None, False)
-        wk = ol_pick734((s_ or {}).get('docs'), em.get('title'), authors, lang_of(em.get('language'))) if ok else None
-        ci = next((d.get('cover_i') for d in (s_ or {}).get('docs') or [] if d.get('key') == wk and d.get('cover_i')), None)
-        if ci: url = _ol_cover742(f"https://covers.openlibrary.org/b/id/{ci}-L.jpg")
-    if not url: return False
-    logging.info(f"   📕 '{em.get('title')}': {'small' if has_ else 'no'} cover -> Open Library portrait cover")
+    if not got and len(isbn) in (10, 13) and (u_ := _ol_cover742(f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false")):
+        got = _candidate_ok750(u_); src = 'Open Library'
+    if not got and why_ != 'text-like':  # the artwork fallback only for a missing / tiny / square cover (a text-like one may be a real cover)
+        tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
+        if tw:
+            try:
+                ra = A.abs_session.get(f"{A.ABS_URL}/api/items/{tw[1]['id']}/cover", params={'raw': 1}, timeout=60)
+                sz = image_size742(ra.content) if ra.status_code == 200 else None
+                if sz and min(sz) >= 500 and (pt := portrait_from_square750(ra.content)):
+                    logging.info(f"   📕 '{em.get('title')}': {why_} cover -> the audiobook artwork as a portrait")
+                    st['cover'] = st.get('cover', 0) + 1
+                    return set_cover_bytes750(iid, key, em.get('title'), pt, COVER_SOURCE742, has_) and not dry
+            except Exception: pass
+    if not got: return False
+    logging.info(f"   📕 '{em.get('title')}': {why_} cover -> {src} cover")
     st['cover'] = st.get('cover', 0) + 1
-    return bool(A.abs_set_cover(iid, key, em.get('title'), url, COVER_SOURCE742, replace=has_)) and not dry
+    return bool(A.abs_set_cover(iid, key, em.get('title'), got[0], COVER_SOURCE742, replace=has_)) and not dry
 
 
 # F748 (continuous review 2026-12-21: audiobook series 'Harry Potter (Full-Cast Edition)', 'Harry Potter (Narrated by Stephen Fry)', 'Harry

@@ -7,3 +7,4 @@ croniter==2.0.5
 apprise==1.8.1
 curl_cffi==0.7.4
 google-auth==2.62.2
+Pillow==11.0.0

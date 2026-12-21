@@ -488,6 +488,8 @@ def test_f743_title_rules():
 
 
 def test_f742_cover(monkeypatch):
+    monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
     import struct
     png = lambda w, h: b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + struct.pack('>II', w, h) + b'\x00' * 20
     assert E.image_size742(png(600, 900)) == (600, 900) and E.cover_ok742((600, 900))
@@ -527,6 +529,8 @@ def test_f744_new_only(monkeypatch, tmp_path):
 
 
 def test_f745_cover_from_hardcover(monkeypatch):
+    monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
     calls = []
     monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': {'title': 'The Poppy War', 'isbn': '', 'authors': [{'name': 'R. F. Kuang'}]}, 'tags': []}})
     monkeypatch.setattr(A, 'HC_CACHE', {'L_i': {'id': 143200}})
@@ -538,6 +542,8 @@ def test_f745_cover_from_hardcover(monkeypatch):
 
 
 def test_f746_square_cover_replaced(monkeypatch):
+    monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
     import struct
     png = lambda w, h: b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + struct.pack('>II', w, h) + b'\x00' * 20
     calls = []
@@ -564,3 +570,52 @@ def test_f748_series_without_recording_label():
     f = E.ebook_series_name748
     assert f('Harry Potter (Full-Cast Edition)') == f('Harry Potter (Narrated by Stephen Fry)') == f('Harry Potter - Gesprochen von Rufus Beck') == 'Harry Potter'
     assert f('Night Angel (Deutsch)') == 'Night Angel (Deutsch)' and f('A Jack Ryan Novel (chronological order)') == 'A Jack Ryan Novel (chronological order)'
+
+
+def test_f749_other_script_title_is_a_mismatch():
+    it = lambda t: {'path': '/data/media/books/ebooks/Sebastian Fitzek/Alexander Zorbach & Alina Gregoriev/01 - Der Augensammler',
+                    'media': {'metadata': {'title': t}}}
+    assert E.folder_mismatch(it('Μάτια 2 - Ο κυνηγός'))
+    assert not E.folder_mismatch(it('Der Augensammler'))
+
+
+def test_f750_apple_pick(monkeypatch):
+    class R:
+        def __init__(s, j=None, c=b''): s._j, s.content, s.status_code = j, c, 200
+        def json(s): return s._j
+    calls = []
+    def get(url, params=None, *a, **k):
+        calls.append(url)
+        if 'itunes' in url:
+            return R({'results': [{'trackName': 'Shadowheart', 'artistName': 'Someone Else', 'artworkUrl100': 'https://a/x/100x100bb.jpg'},
+                                  {'trackName': 'Shadowheart', 'artistName': 'Tad Williams', 'artworkUrl100': 'https://a/y/100x100bb.jpg'}]})
+        return R(c=b'img')
+    monkeypatch.setattr(E, '_get750', get)
+    monkeypatch.setattr(E, 'cover_bad750', lambda d: '')
+    assert E.apple_cover750('Shadowheart', ['Tad Williams'], 'english') == ('https://a/y/3000x3000bb.jpg', b'img')
+    monkeypatch.setattr(E, 'cover_bad750', lambda d: 'text-like')
+    assert E.apple_cover750('Shadowheart', ['Tad Williams'], 'english') is None      # a blank / text-like candidate is never taken
+
+
+def test_f750_pillow_parts():
+    import pytest
+    pytest.importorskip('PIL')
+    from PIL import Image
+    import io
+    def png(img):
+        b = io.BytesIO(); img.save(b, 'PNG'); return b.getvalue()
+    white = Image.new('RGB', (600, 900), 'white')
+    assert E.cover_bad750(png(white)) == 'text-like'
+    art = Image.effect_noise((600, 600), 80).convert('RGB')
+    pt = E.portrait_from_square750(png(art))
+    assert E.image_size742(pt) == (1000, 1500)
+
+
+def test_f750_apple_placeholder_rejected(monkeypatch):
+    class R:
+        def __init__(s, j=None, c=b''): s._j, s.content, s.status_code = j, c, 200
+        def json(s): return s._j
+    monkeypatch.setattr(E, '_get750', lambda url, params=None, *a, **k: R({'results': [{'trackName': "Jo's Boys", 'artistName': 'Louisa May Alcott',
+        'artworkUrl100': 'https://is1/Publication1/v4/8f/coverArt.64f463.jpg/100x100bb.jpg'}]}) if 'itunes' in url else R(c=b'img'))
+    monkeypatch.setattr(E, 'cover_bad750', lambda d: '')
+    assert E.apple_cover750("Jo's Boys", ['Louisa May Alcott'], 'english') is None
