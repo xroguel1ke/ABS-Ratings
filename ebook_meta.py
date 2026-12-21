@@ -460,6 +460,86 @@ def hc_book759(hc_id):
 
 
 VERIFY_DAYS771 = 14
+# F783 (user 2026-12-21 'Illustratoren, Übersetzer etc. sollen raus'): roles on Hardcover that are no authorship. 'Narrator' is not among them
+# (Rhett C. Bruno, co-author of 'Dead Acre', is listed as one), nor 'Editor' (anthologies) and 'Original Creator'
+NO_AUTHOR783 = {'illustrator', 'artist', 'cover artist', 'cover design', 'cover designer', 'character design', 'character designer', 'translator', 'foreword',
+                'introduction', 'afterword', 'preface', 'letterer', 'colorist', 'photographer'}
+
+
+def real_authors783(names, contributions, known=()):
+    """Our author names without the people Hardcover's entry of this very book credits only with a role that is no authorship -> new list, or
+    None when nothing changes. known: people who are nothing but illustrators in several books of the library (author keys) - their role on one
+    volume may be missing or wrong ('So I'm a Spider, So What?' 12). At least one remaining name must be credited as author there."""
+    import abs_series as S
+    cr = {}
+    for c in contributions or []:
+        n_ = ((c or {}).get('author') or {}).get('name') if isinstance(c, dict) else None
+        if n_ and 'contribution' in c: cr.setdefault(S.author_key(n_), set()).add(str(c.get('contribution') or 'Author').strip().lower())
+    au_ = {'author', 'writer', 'co-author'}
+    out = [n for n in names if not (cr.get(S.author_key(n)) and cr[S.author_key(n)] <= NO_AUTHOR783 or S.author_key(n) in known and not cr.get(S.author_key(n), set()) & au_)]
+    if out and len(out) < len(names) and all(S.author_key(n) in known for n in names if n not in out): return out  # the entry may name no roles at all
+    return out if out and len(out) < len(names) and any(cr.get(S.author_key(n), set()) & au_ for n in out) else None
+
+
+def goodreads_other779(title, mine, books_by_gr, gid):
+    """F779 (full check 2026-12-21: 'He Who Fights with Monsters' 1 showed the Goodreads rating of volume 5, 'Dungeon World 2' of volume 3,
+    'Dragonsblood' of 'Dragon's Kin'): Hardcover knows this Goodreads id only for ANOTHER volume of the same series - other number AND other
+    title (Hardcover's own numbers may be wrong: 'Mimic & Me 4' stands at 1 there). -> that book's title or ''."""
+    ids = lambda b: {str(x.get('external_id')) for x in (b or {}).get('book_mappings') or [] if x.get('external_id')}
+    def pos(b):
+        f = (b or {}).get('cached_featured_series') or {}; s_ = f.get('series')
+        return (series_key732(s_.get('name')) if isinstance(s_, dict) and s_.get('name') else '', f.get('position'))
+    oth = [b for b in books_by_gr.get(str(gid), []) if b.get('id') != (mine or {}).get('id')]
+    if not mine or not oth or str(gid) in ids(mine): return ''
+    a = pos(mine)
+    if not a[0] or a[1] is None or any(pos(b)[0] != a[0] or pos(b)[1] in (None, a[1]) for b in oth): return ''
+    # the same title = the same book under a wrong number. Whole titles: 'Mark of the Crijik' is not 'Mark of the Crijik: Koshima Academy',
+    # 'BuyMort: Smart Shopper' not 'BuyMort: Grand Opening'
+    k_ = lambda t: re.sub(r'[^a-z0-9]+', '', fold(t))
+    if any(k_(b.get('title')) in (k_(title), k_(mine.get('title'))) or (len(k_(title)) > 9 and k_(title) in k_(b.get('title')) and same_volume767(title, b.get('title'))) for b in oth): return ''
+    return oth[0].get('title') or '?'
+
+
+def goodreads_step779(key, it, mine, books_by_gr, st):
+    """Takes the Goodreads rating of another volume off one book and has it asked again (with Hardcover's own Goodreads id when it knows one)."""
+    m = it['media']['metadata']; g = re.search(r'goodreads\.com/book/show/(\d+)', m.get('description') or '') or re.search(r'/book/show/(\d+)', str(A.GR_CACHE.get(key) or ''))
+    o = goodreads_other779(m.get('title'), mine, books_by_gr, g.group(1)) if g else ''
+    if not o: return False
+    logging.info(f"   📕 '{m.get('title')}': Goodreads rating belongs to '{o}' - taken off, asked again"); st['goodreads779'] = st.get('goodreads779', 0) + 1
+    own_ = next((str(x['external_id']) for x in (mine.get('book_mappings') or []) if str(x.get('external_id') or '').isdigit()), '')
+    if own_: A.GR_CACHE[key] = f"https://www.goodreads.com/book/show/{own_}"
+    else: A.GR_CACHE.pop(key, None)
+    if key.split('_', 1)[0] in A.LIBRARY_IDS: A.SOURCE_STATE.setdefault(key, {})['goodreads'] = {'st': 'missing', 'ts': '2020-01-01T00:00:00+00:00'}
+    else:
+        gs_ = A.rw_json(_gr_state_file735(), track=False) or {}
+        if gs_.pop(key, None) is not None: A.rw_json(_gr_state_file735(), gs_)
+    em = full(it['id'])['media']['metadata']; blk = A.parse_rating_block(em.get('description') or '')
+    if 'Goodreads' not in blk: return True
+    nd = A.build_description(A.strip_rating_block(em.get('description') or ''), {}, {a: b for a, b in blk.items() if a != 'Goodreads'})
+    return bool(A.abs_update(it['id'], key, m.get('title'), {'description': nd}, em, 'goodreads779'))
+
+
+def only_roles783(books):
+    """Author keys of the people whom at least two of these Hardcover books credit with a non-author role and none as author."""
+    import abs_series as S
+    no, yes = {}, set()
+    for i, b in enumerate(books):
+        for c in (b or {}).get('contributions') or []:
+            n_ = ((c or {}).get('author') or {}).get('name') if isinstance(c, dict) else None
+            if not n_: continue
+            r_ = str(c.get('contribution') or 'Author').strip().lower()
+            if r_ in NO_AUTHOR783: no.setdefault(S.author_key(n_), set()).add(i)
+            elif r_ != 'narrator': yes.add(S.author_key(n_))
+    return {k for k, v in no.items() if len(v) >= 2} - yes
+
+
+def roles_step783(iid, key, title, names, tags, contributions, st, known=()):
+    """Takes the illustrators / translators out of one book's authors (journaled). -> True when written."""
+    new = real_authors783(names, contributions, known)
+    if not new or {'lock_authors', 'lock_all', 'lock_metadata'} & __import__('abs_series').expand_locks(set(tags or [])): return False
+    logging.info(f"   📕 '{title}': authors {names} -> {new} (Hardcover credits the others only as illustrator / translator / foreword)")
+    st['roles783'] = st.get('roles783', 0) + 1
+    return bool(A.abs_update(iid, key, title, {'authors': [{'name': n} for n in new]}, {'authors': [{'name': n} for n in names]}, 'ebook_roles783'))
 
 
 def verify_matches771(all_, state, dry, st):
@@ -470,7 +550,9 @@ def verify_matches771(all_, state, dry, st):
     vf_ = os.path.join(A.SCRIPT_DIR, 'ebook_hc_verify.json'); d_ = A.rw_json(vf_) or {}
     if time.time() - (d_.get('t') or 0) < VERIFY_DAYS771 * 86400 and d_.get('v') == HC_VERSION740: return
     mine = {f"{l_}_{it['id']}": (l_, it) for l_, it in all_ if (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id')}
-    ids = sorted({A.HC_CACHE[k]['id'] for k in mine}); books = {}
+    audio_ = {f"{l_}_{it['id']}": it for l_ in A.LIBRARY_IDS for it in items(l_)}  # F783: the roles of the audiobooks' authors too
+    audio_ = {k: it for k, it in audio_.items() if (A.HC_CACHE.get(k) or {}).get('id')}
+    ids = sorted({A.HC_CACHE[k]['id'] for k in [*mine, *audio_]}); books = {}
     for n in range(0, len(ids), 100):
         r_ = hc_ask760(f"query($ids:[Int!]){{ books(where:{{id:{{_in:$ids}}}}, limit:100){{ {A.HC_BOOK_FIELDS} }} }}", {'ids': ids[n:n + 100]})
         if r_ is None: logging.info("   📕 Hardcover matches not verified (no answer) - next run"); return
@@ -494,6 +576,15 @@ def verify_matches771(all_, state, dry, st):
         if 'Hardcover' in blk:
             nd = A.build_description(A.strip_rating_block(em.get('description') or ''), {}, {a: b for a, b in blk.items() if a == 'Goodreads'})
             A.abs_update(it['id'], k, t_, {'description': nd}, em, 'ebook_hc_verify771')
+    gone_, known_, by_gr_ = {k for k, *_ in bad}, only_roles783(books.values()), {}
+    for b_ in books.values():
+        for x_ in b_.get('book_mappings') or []:
+            if x_.get('external_id'): by_gr_.setdefault(str(x_['external_id']), []).append(b_)
+    for k, it in [*((k, x[1]) for k, x in mine.items() if k not in gone_), *audio_.items()]:
+        m = it['media']['metadata']; names = [a for a in str(m.get('authorName') or '').split(', ') if a]
+        try: goodreads_step779(k, it, books.get(A.HC_CACHE[k]['id']), by_gr_, st)
+        except Exception as e: logging.info(f"   📕 '{m.get('title')}': Goodreads check failed ({type(e).__name__}: {e})")
+        if len(names) > 1 and (b_ := books.get(A.HC_CACHE[k]['id'])): roles_step783(it['id'], k, m.get('title'), names, it['media'].get('tags'), b_.get('contributions'), st, known_)
     st['hc_verified'], st['hc_dropped'] = len(mine), len(bad); save_hc760(); A.rw_json(vf_, {'t': int(time.time()), 'v': HC_VERSION740})
 
 
@@ -790,6 +881,8 @@ def hc_step(lid, iid, st):
     st['hc_found'] = st.get('hc_found', 0) + 1
     if why.startswith('F759'): st['hc759'] = st.get('hc759', 0) + 1; logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}' taken ({why})")
     if hc.get('id'): A.HC_CACHE[key] = A.hc_cache_entry(key, hc)
+    if len(authors) > 1 and roles_step783(iid, key, title, authors, tags, hc.get('contributions'), st):  # F783
+        authors = real_authors783(authors, hc.get('contributions')) or authors; em['authors'] = [{'name': a} for a in authors]
     up = {}
     old = {k: v for k, v in A.parse_rating_block(em.get('description') or '').items() if k == 'Goodreads'}
     base = em.get('description') or ''
@@ -1791,7 +1884,7 @@ def folder_ref733(it):
     if root_ is None or len(parts) - root_ < 3: return None
     au = parts[root_ + 1].strip()
     if re.fullmatch(r"[^,]+,\s*[^,]+", au): au = ' '.join(reversed([x.strip() for x in au.split(',', 1)]))  # 'Kal, Ivan' -> 'Ivan Kal'
-    au = re.sub(r'(?<=\b[A-Z])\.(?=[A-Z])', '. ', re.sub(r'\.$', '', au) if re.search(r'\b[A-Z]\.[A-Z]$', au) else au)  # 'J.R.R' stays
+    # F784: the folder's own spelling. This line made 'R. A. Salvatore' out of the folder 'R.A. Salvatore' - the source of the doubled authors
     t = re.sub(r'^[\d.]+(?:-[\d.]+)? - ', '', parts[-1]).strip()
     t = re.sub(r'_ ', ': ', t).replace('_', ' ').strip()
     return (au, t) if au and t else None
@@ -1853,6 +1946,9 @@ def junk_title757(title, author):
     return bool(RE_PLACEHOLDER_TITLE757.search(t))
 
 
+RE_RETAIL783 = re.compile(r'(?i)\((?:retail|epub|mobi|azw3?|v\d[\d.]*)\)')  # 'Scourged (Retail)' in the author field
+
+
 def fields_fix733(title, authors, ref):
     """-> ({'title': ..., 'authors': [...]} with only the changed fields, [reasons]). ref: folder_ref733(). An author is replaced by the
     folder's only when it is broken (junk, the folder author in another word order, or a title in the author field) - a real
@@ -1878,9 +1974,12 @@ def fields_fix733(title, authors, ref):
         else: new_t = c_ if c_ and not RE_BAD_TITLE733.search(c_) and fs not in fold(c_).split() else title
         if new_t != title: up['title'] = new_t; why.append(f"title '{title[:50]}' -> '{new_t}' (file junk / author in the title)")
     norm_, new_a, broken_ = _split_authors733(authors), [], False
+    # F783: 'Fuse and Mitz Vah' as ONE author, the folder says 'Fuse': two people (a pen name like 'X and Y' is the folder's own name)
+    key_ = __import__('abs_series').author_key
+    norm_ = list(dict.fromkeys(x for a in norm_ for x in ((lambda ps: ps if len(ps) > 1 and key_(fa) in map(key_, ps) else [a])([q.strip() for q in re.split(r'\s+(?:and|&|und)\s+', a) if q.strip()]))))
     for a in norm_:
         aw = set(fold(a).replace('.', ' ').split()); aw_ = _words(a)
-        if RE_BAD_AUTHOR733.search(a) or (aw == fw and fold(a).replace('.', ' ').split() != fold(fa).replace('.', ' ').split()) or (aw_ and aw_ <= tw_ and not aw & fw) or re.search(r'\s-\s.*\d', a):
+        if RE_BAD_AUTHOR733.search(a) or RE_RETAIL783.search(a) or (len(norm_) == 1 and len(aw) == 1 and len(fw) > 1 and not aw & fw and fold(a) not in fold(fa)) or (aw == fw and fold(a).replace('.', ' ').split() != fold(fa).replace('.', ' ').split()) or (aw_ and aw_ <= tw_ and not aw & fw) or re.search(r'\s-\s.*\d', a):
             broken_ = True; a = fa
         if a not in new_a: new_a.append(a)
     if not norm_: new_a, broken_ = [fa], True
@@ -1965,7 +2064,8 @@ def fields_step733(lid, it, dry, st):
     """Stage 0 for one e-book: F733 title / author repair from the folder + F736 polish (year, series label, folder number). Updates the
     listing item. -> True when written."""
     m = (it.get('media') or {}).get('metadata') or {}
-    up, why = _fields_all733(m.get('title'), author_list732(m.get('authorName')) if m.get('authorName') else [], m.get('publishedYear'),
+    # F783: 'Fuse and Mitz Vah' was split for this first look only, so the one stored name was never repaired
+    up, why = _fields_all733(m.get('title'), [a for a in str(m.get('authorName') or '').split(', ') if a], m.get('publishedYear'),
                              A.split_series_name(m.get('seriesName'), lib_series_names732(lid)), it, m.get('language'), m.get('genres'), m.get('description'), m.get('subtitle') or '')
     if not up: return False
     f_ = full(it['id']); em = f_['media']['metadata']
@@ -2771,7 +2871,7 @@ def cover_step742(lid, it, dry, st):
             sz_ = image_size742(rb.content) or (0, 0)
             why_ = cover_bad750(rb.content) or cover_format765(rb.content) or ('audiobook artwork' if len(cv_) > 2 else '') or ('low resolution' if sz_[1] < LOWRES766 else '') or ('slightly cut off' if cover_ratio774(rb.content) < SQUAT774 else '')
             soft_ = why_ and not cover_bad750(rb.content)  # only the format / size is wrong: a found cover must be the right format; else it stays
-            if not why_ or why_ == 'unreadable': return False  # a decent cover stays (never swapped for resolution alone)
+            if not why_: return False  # F786: 'unreadable' = the cover file is no picture ('Heart-Shaped Box': cover.xhtml) and is replaced; a decent cover stays (never swapped for resolution alone)
         except Exception: return False
     f_ = full(iid); em = f_['media']['metadata']
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})

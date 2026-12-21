@@ -1241,3 +1241,40 @@ def test_f778_comic_version():
     assert c('The Midnight Library', 'The Midnight Library', ['Fiction & Literature'], 'A stunning graphic novel of the bestseller')
     assert not c('Prodigy', 'Prodigy', ['Dystopian Fiction for Young Adults'], 'A novel.') and not c('X', 'X', ['Light Novels']) and not c('Comic Timing', 'Comic Timing')
     assert not c('White Sand, Volume 2', 'White Sand Volume 2', ['Comics & Graphic Novels'])   # F780: the e-book IS the comic
+
+
+def test_f783_illustrators_are_no_authors(monkeypatch):
+    c = lambda n, r: {'contribution': r, 'author': {'name': n}}
+    r = E.real_authors783
+    assert r(['Fuse', 'Mitz Vah'], [c('Fuse', None), c('Mitz Vah', 'Illustrator'), c('Mitz Vah', 'Artist')]) == ['Fuse']
+    assert r(['Rhett C. Bruno', 'Jaime Castle'], [c('Rhett C. Bruno', 'Narrator'), c('Jaime Castle', 'Author')]) is None     # a wrong role there
+    assert r(['A B', 'C D'], [c('A B', 'Illustrator'), c('A B', 'Author'), c('C D', 'Author')]) is None                    # writes and draws
+    assert r(['A B', 'C D'], [c('A B', 'Translator')]) is None and r(['A B'], [c('A B', 'Illustrator')]) is None            # nobody proven as author
+    f = lambda a, fa, t='Scourged': E.fields_fix733(t, a, (fa, t))[0].get('authors')
+    assert f(['Scourged (Retail)'], 'Kevin Hearne') == ['Kevin Hearne'] and f(['Dads'], 'R.A. Salvatore', 'Road of the Patriarch') == ['R.A. Salvatore']
+    assert f(['Fuse and Mitz Vah'], 'Fuse', 'Slime') == ['Fuse', 'Mitz Vah'] and f(['Pirateaba'], 'Pirateaba', 'X') is None
+    assert f(['Shirtaloon', 'Travis Deverell'], 'Travis Deverell', 'X') is None
+    k = E.only_roles783([{'contributions': [c('Okina Baba', None), c('Tsukasa Kiryu', x)]} for x in ('Illustrator', 'Artist', 'Narrator')])
+    assert k == {'tsukasa kiryu'} and r(['Okina Baba', 'Tsukasa Kiryu'], [c('Okina Baba', None), c('Tsukasa Kiryu', 'Narrator')], k) == ['Okina Baba']
+    assert E.folder_ref733({'path': '/data/ebooks/R.A. Salvatore/X/16 - Road'}) == ('R.A. Salvatore', 'Road')   # F784: the folder's spelling
+    assert r(['Fuse', 'Mitz Vah'], [], {'mitz vah'}) == ['Fuse'] and r(['Mitz Vah'], [], {'mitz vah'}) is None
+
+
+def test_f779_goodreads_of_another_volume():
+    b = lambda i, t, n, g, ser='HWFWM': {'id': i, 'title': t, 'cached_featured_series': {'position': n, 'series': {'name': ser}}, 'book_mappings': [{'external_id': x} for x in g]}
+    one, five, two, three = b(1, 'He Who Fights with Monsters', 1, ['11']), b(5, 'He Who Fights with Monsters 5', 5, ['55']), b(2, 'Dungeon World 2', 2, []), b(3, 'Dungeon World 3', 3, ['33'])
+    g = {'11': [one], '55': [five], '33': [three], '77': [one, five]}; f = E.goodreads_other779
+    assert f('He Who Fights with Monsters', one, g, '55') == five['title'] and f('Dungeon World 2', two, g, '33') == 'Dungeon World 3'
+    assert not f('He Who Fights with Monsters', one, g, '11') and not f('X', one, g, '99') and not f('X', None, g, '55')
+    m1, m4 = b(8, 'Mimic & Me 4', 1, [], 'Mimic & Me'), b(9, 'Mimic & Me 4', 4, ['44'], 'Mimic & Me')
+    assert not f('Mimic & Me 4', m1, {'44': [m4]}, '44')                                     # the same book, Hardcover's number is wrong
+    k1, k2 = b(21, 'Mark of the Crijik', 1, ['91'], 'MoC'), b(22, 'Mark of the Crijik: Koshima Academy', 2, [], 'MoC'); assert f('Koshima Academy', k2, {'91': [k1]}, '91') == 'Mark of the Crijik'
+    assert not f('Flowers of Esthelm', b(6, 'Flowers of Esthelm', 3, []), {'66': [b(7, 'Volume 3', 3, ['66'])]}, '66')   # the same number
+
+
+def test_f786_a_cover_that_is_no_picture(monkeypatch):
+    monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': {'title': 'Heart-Shaped Box', 'authors': [{'name': 'Joe Hill'}]}, 'tags': []}}); monkeypatch.setattr(E, '_CVSTATE765', {})
+    monkeypatch.setattr(A, 'HC_CACHE', {}); got = []
+    monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda self, *a, **k: type('R', (), {'status_code': 200, 'content': b'<html>no picture</html>'})()})())
+    monkeypatch.setattr(E, 'best_cover765', lambda *a, **k: (b'NEW', 'Apple Books')); monkeypatch.setattr(E, 'set_cover_bytes750', lambda *a: got.append(a[3]) or True)
+    assert E.cover_step742('L', {'id': 'i', 'media': {'coverPath': '/x/cover.xhtml'}}, False, {}) is True and got == [b'NEW']
