@@ -2417,6 +2417,16 @@ def edition_title_fits767(e, em):
 _APPLEHITS770 = {}  # (title, first author, language) -> entries of this run
 
 
+RE_COMIC778 = re.compile(r'(?i)\bgraphic novels?\b|\bmanga\b|\bcomics?\b|\bcomic[- ]?(?:book|adaption|adaptation)\b')
+
+
+def comic_of778(title, name, genres=(), desc=''):
+    """F778: the shop entry / edition is the COMIC version of the novel ('Prodigy: The Graphic Novel', 'The Midnight Library' drawn by Fred
+    Fordham) - its cover and text are not the novel's. Not when the e-book itself is called so."""
+    if RE_COMIC778.search(str(title or '')): return False
+    return bool(RE_COMIC778.search(str(name or '')) or any(RE_COMIC778.search(str(g)) for g in genres or []) or re.search(r'(?i)\bgraphic novel\b', str(desc or '')))
+
+
 def apple_hits770(title, authors, lang, store=''):
     """Apple Books entries that surely are this book: title core, author surname, no foreign tail / volume number / language -> [entry]."""
     ct = core_title(clean_search_title(title)); surs = {surname(x) for a in authors for x in author_list732(a)} - {''}
@@ -2435,6 +2445,7 @@ def apple_hits770(title, authors, lang, store=''):
         if not surs & {surname(a) for a in re.split(r'\s*(?:,|&| and | und )\s*', str(x.get('artistName') or ''))}: continue
         if not same_tail768(title, x.get('trackName')): continue  # 'Genghis: Lords of the Bow' for 'Genghis'
         if not same_volume767(title, x.get('trackName')): continue  # 'Mushoku Tensei ... Vol. 17' for volume 4
+        if comic_of778(title, x.get('trackName'), x.get('genres'), x.get('description')): continue
         dl_ = A.text_language(str(x.get('description') or ''))  # Apple names no language: an Italian 'Tanequil' / 'Isaac Newton'
         if lang and (lang_of(dl_) != lang if dl_ else _letters755(x.get('description')) > 200): continue  # also a text in no language we know (Spanish 'Pachinko')
         out.append(x)
@@ -2669,7 +2680,7 @@ def best_cover765(em, hid, bad=lambda d_: False, like=None):
     el = lambda e: lang_of(str(((e.get('language') or {}).get('language')) or ''))
     grp = lambda e: A.isbn_group_fits(isbn13_755(e.get('isbn_13')) or isbn13_755(e.get('isbn_10')) or '', (lang or 'english').capitalize()) if (e.get('isbn_13') or e.get('isbn_10')) else None
     # the edition shows the e-book's title, in its language; without a language the ISBN group (or, for Kindle, the title alone) decides
-    fits = lambda e: edition_title_fits767(e, em) and grp(e) is not False and (el(e) == lang or (not el(e) and (grp(e) or str(e.get('asin') or '').startswith('B0'))))
+    fits = lambda e: edition_title_fits767(e, em) and not comic_of778(em.get('title'), f"{e.get('title') or ''} {e.get('subtitle') or ''}") and grp(e) is not False and (el(e) == lang or (not el(e) and (grp(e) or str(e.get('asin') or '').startswith('B0'))))
     small = None
     good = lambda c: bool(c) and cover_good765(c) and not bad(c)
     kin_ = [amazon_cover765(e.get('asin')) for e in [e for e in eds if fits(e) and e.get('reading_format_id') in (4, None)][:4]]

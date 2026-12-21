@@ -1233,3 +1233,10 @@ def test_f776_look_alike():
         im = Image.new('L', (64, 96)); im.putdata([(255 - v if flip else v) for y in range(96) for x in range(64) for v in [min(255, 2 * y + (60 if 20 < x < 50 and y < 40 else 0) + (x * y % 7) * noise)]])
         b = io.BytesIO(); im.resize(size).save(b, 'PNG'); return b.getvalue()
     assert E.look_alike776(pic((300, 450)), pic((640, 960), noise=2)) and not E.look_alike776(pic((300, 450)), pic((300, 450), flip=True)) and not E.look_alike776(b'x', b'y')
+
+
+def test_f778_comic_version():
+    c = E.comic_of778
+    assert c('Prodigy', 'Prodigy: The Graphic Novel') and c('American Gods', 'American Gods', ['Comics & Graphic Novels', 'Books']) and c('X, Vol. 1', 'X, Vol. 1 (manga)')
+    assert c('The Midnight Library', 'The Midnight Library', ['Fiction & Literature'], 'A stunning graphic novel of the bestseller')
+    assert not c('Prodigy', 'Prodigy', ['Dystopian Fiction for Young Adults'], 'A novel.') and not c('X', 'X', ['Light Novels']) and not c('Comic Timing', 'Comic Timing')
