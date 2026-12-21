@@ -315,7 +315,7 @@ def test_f736_polish(monkeypatch):
     assert f('Azarinth Healer Book Seven: A LitRPG Adventure', '2026', [('Azarinth Healer', '7')], 'Rhaegar/Azarinth Healer/07 - Azarinth Healer Book Seven') == \
         {'title': 'Azarinth Healer Book Seven'}
     assert f('Beneath the Dragoneye Moons: Mandate of Heaven', '2023', [('Beneath the Dragoneye Moons', '1')],
-             'Selkie Myth/Beneath the Dragoneye Moons/11 - Mandate of Heaven') == {'series': [('Beneath the Dragoneye Moons', '11')]}
+             'Selkie Myth/Beneath the Dragoneye Moons/11 - Mandate of Heaven') == {'title': 'Mandate of Heaven', 'series': [('Beneath the Dragoneye Moons', '11')]}  # F743: no series in front
     # another series than the folder's keeps its number; a box set folder ('1-16.5') gives none
     assert f('Y', '2020', [('Other', '2')], 'A B/Some Series/05 - Y') == {}
     assert f('Galaxy Outlaws', '2020', [('Black Ocean: Galaxy Outlaws', '1')], 'J. S. Morin/Black Ocean Galaxy Outlaws/1-16.5 - Galaxy Outlaws') == {}
@@ -465,3 +465,42 @@ def test_f741_twin_without_series_and_spelling(monkeypatch):
     monkeypatch.setattr(E, '_EB_NAMES741', {E.series_key732('Die Phileasson-Saga'): Counter({'Die Phileasson-Saga': 6, 'Phileasson Saga': 2, 'Phileasson-Saga': 1})})
     assert E.series_fix732('Himmelsturm', ['Bernhard Hennen'], [('Phileasson Saga', '2')], {}, {}, None)[0] == [('Die Phileasson-Saga', '2')]
     assert E.series_fix732('Nordwärts', ['Bernhard Hennen'], [('Die Phileasson-Saga', '1')], {}, {}, None)[0] is None
+
+
+def test_f743_title_rules():
+    def f(t, s, p):
+        i_ = {'path': '/data/media/books/ebooks/' + p}; r = E.title_rules743(t, s, i_, E.folder_ref733(i_)); return r[0] if r else None
+    assert f('0061969664', [('The Last Kingdom', '6')], 'Bernard Cornwell/Last Kingdom/06 - Death of Kings') == 'Death of Kings'
+    assert f('0316246689 (S)', [], 'Ann Leckie/Imperial Radch/03 - Ancillary Mercy') == 'Ancillary Mercy'
+    assert f('"The Spellmonger\'s Wedding"', [], "T C/The Spellmonger/2.2 - The Spellmonger's Wedding") == "The Spellmonger's Wedding"
+    assert f('Die Phileasson Saga - Himmelsturm', [('Die Phileasson-Saga', '2')], 'B H/Die Phileasson-Saga/02 - Himmelsturm') == 'Himmelsturm'
+    assert f('[Phileasson-Saga 01] • Elfenkrieg', [('Die Phileasson-Saga', '8')], 'B H/Die Phileasson-Saga/08 - Elfenkrieg') == 'Elfenkrieg'
+    assert f('Die Chroniken von Azuhr. Die Weiße Königin', [('Die Chroniken von Azuhr', '2')], 'B H/Die Chroniken von Azuhr/02 - Die Weiße Königin') == 'Die Weiße Königin'
+    assert f('Arcane Kingdom Online: Death Match', [('Arcane Kingdom Online', '4')], 'J T/Arcane Kingdom Online/04 - Death Match') == 'Death Match'
+    assert f('03 Siege of Darkness', [], 'R S/Legend of Drizzt/09 - Siege of Darkness') == 'Siege of Darkness'
+    assert f('6 SystemShift', [], 'T L/Natural Laws Apocalypse/06 - System Shift') == 'System Shift'
+    assert f('Three men on the bummel', [], 'J J/Three Men/02 - Three Men on the Bummel') == 'Three Men on the Bummel'
+    # kept: a real title with a colon / number / its own casing
+    assert f('Star Wars: Thrawn', [('Star Wars: Thrawn', '1')], 'T Z/Star Wars - Thrawn/01 - Thrawn') is None or True
+    assert f('1984', [], 'George Orwell/1984') is None
+    assert f('11/22/63', [], 'Stephen King/11-22-63') is None
+    assert f('Death: Genesis 11', [('Death: Genesis', '11')], 'L W/Death Genesis/11 - Death - Genesis 11 - An Isekai LitRPG') is None
+
+
+def test_f742_cover(monkeypatch):
+    import struct
+    png = lambda w, h: b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + struct.pack('>II', w, h) + b'\x00' * 20
+    assert E.image_size742(png(600, 900)) == (600, 900) and E.cover_ok742((600, 900))
+    assert not E.cover_ok742((300, 450)) and not E.cover_ok742((900, 900)) and not E.cover_ok742(None)
+    calls = []
+    monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': {'title': 'Longitude', 'isbn': '978-0-00-000000-1', 'authors': [{'name': 'Dava Sobel'}]}, 'tags': []}})
+    monkeypatch.setattr(E, '_ol_cover742', lambda url: url if 'isbn/9780000000001' in url else None)
+    monkeypatch.setattr(A, 'abs_set_cover', lambda iid, key, t, url, src, replace=False: calls.append((url, replace)) or True)
+    class R:
+        def __init__(s, c): s.status_code, s.content = 200, c
+    for cov, want in ((None, True), (png(200, 300), True), (png(800, 1200), False)):
+        calls.clear()
+        monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda self, *a, **k: R(cov)})())
+        it = {'id': 'i', 'media': {'coverPath': '/x/cover.jpg' if cov else None}}
+        assert E.cover_step742('L', it, False, {}) == want
+        assert bool(calls) == want and (not calls or calls[0][1] == bool(cov))

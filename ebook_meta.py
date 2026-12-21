@@ -514,6 +514,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             if not yp_only:
                 twin_step(lid, it, audio, by_title, links, journal, dry, st)
                 series_step732(lid, it, ctx732, dry, st)
+                try: cover_step742(lid, it, dry, st)
+                except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
             if A.HARDCOVER_ENABLED: res = hc_step(lid, it['id'], st)
             else: res = None
         except Exception as e:
@@ -530,6 +532,10 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if folder_mismatch(it): continue
         try: hidden_swap738(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': OPF check failed ({type(e).__name__}: {e})")
+        try: twin_step(lid, it, audio, by_title, links, journal, dry, st)  # F743: the audiobook twin's title / authors / series for the whole stock
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': twin step failed ({type(e).__name__}: {e})")
+        try: cover_step742(lid, it, dry, st)
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
         m = it['media']['metadata']; ser = A.split_series_name(m.get('seriesName'), lib_series_names732(lid))
         if ser:
             tw = _same_twin(m, {}, by_title, {}, it.get('path'))[0]
@@ -679,7 +685,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 741  # state 'sv': the stage-3 fixes (F733 fields + F736 polish, F732 series, F738 hidden swaps) ran on this book (741: twin without series)
+SERIES_VERSION732 = 743  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -942,6 +948,8 @@ def polish736(title, year, series, it, ref):
     y = str(year or '').strip()
     if y and (not re.fullmatch(r'\d{4}', y) or not 1000 <= int(y) <= int(time.strftime('%Y')) + 1):
         up['publishedYear'] = ''; why.append(f"year '{y}' is no year - cleared (the year step fills it)")
+    if ref and title and (t743 := title_rules743(title, series, it, ref)):
+        up['title'] = t743[0]; why.append(f"title '{title[:60]}' -> '{t743[0]}' ({t743[1]})"); title = t743[0]
     if ref and title:
         t2 = RE_SERIES_PAREN736.sub('', clean_search_title(title)).strip(' -:')
         sw_ = set().union(*(_words(n) for n, _ in series or [])) if series else set()
@@ -1215,3 +1223,105 @@ def _hc_sub_match740(eb, hc, title, authors):
         if any(fold(head) == fold(s.get('name')) or series_key732(head) == series_key732(s.get('name')) for s in eb.get('series') or []):
             cands.add(core_title(tail))
     return ht in cands - {''}
+
+
+# F743 (user 2026-12-21: 'allein in den ersten 3 Reihen haufenweise Fehler bei den E-Book-Titeln ... nicht ständig die Reihe vorne dran'):
+# title rules for e-books (mostly those without an audiobook twin - the twin's title wins in twin_step): ISBN as title, the series name in
+# front ('Die Phileasson Saga - Himmelsturm', 'Arcane Kingdom Online: Death Match', '[Phileasson-Saga 01] • Elfenkrieg', 'Die Chroniken
+# von Azuhr. Die Weiße Königin'), a bare leading number ('03 Siege of Darkness'), quotes around the title, the folder's casing
+# ('Three men on the bummel'). The folder title (made by the chain from the audiobook / its pick) is the guard each time.
+def title_rules743(title, series, it, ref):
+    """-> (new title, reason) or None."""
+    t, ft = str(title or '').strip(), ref[1]
+    fits_ = lambda x: bool(x) and (core_title(x) == core_title(ft) or fold(x).replace(' ', '') == fold(ft).replace(' ', '')
+                                   or (_words(x) and _words(x) == _words(ft)))
+    if re.fullmatch(r'(?i)[\dX-]{9,17}(?:\s*\(\w\))?', t) and not re.fullmatch(r'[\d\s-]+', ft):
+        return ft, 'an ISBN was the title - the folder title'
+    if len(t) > 2 and t[0] in '"“„\'' and t[-1] in '"”“\'' and fits_(t[1:-1].strip()):
+        return t[1:-1].strip(), 'quotes around the title'
+    fs_, _ = folder_series736(it)
+    heads_ = [n for n, _ in series or [] if n] + ([fs_] if fs_ else [])
+    m_ = re.match(r'^\s*\[([^\]]{2,80})\]\s*[-–•:.]?\s*(.+)$', t)  # '[Phileasson-Saga 01] • Elfenkrieg'
+    if m_ and fits_(m_.group(2)): return m_.group(2).strip(), 'the series label in front'
+    cuts_ = [(t[:s.start()], t[s.end():]) for s in re.finditer(r'\s*(?:[:.•]|\s[-–])\s+|\s*[:•]\s*', t)][:6]  # every separator, left to right
+    for h in heads_:
+        hk = series_key732(h)
+        for head_, tail_ in cuts_:
+            if hk and head_.strip() and not __import__('abs_series').franchise_series692(head_) and series_key732(re.sub(r'\s*\d+(?:\.\d+)?\s*$', '', head_)) == hk and fits_(tail_.strip()):
+                return tail_.strip(' -:'), 'the series name in front'
+    m_ = re.match(r'^\d{1,3}\s+(?=\D)(.+)$', t)  # '03 Siege of Darkness', '6 SystemShift'
+    if m_ and not re.search(r'\d', ft[:3]) and fits_(m_.group(1)):
+        return (m_.group(1) if fold(m_.group(1)) == fold(ft) else ft), 'a volume number in front'
+    if t != ft and t.lower() == ft.lower() and sum(w[:1].isupper() for w in ft.split()) >= sum(w[:1].isupper() for w in t.split()) + 2:  # 'Three men on the bummel' (not 'Upon The')
+        return ft, "the folder's spelling"
+    return None
+
+
+# F742 (user 2026-12-21: 'bitte auch schauen dass ebooks in zukunft automatisch gescheite cover bekommen'): an e-book without a cover or
+# with a tiny one (< 500 px on the long side - 50 without, ~4 % tiny in a sample) gets a PORTRAIT cover from Open Library (by its ISBN,
+# else the sure Open Library work's cover); never an audiobook's square cover. The old cover is backed up (abs_set_cover replace).
+COVER_SOURCE742 = 'ebook_cover742'
+COVER_MIN742 = 500
+
+
+def image_size742(b):
+    """(width, height) of a jpg / png / webp from its header, or None."""
+    import struct
+    b = bytes(b or b'')
+    if b[:8] == b'\x89PNG\r\n\x1a\n' and len(b) >= 24: return struct.unpack('>II', b[16:24])
+    if b[:2] == b'\xff\xd8':
+        i = 2
+        while i < len(b) - 9:
+            if b[i] != 0xFF: i += 1; continue
+            if b[i + 1] in (0xC0, 0xC1, 0xC2): h, w = struct.unpack('>HH', b[i + 5:i + 9]); return w, h
+            i += 2 + struct.unpack('>H', b[i + 2:i + 4])[0]
+    if b[:4] == b'RIFF' and b[8:12] == b'WEBP' and b[12:16] == b'VP8 ' and len(b) >= 30:
+        w, h = struct.unpack('<HH', b[26:30]); return w & 0x3fff, h & 0x3fff
+    return None
+
+
+def cover_ok742(size):
+    return bool(size) and max(size) >= COVER_MIN742 and size[1] > size[0] * 1.15
+
+
+def _ol_cover742(url):
+    """The image behind an Open Library cover URL when it is a good portrait cover, else None."""
+    import requests
+    if _OL734['stopped'] or _OL734['live'] >= OL_PER_RUN: return None
+    wait = OL_GAP - (time.time() - _OL734['last'])
+    if wait > 0: time.sleep(wait)
+    _OL734['live'] += 1
+    try: r = requests.get(url, headers={'User-Agent': 'abs-ratings/1.0 (audiobook metadata tool)'}, timeout=60)
+    except requests.RequestException: return None
+    finally: _OL734['last'] = time.time()
+    if r.status_code in (403, 429): _OL734['stopped'] = f"HTTP {r.status_code}"; return None
+    return url if r.status_code == 200 and cover_ok742(image_size742(r.content)) else None
+
+
+def cover_step742(lid, it, dry, st):
+    """-> True when a better cover was set."""
+    iid = it['id']; key = f"{lid}_{iid}"
+    has_ = bool((it.get('media') or {}).get('coverPath'))
+    if has_:
+        try:
+            rb = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
+            sz_ = image_size742(rb.content) if rb.status_code == 200 else None
+            if not sz_ or max(sz_) >= COVER_MIN742: return False  # big enough (or unreadable: left alone)
+        except Exception: return False
+    f_ = full(iid); em = f_['media']['metadata']
+    locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+    if {'lock_all', 'lock_cover'} & locks: return False
+    url = None
+    isbn = re.sub(r'[^\dX]', '', str(em.get('isbn') or '').upper())
+    if len(isbn) in (10, 13): url = _ol_cover742(f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false")
+    if not url:
+        authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
+        s_, ok = _ol_get734(OL_SEARCH, {'title': clean_search_title(em.get('title')) or em.get('title'), 'author': surname(authors[0]) if authors else '',
+                                        'fields': 'key,title,author_name,language,cover_i', 'limit': 10}) if em.get('title') and authors else (None, False)
+        wk = ol_pick734((s_ or {}).get('docs'), em.get('title'), authors, lang_of(em.get('language'))) if ok else None
+        ci = next((d.get('cover_i') for d in (s_ or {}).get('docs') or [] if d.get('key') == wk and d.get('cover_i')), None)
+        if ci: url = _ol_cover742(f"https://covers.openlibrary.org/b/id/{ci}-L.jpg")
+    if not url: return False
+    logging.info(f"   📕 '{em.get('title')}': {'small' if has_ else 'no'} cover -> Open Library portrait cover")
+    st['cover'] = st.get('cover', 0) + 1
+    return bool(A.abs_set_cover(iid, key, em.get('title'), url, COVER_SOURCE742, replace=has_)) and not dry
