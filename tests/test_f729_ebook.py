@@ -535,3 +535,17 @@ def test_f745_cover_from_hardcover(monkeypatch):
     monkeypatch.setattr(E, '_ol_get734', lambda *a, **k: (None, False))
     monkeypatch.setattr(A, 'abs_set_cover', lambda iid, key, t, url, src, replace=False: calls.append(url) or True)
     assert E.cover_step742('L', {'id': 'i', 'media': {'coverPath': None}}, False, {}) and calls == ['https://hc/x.jpeg']
+
+
+def test_f746_square_cover_replaced(monkeypatch):
+    import struct
+    png = lambda w, h: b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + struct.pack('>II', w, h) + b'\x00' * 20
+    calls = []
+    monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': {'title': 'X', 'isbn': '9780000000001', 'authors': [{'name': 'A B'}]}, 'tags': []}})
+    monkeypatch.setattr(A, 'HC_CACHE', {})
+    monkeypatch.setattr(E, '_ol_cover742', lambda url: url)
+    monkeypatch.setattr(A, 'abs_set_cover', lambda iid, key, t, url, src, replace=False: calls.append(replace) or True)
+    class R:
+        def __init__(s, c): s.status_code, s.content = 200, c
+    monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda self, *a, **k: R(png(1000, 1000))})())
+    assert E.cover_step742('L', {'id': 'i', 'media': {'coverPath': '/c.jpg'}}, False, {}) and calls == [True]
