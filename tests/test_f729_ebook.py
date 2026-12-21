@@ -672,7 +672,7 @@ def test_f755_title_rules():
     up, _ = tr('THE BOY WHO WOULD LIVE FOREVER', [], ['A B'], 'English', '')
     assert up.get('title') == 'The Boy Who Would Live Forever'
     up, _ = tr('Der Krieg der Zwerge', [('Die Zwerge', '2')], ['Markus Heitz'], 'German', 'Roman (Die Zwerge 2)')
-    assert up == {'subtitle': 'Roman'}
+    assert up == {'subtitle': ''}                                                            # F761: only the series label ('Roman' + series)
     assert tr('', [], [], None, '') == ({}, []) and tr('Dune', [], ['Frank Herbert'], 'English', '') == ({}, [])
 
 
@@ -811,3 +811,229 @@ def test_f757_junk_titles_and_generic_folders(monkeypatch):
     monkeypatch.setattr(E, '_AUDIO_BY750', {('__folder__', E.folder_key739(it['path'])): ('a', {'media': {'metadata': {
         'title': 'Sword Art Online 17', 'subtitle': 'Alicization Awakening', 'authorName': 'Reki Kawahara'}}})})
     assert E.folder_mismatch(it) == ''
+
+
+
+# F759 (e-book match push 2026-12-21): more sure Hardcover matches for e-books, never a doubtful one
+def _f759_env(monkeypatch):
+    monkeypatch.setattr(A, 'match_author', lambda a, b: any(E.surname(x) in E.fold(b) for x in a))
+    monkeypatch.setattr(A, 'hc_foreign697', lambda *a: False)
+    monkeypatch.setattr(E, '_CTX759', {'idx': {}})
+
+
+def _eb759(t, a='Markus Heitz', lang='German', s=(), sub=''):
+    return {'title': t, 'subtitle': sub, 'language': lang, 'authors': [{'name': a}], 'series': [{'name': n, 'sequence': q} for n, q in s]}
+
+
+def test_f759_title_forms():
+    hc = lambda t: {'title': t}
+    assert E.title_form759(_eb759('Overlord, Vol. 1'), hc('Overlord (Light Novel), Vol. 1: The Undead King'))
+    assert E.title_form759(_eb759('By the Grace of the Gods: Volume 2'), hc('By the Grace of the Gods, Light Novel Vol. 2'))
+    assert E.title_form759(_eb759('The Hobbit'), hc('The Hobbit, or There and Back Again'))
+    assert E.title_form759(_eb759('Babel'), hc('Babel, or The Necessity of Violence: An Arcane History'))
+    assert not E.title_form759(_eb759('Overlord, Vol. 2'), hc('Overlord (Light Novel), Vol. 1: The Undead King'))
+    assert not E.title_form759(_eb759('By the Grace of the Gods: Volume 2'), hc('By the Grace of the Gods, Light Novel Vol. 12'))
+    assert not E.title_form759(_eb759('Win or Lose'), hc('Win'))                                      # no comma: no alternative title
+    assert not E.title_form759(_eb759('Dracula'), hc("Bram Stoker's Dracula"))
+
+
+def test_f759_edition_title():
+    f = E.edition_fits759
+    assert f('Die Zwerge', _eb759('Die Zwerge')) and f('Die Rückkehr der Zwerge 1', _eb759('Die Rückkehr der Zwerge 01'))
+    assert not f('Die Rückkehr der Zwerge 2', _eb759('Die Rückkehr der Zwerge 01'))
+    assert not f('Die Rache der Zwerge', _eb759('Die Zwerge')) and not f('Zwerge', _eb759('Die Zwerge 2'))
+    assert f('Eragon. Das Vermächtnis der Drachenreiter', _eb759('Eragon - Das Vermächtnis der Drachenreiter'))
+    assert not f('', _eb759('Die Zwerge')) and not f('Die', _eb759('Die'))
+
+
+def test_f759_omnibus():
+    assert E.omnibus759(_eb759('Galaxy Outlaws'), {'title': 'Galaxy Outlaws: The Complete Black Ocean Mobius Missions 1-16'})
+    assert E.omnibus759(_eb759('Blackwater'), {'title': 'Blackwater: The Complete Saga'})
+    assert E.omnibus759(_eb759('The Books of Earthsea: The Complete Illustrated Edition'), {'title': 'A Wizard of Earthsea'})
+    assert not E.omnibus759(_eb759('Blessed Time: The Complete Series'), {'title': 'Blessed Time: The Complete Series'})
+    assert not E.omnibus759(_eb759('Die Zwerge'), {'title': 'The Dwarves'})
+
+
+def test_f759_extra_rules(monkeypatch):
+    _f759_env(monkeypatch)
+    monkeypatch.setattr(E, '_hc_editions759', lambda i, t, l='': [('Die Zwerge', 'German'), ('Die Zwerge 2', '')])
+    hc = {'id': 7, 'title': 'The Dwarves', 'authors': ['Markus Heitz'], 'series': [('The Dwarves', 1)]}
+    assert E.hc_extra759(_eb759('Die Zwerge', s=[('Die Zwerge', '1')]), hc, 'no sure match')[0]          # c) an edition with our title
+    assert not E.hc_extra759(_eb759('Die Zwerge', a='Someone Else'), hc, 'no sure match')[0]            # never another author
+    assert not E.hc_extra759(_eb759('Die Zwerge'), dict(hc, authors=[]), 'no sure match')[0]            # an entry without author: no proof
+    assert not E.hc_extra759(_eb759('Die Rache der Zwerge'), hc, 'no sure match')[0]                   # no edition of that title
+    assert not E.hc_extra759(_eb759('Die Zwerge'), hc, 'no sure match', {'id': 8, 'series': []})[0]    # the twin has another book
+    assert not E.hc_extra759(_eb759('Die Zwerge'), hc, 'volume number [2] not Hardcover\'s', {'id': 7, 'series': []})[0]
+    assert not E.hc_extra759(_eb759('Die Zwerge', s=[('Die Zwerge', '3')]), hc, 'no sure match')[0]     # the series number still decides
+    monkeypatch.setattr(E, '_hc_editions759', lambda i, t, l='': [('Die Zwerge', 'English')])
+    assert not E.hc_extra759(_eb759('Die Zwerge'), hc, 'no sure match')[0]                             # the edition's language contradicts
+    monkeypatch.setattr(E, '_hc_editions759', lambda i, t, l='': None)                                 # request failed: no evidence
+    assert not E.hc_extra759(_eb759('Die Zwerge'), hc, 'no sure match')[0]
+
+
+def test_f759_series_scheme(monkeypatch):
+    _f759_env(monkeypatch)
+    eb_ = _eb759('The Last Wish', a='Andrzej Sapkowski', lang='English', s=[('The Witcher', '0.1')])
+    hc = {'id': 5, 'title': 'The Last Wish', 'authors': ['Andrzej Sapkowski'], 'series': [('The Witcher', 1)]}
+    why = E.hc_same_book(eb_, hc)
+    monkeypatch.setattr(A, 'hc_sure_match', lambda *a, **k: True)
+    ok, why = E.hc_same_book(eb_, hc)
+    assert not ok and why.startswith('series number')
+    twin = {'id': 5, 'series': [{'name': 'The Witcher', 'sequence': '0.1'}]}
+    assert E.hc_extra759(eb_, hc, why, twin)[0]                                                       # d) the twin's book, the twin's number
+    assert not E.hc_extra759(eb_, hc, why)[0]                                                         # no twin: the number decides
+    assert not E.hc_extra759(eb_, hc, why, dict(twin, id=6))[0]
+    assert not E.hc_extra759(eb_, hc, why, dict(twin, series=[{'name': 'The Witcher', 'sequence': '1'}]))[0]
+    assert not E.hc_extra759(dict(eb_, title='The Last Wish 2'), dict(hc, title='The Last Wish'), why, twin)[0]
+    # the title is the series name ('Black Rust' #2 of 'Black Rust'): the number is no scheme question
+    br = _eb759('Black Rust', a='Bobby Adair', lang='English', s=[('Black Rust', '2')])
+    assert not E.hc_extra759(br, dict(hc, title='Black Rust', authors=['Bobby Adair']), why, {'id': 5, 'series': [{'name': 'Black Rust', 'sequence': '2'}]})[0]
+
+
+def test_f759_split_edition(monkeypatch):
+    monkeypatch.setattr(E, '_CTX759', {'idx': {9: {('german', E.core_title('Sphären der Macht'))}}})
+    assert E.split_twin759(9, _eb759('Schattenblender'))
+    assert not E.split_twin759(9, _eb759('Sphären der Macht'))                                       # the same book twice (duplicates)
+    assert not E.split_twin759(9, _eb759('The Broken Eye', lang='English'))                          # another language: a translation
+    assert not E.split_twin759(10, _eb759('Schattenblender'))
+
+
+def test_f759_match_flow(monkeypatch):
+    _f759_env(monkeypatch)
+    monkeypatch.setattr(A, 'hc_sure_match', lambda hc, t, a=None: E.fold(hc.get('title')) == E.fold(t))
+    calls = []
+    tw_book = {'id': 1, 'title': 'Mark of the Fool 5', 'authors': ['J.M. Clarke'], 'series': [('Mark of the Fool', 5)]}
+    monkeypatch.setattr(E, 'twin_hc759', lambda em, path: {'id': 1, 'series': [], 'title': 'Mark of the Fool 5', 'key': 'a_1'})
+    monkeypatch.setattr(E, 'hc_book759', lambda i: calls.append(('book', i)) or dict(tw_book))
+    monkeypatch.setattr(A, 'get_hardcover_data', lambda *a, **k: calls.append(('search', k.get('ebook'))) or ({'id': 2, 'title': 'Other', 'authors': ['J.M. Clarke'], 'series': []}, 'found'))
+    monkeypatch.setattr(A, 'HC_CACHE', {})
+    em = _eb759('Mark of the Fool 5', a='J.M. Clarke', lang='English', s=[('Mark of the Fool', '5')])
+    hc, ok, why = E.hc_match759('k', em, '/p', ['Mark of the Fool 5'], 'Mark of the Fool 5')
+    assert ok and hc['id'] == 1 and calls == [('book', 1)] and 'twin' in why                         # no search needed
+    # a book WITH a cache entry: unchanged (no twin, no override)
+    calls.clear(); monkeypatch.setattr(A, 'HC_CACHE', {'k': {'id': 2}})
+    hc, ok, why = E.hc_match759('k', em, '/p', ['Mark of the Fool 5'], 'Mark of the Fool 5')
+    assert not ok and calls == [('search', True)]
+    # the twin's book is a split edition of another e-book: not taken, the search decides
+    calls.clear(); monkeypatch.setattr(A, 'HC_CACHE', {}); monkeypatch.setattr(E, '_CTX759', {'idx': {1: {('english', 'mark of fool 4')}}})
+    monkeypatch.setattr(E, '_hc_editions759', lambda *a: [])
+    hc, ok, why = E.hc_match759('k', em, '/p', ['Mark of the Fool 5'], 'Mark of the Fool 5')
+    assert not ok and ('search', True) in calls
+
+
+def test_f759_hc_acceptable_volume_in_main_title(monkeypatch):
+    book = {'id': 3, 'title': 'Mark of the Fool 5', 'subtitle': 'A Progression Fantasy Epic', 'contributions': [{'author': {'name': 'J.M. Clarke'}}]}
+    monkeypatch.setattr(A, 'HC_CTX', {'lang': 'English', 'title': 'Mark of the Fool 5'})
+    ok, _, why = A.hc_acceptable(['Mark of the Fool 5'], ['J.M. Clarke'], book, 0.85, (), pure=True)
+    assert not ok and 'no volume number' in why                                                       # the audiobook search: unchanged
+    A.HC_CTX['ebook'] = True
+    assert A.hc_acceptable(['Mark of the Fool 5'], ['J.M. Clarke'], book, 0.85, (), pure=True)[0]
+    assert not A.hc_acceptable(['Mark of the Fool 6'], ['J.M. Clarke'], book, 0.85, (), pure=True)[0]  # another volume stays out
+    assert not A.hc_acceptable(['Dungeon Life 3'], ['J.M. Clarke'], dict(book, title='Dungeon Life 2: An Isekai LitRPG', subtitle=None), 0.85, (), pure=True)[0]
+
+
+def test_f759_omnibus_not_chapters():
+    assert not E.omnibus759(_eb759('He Who Fights with Monsters 3'), {'title': 'He Who Fights with Monsters 3', 'subtitle': 'Chapters 190-266'})
+    assert E.omnibus759(_eb759('Mage Errant'), {'title': 'Mage Errant: Books 1-3'})
+
+
+def test_f759_split_translation(monkeypatch):
+    _f759_env(monkeypatch)
+    hc = {'id': 7, 'title': 'To Green Angel Tower', 'authors': ['Tad Williams'], 'series': [('Memory, Sorrow, and Thorn', 3)]}
+    eb_ = _eb759('Die Nornenkönigin', a='Tad Williams', s=[('Das Geheimnis der Großen Schwerter', '3')])
+    monkeypatch.setattr(E, '_hc_editions759', lambda i, t, l='': [('Die Nornenkönigin', 'German'), ('Der Engelsturm', 'German')])
+    assert not E.hc_extra759(eb_, hc, 'no sure match')[0]                                              # one half of a split
+    monkeypatch.setattr(E, '_hc_editions759', lambda i, t, l='': [('Die Nornenkönigin', 'German'), ('Das Geheimnis der Großen Schwerter 3: Die Nornenkönigin', 'German')])
+    assert E.hc_extra759(eb_, hc, 'no sure match')[0]
+
+
+
+
+def test_f758_review_entries(monkeypatch):
+    monkeypatch.setattr(E, '_REVIEW755', {}); monkeypatch.setattr(E, '_CHECKED755', set())
+    E.review758('lib_1', 'folder', 'does not fit', 'T')
+    assert E._REVIEW755['lib_1|folder']['reason'] == 'does not fit' and 'lib_1|folder' in E._CHECKED755
+    E.review758('lib_1', 'folder', None)
+    assert 'lib_1|folder' not in E._REVIEW755 and 'lib_1|folder' in E._CHECKED755        # handled: the entry goes
+
+
+def test_f758_folder_faults(monkeypatch):
+    it = {'id': 'x', 'path': '/data/media/books/ebooks/Stephen King/Drunken Fireworks', 'relPath': 'Stephen King/Drunken Fireworks',
+          'media': {'metadata': {'title': 'The Bazaar of Bad Dreams', 'authorName': 'Stephen King'}}}
+    monkeypatch.setattr(E, 'read_opf731', lambda iid: '')
+    monkeypatch.setattr(E, '_REVIEW755', {}); monkeypatch.setattr(E, '_CHECKED755', set())
+    monkeypatch.setattr(E, '_AUDIO_BY750', {('__folder__', E.folder_key739(it['path'])): ('a', {'media': {'metadata': {'title': 'Drunken Fireworks', 'authorName': 'Stephen King'}}})})
+    out = E.folder_faults758([('lib', it)], {})
+    assert out['lib_x']['kind'] == 'ebook_wrong_file'
+    monkeypatch.setattr(E, '_AUDIO_BY750', {})
+    assert E.folder_faults758([('lib', it)], {}) == {} and 'lib_x|folder' in E._REVIEW755   # no twin: review, no order
+    it2 = dict(it, media={'metadata': {'title': "DavidGemmell'sfirstnovel,Legend,waspublishedin1984", 'authorName': 'Stephen King'}})
+    assert E.folder_faults758([('lib', it2)], {}) == {}                                     # junk title: F757 repairs it
+
+
+
+def test_f760_waits_for_the_minute_limit(monkeypatch):
+    calls, naps = [], []
+    def q(query, variables=None):
+        calls.append(1)
+        if len(calls) < 3: raise A.SourceBlockedException('HTTP 429')
+        return {'x': 1}
+    monkeypatch.setattr(A, 'hc_query', q); monkeypatch.setattr(E.time, 'sleep', naps.append)
+    monkeypatch.setitem(A.HC_STATE, 'disabled', None); E._HCF760.update(failed=False, row=0)
+    assert E.hc_ask760('q') == {'x': 1} and naps == [60, 60] and not E._HCF760['failed'] and not A.HC_STATE['disabled']
+    monkeypatch.setattr(A, 'hc_query', lambda *a, **k: None)
+    assert E.hc_ask760('q') is None and E._HCF760['failed']                                 # no answer: the book stays open
+    E._HCF760.update(failed=False, row=0)
+
+
+def test_f760_cache_merge(monkeypatch):
+    disk = {'a': {'id': 1}, 'b': {'id': 2}}; out = {}
+    monkeypatch.setattr(A, 'rw_json', lambda f, d=None: disk if d is None else out.update(d))
+    monkeypatch.setattr(A, 'HC_CACHE', {'c': {'id': 3}}); monkeypatch.setattr(E, '_HC_POP760', {'b'})
+    E.save_hc760()
+    assert out == {'a': {'id': 1}, 'c': {'id': 3}}                                          # others' entries stay, a rejected one goes
+
+
+def test_f761_same_author():
+    s = E.same_author761
+    for a, b in (('Isshiki Ichika', 'Ichika Isshiki'), ('Daniel O’Malley', "Daniel O'Malley"), ('Ravens Dagger', 'RavensDagger'), ('Nevil Shute Norway', 'Nevil Shute'),
+                 ('Ikuto Yameshita', 'Ikuto Yamashita'), ('Robert Galbraith', 'Robert Galbraith aka J.K. Rowling'), ('Herman Pontzer PhD', 'Herman Pontzer')): assert s(a, b), (a, b)
+    for a, b in (('Stephen King', 'Christopher Golden'), ('Brian Herbert', 'Frank Herbert'), ('Joe Hill', 'Joe Hall'), ('', 'X Y'), ('jonas', 'R.A. Salvatore')): assert not s(a, b), (a, b)
+
+
+def test_f761_folder_twin():
+    f = lambda t, a, ab, folder='R.A. Salvatore', s=(), q=(): E.folder_twin761({'title': t, 'authors': [{'name': a}], 'series': [{'name': n, 'sequence': x} for n, x in s]},
+                                                                             {'title': ab, 'authors': [{'name': folder}], 'series': [{'name': n, 'sequence': x} for n, x in q]}, folder)[0]
+    d = (('Legend of Drizzt', '29'),)
+    assert f('Forgotten Realms:Legend of Drizzt 26:Companions Codex 02:Rise of the King', 'R. A. Salvatore', 'Rise of the King', q=d)
+    assert f('Sojourn', 'jonas', 'Sojourn', q=(('Legend of Drizzt', '3'),)) and f('Scourged', 'Scourged (Retail)', 'Scourged', 'Kevin Hearne')
+    assert f('The Kingdom: Volume 4 [Parts 1 to 10]', 'R.A. Salvatore', 'The Kingdom: Volume 4') and f('Flight or Fright: 17 Turbulent Tales', 'R.A. Salvatore', 'Flight or Fright')
+    assert not f('Melody of Mana 5', 'R.A. Salvatore', 'Melody of Mana', q=(('Melody of Mana', '1'),))                       # another volume
+    assert not f('The End', 'Stephen King', 'The End', 'Christopher Golden') and not f('Sojourn', 'Stephen King', 'Sojourn')  # another real person
+    assert f('Well Fed - 05', 'R.A. Salvatore', 'Well Fed', q=(('Mountain Man', '4'),)) and f('Cinnamon Bun (Volume Two): A Wholesome LitRPG', 'R.A. Salvatore', 'Cinnamon Bun: Volume 2')
+    assert not f('Kingdom, Vol. 14', 'R.A. Salvatore', 'Kingdom, Vol. 13')
+
+
+def test_f761_subtitle_series_label():
+    d = [{'name': 'Discworld'}]
+    for x in ('A Discworld Novel', 'Discworld Novel 33', 'Discworld', 'Discworld: The Witches Collection'): assert E.sub_series761(x, d), x
+    assert E.sub_series761('Book III of the Fitz and the Fool trilogy', [{'name': 'Fitz and the Fool'}]) and E.sub_series761('The Black Magician Trilogy', [{'name': 'Black Magician Trilogy'}])
+    for x in ('The Collected Ile-Rien and Cineth Stories', 'A LitRPG Adventure', 'There and Back Again', ''): assert not E.sub_series761(x, [{'name': 'Ile-Rien'}, {'name': 'Discworld'}]), x
+
+
+def test_f761_isbn_of_another_book_and_publisher(monkeypatch):
+    own = [{'book_id': 9, 'book': {'title': 'The Book Thief'}, 'isbn_13': '9780375842207', 'publisher': {'name': 'Knopf'}, 'reading_format_id': 1}]
+    eds = [{'isbn_13': '9781250406583', 'reading_format_id': 4, 'publisher': {'name': 'Aethon'}, 'language': {'language': 'English'}}]
+    up, _ = E.isbn_pub755('9780375842207', 'Knopf', eds, 'English', own=own, hc_id=5, title='He Who Fights with Monsters 4')
+    assert up == {'isbn': '9781250406583'}
+    assert E.isbn_pub755('9780375842207', 'Knopf', eds, 'English', own=own, hc_id=5, title='The Book Thief: A Novel')[0] == {}   # a double entry of the same book
+    assert E.isbn_pub755('9780375842207', 'Knopf', eds, 'English', own=own, hc_id=9, title='X')[0] == {}
+    monkeypatch.setattr(E, '_PUB_NAMES761', {E.pub_key761('Del Rey'): 'Del Rey'})
+    assert E.publisher_clean755('Del-Rey') == ('Del Rey', 'ok') and E.publisher_clean755('ePubLibre')[1] == 'unknown' and E.publisher_clean755('Tor.com') == ('Tor.com', 'ok')
+
+
+def test_f761_series_genres():
+    v = {E.series_key732('Cradle'): [['Fantasy', 'Epic Fantasy'], ['Fantasy', 'LitRPG'], ['Fantasy', 'Epic Fantasy'], []]}
+    assert E.series_genres761(['Cradle'], v) == ['Fantasy', 'Epic Fantasy']                 # shared by 60 %+ of the volumes with genres
+    assert E.series_genres761(['Other'], v) == [] and E.series_genres761([], v) == []
+    assert E.series_genres761(['Other', 'Cradle'], v)[0] == 'Fantasy'

@@ -171,7 +171,7 @@ def ebook_updates(eb, ab, akey, journal):
 
 
 HC_SOURCE2 = 'ebook_hc725'
-HC_VERSION740 = 740  # state 'hv': the Hardcover step ran with the F740 match rules
+HC_VERSION740 = 759  # state 'hv': the Hardcover step ran with these match rules (F740; F759: every book without a match once more)
 RE_JUNK_GENRE = re.compile(r'(?i)^(kindle|unread|to-read|ebook|e-book|general|fiction|nonfiction|non-fiction|adult|audiobooks?|\w+_\w+.*|.*;.*)$')
 
 
@@ -212,6 +212,13 @@ def hc_same_book(eb, hc):
     title, authors = eb.get('title') or '', [x.get('name') for x in eb.get('authors') or [] if x.get('name')]
     if not A.hc_sure_match(hc, title, authors) and not A.hc_sure_match(hc, core_title(title), authors) and not A.hc_sure_match(hc, clean_search_title(title), authors) \
        and not _hc_sub_match740(eb, hc, title, authors): return False, 'no sure match'
+    return _hc_checks759(eb, hc)
+
+
+def _hc_checks759(eb, hc, series_ok=False):
+    """hc_same_book after its title gate: author, web serial, volume / series numbers, foreign-language entry. series_ok=True (F759): the
+    series NUMBER differs only in the numbering scheme (proved by the caller) - every other check stays."""
+    title, authors = eb.get('title') or '', [x.get('name') for x in eb.get('authors') or [] if x.get('name')]
     if authors and hc.get('authors') and not A.match_author(authors, ', '.join(hc.get('authors') or [])): return False, 'author differs'
     if re.search(r'(?i)\bweb\s*serial\b', str(hc.get('title') or '')) and not re.search(r'(?i)\bweb\s*serial\b', title): return False, 'Hardcover entry is the web serial'
     ROM_ = {'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6, 'vii': 7, 'viii': 8, 'ix': 9, 'x': 10, 'xi': 11, 'xii': 12, 'xiii': 13, 'xiv': 14, 'xv': 15}
@@ -221,13 +228,210 @@ def hc_same_book(eb, hc):
     if nums_(title) - nums_(hc.get('title')) - hpos - snum_: return False, f"volume number {sorted(nums_(title) - nums_(hc.get('title')) - hpos)} not Hardcover's"
     for s in eb.get('series') or []:
         for hn, hp in hc.get('series') or []:
-            if hn and hp is not None and s.get('sequence') and difflib.SequenceMatcher(None, fold(hn), fold(s.get('name'))).ratio() >= 0.85 and num(hp) != num(s.get('sequence')):
+            if hn and hp is not None and s.get('sequence') and difflib.SequenceMatcher(None, fold(hn), fold(s.get('name'))).ratio() >= 0.85 and num(hp) != num(s.get('sequence')) and not series_ok:
                 return False, f"series number {s.get('sequence')} vs Hardcover {hp}"
     le, hl = lang_of(eb.get('language')), ''
     if le and A.hc_foreign697(hc.get('title'), eb.get('language')): return False, 'Hardcover entry is a foreign-language edition'
     return True, 'sure match'
 
 
+
+
+# F760 (2026-12-21: one HTTP 429 - two processes on one token - switched Hardcover off for the rest of the sweep, silently: 826 of 900
+# books without the ISBN step): the per-minute limit is waited out (60 s, up to 8 times per run in a row), every giving-up is logged, and a
+# book whose Hardcover questions stayed unanswered is NOT marked done ('hv' / 'iv' stay open: asked again next run).
+_HCF760 = {'failed': False, 'row': 0}
+_HC_POP760 = set()  # cache keys whose Hardcover book was rejected in this run (not taken back from the file when saving)
+
+
+def hc_ask760(query, variables=None):
+    """A.hc_query that waits for the per-minute limit. -> data dict or None (then _HCF760['failed'] is set)."""
+    while True:
+        if A.HC_STATE.get('disabled'): _HCF760['failed'] = True; return None
+        try:
+            d_ = A.hc_query(query, variables)
+            if d_ is None: _HCF760['failed'] = True
+            else: _HCF760['row'] = 0
+            return d_
+        except A.SourceBlockedException as e:
+            _HCF760['row'] += 1
+            if _HCF760['row'] > 8:
+                A.HC_STATE['disabled'] = f"per-minute limit ({e}), 8 waits in a row"; _HCF760['failed'] = True
+                logging.warning(f"   📕 Hardcover {A.HC_STATE['disabled']} - off for the rest of this run, the open books follow next run"); return None
+            logging.info(f"   ⏸️ Hardcover per-minute limit ({e}): waiting 60 s ({_HCF760['row']}/8)"); time.sleep(60)
+
+
+def save_hc760():
+    """The Hardcover cache with this run's entries (merged into the file: other processes may have added theirs)."""
+    m_ = {**(A.rw_json(A.HC_CACHE_FILE) or {}), **A.HC_CACHE}
+    for k_ in _HC_POP760:
+        if k_ not in A.HC_CACHE: m_.pop(k_, None)
+    A.rw_json(A.HC_CACHE_FILE, m_)
+
+
+# F759 (e-book match push 2026-12-21: 596 of 4,870 e-books without a sure Hardcover match): more sure matches, never a doubtful one.
+#  a) the audiobook TWIN's Hardcover book (same folder + same_book, the audiobook 'ok'): checked like a search hit (hc_same_book) - for a
+#     book without a cache entry it is asked FIRST (one request instead of three searches; the 'Mark of the Fool 5' / 'Sword Art Online'
+#     volumes the search never accepted);
+#  b) a title the plain check cannot see: Hardcover's light-novel form ('Overlord (Light Novel), Vol. 1: The Undead King' for 'Overlord,
+#     Vol. 1'), the ', or' alternative title ('The Hobbit, or There and Back Again');
+#  c) a translation / other title ('Die Zwerge' = 'The Dwarves', 'The Professor and the Madman' = 'The Surgeon of Crowthorne'): Hardcover
+#     lists an EDITION of that book with the e-book's title (one request, the edition's language must not contradict);
+#  d) the series number in another scheme ('The Last Wish' #0.1 vs Hardcover #1): only for the twin's own book with the same title and
+#     the twin carrying the e-book's number;
+#  never: another author, an omnibus on one side only, a split edition (two e-books of one language and different titles on one book).
+RE_LN759 = re.compile(r'(?i)\s*\(light novel\)|,?\s+light novel\b')
+RE_OMNI759 = re.compile(r'(?i)\b(?:complete|collection|collected|omnibus|box(?:ed)?\s*set|trilogy|quartet|anthology|sammelband|gesamtausgabe|'
+                        r'sammlung|(?:books?|volumes?|vols?\.?|parts?|bände|bücher|teile)\s*\d+\s*(?:[-–&]|to|bis)\s*\d+)|#\d+\s*[-–]\s*\d+\b')  # not 'Chapters 190-266'
+
+
+def _n759(x):
+    """fold() with leading zeros off numbers ('Vol. 02' = 'Vol. 2') and 'vol.' = 'volume'."""
+    x = re.sub(r'(?i)\bvol(?:ume)?\b\.?', ' volume ', str(x or ''))
+    return re.sub(r'\b0+(?=\d)', '', fold(x))
+
+
+def _hc_forms759(t):
+    """Hardcover title forms: the whole title, without the light-novel label, its part before ':' / ', or '."""
+    import html as _h
+    t = RE_LN759.sub('', _h.unescape(str(t or '')))
+    out = {t}
+    for sep in (r'\s*:\s*', r',\s+or\s+'):
+        p_ = re.split(sep, t, maxsplit=1)
+        if len(p_) == 2 and p_[0].strip(): out.add(p_[0])
+    return {_n759(x) for x in out} - {''}
+
+
+def _eb_forms759(eb):
+    t = eb.get('title') or ''
+    return {_n759(x) for x in (t, clean_search_title(t), RE_LN759.sub('', t)) if x} - {''}
+
+
+def title_form759(eb, hc):
+    """b) the e-book's title is one of Hardcover's title forms (whole, light-novel label off, part before ':' / ', or')."""
+    ef = _eb_forms759(eb)
+    return bool(ef & _hc_forms759(hc.get('title'))) and any(len(x) >= 4 for x in ef & _hc_forms759(hc.get('title')))
+
+
+def edition_fits759(ed_title, eb):
+    """c) an edition title of the Hardcover book is the e-book's title: the same words (articles / punctuation / leading zeros aside), or
+    the same title core and the same numbers."""
+    import html as _h
+    e_, t_ = _h.unescape(str(ed_title or '')), str(eb.get('title') or '')
+    if not e_ or not t_: return False
+    if _n759(e_) == _n759(t_) and len(_n759(t_)) >= 3: return True
+    nums_ = lambda x: {int(n) for n in re.findall(r'\d+', str(x))}
+    ct_ = core_title(t_)
+    return len(ct_) >= 4 and core_title(e_) == ct_ and nums_(e_) == nums_(t_) and ':' not in t_
+
+
+def omnibus759(eb, hc):
+    """An omnibus / collection / book range on one side only ('Galaxy Outlaws: The Complete Black Ocean Mobius Missions 1-16' for
+    'Galaxy Outlaws', 'Blackwater: The Complete Saga')."""
+    a_ = RE_OMNI759.search(' '.join([str(eb.get('title') or ''), str(eb.get('subtitle') or '')]))
+    b_ = RE_OMNI759.search(' '.join([str(hc.get('title') or ''), str(hc.get('subtitle') or '')]))
+    return bool(a_) != bool(b_)
+
+
+def _hc_editions759(hc_id, title, lang=''):
+    """Hardcover editions of the book with the e-book's title (a few spellings) or in the e-book's language (one request; Hardcover
+    forbids ilike) -> [(title, language)], None when the request failed."""
+    t = str(title or '').strip()
+    if not hc_id or not t: return []
+    vs_ = {t, re.sub(r'\b0+(?=\d)', '', t), clean_search_title(t), t.replace("'", '’'), t.replace('’', "'"), t.replace(' - ', ': '), t.replace(': ', ' - ')}
+    w_ = {'book_id': {'_eq': int(hc_id)}, '_or': [{'title': {'_in': sorted(v for v in vs_ if v)}}]}
+    if lang in ('english', 'german'): w_['_or'].append({'language': {'language': {'_eq': lang.capitalize()}}})
+    try: d_ = hc_ask760("query($w:editions_bool_exp!){ editions(where:$w, limit:100){ title language{ language } } }", {'w': w_})
+    except Exception as e:  # SourceBlockedException (429) and network errors: no evidence
+        logging.info(f"      ⚠️ Hardcover editions of {hc_id} not read ({type(e).__name__})"); return None
+    if d_ is None: return None
+    return [(e.get('title'), ((e.get('language') or {}).get('language') or '')) for e in d_.get('editions') or []]
+
+
+def edition_tie759(eb, hc):
+    """c) Hardcover lists an edition of this book with the e-book's title, in the e-book's language (or without language)."""
+    le = lang_of(eb.get('language'))
+    eds = _hc_editions759(hc.get('id'), eb.get('title'), le)
+    hit = next((t_ for t_, l_ in eds or [] if not (l_ and le and lang_of(l_) and lang_of(l_) != le) and edition_fits759(t_, eb)), '')
+    if not hit: return ''
+    # a split translation ('Die Nornenkönigin' + 'Der Engelsturm' = 'To Green Angel Tower'): another edition in the e-book's language
+    # with another title (neither title's words inside the other) - the e-book may be one part only, no proof
+    ow_ = _words(core_title(eb.get('title'))) or _words(eb.get('title'))
+    for t_, l_ in eds or []:
+        if not (le and l_ and lang_of(l_) == le): continue
+        tw_ = _words(t_)
+        if tw_ and ow_ and not ow_ <= tw_ and not tw_ <= _words(eb.get('title')):
+            logging.info(f"      ✖ Hardcover {hc.get('id')}: also the {le} edition '{t_[:60]}' - a split translation?"); return ''
+    return hit
+
+
+def hc_extra759(eb, hc, why, twin=None):
+    """F759: a Hardcover book hc_same_book rejected is still the e-book's. twin = {'id': twin's Hardcover id, 'series': twin's series
+    [{'name', 'sequence'}], 'title'} or None. -> (ok, reason)."""
+    title, authors = eb.get('title') or '', [x.get('name') for x in eb.get('authors') or [] if x.get('name')]
+    if not hc or not hc.get('id') or not authors or not hc.get('authors') or not A.match_author(authors, ', '.join(hc.get('authors') or [])):
+        return False, why
+    if omnibus759(eb, hc): return False, 'omnibus / collection on one side only'
+    tw_same = bool(twin and twin.get('id') == hc.get('id'))
+    if why.startswith('series number'):
+        # d) Hardcover numbers the series another way: the twin's own book, the same title, the twin has the e-book's number
+        tn_ = {(series_key732(s.get('name')), num(s.get('sequence'))) for s in (twin or {}).get('series') or [] if s.get('name')}
+        en_ = {(series_key732(s.get('name')), num(s.get('sequence'))) for s in eb.get('series') or [] if s.get('name') and s.get('sequence')}
+        if not (tw_same and en_ and en_ <= tn_ and _n759(title) in _hc_forms759(hc.get('title'))
+                and not any(series_key732(s.get('name')) == series_key732(title) for s in eb.get('series') or [])):
+            return False, why
+        ok_, w_ = _hc_checks759(eb, hc, series_ok=True)
+        return (True, "the twin's book, Hardcover numbers the series differently") if ok_ else (False, w_)
+    if why != 'no sure match': return False, why
+    if twin and twin.get('id') and not tw_same: return False, f"{why} (the audiobook twin has another Hardcover book)"
+    # a translation names its series differently ('Die Zwerge' / 'The Dwarves'), so hc_same_book compares no number: here a numbered
+    # e-book series and Hardcover's numbered position must agree whatever the names (a split German edition is numbered differently)
+    hp_ = {num(p_) for _, p_ in hc.get('series') or [] if p_ is not None and re.fullmatch(r'\d+(?:\.\d+)?', str(p_))}
+    es_ = {num(s_.get('sequence')) for s_ in eb.get('series') or [] if re.fullmatch(r'\d+(?:\.\d+)?', str(s_.get('sequence') or ''))}
+    if hp_ and es_ and not hp_ & es_: return False, f"series number {sorted(es_)} vs Hardcover {sorted(hp_)}"
+    if title_form759(eb, hc): how = "Hardcover's title form"
+    elif (ed_ := edition_tie759(eb, hc)): how = f"Hardcover edition '{ed_[:60]}'"
+    else: return False, why
+    ok_, w_ = _hc_checks759(eb, hc)
+    return (True, how) if ok_ else (False, w_)
+
+
+_CTX759 = {}  # run_task: 'audio' {path: (lib, item)}, 'links' (plan), 'idx' {hc id: {(language, core title)}} of the e-books
+
+
+def twin_hc759(em, path):
+    """The sure audiobook twin's Hardcover book: {'id', 'series', 'title', 'key'} or None (same folder / plan / title, same_book, the
+    audiobook processed 'ok' with a cached Hardcover id)."""
+    if not _AUDIO_BY750: return None
+    m_ = {'title': em.get('title'), 'authorName': ', '.join(a.get('name') for a in em.get('authors') or [] if a.get('name'))}
+    tw, how = _same_twin(m_, _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, path)
+    if not tw: return None
+    alid, ait = tw; akey = f"{alid}_{ait['id']}"
+    hid = (A.HC_CACHE.get(akey) or {}).get('id')
+    if not hid or (A.RESULTS.get(akey) or {}).get('status') != 'ok': return None
+    am = (ait.get('media') or {}).get('metadata') or {}
+    ab = {'title': am.get('title'), 'language': am.get('language'), 'authors': [{'name': a} for a in author_list732(am.get('authorName'))],
+          'series': [{'name': n_, 'sequence': q_} for n_, q_ in A.split_series_name(am.get('seriesName'), lib_series_names732(alid))] if am.get('seriesName') else []}
+    if not same_book(em, ab)[0]: return None  # a folder twin with another title (F739) is no proof for Hardcover
+    return {'id': hid, 'series': ab['series'], 'title': ab['title'], 'key': akey}
+
+
+def hc_book759(hc_id):
+    """One Hardcover book by id (the tool's book fields) -> hc_result or None."""
+    try: d_ = hc_ask760(f"query($id:Int!){{ books(where:{{id:{{_eq:$id}}}}, limit:1){{ {A.HC_BOOK_FIELDS} }} }}", {'id': int(hc_id)})
+    except Exception as e:
+        logging.info(f"      ⚠️ Hardcover book {hc_id} not read ({type(e).__name__})"); return None
+    b_ = ((d_ or {}).get('books') or [None])[0]
+    return A.hc_result(b_, 'twin') if b_ else None
+
+
+def split_twin759(hc_id, em):
+    """Another e-book of the same language with another title already holds this Hardcover book (a split edition: 'Sphären der Macht' +
+    'Schattenblender' = 'The Broken Eye'; or a wrong match) -> its title, else ''."""
+    me = (lang_of(em.get('language')), core_title(em.get('title')))
+    for l_, t_ in (_CTX759.get('idx') or {}).get(hc_id) or ():
+        if l_ == me[0] and t_ and t_ != me[1]: return t_
+    return ''
 
 
 def _words(t): return {w for w in fold(t).split() if len(w) > 2 and not w.isdigit()}
@@ -385,9 +589,15 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
     tw, how = _same_twin(m, audio, by_title, links, it.get('path'))
     if not tw: return False
     alid, ait = tw; akey = f"{alid}_{ait['id']}"
-    if (A.RESULTS.get(akey) or {}).get('status') not in ('ok', 'other_edition'): return False
+    # F761: the audiobook in the SAME folder counts whatever its rating state ('no_ratings_yet', 'not_found' say nothing about its metadata)
+    if (A.RESULTS.get(akey) or {}).get('status') not in ('ok', 'other_edition') and not (how == 'folder' and (A.RESULTS.get(akey) or {}).get('status') in ('not_found', 'no_ratings_yet')): return False
     ebf, abf = full(it['id']), full(ait['id'])
     em, am = ebf['media']['metadata'], abf['media']['metadata']
+    lang761_ = None
+    if how == 'folder' and lang_of(em.get('language')) and lang_of(am.get('language')) and lang_of(em.get('language')) != lang_of(am.get('language')):
+        # F761 ('The Burning Bridge' = German, 'Der Steppenwolf' = English): the book's own text decides which language field is wrong
+        tl_ = text_language751(it['id'])
+        if tl_ and lang_of(tl_) == lang_of(am.get('language')): lang761_ = tl_; em = dict(em, language=tl_)
     ok, why = same_book(em, am)
     if not ok and how == 'folder' and (ok2 := folder_twin_ok739(em, am))[0]: ok, why = ok2  # the chain's folder is the proof
     if not ok and how == 'folder' and 'volume number' in str(ok2[1]):
@@ -395,9 +605,20 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
         # file): the file's own OPF title decides
         o_ = parse_opf731(read_opf731(it['id'])) or {}; ot_ = o_.get('title') or ''
         if ot_ and (ok3 := folder_twin_ok739(dict(em, title=ot_, series=o_.get('series') or [], language=o_.get('language') or em.get('language')), am))[0]: ok, why = True, f"{ok3[1]} (the file's own title '{ot_[:40]}')"
+    if not ok and how == 'folder':
+        ok4, w4 = folder_twin761(em, am, (folder_ref733(it) or ('',))[0])
+        if ok4: ok, why = True, w4
     if not ok:
-        logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken"); return False
+        logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken")
+        review758(f"{lid}_{it['id']}", 'twin', f"the audiobook '{am.get('title')}' (same folder / title) is not the same book: {why}", em.get('title')); return False
+    review758(f"{lid}_{it['id']}", 'twin', None)
     up, notes = ebook_updates(em, am, akey, journal)
+    if lang761_: up['language'] = lang761_
+    # F761: an audiobook year BEFORE the e-book's: the book existed then, the later year is no first publication (537 e-books had the year of
+    # a later edition: 'The Dark Half' 2010s for 1989). Not over a verified first publication of the e-book itself
+    ey_, ay_ = str(em.get('publishedYear') or ''), str(am.get('publishedYear') or '')
+    if 'publishedYear' not in up and re.fullmatch(r'\d{4}', ey_) and re.fullmatch(r'\d{4}', ay_) and 1000 <= int(ay_) < int(ey_) \
+            and not year_verified(f"{lid}_{it['id']}", ey_, journal): up['publishedYear'] = ay_
     # user 2026-12-21 ('120 Reihen mehr als bei den Hörbüchern'): the sure twin has NO series -> the e-book keeps none either ('Fight Club',
     # 'Jaws', 'Tigana'), except a real e-book-only series on the chain's list
     if not [s for s in am.get('series') or [] if s.get('name')] and em.get('series') and 'series' not in up:
@@ -422,14 +643,18 @@ def hc_step(lid, iid, st):
     title = em.get('title') or ''; authors = [x.get('name') for x in em.get('authors') or [] if x.get('name')]
     clean_ = clean_search_title(title)
     targets = list(dict.fromkeys(t for t in (title, re.sub(r'\s*\([^)]*\)\s*$', '', title), clean_, title.split(':')[0].strip()) if t))
-    hc, _ = A.get_hardcover_data(key, targets, authors, None, em.get('isbn'), lang=lang_of(em.get('language')).capitalize() or None, abs_title=clean_ or title)
+    _HCF760['failed'] = False
+    hc, ok, why = hc_match759(key, em, f_.get('path'), targets, clean_)
+    if not ok and not _HCF760['failed']:  # F758: no silent miss
+        review758(key, 'hardcover', f"no sure Hardcover match ({('candidate ' + repr(str(hc.get('title'))[:60]) + ': ') if hc else ''}{why})", title)
+    elif ok: review758(key, 'hardcover', None)
     if not hc: st['hc_none'] = st.get('hc_none', 0) + 1; return no_hc734(key, iid, em, tags, title, authors, st)
-    ok, why = hc_same_book(em, hc)
     if not ok:
         logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}' not taken ({why})")
-        if (A.HC_CACHE.get(key) or {}).get('id') == hc.get('id'): A.HC_CACHE.pop(key, None)
+        if (A.HC_CACHE.get(key) or {}).get('id') == hc.get('id'): A.HC_CACHE.pop(key, None); _HC_POP760.add(key)
         st['hc_rejected'] = st.get('hc_rejected', 0) + 1; return no_hc734(key, iid, em, tags, title, authors, st)
     st['hc_found'] = st.get('hc_found', 0) + 1
+    if why.startswith('F759'): st['hc759'] = st.get('hc759', 0) + 1; logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}' taken ({why})")
     if hc.get('id'): A.HC_CACHE[key] = A.hc_cache_entry(key, hc)
     up = {}
     old = {k: v for k, v in A.parse_rating_block(em.get('description') or '').items() if k == 'Goodreads'}
@@ -455,6 +680,41 @@ def hc_step(lid, iid, st):
     return None
 
 
+def hc_match759(key, em, path, targets, clean_):
+    """The e-book's Hardcover book -> (hc or None, ok, why). Unchanged for a book with a cache entry (the search / cache, hc_same_book);
+    F759 for a book without one: the sure twin's book first, then the search; when neither passes hc_same_book, the F759 overrides
+    (hc_extra759) - the twin's book first, the search hit only when it is the twin's book or the twin's book failed every check."""
+    title, authors = em.get('title') or '', [x.get('name') for x in em.get('authors') or [] if x.get('name')]
+    cached_ = bool((A.HC_CACHE.get(key) or {}).get('id'))
+    twin = twin_hc759(em, path) if authors and not cached_ else None
+    th_, tw_why = (hc_book759(twin['id']) if twin else None), ''
+    if th_:
+        ok_, tw_why = hc_same_book(em, th_)
+        if ok_ and omnibus759(em, th_): ok_, tw_why = False, 'omnibus / collection on one side only'
+        if ok_ and (sp_ := split_twin759(th_['id'], em)): ok_, tw_why = False, f"another e-book '{sp_}' holds this Hardcover book (split edition)"
+        if ok_: return th_, True, "F759: the audiobook twin's Hardcover book"
+    hc, st_ = A.get_hardcover_data(key, targets, authors, None, em.get('isbn'), lang=lang_of(em.get('language')).capitalize() or None,
+                                 abs_title=clean_ or title, ebook=True)
+    if st_ == 'blocked': _HCF760['failed'] = True
+    why = 'not found'
+    if hc:
+        ok, why = hc_same_book(em, hc)
+        if ok: return hc, True, why
+    if cached_: return hc, False, why
+    if th_ and 'split edition' not in tw_why and (not hc or hc.get('id') != th_.get('id')):
+        ok2, w2 = hc_extra759(em, th_, tw_why, twin)
+        if ok2 and (sp_ := split_twin759(th_['id'], em)): ok2, w2 = False, f"another e-book '{sp_}' holds this Hardcover book (split edition)"
+        if ok2: return th_, True, f"F759: the audiobook twin's book ({w2})"
+        if not hc: return th_, False, w2
+        twin = None  # the twin's book failed every check: no counter-evidence against the search hit
+    if hc:
+        ok2, w2 = hc_extra759(em, hc, why, twin)
+        if ok2 and (sp_ := split_twin759(hc['id'], em)): ok2, w2 = False, f"another e-book '{sp_}' holds this Hardcover book (split edition)"
+        if ok2: return hc, True, f"F759: {w2}"
+        why = w2
+    return hc, False, why
+
+
 def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False, force_all=False, new_only=False):
     """F729: the e-book libraries after the normal run. State {item id: {'t': ms, 'yp': year pending}}: a book is due when it is new,
     changed in ABS since (updatedAt), its year waits, or it is older than refresh_days. -> stats dict."""
@@ -478,8 +738,25 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 continue
             if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or hc_old_ or now - s_.get('t', 0) > refresh_days * 86400000:
                 due.append((lid, it))
+    audio, by_title = {}, {}
+    for alid in A.LIBRARY_IDS:
+        try:
+            for it in items(alid): audio[it['path']] = (alid, it)
+        except Exception as e: logging.warning(f"Audiobook library {alid}: listing failed ({type(e).__name__}) - no twins from it")
+    for alid, it in audio.values():
+        m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
+        if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
+    _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F758: before the fault check (twin-aware folder test)
+    _EB_ISBN755.clear(); _REVIEW755.clear(); _CHECKED755.clear()
+    _PUB_NAMES761.clear(); pn_ = {}
+    for _, it_ in all_:
+        if p_ := re.sub(r'\s+', ' ', str(((it_.get('media') or {}).get('metadata') or {}).get('publisher') or '')).strip():
+            pn_.setdefault(pub_key761(p_), {}).setdefault(p_, 0); pn_[pub_key761(p_)][p_] += 1
+    for k_, c_ in pn_.items():  # most used first; a tie: the one not written in capitals
+        if k_ and len(c_) > 1: _PUB_NAMES761[k_] = max(c_, key=lambda x: (c_[x], x != x.upper() and x[:1].isupper(), x))
     if listed == set(lib_ids):  # wrong copies -> the chain's order list (review.json, export_review); only from complete listings
         ff_ = file_faults(all_, time.strftime('%Y-%m-%d %H:%M'))
+        ff_.update(folder_faults758(all_, ff_, time.strftime('%Y-%m-%d %H:%M')))
         old_ = A.rw_json(A.EBOOK_FAULTS_FILE) or {}
         for k_, v_ in ff_.items(): v_['since'] = (old_.get(k_) or {}).get('since') or v_['since']
         if not dry: A.rw_json(A.EBOOK_FAULTS_FILE, ff_)
@@ -495,19 +772,19 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
               or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755)
               and f"{l_}_{i_['id']}" not in faulty_]
     if not due and not sweep_: logging.info("📕 E-books: nothing due"); return st
-    due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('t', 0)))  # new books first
+    # new books first, then the ones still without a Hardcover match under the current match rules (F761), then the oldest
+    due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('hv') == HC_VERSION740
+                            or bool((A.HC_CACHE.get(f"{x[0]}_{x[1]['id']}") or {}).get('id')), (state.get(x[1]['id']) or {}).get('t', 0)))
     due = due[:max_books]
     logging.info(f"📕 E-books: {st['due']} due, this run {len(due)} (Hardcover + Goodreads only, audiobook twins)")
-    audio, by_title = {}, {}
-    for alid in A.LIBRARY_IDS:
-        try:
-            for it in items(alid): audio[it['path']] = (alid, it)
-        except Exception as e: logging.warning(f"Audiobook library {alid}: listing failed ({type(e).__name__}) - no twins from it")
-    for alid, it in audio.values():
-        m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
-        if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
     links, journal = plan_links(), load_year_journal()
     from collections import Counter
+    # F759: the twin's Hardcover book (twin_hc759) and the split-edition guard (split_twin759: language + title core of every matched e-book)
+    _CTX759.clear(); _CTX759.update(audio=audio, links=links, idx={})
+    for l_, it_ in all_:
+        if hid_ := (A.HC_CACHE.get(f"{l_}_{it_['id']}") or {}).get('id'):
+            m_ = (it_.get('media') or {}).get('metadata') or {}
+            _CTX759['idx'].setdefault(hid_, set()).add((lang_of(m_.get('language')), core_title(m_.get('title'))))
     _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F750: the audiobook artwork fallback
     from abs_series import genre_key as _gk752
     _AUDIO_GENRES752.clear(); _AUDIO_GENRES752.update(_gk752(g) for _, a_ in audio.values() for g in ((a_.get('media') or {}).get('metadata') or {}).get('genres') or [] if isinstance(g, str))
@@ -517,8 +794,15 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     ctx732 = {'idx': audio_series_index732(list(audio.values())), 'by_title': by_title,
               'only': only_names732(os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json')),
               'eb_counts': Counter(series_key732(sn) for l_, it_ in all_ for sn, _ in A.split_series_name(((it_.get('media') or {}).get('metadata') or {}).get('seriesName'), lib_series_names732(l_)))}
+    _SER_GENRES761.clear(); ebv_ = {}
+    for src_, tgt_ in (([(l_, i_) for l_, i_ in audio.values()], _SER_GENRES761), (all_, ebv_)):
+        for l_, it_ in src_:
+            m_ = (it_.get('media') or {}).get('metadata') or {}
+            if m_.get('genres') and m_.get('seriesName'):
+                for sn, _ in A.split_series_name(m_.get('seriesName'), lib_series_names732(l_)): tgt_.setdefault(series_key732(ebook_series_name748(sn)), []).append(list(m_['genres']))
+    for k_, v_ in ebv_.items():
+        if k_ not in _SER_GENRES761: _SER_GENRES761[k_] = v_
     _EB_NAMES741.clear()
-    _EB_ISBN755.clear(); _REVIEW755.clear(); _CHECKED755.clear()
     for l_, it_ in all_:
         if i_ := isbn13_755(((it_.get('media') or {}).get('metadata') or {}).get('isbn')): _EB_ISBN755.setdefault(i_, set()).add(f"{l_}_{it_['id']}")
     for l_, it_ in all_:
@@ -533,6 +817,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             st['opf_repaired'] = st.get('opf_repaired', 0) + 1; mm_ = ''
         if mm_:
             logging.warning(f"   📕 skipped: {mm_} - ABS shows another book's metadata (rescan the item in ABS)")
+            review758(f"{lid}_{it['id']}", 'folder', f"{mm_} - nothing taken until it fits", it['media']['metadata'].get('title'))
             st['folder_mismatch'] = st.get('folder_mismatch', 0) + 1
             if not dry: state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'mm': MM_VERSION}
             continue
@@ -545,6 +830,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 series_step732(lid, it, ctx732, dry, st)
                 try: cover_step742(lid, it, dry, st)
                 except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
+                try: genre_step761(lid, it, dry, st)
+                except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': genre step failed ({type(e).__name__}: {e})")
                 try: tags_step752(lid, it, dry, st)  # F752
                 except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': tags step failed ({type(e).__name__}: {e})")
             if A.HARDCOVER_ENABLED: res = hc_step(lid, it['id'], st)
@@ -557,22 +844,33 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1
         if not dry:
-            state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
+            state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
-            if n % 25 == 0: A.rw_json(state_file, state)
+            if n % 25 == 0:
+                # F759 (2026-12-21: 160 e-books matched in runs that were stopped by a deploy lost their cache entry - the state said 'done'
+                # with the new 'hv', the cache was only saved at the end of the run): the Hardcover cache is saved with the state
+                save_hc760(); A.rw_json(state_file, state)
+            if (hid_ := (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id')):
+                _CTX759.setdefault('idx', {}).setdefault(hid_, set()).add((lang_of(it['media']['metadata'].get('language')), core_title(it['media']['metadata'].get('title'))))
     done_ = {it['id'] for _, it in due}
     sw_n_ = 0
     for lid, it in sweep_:
         if it['id'] in done_: continue
         try: fields_step733(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': field repair failed ({type(e).__name__}: {e}) - again next run"); continue
-        if folder_mismatch(it): continue
+        mm2_ = folder_mismatch(it)
+        if mm2_ and repair_from_opf731(lid, it, dry): st['opf_repaired'] = st.get('opf_repaired', 0) + 1; mm2_ = ''
+        if mm2_:
+            review758(f"{lid}_{it['id']}", 'folder', f"{mm2_} - nothing taken until it fits", it['media']['metadata'].get('title')); continue
+        review758(f"{lid}_{it['id']}", 'folder', None)
         try: hidden_swap738(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': OPF check failed ({type(e).__name__}: {e})")
         try: twin_step(lid, it, audio, by_title, links, journal, dry, st)  # F743: the audiobook twin's title / authors / series for the whole stock
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': twin step failed ({type(e).__name__}: {e})")
         try: cover_step742(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
+        try: genre_step761(lid, it, dry, st)
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': genre step failed ({type(e).__name__}: {e})")
         try: tags_step752(lid, it, dry, st)  # F752
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': tags step failed ({type(e).__name__}: {e})")
         m = it['media']['metadata']; ser = A.split_series_name(m.get('seriesName'), lib_series_names732(lid))
@@ -596,7 +894,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         A.rw_json(state_file, state)
         # F755: the review list - entries of the books judged in this run are replaced, all others stay; books gone from the library go
         rf_ = os.path.join(A.SCRIPT_DIR, 'ebook_review.json'); live_ = {f"{l_}_{i_['id']}" for l_, i_ in all_}
-        old_r = {k_: v_ for k_, v_ in (A.rw_json(rf_) or {}).items() if k_ not in _CHECKED755 and (k_ in live_ or listed != set(lib_ids))}
+        old_r = {k_: v_ for k_, v_ in (A.rw_json(rf_) or {}).items() if '|' in k_ and k_ not in _CHECKED755 and (k_.split('|')[0] in live_ or listed != set(lib_ids))}
         A.rw_json(rf_, {**old_r, **_REVIEW755})
     logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")
     return st
@@ -609,7 +907,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
 # publisher (never the audiobook publisher). Field scan of 4,857 e-books: 876 without publisher, 117 with an audio publisher, 456 without
 # ISBN, 7 broken ISBNs ('0000000000000', 'urn:isbn:...'), 164 without description (46 of them: the twin's text minus its recording
 # sentences), 12 'Listen to ...' / 'With Ray Porter narrating' sentences, 5 descriptions in another language than the book.
-ISBN_VERSION755 = 755  # state 'iv': the F755 ISBN / publisher / description-language step ran
+ISBN_VERSION755 = 761  # state 'iv': the F755 ISBN / publisher / description-language step ran
 # Description (two A3 checks, 2026-12-21): cutting single sentences out of the audiobook text left fragments and lost plot (37 of 100
 # wrong); a broad word list ('listener', 'narrator', 'voices') also hit plots ('changed class to Listener', the novel's narrator) and
 # truncated / junk OPF texts slipped in (12 of 61). Now: WHOLE texts only, a CLEAR audio signal decides (RE_AUDIO755), every candidate
@@ -731,6 +1029,24 @@ def desc_lang_wrong755(desc, lang):
 RE_EDITION_CUT755 = re.compile(r'(?i)edition|ausgabe|auflage|unabridged|ungekürzt|narrated|full[- ]cast|dramati|binaural|signature performance')
 
 
+RE_SUB_PROMO761 = re.compile(r"(?i)\bthat inspired\b|\baudio (?:collection|edition)\b|^(?:the )?(?:#?1 )?(?:new york times |sunday times |international )?bestsell(?:er|ing)\b[^:]{0,40}$")
+_LABEL761 = frozenset(('a an the of in and from der die das des den dem ein eine aus zur zum novel novels book books volume vol band buch teil part roman romane trilogy '
+                       'series saga cycle sequence chronicle chronicles universe novella story tale reihe serie zyklus trilogie first second third fourth fifth sixth seventh '
+                       'eighth ninth tenth one two three four five six seven eight nine ten i ii iii iv v vi vii viii ix x').split())
+
+
+def sub_series761(sub, series):
+    """The subtitle only says which series the book is in: 'A Discworld Novel', 'Discworld Novel 33', 'The Black Magician Trilogy', 'Book III
+    of the Fitz and the Fool trilogy', 'Discworld: The Witches Collection' (a shop collection). A subtitle with a word of its own stays."""
+    ws = fold(sub).split()
+    for n in [x.get('name') for x in series or [] if x.get('name')]:
+        nw = [w for w in fold(re.sub(r'\s*[(\[].*$', '', n)).split() if w not in ('the', 'a', 'series', 'saga', 'trilogy')]
+        if not nw or not set(nw) <= set(ws): continue
+        if not [w for w in ws if w not in nw and w not in _LABEL761 and not w.isdigit()]: return True
+        if re.match(r'(?i)^' + re.escape(' '.join(nw)) + r'\b', ' '.join(w for w in ws if w != 'the')) and ws[-1] == 'collection' and ':' in str(sub): return True
+    return False
+
+
 def title_rules755(title, series, authors=(), lang=None, subtitle=''):
     """The audiobook library's Audible-independent title / subtitle rules on an e-book -> ({'title': .., 'subtitle': ..} changes, reasons).
     series: [(name, sequence)]. A tagline / genre tail moves to an EMPTY subtitle only (never over a real one); a cut that would leave
@@ -757,6 +1073,7 @@ def title_rules755(title, series, authors=(), lang=None, subtitle=''):
             t = h_.strip(); why.append(name)
         elif ok(r) and r != t:
             t = r.strip(); why.append(name)
+    if s and (sub_series761(s, ser) or RE_SUB_PROMO761.search(s)): s = ''; why.append('subtitle is a series label / promo')
     # the subtitle first: a cleaned subtitle that equals the title's tagline lets the title lose it in the SAME pass (idempotent)
     if s:
         try: p_ = A.promo_sub667(s, au)
@@ -788,7 +1105,11 @@ def title_rules755(title, series, authors=(), lang=None, subtitle=''):
 
 RE_AUDIO_PUB755 = re.compile(r'(?i)\baudio\b|\baudible\b|hörbuch|hoerbuch|hörverlag|hoerverlag|hörspiel|\btantor\b|\bbrilliance\b|recorded books|'
                              r'\bdreamscape\b|soundbooth|graphic ?audio|\boakhill\b|\bbolinda\b|w\.? ?f\.? howes|naxos audio|audiobooks?\b')
-RE_PUB_UNKNOWN755 = re.compile(r'(?i)^\s*(?:unknown|n/?a|none|null|-|\?+|publisher|unbekannt)\s*$')
+RE_PUB_UNKNOWN755 = re.compile(r'(?i)^\s*(?:unknown|n/?a|none|null|-|\?+|publisher|unbekannt|self[- ]?published|epublibre|epub ?bud.*|calibre.*|(?:www\.)?[\w-]+\.(?:cc|ru|to))\s*$|elib\.cc|epubbud')
+_PUB_NAMES761 = {}  # F761: publisher key -> the spelling most e-books use ('Del-Rey' / 'Del Rey', 'ORION' / 'Orion')
+
+
+def pub_key761(p): return re.sub(r'^the', '', re.sub(r'[\W_]+|®|™', '', fold(str(p or '').replace('&', ' and ').replace('’', "'"))))
 
 
 def publisher_clean755(p):
@@ -799,7 +1120,7 @@ def publisher_clean755(p):
     if not x: return '', 'empty'
     if RE_PUB_UNKNOWN755.match(x) or A.placeholder_publisher(x): return x, 'unknown'
     if RE_AUDIO_PUB755.search(x): return x, 'audio'
-    return x, 'ok'
+    return _PUB_NAMES761.get(pub_key761(x), x), 'ok'
 
 
 def isbn13_755(v):
@@ -835,7 +1156,7 @@ def edition_audio755(e):
 HC_EDITIONS755 = ("query($id:Int!, $i13:String!, $i10:String!){ books_by_pk(id:$id){ description } "
                   "editions(where:{book_id:{_eq:$id}}, order_by:{users_count:desc_nulls_last}, limit:60){ isbn_13 isbn_10 audio_seconds "
                   "reading_format_id users_count publisher{ name } language{ language } } "
-                  "own: editions(where:{_or:[{isbn_13:{_eq:$i13}}, {isbn_10:{_eq:$i10}}]}, limit:5){ book_id isbn_13 isbn_10 audio_seconds "
+                  "own: editions(where:{_or:[{isbn_13:{_eq:$i13}}, {isbn_10:{_eq:$i10}}]}, limit:5){ book_id book{ title } isbn_13 isbn_10 audio_seconds "
                   "reading_format_id publisher{ name } language{ language } } }")
 
 
@@ -858,7 +1179,13 @@ def edition_pick755(eds, lang, taken=lambda i: False, prefer=None):
             or next((e for e in ok_ if e.get('reading_format_id') != 4), None))
 
 
-def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, twin_isbn=None):
+def other_title761(a, b):
+    """Two titles that are surely two books: no title core inside the other and little in common."""
+    x, y = core_title(a), core_title(b)
+    return bool(x and y and x not in y and y not in x and not (set(x.split()) & set(y.split()) - {'the', 'a', 'of', 'and', 'der', 'die', 'das'}) and difflib.SequenceMatcher(None, x, y).ratio() < 0.6)
+
+
+def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, twin_isbn=None, hc_id=None, title=None):
     """The decision of one e-book -> (updates, reasons). eds: Hardcover editions of the SURE book (None = no Hardcover answer: only the
     local repairs); own: Hardcover's edition(s) of the current ISBN. A broken ISBN is replaced or removed; an ISBN of an AUDIO edition is
     replaced or removed; an empty ISBN gets the e-book / print edition's; a good one stays. The publisher: an audio / placeholder / empty
@@ -871,16 +1198,21 @@ def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, t
     eds_all = list(eds or []) + list(own or [])
     own_ed = next((e for e in eds_all if isb and isb in (isbn13_755(e.get('isbn_13')), isbn13_755(e.get('isbn_10')))), None) if isb else None
     if own_ed and edition_audio755(own_ed): ist = 'audio'
-    if ist in ('empty', 'bad', 'audio'):
+    # F761 (audit: 21 e-books shared an ISBN with another book - 'He Who Fights with Monsters 4' held The Book Thief's): Hardcover lists the
+    # ISBN, but only at a book with another title -> it is not this book's (hc_id / title: the e-book's sure Hardcover book)
+    elif ist == 'ok' and hc_id and title and own and all(e.get('book_id') not in (None, hc_id) and other_title761(((e.get('book') or {}).get('title')), title) for e in own):
+        ist, own_ed = 'other', None
+    if ist == 'ok' and taken(isb) and not (own and any(e.get('book_id') == hc_id for e in own)) and eds: ist = 'other'
+    if ist in ('empty', 'bad', 'audio', 'other'):
         new_ed = edition_pick755(eds, lang, taken, isbn_clean755(twin_isbn)[0] or None) if eds else None
         if new_ed:
             ni = isbn13_755(new_ed.get('isbn_13'))
             up['isbn'] = ni; own_ed = new_ed
-            why.append(f"ISBN {('of the audio edition ' + isb) if ist == 'audio' else (repr(cur_isbn) + ' broken') if ist == 'bad' else 'empty'} -> {ni} "
+            why.append(f"ISBN {('of the audio edition ' + isb) if ist == 'audio' else ('of another book ' + isb) if ist == 'other' else (repr(cur_isbn) + ' broken') if ist == 'bad' else 'empty'} -> {ni} "
                        f"({'e-book' if new_ed.get('reading_format_id') == 4 else 'print'} edition, Hardcover)")
-        elif ist == 'bad' or (ist == 'audio' and eds is not None):
+        elif ist in ('bad', 'other') or (ist == 'audio' and eds is not None):
             up['isbn'] = ''; own_ed = None
-            why.append(f"ISBN {cur_isbn!r} removed ({'no ISBN' if ist == 'bad' else 'the audiobook edition'}; no e-book / print edition found)")
+            why.append(f"ISBN {cur_isbn!r} removed ({'no ISBN' if ist == 'bad' else 'another book' if ist == 'other' else 'the audiobook edition'}; no e-book / print edition found)")
     pub, pk = publisher_clean755(cur_pub)
     if pk == 'ok' and pub != str(cur_pub or '').strip(): up['publisher'] = pub; why.append(f"publisher '{cur_pub}' -> '{pub}' (tidy)")
     if pk in ('empty', 'unknown', 'audio') or (pk == 'ok' and A.PRINT_PLACEHOLDER_PUB_RE.search(pub)):
@@ -894,8 +1226,43 @@ def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, t
 
 _EB_ISBN755 = {}  # ISBN-13 -> set of e-book item keys (filled by run_task: no second e-book gets the same ISBN)
 _REVIEW755 = {}   # key -> {title, reason} found in this run (ebook_review.json)
-_CHECKED755 = set()  # keys whose description was judged in this run (their old review entry is replaced)
-IV_MAX_FAILS755 = 3  # Hardcover failed this often for a book: the step counts as done without Hardcover (no endless re-sweeps)
+_CHECKED755 = set()  # 'key|kind' judged in this run (their old review entry is replaced)
+
+
+# F758 (user 2026-12-21: 'wieso werden überhaupt Bücher einfach übersprungen? ... wie soll diese Library je besser werden'): no book is
+# skipped silently any more. Every book that does not get the full treatment has an entry in ebook_review.json ('<key>|<kind>': title,
+# reason, since) until a later run handles it (the entry goes); a file that is another book goes to the chain's order list.
+def review758(key, kind, reason, title=None):
+    k_ = f"{key}|{kind}"
+    _CHECKED755.add(k_)
+    if reason: _REVIEW755[k_] = {'title': title, 'kind': kind, 'reason': reason, 'since': time.strftime('%Y-%m-%d')}
+    else: _REVIEW755.pop(k_, None)
+
+
+def folder_faults758(lib_items, known, now_iso=''):
+    """F758: a file whose title is another book than its folder (after F757: not a junk title, not a generic volume folder of the twin) and
+    whose own OPF title does not fit the folder either, while the audiobook in the same folder (same author) confirms the folder -> a
+    download order for the chain (like file_faults). Without such a twin: a review entry. -> {key: order}."""
+    out = {}
+    for l_, it in lib_items:
+        k_ = f"{l_}_{it['id']}"
+        if k_ in known or not (mm_ := folder_mismatch(it)): continue
+        m = (it.get('media') or {}).get('metadata') or {}
+        ref_ = folder_ref733(it)
+        if ref_ and junk_title757(m.get('title'), ref_[0]): continue  # fields_step733 repairs the title (F757)
+        tw_ = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
+        sur_ = {surname(a) for a in str(m.get('authorName') or '').split(',')} - {''}
+        tw_ok = bool(tw_ and sur_ & {surname(a) for a in str(((tw_[1].get('media') or {}).get('metadata') or {}).get('authorName') or '').split(',')})
+        o_ = parse_opf731(read_opf731(it['id'])) or {}
+        if o_.get('title') and not folder_mismatch({'path': it.get('path'), 'relPath': it.get('relPath'), 'media': {'metadata': {'title': o_['title'], 'authorName': m.get('authorName')}}}):
+            continue  # the file is right, ABS shows other metadata: the OPF repair (F731) takes it
+        if not tw_ok:
+            review758(k_.split('|')[0], 'folder', f"{mm_}; no audiobook in the folder to confirm it - check the file", m.get('title')); continue
+        out[k_] = {'item_id': it['id'], 'title': m.get('title'), 'authors': [a for a in str(m.get('authorName') or '').split(', ') if a],
+                   'path': it.get('path'), 'media': 'ebook', 'kind': 'ebook_wrong_file', 'since': now_iso,
+                   'reason': f"the file is '{str(m.get('title'))[:80]}', the folder (and its audiobook) '{str(it.get('path')).rstrip('/').split('/')[-1][:80]}': load this book's e-book"}
+    return out
+IV_MAX_FAILS755 = 10  # Hardcover failed this often for a book: the step counts as done without Hardcover (no endless re-sweeps)
 
 
 def isbn_pub_step755(lid, it, dry, st, fails=0):
@@ -912,9 +1279,7 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
     if hid and A.HARDCOVER_ENABLED and fails < IV_MAX_FAILS755:
         hc_ok = False
         if not A.HC_STATE.get('disabled'):
-            try: data = A.hc_query(HC_EDITIONS755, {'id': int(hid), 'i13': cur or '0', 'i10': isbn10_755(cur) or '0'})
-            except A.SourceBlockedException as e:
-                A.HC_STATE['disabled'] = f"HTTP 429 ({e})"; data = None
+            try: data = hc_ask760(HC_EDITIONS755, {'id': int(hid), 'i13': cur or '0', 'i10': isbn10_755(cur) or '0'})
             except Exception as e:
                 logging.info(f"   📕 '{em.get('title')}': Hardcover editions failed ({type(e).__name__})"); data = None
             if data is not None:
@@ -925,7 +1290,7 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
     tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
     twm = ((tw[1].get('media') or {}).get('metadata') or {}) if tw else {}
     taken = lambda i_: bool(_EB_ISBN755.get(i_, set()) - {key})
-    up, why = isbn_pub755(em.get('isbn'), em.get('publisher'), eds, lang, taken, own, twm.get('isbn'))
+    up, why = isbn_pub755(em.get('isbn'), em.get('publisher'), eds, lang, taken, own, twm.get('isbn'), hid, em.get('title'))
     # the description: whole texts only (desc_choice755); the file's own OPF text is read only when the current text is not clean
     if 'lock_description' not in locks:
         cur_d = em.get('description') or ''
@@ -934,12 +1299,12 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
         _NARR755['rx'] = re.compile(r'\b(?:' + '|'.join(re.escape(n) for n in nm_) + r')\b') if nm_ else None
         try: nd_, dwhy, rev = desc_choice755(cur_d, lang, '', hdesc, twm.get('description') or '')
         finally: _NARR755['rx'] = None
-        _CHECKED755.add(key); _REVIEW755.pop(key, None)
+        review758(key, 'description', None)
         if nd_:
             old_ = {k: v for k, v in A.parse_rating_block(cur_d).items() if k in ('Hardcover', 'Goodreads')}
             built = A.build_description(nd_, {}, old_)
             if built and A.normalize_desc(built) != A.normalize_desc(cur_d): up['description'] = built; why.append(dwhy)
-        elif rev: _REVIEW755[key] = {'title': em.get('title'), 'reason': rev, 'since': time.strftime('%Y-%m-%d')}
+        if not nd_ and rev: review758(key, 'description', rev, em.get('title'))
     for k_ in [k_ for k_ in up if f"lock_{k_}" in locks]: up.pop(k_)
     if 'isbn' in up:
         _EB_ISBN755.get(cur, set()).discard(key)
@@ -1088,7 +1453,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 755  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 761  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -1617,6 +1982,67 @@ def hidden_swap738(lid, it, dry, st):
     return ok_
 
 
+# F761 (full audit 2026-12-21, 4,872 e-books: 36 e-books not matched with the audiobook in their OWN folder, 65 more left out because the
+# audiobook had no rating yet): the folder is made by the chain from that audiobook - what still speaks against it is only spelling.
+def _name_keys761(a):
+    """Comparable forms of an author name: its words sorted (Isshiki Ichika = Ichika Isshiki), without titles / 'aka ...' / notes."""
+    a = re.sub(r'(?i)\s+(?:aka|a\.k\.a\.)\s.*$|\([^)]*\)?|,?\s+(?:ph\.?d|m\.?d|jr|sr)\.?$', '', str(a or '')).replace('’', "'")
+    return sorted(w for w in re.findall(r"[^\W_]+", fold(a.replace("'", ''))) if w)
+
+
+def same_author761(a, b):
+    """Two spellings of ONE person: the same words in another order, joined words (RavensDagger), one inside the other (Nevil Shute
+    Norway), or one typing slip in a 2+ word name (Yameshita / Yamashita). Never only a shared surname."""
+    x, y = _name_keys761(a), _name_keys761(b)
+    if not x or not y: return False
+    if x == y or ''.join(re.findall(r'[^\W_]+', fold(str(a).replace('’', "'").replace("'", '')))) == ''.join(re.findall(r'[^\W_]+', fold(str(b).replace('’', "'").replace("'", '')))): return True
+    s_, l_ = (set(x), set(y)) if len(x) <= len(y) else (set(y), set(x))
+    if len(s_) >= 2 and s_ <= l_: return True
+    return len(x) >= 2 and len(x) == len(y) and len(set(x) & set(y)) >= len(x) - 1 and difflib.SequenceMatcher(None, ' '.join(x), ' '.join(y)).ratio() >= 0.9
+
+
+def _title_wo_labels761(t):
+    """A title without what is no volume number: '[Parts 1 to 10]', ', 1 of 2', '½' = '1/2', ': 17 Turbulent Tales', ': 40 Years ...'."""
+    t = str(t or '').replace('½', ' 1/2')
+    w_ = {w: str(i) for i, w in enumerate('one two three four five six seven eight nine ten eleven twelve'.split(), 1)}
+    t = re.sub(r'(?i)\b(volume|book|part)\s+(' + '|'.join(w_) + r')\b', lambda m: f"{m.group(1)} {w_[m.group(2).lower()]}", t)
+    t = re.sub(r'\s*\[[^\]]*\]|,?\s*\b\d+\s+of\s+\d+\b|(?<=\d)\s+1/2\b', ' ', t)
+    return re.sub(r'\s+', ' ', re.sub(r'(?<=:)(\s*)\d+(?=\s+[^\W\d_]{4,})', r'\1', t)).strip()
+
+
+def folder_twin761(eb, ab, folder=''):
+    """The audiobook in the e-book's own folder, after same_book and folder_twin_ok739 said no. -> (ok, why). Needs the SAME person as
+    author - or an author field that names nobody of the folder (file junk: 'jonas', 'Dads', 'Scourged (Retail)') while the folder author
+    is the audiobook's - and a title that carries the audiobook's title: equal without labels, or the audiobook's own volume name at the
+    end of a series string ('Forgotten Realms:Legend of Drizzt 26:Companions Codex 02:Rise of the King'). A number that says another
+    volume of the same series still wins ('Melody of Mana 5' in the folder of #1)."""
+    le, la = lang_of(eb.get('language')), lang_of(ab.get('language'))
+    if le and la and le != la: return False, f"language {le} vs {la}"
+    ea = [x for a in eb.get('authors') or [] for x in author_list732(a.get('name'))]; aa = [x for a in ab.get('authors') or [] for x in author_list732(a.get('name'))]
+    if not aa: return False, 'the audiobook has no author'
+    au_ok = any(same_author761(x, y) or (surname(x) and surname(x) == surname(y)) for x in ea for y in aa)
+    if not au_ok:
+        fa_ok = bool(folder) and any(same_author761(folder, y) for y in aa)
+        fw_ = set(_name_keys761(folder)) | {w for y in aa for w in _name_keys761(y)}
+        junk_ = all(not (set(_name_keys761(x)) & fw_) and (len(_name_keys761(x)) < 2 or re.search(r'(?i)[(\d]|retail', x)
+                    or fold(re.sub(r'\(.*$', '', x)).strip() == fold(core_title(eb.get('title')))) for x in ea)
+        if not (fa_ok and junk_): return False, 'no shared author'
+    te, ta = _title_wo_labels761(eb.get('title')), _title_wo_labels761(ab.get('title'))
+    ce, ca = fold(te), fold(ta)
+    if not ce or not ca: return False, 'no title'
+    nums_ = lambda t: [str(int(x)) for x in re.findall(r'(?<![\d.])(\d{1,3})(?![\d.]|[^\W\d_])', t)]
+    names_ = {series_key732(s_.get('name')) for s_ in ab.get('series') or [] if s_.get('name')}
+    tail_ = fold(re.split(r':|\s-\s', te)[-1])
+    if tail_ == ca and len(ca) >= 4 and series_key732(ab.get('title')) not in names_: return True, "the audiobook's volume name after the series labels"
+    if series_key732(ab.get('title')) not in names_ and re.fullmatch(re.escape(ca) + r'\s+0*\d{1,3}', ce): return True, "the audiobook's volume name with a file number"
+    if nums_(te) == nums_(ta) and (ce == ca or ce.startswith(ca) or ca.startswith(ce) or core_title(te) == core_title(ta)): return True, 'the audiobook in the same folder (same title and numbers)'
+    we, wa = ce.split(), ca.split()
+    if nums_(ta) and nums_(te) == nums_(ta) and set(wa) <= set(we): return True, 'the audiobook in the same folder (same numbers, longer title)'
+    vol_ = re.match(r'(.*?\b(?:vol(?:ume)?|book|band|part)\b\.?\s*\d+)', ta, re.I)
+    if vol_ and ce.startswith(fold(vol_.group(1))): return True, 'the audiobook in the same folder (same volume)'
+    return False, 'title or volume number differs'
+
+
 def folder_twin_ok739(eb, ab):
     """The audiobook in the e-book's folder is its twin although the titles differ (the OPF title of the file is another form: 'Otherland'
     for 'City of Golden Shadow'): a shared author surname and the same language are still required."""
@@ -2011,6 +2437,39 @@ def ebook_tags752(cur, twin_tags, desc, hc_votes=None):
     h_ = RE_HC_LINE752.search(str(desc or ''))
     best = max((l for l in HC_RATING_TAGS if h_ and int(h_.group(1)) >= 50 and float(h_.group(2)) >= l), default=None)
     return list(dict.fromkeys(keep + themes + ([f'Hardcover {best}+'] if best else [])))
+
+
+_SER_GENRES761 = {}  # series key -> [genres of each volume] (audiobooks first, e-books where no audiobook has the series), filled by run_task
+
+
+def series_genres761(series, vols=None):
+    """F761 (355 e-books without a genre, 319 of them volumes without an audiobook): the genres the other volumes of the book's series share
+    (60 %+ of the volumes that have genres), the most common first - like the audiobook library fills a volume from its series."""
+    from collections import Counter
+    for n in series or []:
+        vs = [v for v in (_SER_GENRES761 if vols is None else vols).get(series_key732(n)) or [] if v]
+        if not vs: continue
+        c = Counter(g for v in vs for g in dict.fromkeys(v))
+        out = [g for g, k in c.most_common() if k >= 0.6 * len(vs)]
+        if out: return out[:A.GENRE_MAX] if A.GENRE_MAX else out
+    return []
+
+
+def genre_step761(lid, it, dry, st):
+    """An e-book without genres takes its series' shared genres. Umbrella series without a number ('The Cosmere') come last."""
+    m = (it.get('media') or {}).get('metadata') or {}
+    if m.get('genres'): return False
+    f_ = full(it['id']); em = f_['media']['metadata']; key = f"{lid}_{it['id']}"
+    locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+    if em.get('genres') or {'lock_all', 'lock_genres'} & locks: return False
+    ser = sorted([s for s in em.get('series') or [] if s.get('name')], key=lambda s: not s.get('sequence'))
+    g = [x for x in ebook_genres752(series_genres761([s['name'] for s in ser])) if not A.genre_blocked756(x, lid)]
+    if not g: return False
+    logging.info(f"   📕 '{em.get('title')}': genres of the series '{ser[0]['name']}': {g}")
+    st['series_genres'] = st.get('series_genres', 0) + 1
+    ok_ = bool(A.abs_update(it['id'], key, em.get('title'), {'genres': g}, em, 'ebook_series_genres761')) and not dry
+    m['genres'] = g
+    return ok_
 
 
 def tags_step752(lid, it, dry, st):

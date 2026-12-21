@@ -9857,6 +9857,11 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
     series_confirms = bool(series_ok) and (not pure or hc_words_contained(targets, book))
     if score < min_score and not series_confirms: return False, score, f"title score {score:.2f}"
     ours, theirs = set().union(*(extract_volume(t) for t in targets)), extract_volume(f"{book.get('title') or ''} {book.get('subtitle') or ''}")
+    if HC_CTX.get('ebook') and not theirs:
+        # F759 (e-book catch-up 2026-12-21, ~45 books: 'Mark of the Fool 5' vs Hardcover 'Mark of the Fool 5' + subtitle 'A Progression
+        # Fantasy', 'Dungeon Life 2: An Isekai LitRPG'): the shop tagline after the number hid the volume - 'no volume number on Hardcover'.
+        # E-books only (no ASIN to fall back on): the volume of the main title / of its part before ':' counts too (also for the volume veto)
+        theirs = extract_volume(book.get('title') or '') | extract_volume(str(book.get('title') or '').split(':')[0])
     if ours and theirs and not ours & theirs and not series_ok: return False, score, f"volume {sorted(theirs)} vs {sorted(ours)}"
     # Library check 2026-11-05 (Phase C): number contradictions the title score did not see
     abs_nums = set()
@@ -9947,12 +9952,13 @@ def hc_other_work(targets, book, abs_series=()):
     return ''
 
 
-def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False):
+def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False):
     """Returns (data, status) with status in 'found', 'not_found', 'blocked', 'disabled'.
     recent: the book was added within NEW_BOOK_DAYS (F668: a rated Hardcover entry beats an unrated duplicate / stub, hc_thin668)."""
     HC_CTX['lang'] = map_language(lang) if lang else None
     HC_CTX['recent'] = bool(recent)
     HC_CTX['title'] = abs_title
+    HC_CTX['ebook'] = bool(ebook)  # F759: the e-book step (ebook_meta.hc_step) - hc_acceptable also reads the volume of Hardcover's MAIN title
     HC_CTX['kin'] = set()  # Hardcover books the F72 rule proved to be another book (the caller removes their old rating line)
     # audit 2026-11-28 (Relict Pyramid: the search asked 'The Mysteries of the Relict Pyramid Andrew Schmitt - translator'): role credits
     # are no authors for the search and the author check - the real authors only (unchanged when there are none)
