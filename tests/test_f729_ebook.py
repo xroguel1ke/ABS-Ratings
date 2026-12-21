@@ -412,3 +412,12 @@ def test_f739b_opf_title_decides(monkeypatch):
         monkeypatch.setattr(E, 'parse_opf731', lambda x, t_=opf_title: {'title': t_})
         E.twin_step('EB', eb, {}, by, {}, {}, False, {})
         assert got == want, opf_title
+
+
+def test_f739_series_number_conflict():
+    a = {'authors': [{'name': 'Timothy Zahn'}], 'language': 'English'}
+    eb = dict(a, title='Thrawn: Treason', series=[{'name': 'Thrawn', 'sequence': '3'}])
+    ab = dict(a, title='Thrawn', series=[{'name': 'Thrawn', 'sequence': '1'}])
+    ok, why = E.folder_twin_ok739(eb, ab)
+    assert not ok and 'volume number' in why                 # -> F739b: the file's own title decides
+    assert E.folder_twin_ok739(dict(eb, series=[{'name': 'Thrawn', 'sequence': '1'}]), ab)[0]

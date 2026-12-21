@@ -377,8 +377,8 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
     if not ok and how == 'folder' and 'volume number' in str(ok2[1]):
         # F739b (chain 2026-12-21: 'Melody of Mana 5' in the folder of #1 IS volume 1 - the title came from an old ABS match, not the
         # file): the file's own OPF title decides
-        ot_ = (parse_opf731(read_opf731(it['id'])) or {}).get('title') or ''
-        if ot_ and (ok3 := folder_twin_ok739(dict(em, title=ot_), am))[0]: ok, why = True, f"{ok3[1]} (the file's own title '{ot_[:40]}')"
+        o_ = parse_opf731(read_opf731(it['id'])) or {}; ot_ = o_.get('title') or ''
+        if ot_ and (ok3 := folder_twin_ok739(dict(em, title=ot_, series=o_.get('series') or []), am))[0]: ok, why = True, f"{ok3[1]} (the file's own title '{ot_[:40]}')"
     if not ok:
         logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken"); return False
     up, notes = ebook_updates(em, am, akey, journal)
@@ -1164,6 +1164,10 @@ def folder_twin_ok739(eb, ab):
     le, la = lang_of(eb.get('language')), lang_of(ab.get('language'))
     if le and la and le != la: return False, f"language {le} vs {la}"
     if not _nums_ok739(eb, ab): return False, "a volume number of the e-book's title is not the audiobook's"
+    # review round 3 ('Thrawn: Treason' #3 in the folder of 'Thrawn' #1): the same series with another number -> the OPF decides (F739b)
+    an_ = {series_key732(s.get('name')): num(s.get('sequence')) for s in ab.get('series') or [] if s.get('name')}
+    if any(an_.get(series_key732(s.get('name'))) and num(s.get('sequence')) and an_[series_key732(s.get('name'))] != num(s.get('sequence'))
+           for s in eb.get('series') or [] if s.get('name')): return False, "the series volume number is not the audiobook's"
     return True, 'the audiobook in the same folder'
 
 
