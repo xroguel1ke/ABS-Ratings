@@ -266,7 +266,7 @@ def hc_ask760(query, variables=None):
             else: _HCF760['row'] = 0
             return d_
         except A.SourceBlockedException as e:
-            _HCF760['row'] += 1
+            if time.time() - _HCF760.get('last', 0) > 45: _HCF760['row'] += 1; _HCF760['last'] = time.time()  # several workers seeing the same block count once
             if _HCF760['row'] > 8:
                 A.HC_STATE['disabled'] = f"per-minute limit ({e}), 8 waits in a row"; _HCF760['failed'] = True
                 logging.warning(f"   📕 Hardcover {A.HC_STATE['disabled']} - off for the rest of this run, the open books follow next run"); return None
@@ -2613,6 +2613,25 @@ def cover_format765(data):
     return 'tiny' if sz[1] < 500 else ''
 
 
+SQUAT774 = 1.48  # user 2026-12-21 ('A Conjuring of Ravens', 800 x 1113 = 1.39, letters cut off on three sides): real book covers are 1.5 - 1.6
+
+
+def cover_ratio774(data):
+    sz = image_size742(data) or (1, 0)
+    return sz[1] / max(sz[0], 1)
+
+
+def look_alike776(a, b):
+    """The same picture for the eye, also where dhash is unsure (large even areas: 'A Scanner Darkly'): grey 32 x 48 thumbnails correlate."""
+    try:
+        import io
+        from PIL import Image
+        v = [list(Image.open(io.BytesIO(x)).convert('L').resize((32, 48)).getdata()) for x in (a, b)]
+    except Exception: return False
+    v = [[p - sum(x) / len(x) for p in x] for x in v]; n = (sum(p * p for p in v[0]) * sum(p * p for p in v[1])) ** 0.5
+    return n > 0 and sum(p * q for p, q in zip(*v)) / n >= 0.93
+
+
 def cover_good765(data): return bool(data) and not cover_format765(data) and not text_like750(data)
 
 
@@ -2639,8 +2658,10 @@ def editions766(hid):
     return _EDS766[hid]
 
 
-def best_cover765(em, hid, bad=lambda d_: False):
-    """The best right-format cover of the SURE book -> (bytes, source) or (None, ''). bad(data): the picture must not be this one."""
+def best_cover765(em, hid, bad=lambda d_: False, like=None):
+    """The best right-format cover of the SURE book -> (bytes, source) or (None, ''). bad(data): the picture must not be this one.
+    F776 like: the present cover, right book but small / cut off - the SAME design in a better version goes first ('After the Funeral': Apple's
+    first hit was a cheap reprint, the right design lay on Hardcover with 1734 px)"""
     lang = lang_of(em.get('language')); eds = []
     if hid:
         d_ = editions766(int(hid))
@@ -2650,15 +2671,30 @@ def best_cover765(em, hid, bad=lambda d_: False):
     # the edition shows the e-book's title, in its language; without a language the ISBN group (or, for Kindle, the title alone) decides
     fits = lambda e: edition_title_fits767(e, em) and grp(e) is not False and (el(e) == lang or (not el(e) and (grp(e) or str(e.get('asin') or '').startswith('B0'))))
     small = None
-    for e in [e for e in eds if fits(e) and e.get('reading_format_id') in (4, None)][:4]:
-        c_ = amazon_cover765(e.get('asin'))
+    good = lambda c: bool(c) and cover_good765(c) and not bad(c)
+    kin_ = [amazon_cover765(e.get('asin')) for e in [e for e in eds if fits(e) and e.get('reading_format_id') in (4, None)][:4]]
+    big_ = sorted([e['image'] for e in eds if fits(e) and (e.get('image') or {}).get('url') and (e['image'].get('height') or 0) >= LOWRES766
+                   and RATIO765[0] <= e['image']['height'] / max(e['image'].get('width') or 1, 1) <= RATIO765[1]], key=lambda i: -min(i['height'], 1600))[:4]
+    if like:
+        for c_ in kin_:
+            if good(c_) and image_size742(c_)[1] >= 800 and same_picture763(c_, like): return c_, 'Kindle (Amazon)'
+        for i in big_:
+            c_ = (_candidate_ok750(i['url']) or (0, None))[1]
+            if good(c_) and same_picture763(c_, like): return c_, 'Hardcover edition'
+    for c_ in kin_:
         if c_ and cover_good765(c_) and not bad(c_):
             if image_size742(c_)[1] >= 800: return c_, 'Kindle (Amazon)'
             small = small or (c_, 'Kindle (Amazon, 500 px)')
     authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
     try: ap = apple_cover750(em.get('title'), authors, lang)
     except Exception: ap = None
-    if ap and cover_good765(ap[1]) and not bad(ap[1]): return ap[1], 'Apple Books'
+    if ap and good(ap[1]):
+        # several shop entries for one title = reprints among them: a large cover of a known edition is surer
+        if len(apple_hits770(em.get('title'), authors, lang)) > 1 and not (like and same_picture763(ap[1], like)):
+            for i in big_:
+                c_ = (_candidate_ok750(i['url']) or (0, None))[1]
+                if good(c_): return c_, 'Hardcover edition'
+        return ap[1], 'Apple Books'
     im_ = [(e['image'], e) for e in eds if fits(e) and (e.get('image') or {}).get('url')]
     im_ = [(i, e) for i, e in im_ if RATIO765[0] <= (i.get('height') or 0) / max(i.get('width') or 1, 1) <= RATIO765[1] and (i.get('height') or 0) >= 500]
     for i, e in sorted(im_, key=lambda x: -(min(x[0].get('height') or 0, 1600)))[:3]:
@@ -2689,7 +2725,7 @@ def cover_check763(lid, it, dry, st, new=False):
     fine = lambda d_: bool(d_) and not cover_bad750(d_) and not (cur and same_picture763(d_, cur))
     if fine(own) and (not ent or (ent['code'] in ('WRONG', 'AUDIO', 'SQUARE') and not cover_format765(own))): return put(own, "the e-book file's own cover")
     if not ent: return None
-    c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(cur and same_picture763(d_, cur)))
+    c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(cur and (same_picture763(d_, cur) or look_alike776(d_, cur))))
     if c_: return put(c_, src_)
     if fine(own) or (own and ent['code'] in ('WRONG', 'AUDIO', 'SQUARE') and cover_format765(own) in ('', 'tiny') and (image_size742(own) or (0, 0))[1] >= 350 and not (cur and same_picture763(own, cur))):
         return put(own, "the e-book file's own cover")
@@ -2719,7 +2755,7 @@ def cover_step742(lid, it, dry, st):
             rb = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
             if rb.status_code != 200: return False
             sz_ = image_size742(rb.content) or (0, 0)
-            why_ = cover_bad750(rb.content) or cover_format765(rb.content) or ('audiobook artwork' if len(cv_) > 2 else '') or ('low resolution' if sz_[1] < LOWRES766 else '')
+            why_ = cover_bad750(rb.content) or cover_format765(rb.content) or ('audiobook artwork' if len(cv_) > 2 else '') or ('low resolution' if sz_[1] < LOWRES766 else '') or ('slightly cut off' if cover_ratio774(rb.content) < SQUAT774 else '')
             soft_ = why_ and not cover_bad750(rb.content)  # only the format / size is wrong: a found cover must be the right format; else it stays
             if not why_ or why_ == 'unreadable': return False  # a decent cover stays (never swapped for resolution alone)
         except Exception: return False
@@ -2728,7 +2764,10 @@ def cover_step742(lid, it, dry, st):
     if {'lock_all', 'lock_cover'} & locks: return False
     got, src = None, ''
     c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(has_ and (why_ == 'text-like' and same_picture763(d_, rb.content)
-                              or why_ in ('low resolution', 'tiny') and (image_size742(d_) or (0, 0))[1] < 1.3 * sz_[1])))
+                              or why_ in ('low resolution', 'tiny') and (image_size742(d_) or (0, 0))[1] < 1.3 * sz_[1]
+                              # a slightly squat cover only gives way to one in the full book format that is about as large
+                              or why_ == 'slightly cut off' and (cover_ratio774(d_) < SQUAT774 or (image_size742(d_) or (0, 0))[1] < 0.85 * sz_[1]))),
+                              like=rb.content if has_ and soft_ and why_ != 'audiobook artwork' else None)
     if c_:
         logging.info(f"   📕 '{em.get('title')}': {why_} cover -> {src_} cover"); st['cover'] = st.get('cover', 0) + 1; st[f'cover {src_}'] = st.get(f'cover {src_}', 0) + 1
         ok_ = set_cover_bytes750(iid, key, em.get('title'), c_, COVER_SOURCE742, has_) and not dry

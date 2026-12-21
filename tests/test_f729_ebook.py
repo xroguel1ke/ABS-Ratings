@@ -988,7 +988,7 @@ def test_f760_waits_for_the_minute_limit(monkeypatch):
         if len(calls) < 3: raise A.SourceBlockedException('HTTP 429')
         return {'x': 1}
     monkeypatch.setattr(A, 'hc_query', q); monkeypatch.setattr(E.time, 'sleep', naps.append)
-    monkeypatch.setitem(A.HC_STATE, 'disabled', None); E._HCF760.update(failed=False, row=0)
+    monkeypatch.setitem(A.HC_STATE, 'disabled', None); E._HCF760.update(failed=False, row=0, last=0)
     assert E.hc_ask760('q') == {'x': 1} and naps == [60, 60] and not E._HCF760['failed'] and not A.HC_STATE['disabled']
     monkeypatch.setattr(A, 'hc_query', lambda *a, **k: None)
     assert E.hc_ask760('q') is None and E._HCF760['failed']                                 # no answer: the book stays open
@@ -1197,3 +1197,39 @@ def test_f772_goodreads_of_the_twin(monkeypatch):
     g = E.twin_goodreads772
     assert g({'Hardcover': 1}, {'Goodreads': 4.1, 'Audible': 4.8}, 'English', 'English') == {'Goodreads': 4.1}     # never Audible's
     assert g({'Goodreads': 3}, {'Goodreads': 4}, 'English', 'English') == {} and g({}, {'Audible': 5}, 'English', 'English') == {} and g({}, {'Goodreads': 4}, 'German', 'English') == {}
+
+
+def test_f774_slightly_cut_off(monkeypatch):
+    cur, asked = {'d': _png765(800, 1113)}, []
+    monkeypatch.setattr(E, 'text_like750', lambda d: False); monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': {'title': 'X', 'authors': [{'name': 'A B'}]}, 'tags': []}})
+    monkeypatch.setattr(E, '_CVSTATE765', {}); monkeypatch.setattr(E, '_AUDIO_BY750', {}); monkeypatch.setattr(A, 'HC_CACHE', {})
+    class R:
+        status_code = 200
+        def __init__(self): self.content = cur['d']
+    monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda self, *a, **k: R()})())
+    monkeypatch.setattr(E, 'best_cover765', lambda em, h, bad=None, like=None: (asked.append([bad(_png765(667, 1000)), bad(_png765(800, 1113)), bad(_png765(400, 620))]) or (None, '')))
+    it = {'id': 'i', 'media': {'coverPath': 'c'}}
+    assert E.cover_step742('L', it, False, {}) is False and asked == [[False, True, True]]    # only the full format, about as large
+    cur['d'] = _png765(1000, 1500); E._CVSTATE765.clear(); assert E.cover_step742('L', it, False, {}) is False and len(asked) == 1   # 1.5: fine, no search
+
+
+def test_f776_same_design_first(monkeypatch):
+    now, same, other, reprint = _png765(600, 800), _png765(1151, 1734), _png765(1000, 1500), _png765(1500, 2250); pics = {'same': same, 'other': other}
+    monkeypatch.setattr(E, 'text_like750', lambda d: False); monkeypatch.setattr(E, 'same_picture763', lambda a, b, limit=48: {a, b} == {now, same})
+    ed = lambda n, w, h: {'title': 'X', 'reading_format_id': 1, 'language': {'language': 'English'}, 'image': {'url': n, 'width': w, 'height': h}}
+    eds = [ed('other', 1000, 1500), ed('same', 1151, 1734)]
+    monkeypatch.setattr(E, 'editions766', lambda h: {'editions': eds}); monkeypatch.setattr(E, 'edition_title_fits767', lambda e, em: True)
+    monkeypatch.setattr(E, '_candidate_ok750', lambda u: (1, pics[u])); monkeypatch.setattr(E, 'apple_cover750', lambda *a: ('u', reprint)); hits = [1, 2]
+    monkeypatch.setattr(E, 'apple_hits770', lambda *a, **k: hits); em = {'title': 'X', 'language': 'English', 'authors': [{'name': 'A B'}]}
+    assert E.best_cover765(em, 5, like=now) == (same, 'Hardcover edition')              # the same design, larger
+    eds.pop(); assert E.best_cover765(em, 5, like=now) == (other, 'Hardcover edition')  # reprints in the shop: the known edition
+    hits.pop(); assert E.best_cover765(em, 5, like=now) == (reprint, 'Apple Books')     # one shop entry: the publisher's
+
+
+def test_f776_look_alike():
+    import io, pytest; pytest.importorskip("PIL")
+    from PIL import Image
+    def pic(size, flip=False, noise=0):
+        im = Image.new('L', (64, 96)); im.putdata([(255 - v if flip else v) for y in range(96) for x in range(64) for v in [min(255, 2 * y + (60 if 20 < x < 50 and y < 40 else 0) + (x * y % 7) * noise)]])
+        b = io.BytesIO(); im.resize(size).save(b, 'PNG'); return b.getvalue()
+    assert E.look_alike776(pic((300, 450)), pic((640, 960), noise=2)) and not E.look_alike776(pic((300, 450)), pic((300, 450), flip=True)) and not E.look_alike776(b'x', b'y')
