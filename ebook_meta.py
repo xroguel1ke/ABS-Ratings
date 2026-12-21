@@ -975,7 +975,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
         if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
     _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F758: before the fault check (twin-aware folder test)
-    _EB_ISBN755.clear(); _REVIEW755.clear(); _CHECKED755.clear()
+    _EB_ISBN755.clear(); _REVIEW755.clear(); _CHECKED755.clear(); _EB_INFO792.clear(); _EB_TEXT792.clear()
     global _CVSTATE765
     _CVSTATE765 = state
     _PUB_NAMES761.clear(); pn_ = {}
@@ -1039,6 +1039,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if k_ not in _SER_GENRES761: _SER_GENRES761[k_] = v_
     _EB_NAMES741.clear()
     for l_, it_ in all_:
+        k9_ = f"{l_}_{it_['id']}"; m9_ = (it_.get('media') or {}).get('metadata') or {}; _EB_INFO792[k9_] = m9_.get('title') or ''
+        if t9_ := text_key792(m9_.get('description')): _EB_TEXT792.setdefault((l_, t9_), set()).add(k9_)
         if i_ := isbn13_755(((it_.get('media') or {}).get('metadata') or {}).get('isbn')): _EB_ISBN755.setdefault(i_, set()).add(f"{l_}_{it_['id']}")
     for l_, it_ in all_:
         for sn, _ in A.split_series_name(((it_.get('media') or {}).get('metadata') or {}).get('seriesName'), lib_series_names732(l_)):
@@ -1146,6 +1148,13 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     if not new_only:
         try: series_spelling788([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 Series spelling failed ({type(e).__name__}: {e})")
+        try: spelling_pass790([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
+        except Exception as e: logging.warning(f"   📚 Publisher / narrator spelling failed ({type(e).__name__}: {e})")
+        if not dry and not A.DRY_RUN:
+            try:  # F796: the full field check of what ABS holds now
+                import stock_check
+                stock_check.run(A, sys.modules[__name__], [(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], set(A.LIBRARY_IDS), os.path.join(A.SCRIPT_DIR, stock_check.FILE))
+            except Exception as e: logging.warning(f"🔎 Full check failed ({type(e).__name__}: {e})")
     logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")
     return st
 
@@ -1157,7 +1166,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
 # publisher (never the audiobook publisher). Field scan of 4,857 e-books: 876 without publisher, 117 with an audio publisher, 456 without
 # ISBN, 7 broken ISBNs ('0000000000000', 'urn:isbn:...'), 164 without description (46 of them: the twin's text minus its recording
 # sentences), 12 'Listen to ...' / 'With Ray Porter narrating' sentences, 5 descriptions in another language than the book.
-ISBN_VERSION755 = 761  # state 'iv': the F755 ISBN / publisher / description-language step ran
+ISBN_VERSION755 = 792  # state 'iv': the F755 ISBN / publisher / description-language step ran
 # Description (two A3 checks, 2026-12-21): cutting single sentences out of the audiobook text left fragments and lost plot (37 of 100
 # wrong); a broad word list ('listener', 'narrator', 'voices') also hit plots ('changed class to Listener', the novel's narrator) and
 # truncated / junk OPF texts slipped in (12 of 61). Now: WHOLE texts only, a CLEAR audio signal decides (RE_AUDIO755), every candidate
@@ -1297,6 +1306,19 @@ def sub_series761(sub, series):
     return False
 
 
+RE_TAIL790 = re.compile(r"(?i)\s*(?:\[(?:complete|completed|finished)\]|:\s*a (?:novel|novella|thriller))\s*$")
+_GENRE790 = set('a an epic slice of life progression fantasy litrpg gamelit isekai cultivation cozy cosy adventure system apocalypse dungeon core portal romantasy and'.split())
+
+
+def title_tail790(t):
+    """F790: 'Malibu Rising: A Novel', '... Volume 13 [Complete]' -> cut; 'Flockbound: A Slice of Life, Progression Fantasy' -> the tail (genre
+    words only, two or more) is the subtitle."""
+    if (c := RE_TAIL790.sub('', t)) != t: return c
+    h, sep, tail = t.rpartition(': ')
+    ws = re.findall(r'[a-z]+', tail.lower())
+    return (h, tail) if sep and len(ws) >= 3 and set(ws) <= _GENRE790 and {'fantasy', 'litrpg', 'gamelit', 'adventure', 'progression'} & set(ws) else t
+
+
 def title_rules755(title, series, authors=(), lang=None, subtitle=''):
     """The audiobook library's Audible-independent title / subtitle rules on an e-book -> ({'title': .., 'subtitle': ..} changes, reasons).
     series: [(name, sequence)]. A tagline / genre tail moves to an EMPTY subtitle only (never over a real one); a cut that would leave
@@ -1342,11 +1364,14 @@ def title_rules755(title, series, authors=(), lang=None, subtitle=''):
         step('own volume bracket', lambda: A.own_vol_mid655(t, ser))
         step('own series tail', lambda: A.title_series_tail(t, ser))
         step('zero-padded number', lambda: A.unpad_title_number(t, ser))
+        # F797 ('Judicator Jane 08', #8): at the end of the title no volume word is needed when it is the book's own number
+        step('zero-padded number', lambda: re.sub(r'(?<=[^\W\d])\s+0+(\d{1,2})$', lambda m: ' ' + m.group(1) if any(num(x['sequence']) == m.group(1) for x in ser) else m.group(0), t))
     step('title twice', lambda: A.dup_head656(t))
     step('KDP keyword title', lambda: A.pipe_title656(t))
     step('capitals', lambda: A.caps_title654(t, l_))
     step('credit / format junk', lambda: A.title_junk667(t, au, ser, l_))
     step('genre tagline', lambda: A.title_tagline579(t, ser))
+    step('title tail', lambda: title_tail790(t))
     up = {}
     if t != t0: up['title'] = t
     if s != s0: up['subtitle'] = s
@@ -1471,6 +1496,22 @@ def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, t
     return up, why
 
 
+_EB_INFO792 = {}  # e-book item key -> title (run_task)
+_EB_TEXT792 = {}  # (library, start of the description) -> set of e-book item keys
+
+
+def text_key792(d):
+    t = re.sub(r'\W+', '', A._plain_text(A.strip_rating_block(d or ''))).lower()[:260]
+    return t if len(t) >= 80 else ''
+
+
+def others792(keys, key, title):
+    """The other books among these item keys: same library not needed, but a really different title ('Legion: The Many Lives ...' is the same)."""
+    k = lambda t: re.sub(r'\W+', '', fold(t))
+    return sorted(_EB_INFO792[x] for x in keys if x != key and _EB_INFO792.get(x) and not (k(_EB_INFO792[x]) in k(title) and same_volume767(title, _EB_INFO792[x])
+                  or k(title) in k(_EB_INFO792[x]) and same_volume767(title, _EB_INFO792[x])))
+
+
 _EB_ISBN755 = {}  # ISBN-13 -> set of e-book item keys (filled by run_task: no second e-book gets the same ISBN)
 _REVIEW755 = {}   # key -> {title, reason} found in this run (ebook_review.json)
 _CHECKED755 = set()  # 'key|kind' judged in this run (their old review entry is replaced)
@@ -1520,6 +1561,9 @@ def twin_goodreads772(cur_d, twin_d, lang, twin_lang):
     return {'Goodreads': b['Goodreads']}
 
 
+RE_UPLOAD792 = re.compile(r'(?i)^\W*(?:upped|uploaded|scanned|converted|ripped) by\b[^.]{0,60}\W*$')
+
+
 def isbn_pub_step755(lid, it, dry, st, fails=0):
     """F755 for one e-book: ISBN + publisher (isbn_pub755) and the description (desc_choice755). Hardcover's editions of the SURE book (the
     e-book's Hardcover id from hc_step) - no id: no ISBN search, only the local repairs. -> False when Hardcover could not be asked."""
@@ -1550,6 +1594,12 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
     twm = ((tw[1].get('media') or {}).get('metadata') or {}) if tw else {}
     taken = lambda i_: bool(_EB_ISBN755.get(i_, set()) - {key})
     up, why = isbn_pub755(em.get('isbn'), em.get('publisher'), eds, lang, taken, own, twm.get('isbn'), hid, em.get('title'))
+    # F792 (full check 2026-12-21: one ISBN on 'The Books of Earthsea' AND 'The Fifth Elephant'): a number two books carry stays only on the
+    # one whose Hardcover editions name it
+    if cur and 'isbn' not in up and hc_ok and (oth_ := others792(_EB_ISBN755.get(cur, set()), key, em.get('title'))) \
+       and not any(cur in (isbn13_755(e.get('isbn_13')), isbn13_755(e.get('isbn_10'))) for e in eds or []):
+        up['isbn'] = ''; why.append(f"ISBN {cur} removed: also on '{oth_[0]}', and Hardcover does not know it for this book")
+    if (as_ := str(em.get('asin') or '').strip()) and not re.fullmatch(r'(?i)B0[A-Z0-9]{8}|\d{9}[\dX]', as_): up['asin'] = ''; why.append(f"'{as_[:12]}...' is no ASIN")
     # the description: whole texts only (desc_choice755); the file's own OPF text is read only when the current text is not clean
     if 'lock_description' not in locks:
         cur_d = em.get('description') or ''
@@ -1563,6 +1613,14 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
                 nd_, dwhy, rev = desc_choice755(cur_d, lang, ap_, hdesc, twm.get('description') or '')
         finally: _NARR755['rx'] = None
         review758(key, 'description', None)
+        pt_ = A._plain_text(A.strip_rating_block(cur_d))
+        if not nd_ and pt_ and (RE_UPLOAD792.search(pt_) or _letters755(pt_) < 15):  # F792: '3', 'upped by @...': nothing is better than that
+            up['description'] = A.build_description('', {}, {k: v for k, v in A.parse_rating_block(cur_d).items() if k in ('Hardcover', 'Goodreads')}); why.append('junk description removed')
+        # F792: the same text on two volumes ('The Wandering Inn' 3-7): Hardcover's own text of this book, when it is another one
+        elif not nd_ and (tk_ := text_key792(cur_d)) and others792(_EB_TEXT792.get((lid, tk_), set()), key, em.get('title')):
+            hd_, hk_ = desc_choice755('', lang, '', hdesc, '')[0], text_key792(hdesc)
+            if hd_ and hk_ and hk_ != tk_ and not _EB_TEXT792.get((lid, hk_), set()) - {key}: nd_, dwhy = hd_, "description of another volume -> Hardcover's text"; _EB_TEXT792.setdefault((lid, hk_), set()).add(key)
+            else: rev = 'the same description stands on another volume; no text of its own found'
         gr_ = {}
         if tw and twm:
             ab_ = {'title': twm.get('title'), 'subtitle': twm.get('subtitle'), 'language': twm.get('language'), 'authors': [{'name': a} for a in author_list732(twm.get('authorName'))],
@@ -1920,6 +1978,38 @@ def series_spelling788(stock, st, dry=False):
     return n_
 
 
+def spelling_pass790(stock, st, dry=False):
+    """F790: the spelling map from all libraries, then every book whose publisher / narrator is written differently. -> number of books."""
+    from collections import Counter
+    import abs_series as S
+    val = {'publisher': Counter(), 'narrators': Counter()}
+    md = lambda it: (it.get('media') or {}).get('metadata') or {}
+    for _, it in stock:
+        if md(it).get('publisher'): val['publisher'][md(it)['publisher']] += 1
+        for n in str(md(it).get('narratorName') or '').split(', '):
+            if n: val['narrators'][n] += 1
+    m = S.spellings790(val, A.rw_json(A.SPELL790_FILE, track=False) if os.path.exists(A.SPELL790_FILE) else None)
+    if not dry and not A.DRY_RUN: A.rw_json(A.SPELL790_FILE, m)
+    done = 0
+    for lid, it in stock:
+        ns = [n for n in str(md(it).get('narratorName') or '').split(', ') if n]
+        want = S.apply_spellings790({'publisher': md(it).get('publisher'), 'narrators': ns}, m)
+        fields = [f for f, c in (('publisher', md(it).get('publisher')), ('narrators', ns)) if want.get(f) != c]
+        sub_ = md(it).get('subtitle') and lid in A.LIBRARY_IDS and sub_series761(md(it)['subtitle'], [{'name': n} for n, _ in A.split_series_name(md(it).get('seriesName'), lib_series_names732(lid))])  # F791
+        ti_ = S.small_words795(md(it).get('title')) if A.map_language(md(it).get('language') or '') == 'English' else md(it).get('title')  # F795
+        if not fields and not sub_ and ti_ == md(it).get('title'): continue
+        key = f"{lid}_{it['id']}"
+        if dry: done += 1; logging.info(f"   📚 '{md(it).get('title')}': " + (f"subtitle '{md(it)['subtitle']}' removed " if sub_ else '') + (f"title -> '{ti_}' " if ti_ != md(it).get('title') else '') + ', '.join(f"{f} {md(it).get('publisher') if f == 'publisher' else ns} -> {want[f]}" for f in fields)); continue
+        f_ = full(it['id']); em = f_['media']['metadata']; tags = S.expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+        cur = {f: em.get(f) for f in fields if f'lock_{f}' not in tags and f not in (A.MANUAL_FIELDS.get(key) or {}) and em.get(f)}
+        up = {f: v for f, v in S.apply_spellings790(cur, m).items() if v != cur[f]}
+        if sub_ and em.get('subtitle') and not {'lock_subtitle', 'lock_title'} & tags and 'subtitle' not in (A.MANUAL_FIELDS.get(key) or {}): up['subtitle'] = ''
+        if 'lock_title' not in tags and 'title' not in (A.MANUAL_FIELDS.get(key) or {}) and em.get('title') == md(it).get('title') != ti_: up['title'] = ti_
+        if up and A.abs_update(it['id'], key, em.get('title'), up, em, 'spelling790'): done += 1
+    if done: st['spelling'] = done; logging.info(f"   📚 Publisher / narrator spelling: {done} books")
+    return done
+
+
 def _rename788(lid, obj, new, journal_old):
     try: r = A.abs_session.patch(f"{A.ABS_URL}/api/series/{obj['id']}", json={'name': new}, timeout=60); ok = r.status_code == 200 and (r.json() or {}).get('name') == new
     except Exception as e: ok = False; logging.info(f"   📚 Series '{obj['name']}': not renamed ({type(e).__name__})")
@@ -1959,7 +2049,7 @@ FIELDS_SOURCE733 = 'ebook_fields733'
 FIELDS_VERSION733 = 733
 RE_BAD_TITLE733 = re.compile(r'(?i)^\(eng\)|microsoft word|\.(?:epub|mobi|azw3?|pdf|rtf|docx?)\b|^cr!|\(v\d[\d.]*\)|\((?:retail|mobi|epub)\)|'
                              r'\(\d{10,13}\)|\s[a-z]{2,4}-\d{1,3}$|\((?:[a-z0-9-]+\.)+(?:cc|com|org|net|ru)\)|\s/\s*ebook\b|\sebook$|'
-                             r'[a-z0-9]_[a-z0-9]|^\d+\)\s|^\d{1,3}(?:\.\d+)?\s*-\s+(?=\S)|#\d+\s*-\s|\s\d{2}\s+-\s|^\[[^\]]{2,60}\]\s*-\s')  # '8 - Monster ...', 'Shannara Saga #13 - Heritage 01 - '
+                             r'[a-z0-9]_[a-z0-9]|^\d+\)\s|,\s*#\d+$|^\d{1,3}(?:\.\d+)?\s*-\s+(?=\S)|#\d+\s*-\s|\s\d{2}\s+-\s|^\[[^\]]{2,60}\]\s*-\s')  # '8 - Monster ...', 'Shannara Saga #13 - Heritage 01 - '
 RE_BAD_AUTHOR733 = re.compile(r'(?i)@|\belib\b|^(?:star wars|warhammer[\w ]*|lucasfilm[\w ]*)$|\.(?:cc|com|net|org)\b|microsoft word|authors?_sort|^<?unknown>?$|\(v\d|\[[^\]]*\]|calibre|'
                               r'\(\d{4}\)|\(mobi\)|^star wars$')
 
@@ -2135,7 +2225,7 @@ def _fields_all733(title, authors, year, series, it, language=False, genres=None
     up2, why2 = polish736(up.get('title', title), year, series, it, ref)
     if 'title' in up2: up['title'] = up2.pop('title')
     up.update(up2)
-    if language is not False and (l_ := language751(language, it.get('id'))):  # F751
+    if language is not False and (l_ := language751(language, it.get('id'), title, desc)):  # F751
         up['language'] = l_; why2 = why2 + [f"language '{language}' -> '{l_}'"]
     if genres is not None and (g_ := [x for x in ebook_genres752(genres) if not A.genre_blocked756(x, it.get('libraryId'))]) != list(genres) and (g_ or genres):  # F752: audiobook vocabulary, no doubles; F756
         up['genres'] = g_; why2 = why2 + [f"genres {list(genres)[:6]} -> {g_}"]
@@ -2161,6 +2251,11 @@ def fields_step733(lid, it, dry, st):
     up, why = _fields_all733(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], em.get('publishedYear'),
                              [(s.get('name'), str(s.get('sequence') or '')) for s in em.get('series') or [] if s.get('name')], it, em.get('language'), em.get('genres'), em.get('description'),
                              None if {'lock_title', 'lock_subtitle'} & locks else (em.get('subtitle') or ''))  # F755: the pair moves together or not at all
+    # F797: a clean title that is exactly the audiobook's is right - the folder's form ('The Archer of Beast Woods' for 'The Faraway Paladin:
+    # Volume 2') was written and taken back by the twin step in every run
+    tw_ = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
+    if 'title' in up and tw_ and em.get('title') == ((tw_[1].get('media') or {}).get('metadata') or {}).get('title') and not RE_BAD_TITLE733.search(em.get('title') or ''):
+        up = {k: v for k, v in up.items() if k not in ('title', 'subtitle')}
     up = {k: v for k, v in up.items() if f"lock_{k}" not in locks and not (k == 'publishedYear' and 'lock_year' in locks)}
     if not up: return False
     logging.info(f"   📕 '{em.get('title')}': {'; '.join(why)}")
@@ -3046,9 +3141,20 @@ def text_language751(iid):
     return out
 
 
-def language751(lang, iid):
+def language_doubt794(lang, title, desc):
+    """F794 (full check 2026-12-21: 'The Burning Bridge' and 'His Dark Materials' stood as German, their text is English; 'Eragon II - Der
+    Auftrag des Ältesten' as English): the description's clear language, or the title's when there is no text, is not the field's."""
+    d_ = A.text_language(A._plain_text(A.strip_rating_block(desc or '')))
+    if d_: return d_ in ('English', 'German') and d_ != lang
+    w_ = set(re.findall(r'[a-zäöüß]+', str(title or '').lower())); de_, en_ = len(w_ & A._DE_TITLE_WORDS680 - {'die', 'an', 'in'}), len(w_ & A._EN_TITLE_WORDS680 - {'die', 'an', 'in', 'a'})
+    return (de_ > 0 and not en_ and lang == 'English') or (en_ > 0 and not de_ and lang == 'German')
+
+
+def language751(lang, iid, title='', desc=''):
     """-> 'English' / 'German' for the field, or None (leave it)."""
     m_ = A.map_language(lang) if lang else None
+    if m_ in ('English', 'German') and iid and language_doubt794(m_, title, desc) and (t_ := text_language751(iid)) in ('English', 'German'):
+        return t_ if t_ != lang else None  # F794: in doubt the book's text decides
     if m_ in ('English', 'German'): return m_ if lang != m_ else None
     t_ = text_language751(iid) if iid else ''
     # the text decides; a real other language keeps its English name ('Spanish'), never a code

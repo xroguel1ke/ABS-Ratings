@@ -1,0 +1,37 @@
+import os, sys, json
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import abs_ratings as A, ebook_meta as E, stock_check as C
+E.A = A
+TXT = 'The knight and the thief ride to the old tower, and in the night they find that the king of the north is not the man he was. '
+
+
+def book(i, t, au='Ann Lee', **k):
+    m = {'title': t, 'authorName': au, 'language': 'English', 'publisher': 'Tor', 'isbn': None, 'genres': ['Fantasy'], 'publishedYear': '2001', 'seriesName': '', 'narratorName': '', 'description': f'<p>{t} {i}. ' + TXT * 2 + '</p>', **k}
+    return {'id': i, 'media': {'metadata': m, 'coverPath': '/c.jpg'}}
+
+
+def _check(monkeypatch, au, eb):
+    monkeypatch.setattr(E, 'lib_series_names732', lambda l: None)
+    r = C.check(A, E, [('AU', b) for b in au] + [('EB', b) for b in eb], {'AU'}); return {k: [x[2] for x in v] for k, v in r.items() if v}
+
+
+def test_clean_books_have_no_finding(monkeypatch):
+    r = _check(monkeypatch, [book('1', 'Red Tower', narratorName='Bo Ray', seriesName='Tower #1', isbn='9780765325952')], [book('2', 'Red Tower', seriesName='Tower #1', isbn='9781250297792')])
+    assert not r, r
+
+
+def test_every_mistake_is_found(monkeypatch):
+    r = _check(monkeypatch, [book('1', 'Red Tower', narratorName='', seriesName='TOWER #1', publishedYear='1999')],
+               [book('2', 'Red Tower', seriesName='Tower #1.0', isbn='9781407035208'), book('3', 'Blue  Moon (retail)', isbn='9781407035208', publisher='TOR'), book('4', 'LOUD BOOK TITLE', isbn='1234567890', language='en', genres=[], publishedYear=''),
+                book('5', 'Silent', description='', publisher=''), book('6', 'Stars', description='<p>**Now** ' + TXT * 2 + '</p>', au='A.B. Cee'), book('7', 'Dunes', au='A. B. Cee', subtitle='Tower, Book 2', seriesName='Tower #2')])
+    for k in ('narrator_empty', 'series_spelling', 'series_number', 'pair_year', 'isbn_double', 'isbn_broken', 'title_junk', 'title_caps', 'publisher_spelling', 'language', 'genre_empty', 'year_empty', 'text_empty', 'publisher_empty', 'text_marks', 'author_double', 'subtitle_series'): assert k in r, k
+
+
+def test_run_writes_counts_and_names_growth(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(E, 'lib_series_names732', lambda l: None); p = str(tmp_path / 'c.json'); caplog.set_level('INFO')
+    C.run(A, E, [('EB', book('1', 'Red Tower'))], set(), p); C.run(A, E, [('EB', book('1', 'Red Tower')), ('EB', book('2', 'Silent', description=''))], set(), p)
+    d = json.load(open(p)); assert d['counts']['text_empty'] == 1 and d['before']['text_empty'] == 0 and d['examples']['text_empty'][0][2] == 'Silent' and '0 -> 1' in caplog.text
+
+
+def test_file_is_in_the_image():
+    assert 'stock_check.py' in open('Dockerfile').read()

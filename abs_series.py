@@ -7155,3 +7155,60 @@ def xl688_effective(mark, r, sibs, marks):
                 and k not in marks.get(f"{o['lib']}_{o['id']}", set()))
         if n >= need: keep.add(k)
     return mark - keep
+
+
+# ---------------------------------------------------------------- F790: one spelling per publisher and narrator (all libraries)
+# Full check 2026-12-21: 119 publishers in 2-6 spellings ('Studio Rouleau Inc' / 'STUDIO ROULEAU INC', 'Harper Voyager' / 'HarperVoyager'),
+# 2 narrators ('P. J. Ochlan' / 'P.J. Ochlan'). Same letters only (legal forms ignored) - 'Tor' and 'Tor Books' stay two. The map is a file:
+# abs_update, the one place for all writes, uses it too, so a scan does not bring Audible's capitals back.
+RE_LEGAL790 = re.compile(r'(?:[\s,]+(?:inc|llc|ltd|limited|gmbh|corp|corporation|pty|l\.?l\.?c|lp)\.?)+\s*$', re.I)
+
+
+def spell_key790(v):
+    import unicodedata
+    v = RE_LEGAL790.sub('', re.sub(r'[®™©]', '', str(v or '')).strip())
+    return re.sub(r'[^a-z0-9]', '', ''.join(c for c in unicodedata.normalize('NFKD', v) if not unicodedata.combining(c)).lower().replace('&', 'and'))
+
+
+def best_spelling790(counts):
+    """{spelling: books} -> the one to use: not in capitals, without a legal form, most books, with accents."""
+    caps = lambda n: any(len(w) > 3 and w.isupper() for w in re.findall(r'[^\W\d_]+', n)) or (n.isupper() and len(n) > 2 and any(not x.isupper() for x in counts))
+    return sorted(counts, key=lambda n: (caps(n), bool(RE_LEGAL790.search(n)), -counts[n], -sum(ord(c) > 127 and c.isalpha() for c in n), n))[0]
+
+
+def spellings790(values, old=None):
+    """{field: Counter of values} + the last map -> {field: {key: spelling}}: every key with two spellings now, and the old entries still used."""
+    out = {}
+    for f, cnt in values.items():
+        by = {}
+        for v, c in cnt.items():
+            if (k := spell_key790(v)) and len(k) > 2: by.setdefault(k, {})[v] = c
+        m = {k: v for k, v in ((old or {}).get(f) or {}).items() if k in by}
+        for k, vs in by.items():
+            if len(vs) > 1 and m.get(k) not in vs: m[k] = best_spelling790(vs)
+        out[f] = m
+    return out
+
+
+def apply_spellings790(updates, m):
+    """The metadata of one write with the known spellings (same object when nothing changes)."""
+    p = updates.get('publisher')
+    if isinstance(p, str) and p and (n := (m.get('publisher') or {}).get(spell_key790(p))) and n != p: updates = dict(updates, publisher=n)
+    ns = updates.get('narrators')
+    if isinstance(ns, list) and ns:
+        nn = list(dict.fromkeys((m.get('narrators') or {}).get(spell_key790(x), x) if isinstance(x, str) else x for x in ns))
+        if nn != ns: updates = dict(updates, narrators=nn)
+    return updates
+
+
+SMALL795 = {w.capitalize(): w for w in 'of the and to in a an for on at by or'.split()}
+
+
+def small_words795(title):
+    """F795 (full check 2026-12-21, 30 English titles as Audible writes them: 'Streets Of Laredo', 'This Is How You Lose The Time War'): small
+    words inside an English title are small. Not the first or last word, nothing after ':' (titles inside titles), a comma or a number."""
+    head, sep, tail = str(title or '').partition(':')
+    w = head.split(' ')
+    for i in range(1, len(w) - 1):
+        if w[i] in SMALL795 and re.search(r"[A-Za-z'\u2019]$", w[i - 1]): w[i] = SMALL795[w[i]]
+    return ' '.join(w) + sep + tail

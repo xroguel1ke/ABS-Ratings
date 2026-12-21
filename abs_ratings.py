@@ -3442,6 +3442,17 @@ def genre_blocked756(name, lib_id):
     return bool(k) and (k in GENRE_BLOCK_ALL756 or (k in GENRE_BLOCK_FICTION756 and library_fiction756(lib_id)))
 
 
+SPELL790_FILE = os.path.join(SCRIPT_DIR, 'spellings790.json')  # F790: {field: {key: spelling}}, written by the library pass (ebook_meta.spelling_pass790)
+_SPELL790 = {'mt': None, 'm': {}}
+
+
+def spell_map790():
+    try: mt_ = os.path.getmtime(SPELL790_FILE)
+    except OSError: return {}
+    if mt_ != _SPELL790['mt']: _SPELL790.update(mt=mt_, m=rw_json(SPELL790_FILE, track=False) or {})
+    return _SPELL790['m']
+
+
 def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=None, extra=None, written=None):
     # written: optional dict - filled with the fields really written (after the undo filters) (F201)
     """The only way this script writes metadata/tags to ABS. Journals every field (old -> new).
@@ -3489,6 +3500,23 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if isinstance(updates.get('genres'), list):
             from abs_series import genre_dups693 as _gd693
             if len(g693_ := _gd693(updates['genres'])) != len(updates['genres']): updates = dict(updates, genres=g693_)
+        if isinstance(updates.get('title'), str) and map_language(updates.get('language') or (old_meta or {}).get('language') or '') == 'English':
+            from abs_series import small_words795 as _sw795
+            if (t795_ := _sw795(updates['title'])) != updates['title']:
+                updates = dict(updates, title=t795_) if t795_ != (old_meta or {}).get('title') else {k_: v_ for k_, v_ in updates.items() if k_ != 'title'}
+                if not updates and tags is None: return True
+        if isinstance(updates.get('subtitle'), str) and updates['subtitle']:
+            # F791 (full check 2026-12-21, 'Bobiverse, Book 1', 'Codex Alera, Book 6'): a subtitle that only names the series is none
+            from ebook_meta import sub_series761 as _ss761
+            if _ss761(updates['subtitle'], [x_ for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)]):
+                updates = dict(updates, subtitle='') if (old_meta or {}).get('subtitle') else {k_: v_ for k_, v_ in updates.items() if k_ != 'subtitle'}
+                if not updates and tags is None: return True
+        if ('publisher' in updates or 'narrators' in updates) and (m790_ := spell_map790()):  # F790: one spelling per publisher / narrator
+            from abs_series import apply_spellings790 as _as790
+            updates = _as790(updates, m790_)
+            for f_ in ('publisher', 'narrators'):
+                if f_ in updates and (old_meta or {}).get(f_) and updates[f_] == (old_meta or {}).get(f_): updates = {k_: v_ for k_, v_ in updates.items() if k_ != f_}
+            if not updates and tags is None: return True
     if updates and key and not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
         # a change YOU undid (history / undo) is your decision: the script never writes the same value again (2026-11-09) - unless you apply it yourself
         journal_last(key, 'asin')
@@ -10944,6 +10972,23 @@ def _refresh_line(text, url=None):
     text = re.sub(rf'({RATING_ICON_PAT} )(\S+?) (\d+(?:\.\d+)?)(?= / 5)', lambda m_: f"{m_.group(1)}{moon_rating(r1(m_.group(3)))} {r1(m_.group(3))}", text)
     return '<br>'.join(relink_line(x_.strip(), url) for x_ in re.split(r'<br\s*/?>', text))
 
+RE_MOJIBAKE793 = re.compile(r'(?:[\u00c2-\u00f4][\u0080-\u00ff\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2013-\u203a\u20ac\u2122]{1,3})+')
+
+
+def clean_marks793(d):
+    """F793 (full check 2026-12-21, 60 descriptions): Markdown markers shown as text ('**This program is read by', '*** OVER A MILLION ***',
+    '*ELLE*') go, UTF-8 read as Windows-1252 is repaired ('Steinbeckâ€™s'). 'f***ing' and a lone '*' stay."""
+    if '*' in d:
+        d = re.sub(r'(?<![\w*])\*{2,3}(?!\*)|(?<!\*)\*{2,3}(?![\w*])', '', d)
+        d = re.sub(r'(?<![\w*])\*(?=\S)([^*<>\n]{1,80}?)(?<=\S)\*(?![\w*])', r'\1', d)
+    if re.search(r'â€|Ã[\u0080-\u00ff]', d):
+        def fix_(m):
+            try: return b''.join(c.encode('cp1252') if ord(c) > 255 else c.encode('latin-1') for c in m.group(0)).decode('utf-8')
+            except (UnicodeEncodeError, UnicodeDecodeError): return m.group(0)
+        d = RE_MOJIBAKE793.sub(fix_, d)
+    return d
+
+
 def build_description(current_desc, fresh, old, links=None):
     """fresh: {source: data from this run}, old: {source: text from the existing block} (kept if nothing new).
     Sources appear in RATING_ORDER. links (F637): {source: cached page URL} for recycled lines without a link (cached_rating_urls)."""
@@ -10974,6 +11019,7 @@ def build_description(current_desc, fresh, old, links=None):
     # text between tags, never in a URL or an abbreviation ('U.S.A.', 'e.g.')
     clean_d = re.sub(r'(?<=>)([^<]+)|^([^<]+)', lambda m_: re.sub(r'(?<=[a-z]{2}[.!?])(?=[A-Z][a-z]{2})', ' ', m_.group(0)) if not re.search(r'https?:|www\.', m_.group(0)) else m_.group(0), clean_d)
     clean_d = re.sub(r'(?is)<a\b[^>]*>(.*?)</a>', r'\1', clean_d)  # F364
+    clean_d = clean_marks793(clean_d)
     clean_d = re.sub(r'(?<=>)([^<]+)|^([^<]+)', lambda m_: re.sub(r'""+', '"', m_.group(0)), clean_d)  # F377: CSV-doubled quotes (21 books) - text only, never an attribute (class=""): no links ('adrift. So' auto-linked to adrift.so - Nothing but Brew Skies)
     clean_d = re.sub(r'(?<=[a-z,;])\s*<br\s*/?>\s*(?=[a-z])', ' ', clean_d)  # F364: a hard-wrapped source line ('But to <br />do so he must')
     clean_d = re.sub(r'(?:<br\s*/?>\s*){3,}', '<br><br>', clean_d, flags=re.I)  # 2026-11-16: Audible's '<br /><br /><br />' = an empty line too many
