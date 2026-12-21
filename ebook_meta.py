@@ -169,6 +169,7 @@ def ebook_updates(eb, ab, akey, journal):
 
 
 HC_SOURCE2 = 'ebook_hc725'
+HC_VERSION740 = 740  # state 'hv': the Hardcover step ran with the F740 match rules
 RE_JUNK_GENRE = re.compile(r'(?i)^(kindle|unread|to-read|ebook|e-book|general|fiction|nonfiction|non-fiction|adult|audiobooks?|\w+_\w+.*|.*;.*)$')
 
 
@@ -207,7 +208,8 @@ def hc_same_book(eb, hc):
     """The Hardcover book is this e-book: the tool's sure match (ISBN / close title + author), the volume numbers of the title agree with
     Hardcover's title / series position, no other series number."""
     title, authors = eb.get('title') or '', [x.get('name') for x in eb.get('authors') or [] if x.get('name')]
-    if not A.hc_sure_match(hc, title, authors) and not A.hc_sure_match(hc, core_title(title), authors) and not A.hc_sure_match(hc, clean_search_title(title), authors): return False, 'no sure match'
+    if not A.hc_sure_match(hc, title, authors) and not A.hc_sure_match(hc, core_title(title), authors) and not A.hc_sure_match(hc, clean_search_title(title), authors) \
+       and not _hc_sub_match740(eb, hc, title, authors): return False, 'no sure match'
     if authors and hc.get('authors') and not A.match_author(authors, ', '.join(hc.get('authors') or [])): return False, 'author differs'
     if re.search(r'(?i)\bweb\s*serial\b', str(hc.get('title') or '')) and not re.search(r'(?i)\bweb\s*serial\b', title): return False, 'Hardcover entry is the web serial'
     ROM_ = {'ii': 2, 'iii': 3, 'iv': 4, 'v': 5, 'vi': 6, 'vii': 7, 'viii': 8, 'ix': 9, 'x': 10, 'xi': 11, 'xii': 12, 'xiii': 13, 'xiv': 14, 'xv': 15}
@@ -448,7 +450,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             # skipped by an older check, or processed BEFORE the folder check existed (2026-12-20: The Hobbit 'Season of Storms' stayed
             # 'done' from the bulk pass): the OPF repair (F731) tries once
             mm_old_ = s_.get('mm') != MM_VERSION and (s_.get('mm') or folder_mismatch(it))
-            if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or now - s_.get('t', 0) > refresh_days * 86400000:
+            hc_old_ = s_.get('hv') != HC_VERSION740 and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id')  # F740: no Hardcover match yet - once more
+            if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or hc_old_ or now - s_.get('t', 0) > refresh_days * 86400000:
                 due.append((lid, it))
     if listed == set(lib_ids):  # wrong copies -> the chain's order list (review.json, export_review); only from complete listings
         ff_ = file_faults(all_, time.strftime('%Y-%m-%d %H:%M'))
@@ -507,7 +510,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1
         if not dry:
-            state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, **({'yp': True} if res == 'pending' else {})}
+            state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': HC_VERSION740, **({'yp': True} if res == 'pending' else {})}
             if n % 25 == 0: A.rw_json(state_file, state)
     done_ = {it['id'] for _, it in due}
     for lid, it in sweep_:
@@ -868,6 +871,7 @@ def strip_author733(t, author):
     t2 = re.sub(r'\s*\(\s*' + re.escape(str(author)) + r'\s*\)', '', t, flags=re.I).strip()
     if t2 != t: return t2
     if aw and len(tw) > len(aw) and fold(' '.join(tw[-len(aw):])).replace('.', ' ').split() == aw: return ' '.join(tw[:-len(aw)]).strip(' -:,')
+    if aw and len(tw) > len(aw) and fold(' '.join(tw[:len(aw)])).replace('.', ' ').split() == aw: return ' '.join(tw[len(aw):]).strip(' -:,')  # 'Tom Clancy Red Winter'
     return t
 
 
@@ -1180,3 +1184,18 @@ def _nums_ok739(eb, ab):
     tw_ = nums_(ab.get('title')) | nums_(ab.get('subtitle')) | {int(float(num(s.get('sequence')))) for s in ab.get('series') or []
                                                                  if re.fullmatch(r'\d+(?:\.\d+)?', num(s.get('sequence')))}
     return not (nums_(eb.get('title')) - tw_ - names_)
+
+
+def _hc_sub_match740(eb, hc, title, authors):
+    """F740 (review round 4, 142 'no sure match' in the catch-up log): Hardcover holds the full title with its subtitle ('Cosmology: A Very
+    Short Introduction', 'Livewired: The Inside Story...') or the e-book carries a series / author head ('Book of the Dead: Awakening',
+    'Tom Clancy Red Winter') - the same title core and the same author are a sure match."""
+    if not authors or not hc.get('authors') or not A.match_author(authors, ', '.join(hc.get('authors') or [])): return False
+    ht = core_title(hc.get('title'))
+    if not ht or len(ht) < 4: return False
+    cands = {core_title(title), core_title(strip_author733(title, authors[0]))}
+    if ':' in str(title or ''):
+        head, tail = str(title).split(':', 1)
+        if any(fold(head) == fold(s.get('name')) or series_key732(head) == series_key732(s.get('name')) for s in eb.get('series') or []):
+            cands.add(core_title(tail))
+    return ht in cands - {''}

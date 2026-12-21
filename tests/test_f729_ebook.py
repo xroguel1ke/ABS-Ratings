@@ -78,6 +78,7 @@ def test_run_task_due_selection(monkeypatch, tmp_path):
     monkeypatch.setattr(A, 'LIBRARY_IDS', ['AB'])
     monkeypatch.setattr(A, 'HARDCOVER_ENABLED', True)
     monkeypatch.setattr(A, 'HC_STATE', {})
+    monkeypatch.setattr(A, 'HC_CACHE', {f'EB_{i}': {'id': 1} for i in ('new', 'same', 'changed', 'old', 'yp')})  # F740: all have a Hardcover match
     st = E.run_task(A, ['EB'], sf, max_books=10, refresh_days=90)
     ids = {i for _, i in seen}
     assert ids == {'new', 'changed', 'old', 'yp'} and st['done'] == 4
@@ -421,3 +422,36 @@ def test_f739_series_number_conflict():
     ok, why = E.folder_twin_ok739(eb, ab)
     assert not ok and 'volume number' in why                 # -> F739b: the file's own title decides
     assert E.folder_twin_ok739(dict(eb, series=[{'name': 'Thrawn', 'sequence': '1'}]), ab)[0]
+
+
+def test_f740_hc_subtitle_match(monkeypatch):
+    monkeypatch.setattr(A, 'hc_sure_match', lambda *a, **k: False)
+    monkeypatch.setattr(A, 'match_author', lambda a, b: any(E.surname(x) in E.fold(b) for x in a))
+    monkeypatch.setattr(A, 'hc_foreign697', lambda *a: False)
+    hc = lambda t, a='Peter Coles': {'title': t, 'authors': [a], 'series': []}
+    eb_ = lambda t, a='Peter Coles', s=(): {'title': t, 'authors': [{'name': a}], 'series': [{'name': n, 'sequence': q} for n, q in s]}
+    assert E.hc_same_book(eb_('Cosmology'), hc('Cosmology: A Very Short Introduction'))[0]
+    assert not E.hc_same_book(eb_('Cosmology'), hc('Cosmology: A Very Short Introduction', 'Someone Else'))[0]
+    assert E.hc_same_book(eb_('Book of the Dead: Awakening', 'X Y', [('Book of the Dead', '1')]), hc('Awakening', 'X Y'))[0]
+    assert E.hc_same_book(eb_('Tom Clancy Red Winter', 'Tom Clancy'), hc('Red Winter', 'Tom Clancy'))[0]
+    assert not E.hc_same_book(eb_('Cosmos'), hc('Cosmology: A Very Short Introduction'))[0]
+
+
+def test_f740_no_hc_due_once(monkeypatch, tmp_path):
+    now = int(time.time() * 1000)
+    lib = [{'id': i, 'updatedAt': now - 10000, 'media': {'metadata': {'title': i}}, 'path': '/p/' + i} for i in ('hc', 'nohc', 'nohc_done')]
+    sf = str(tmp_path / 's.json')
+    A.rw_json(sf, {'hc': {'t': now}, 'nohc': {'t': now}, 'nohc_done': {'t': now, 'hv': E.HC_VERSION740}})
+    seen = []
+    monkeypatch.setattr(E, 'items', lambda lid: lib if lid == 'EB' else [])
+    monkeypatch.setattr(E, 'twin_step', lambda *a: None)
+    monkeypatch.setattr(E, 'series_step732', lambda *a: None)
+    monkeypatch.setattr(E, 'lib_series_names732', lambda lid: set())
+    monkeypatch.setattr(E, 'hc_step', lambda lid, iid, st: seen.append(iid))
+    monkeypatch.setattr(E, 'load_year_journal', lambda: {})
+    monkeypatch.setattr(A, 'LIBRARY_IDS', ['AB'])
+    monkeypatch.setattr(A, 'HARDCOVER_ENABLED', True)
+    monkeypatch.setattr(A, 'HC_STATE', {})
+    monkeypatch.setattr(A, 'HC_CACHE', {'EB_hc': {'id': 1}})
+    E.run_task(A, ['EB'], sf, max_books=10, refresh_days=90)
+    assert seen == ['nohc'] and A.rw_json(sf)['nohc'].get('hv') == E.HC_VERSION740
