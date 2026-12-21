@@ -368,3 +368,26 @@ def test_f738_title_only_series():
     assert f('Star Wars', [('Star Wars: The High Republic Phase II', '1')], 'A B/Star Wars - The High Republic Phase II/01 - Convergence') == \
         {'title': 'Convergence'}
     assert f('Threadbare Volume 3', [('Threadbare', '3')], 'A B/Threadbare/04 - Other Book') == {}       # the number must be the folder's
+
+
+def test_f739_folder_twin():
+    k = E.folder_key739
+    assert k('/books/audiobooks/Tad Williams/Otherland/01 - City of Golden Shadow {George Guidall}') == \
+        k('/data/media/books/ebooks/Tad Williams/Otherland/01 - City of Golden Shadow') is not None
+    assert k('/books/audiobooks/A B/X (2)') == k('/data/media/books/ebooks/A B/X')
+    assert k('/somewhere/else/x') is None
+    ab = {'(c)': 1}
+    by = {('__folder__', k('/data/media/books/ebooks/Tad Williams/Otherland/01 - City of Golden Shadow')): ('AB', ab)}
+    assert E._same_twin({'title': 'Otherland', 'authorName': 'Tad Williams'}, {}, by, {},
+                        '/data/media/books/ebooks/Tad Williams/Otherland/01 - City of Golden Shadow') == (('AB', ab), 'folder')
+    a = lambda n, lang='English': {'authors': [{'name': n}], 'language': lang}
+    assert E.folder_twin_ok739(a('Tad Williams'), a('Tad Williams'))[0]
+    assert not E.folder_twin_ok739(a('Tad Williams'), a('Someone Else'))[0]
+    assert not E.folder_twin_ok739(a('Tad Williams', 'German'), a('Tad Williams'))[0]
+    assert not E.folder_twin_ok739(dict(a('X Y'), title='Melody of Mana 5'), dict(a('X Y'), title='Melody of Mana', series=[{'name': 'Melody of Mana', 'sequence': '1'}]))[0]
+    assert E.folder_twin_ok739(dict(a('X Y'), title='Alicization Awakening'), dict(a('X Y'), title='Sword Art Online 17'))[0]
+    s_ = lambda n, q: [{'name': n, 'sequence': q}]
+    assert E._nums_ok739({'title': 'Warhammer 40k - Gaunt\'s Ghosts 12'}, {'title': 'Blood Pact', 'series': s_("Gaunt's Ghosts", '12')})
+    assert E._nums_ok739({'title': 'Fear the Sky (2014)'}, {'title': 'Fear the Sky', 'series': s_('The Fear Saga', '1')})
+    assert E._nums_ok739({'title': '12 Miles Below V: The Warlock'}, {'title': 'The Warlock', 'series': s_('12 Miles Below', '5')})
+    assert not E._nums_ok739({'title': 'Hell Difficulty Tutorial 7'}, {'title': 'Hell Difficulty Tutorial', 'series': s_('Hell Difficulty Tutorial', '1')})

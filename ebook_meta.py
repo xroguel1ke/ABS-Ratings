@@ -343,7 +343,19 @@ def repair_from_opf731(lid, it, dry):
     return True
 
 
+def folder_key739(path):
+    """F739: 'Author/Series/NN - Title' below the library folder, narrator braces / copy marks off - the same for an audiobook and the
+    e-book the chain put beside it. -> tuple or None."""
+    parts = str(path or '').rstrip('/').split('/')
+    root_ = next((i for i, p in enumerate(parts) if p in ('audiobooks', 'non_fiction_audiobooks', 'ebooks', 'non_fiction_books')), None)
+    if root_ is None or len(parts) - root_ < 3: return None
+    last = re.sub(r'\s*\(\d\)\s*$', '', re.sub(r'\s*\{[^}]*\}\s*$', '', parts[-1]))
+    return tuple(fold(p) for p in parts[root_ + 1:-1]) + (fold(last),)
+
+
 def _same_twin(m, audio, by_title, links, path):
+    # F739 (chain 2026-12-21: 'City of Golden Shadow' holds a file whose OPF says 'Otherland'): the audiobook in the SAME folder first
+    if (fk_ := folder_key739(path)) and (tw := by_title.get(('__folder__', fk_))): return tw, 'folder'
     tw = audio.get(links.get(path, '')); how = 'plan'
     if not tw:
         c_ = by_title.get((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), [])
@@ -361,6 +373,7 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
     ebf, abf = full(it['id']), full(ait['id'])
     em, am = ebf['media']['metadata'], abf['media']['metadata']
     ok, why = same_book(em, am)
+    if not ok and how == 'folder' and (ok2 := folder_twin_ok739(em, am))[0]: ok, why = ok2  # the chain's folder is the proof
     if not ok:
         logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken"); return False
     up, notes = ebook_updates(em, am, akey, journal)
@@ -458,6 +471,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"Audiobook library {alid}: listing failed ({type(e).__name__}) - no twins from it")
     for alid, it in audio.values():
         m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
+        if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
     links, journal = plan_links(), load_year_journal()
     from collections import Counter
     ctx732 = {'idx': audio_series_index732(list(audio.values())), 'by_title': by_title,
@@ -500,7 +514,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': OPF check failed ({type(e).__name__}: {e})")
         m = it['media']['metadata']; ser = A.split_series_name(m.get('seriesName'), lib_series_names732(lid))
         if ser:
-            tw = _same_twin(m, {}, by_title, {}, None)[0]
+            tw = _same_twin(m, {}, by_title, {}, it.get('path'))[0]
             tws = A.split_series_name(tw[1]['media']['metadata'].get('seriesName'), lib_series_names732(tw[0])) if tw else None
             if series_fix732(m.get('title'), author_list732(m.get('authorName')), ser, ctx732['idx'], ctx732['eb_counts'], tws, ctx732['only'])[0] is not None:
                 try: series_step732(lid, it, ctx732, dry, st)
@@ -770,7 +784,7 @@ def series_step732(lid, it, ctx, dry, st):
     if not series: return False
     tws = None
     unsure_ = False
-    tw = _same_twin({'title': em.get('title'), 'authorName': ', '.join(a.get('name') or '' for a in em.get('authors') or [])}, {}, ctx['by_title'], {}, None)[0]
+    tw = _same_twin({'title': em.get('title'), 'authorName': ', '.join(a.get('name') or '' for a in em.get('authors') or [])}, {}, ctx['by_title'], {}, it.get('path'))[0]
     if tw:
         am = full(tw[1]['id'])['media']['metadata']
         if same_book(em, am)[0]: tws = [(s.get('name'), str(s.get('sequence') or '')) for s in am.get('series') or [] if s.get('name')]
@@ -1134,3 +1148,26 @@ def hidden_swap738(lid, it, dry, st):
     ok_ = repair_from_opf731(lid, it, dry)
     if ok_: st['hidden_swap'] = st.get('hidden_swap', 0) + 1
     return ok_
+
+
+def folder_twin_ok739(eb, ab):
+    """The audiobook in the e-book's folder is its twin although the titles differ (the OPF title of the file is another form: 'Otherland'
+    for 'City of Golden Shadow'): a shared author surname and the same language are still required."""
+    ae = {surname(x) for a in eb.get('authors') or [] for x in author_list732(a.get('name'))} - {''}
+    aa = {surname(x) for a in ab.get('authors') or [] for x in author_list732(a.get('name'))} - {''}
+    if ae and aa and not ae & aa: return False, 'no shared author'
+    le, la = lang_of(eb.get('language')), lang_of(ab.get('language'))
+    if le and la and le != la: return False, f"language {le} vs {la}"
+    if not _nums_ok739(eb, ab): return False, "a volume number of the e-book's title is not the audiobook's"
+    return True, 'the audiobook in the same folder'
+
+
+def _nums_ok739(eb, ab):
+    """Every volume number in the e-book's title is one of the twin's (title, subtitle, series numbers) - 'Melody of Mana 5' in the
+    folder of 'Melody of Mana' #1 is another volume (a wrong file for the chain), never relabelled. Not counted: years (4 digits),
+    '13th' / '40k', numbers of a series NAME ('12 Miles Below')."""
+    nums_ = lambda t: {int(x) for x in re.findall(r'(?<![\d.])(\d{1,3})(?![\d.]|[^\W\d_])', str(t or ''))}
+    names_ = set().union(*(nums_(s.get('name')) for s in (eb.get('series') or []) + (ab.get('series') or []))) if (eb.get('series') or ab.get('series')) else set()
+    tw_ = nums_(ab.get('title')) | nums_(ab.get('subtitle')) | {int(float(num(s.get('sequence')))) for s in ab.get('series') or []
+                                                                 if re.fullmatch(r'\d+(?:\.\d+)?', num(s.get('sequence')))}
+    return not (nums_(eb.get('title')) - tw_ - names_)
