@@ -343,3 +343,28 @@ def test_f736_round2():
     assert f('Dune', [('Dune', '1')], 'A B/Dune/01 - Dune') == {}                     # the series name IS the title
     assert f('Portal to Nova Roma: The Rhine', [('Portal to Nova Roma', '3')], 'A B/Portal to Nova Roma/03 - Portal to Nova Roma - The Rhine, Book 3') == {}
     assert f('Voidknight Ascension', [('Voidknight Ascension', '1')], 'A B/Voidknight Ascension/01 - Voidknight Ascension (Book 1)') == {}
+
+
+def test_f738_hidden_swap(monkeypatch):
+    it = lambda t, p: {'id': 'i', 'path': '/data/media/books/ebooks/' + p, 'media': {'metadata': {'title': t}}}
+    assert E.hidden738(it('The Assassin and the Empire: A Throne of Glass Novella', 'Sarah J. Maas/Throne of Glass/01 - Throne of Glass'))
+    assert not E.hidden738(it('Star Wars: Thrawn', 'Timothy Zahn/Star Wars - Thrawn/01 - Thrawn'))
+    assert not E.hidden738(it('Throne of Glass', 'Sarah J. Maas/Throne of Glass/01 - Throne of Glass'))
+    done = []
+    monkeypatch.setattr(E, 'repair_from_opf731', lambda lid, it_, dry: done.append(it_['id']) or True)
+    monkeypatch.setattr(E, 'read_opf731', lambda iid: '')
+    for opf_title, want in (('Throne of Glass', True), ('The Assassin and the Empire', False), ('', False)):
+        monkeypatch.setattr(E, 'parse_opf731', lambda x, t_=opf_title: {'title': t_})
+        done.clear(); st = {}
+        assert E.hidden_swap738('L', it('The Assassin and the Empire: A Throne of Glass Novella', 'Sarah J. Maas/Throne of Glass/01 - Throne of Glass'), True, st) == want
+        assert bool(done) == want
+
+
+def test_f738_title_only_series():
+    def f(t, s, p):
+        i_ = {'path': '/data/media/books/ebooks/' + p}; return E._fields_all733(t, ['A B'], '2020', s, i_)[0]
+    assert f("Warhammer 40k - Gaunt's Ghosts 12", [("Gaunt's Ghosts", '12')], "A B/Gaunt's Ghosts/12 - Blood Pact") == {'title': 'Blood Pact'}
+    assert f('Threadbare Volume 3', [('Threadbare', '3')], 'A B/Threadbare/03 - The Right to Arm Bears') == {'title': 'The Right to Arm Bears'}
+    assert f('Star Wars', [('Star Wars: The High Republic Phase II', '1')], 'A B/Star Wars - The High Republic Phase II/01 - Convergence') == \
+        {'title': 'Convergence'}
+    assert f('Threadbare Volume 3', [('Threadbare', '3')], 'A B/Threadbare/04 - Other Book') == {}       # the number must be the folder's

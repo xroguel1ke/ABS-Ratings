@@ -475,6 +475,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             st['folder_mismatch'] = st.get('folder_mismatch', 0) + 1
             if not dry: state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'mm': MM_VERSION}
             continue
+        try: hidden_swap738(lid, it, dry, st)
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': OPF check failed ({type(e).__name__}: {e})")
         try:
             yp_only = (state.get(it['id']) or {}).get('yp') and (it.get('updatedAt') or 0) <= state[it['id']].get('t', 0)
             if not yp_only:
@@ -494,6 +496,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         try: fields_step733(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': field repair failed ({type(e).__name__}: {e}) - again next run"); continue
         if folder_mismatch(it): continue
+        try: hidden_swap738(lid, it, dry, st)
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': OPF check failed ({type(e).__name__}: {e})")
         m = it['media']['metadata']; ser = A.split_series_name(m.get('seriesName'), lib_series_names732(lid))
         if ser:
             tw = _same_twin(m, {}, by_title, {}, None)[0]
@@ -643,7 +647,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 737  # state 'sv': the stage-3 fixes (F733 fields + F736 polish, F732 series) ran on this book (737: review round 2)
+SERIES_VERSION732 = 738  # state 'sv': the stage-3 fixes (F733 fields + F736 polish, F732 series, F738 hidden swaps) ran on this book
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -910,6 +914,17 @@ def polish736(title, year, series, it, ref):
     if ref and title and fn_ and 'title' not in up and any(fold(title) == fold(n) for n, _ in series or []) and '(' not in ref[1] \
        and re.search(r'\d', ref[1]) and _words(title) < _words(ref[1]) | {fold(fn_)} and not re.search(r'\d', title):
         up['title'] = ref[1]; why.append(f"title '{title[:60]}' -> '{ref[1]}' (the series name only - the folder's volume title)")
+    # F738 (review round 2): 'Warhammer 40k - Gaunt's Ghosts 12' / 'Threadbare Volume 3' (series + the folder's number, no title) and a bare
+    # franchise ('Star Wars') get the folder's title
+    sw2_ = set().union(*(_words(n) for n, _ in series or [])) if series else set()
+    tn_ = re.findall(r'(?<![\d.])0*(\d{1,3})(?![\d.])', title or '')
+    rest_ = (_words(title) - sw2_ - {'warhammer', '40k', 'vol', 'volume', 'book', 'band', 'teil', 'part'}) if title else {'x'}
+    gain_ = _words(ref[1]) - sw2_ - _words(title) - {'litrpg', 'gamelit', 'isekai', 'progression', 'fantasy', 'adventure', 'romantic', 'humorous', 'edition',
+                                                       'movie', 'tie', 'light', 'novel', 'vol', 'volume', 'book', 'one', 'two', 'three', 'four', 'five',
+                                                       'six', 'seven', 'eight', 'nine', 'ten', 'epic', 'cultivation', 'series'}
+    if ref and title and 'title' not in up and gain_ and surname(ref[0]) not in fold(ref[1]).split() and ', The' not in ref[1] and (
+            (fn_ and sw2_ and not rest_ and tn_ and num(tn_[-1]) == fn_ and '(' not in ref[1]) or __import__('abs_series').umbrella_series692(title)):
+        up['title'] = ref[1]; why.append(f"title '{title[:60]}' -> '{ref[1]}' (series / franchise and number only - the folder's title)")
     t_ = up.get('title', title)
     fits_ = bool(ref and t_ and (core_title(t_) == core_title(ref[1]) or (_words(t_) and (_words(t_) <= _words(ref[1]) or _words(ref[1]) <= _words(t_)))))  # 'Half the World' in '01 - Half a King': no
     if fs_ and fn_ and series and fits_:
@@ -1095,3 +1110,27 @@ def gr_ebook_step735(key):
         for _, it in _GR735['list'] or []:
             if it['id'] == iid: it.setdefault('media', {}).setdefault('metadata', {})['description'] = nd
     return True
+
+
+# F738 (review round 2, 2026-12-21; the chain checked 'Throne of Glass': the file is right, ABS shows 'The Assassin and the Empire: A
+# Throne of Glass Novella'): a swap the word check of folder_mismatch cannot see because the other book's title shares words with the
+# folder. Prefilter on the listing, then the file's OWN OPF decides: when the OPF title is the folder's book and not the ABS title, the
+# F731 repair takes the OPF's data. (Same OPF title as ABS = the file itself is another book or a title variant: never touched here.)
+def hidden738(it):
+    m = (it.get('media') or {}).get('metadata') or {}; t = m.get('title') or ''; ref = folder_ref733(it)
+    if not ref or not t or folder_mismatch(it): return False
+    ft, at = fold(ref[1]), fold(t)
+    if core_title(t) == core_title(ref[1]) or at.startswith(ft) or at.endswith(ft): return False
+    return not (_words(t) <= _words(ref[1]) or _words(ref[1]) <= _words(core_title(t)))
+
+
+def hidden_swap738(lid, it, dry, st):
+    if not hidden738(it): return False
+    t = it['media']['metadata'].get('title') or ''; ref = folder_ref733(it)
+    o = parse_opf731(read_opf731(it['id'])); ot = o.get('title') or ''
+    if not ot or fold(ot) == fold(t) or _words(ot) == _words(t) or core_title(ot) == core_title(t): return False
+    if fold(t).startswith(fold(ot)) or fold(t).endswith(fold(ot)): return False  # 'Star Wars: Thrawn' = OPF 'Thrawn'
+    if not (core_title(ot) == core_title(ref[1]) or _words(ref[1]) <= _words(ot) or _words(ot) <= _words(ref[1])): return False
+    ok_ = repair_from_opf731(lid, it, dry)
+    if ok_: st['hidden_swap'] = st.get('hidden_swap', 0) + 1
+    return ok_
