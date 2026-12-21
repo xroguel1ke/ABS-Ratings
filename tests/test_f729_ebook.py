@@ -488,6 +488,8 @@ def test_f743_title_rules():
 
 
 def test_f742_cover(monkeypatch):
+    monkeypatch.setattr(E, 'best_cover765', lambda *a, **k: (None, '')); monkeypatch.setattr(E, '_CVSTATE765', {})   # the sources after Kindle / Apple / Hardcover
+    monkeypatch.setattr(E, 'CV_DAYS765', (0,))
     monkeypatch.setattr(A, 'HC_CACHE', {})
     known = [True]; monkeypatch.setattr(E, 'isbn_known763', lambda i, h: known[0])
     monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
@@ -546,6 +548,8 @@ def test_f745_cover_from_hardcover(monkeypatch):
 
 
 def test_f746_square_cover_replaced(monkeypatch):
+    monkeypatch.setattr(E, 'best_cover765', lambda *a, **k: (None, '')); monkeypatch.setattr(E, '_CVSTATE765', {})   # the sources after Kindle / Apple / Hardcover
+    monkeypatch.setattr(E, 'CV_DAYS765', (0,))
     monkeypatch.setattr(E, 'isbn_known763', lambda i, h: True)
     monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
     monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
@@ -1064,7 +1068,7 @@ def test_f763_cover_check(monkeypatch):
     monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': {'title': 'Acme', 'authors': [{'name': 'D V'}]}, 'coverPath': 'c', 'tags': []}})
     monkeypatch.setattr(E, '_abs_cover763', lambda i: b'other book'); monkeypatch.setattr(E, '_file_cover763', lambda i: b'own')
     monkeypatch.setattr(E, 'cover_bad750', lambda d: ''); monkeypatch.setattr(E, 'same_picture763', lambda a, b, limit=48: a == b)
-    monkeypatch.setattr(E, 'set_cover_bytes750', lambda i, k, t, data, src, rep: done.append(data) or True); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, 'cover_format765', lambda d: ''); monkeypatch.setattr(E, '_CVSTATE765', {}); monkeypatch.setattr(E, 'set_cover_bytes750', lambda i, k, t, data, src, rep: done.append(data) or True); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
     monkeypatch.setattr(E, '_REVIEW755', {}); monkeypatch.setattr(E, '_CHECKED755', set()); monkeypatch.setattr(E, '_AUDIO_BY750', {})
     monkeypatch.setattr(A, 'HC_CACHE', {})
     monkeypatch.setattr(E, '_COVERLIST763', {'d': {}, 'changed': False})
@@ -1074,7 +1078,7 @@ def test_f763_cover_check(monkeypatch):
     assert E.cover_check763('l', it, False, {}, new=True) is None                             # the usual case
     E._COVERLIST763['d'] = {'l_i': {'code': 'WRONG', 'why': 'x'}}
     assert E.cover_check763('l', it, False, {}) is False and 'l_i|cover' in E._REVIEW755       # the file itself has the wrong one, nothing better: listed
-    monkeypatch.setattr(E, 'apple_cover750', lambda *a: ('u', b'apple'))
+    monkeypatch.setattr(E, 'best_cover765', lambda *a, **k: (b'apple', 'Kindle (Amazon)'))
     assert E.cover_check763('l', it, False, {}) is True and done[-1] == b'apple' and E._COVERLIST763 == {'d': {}, 'changed': True} and not E._REVIEW755
 
 
@@ -1083,3 +1087,40 @@ def test_f764_ordinal():
     assert f('Mountain Man Prequel', 'Mountain Man: 2nd Prequel') and f('Foundation', 'Second Foundation')
     assert not f('Second Foundation', 'Second Foundation') and not f('Lies Weeping', 'Lies Weeping: The First Book of a Pitiless Rain') and not f('The City', 'The City: The 13th Paladin', ['The 13th Paladin'])
     assert not f('Der Krieg der Zwerge', 'The Second War', l='German')
+
+
+def _png765(w, h):
+    import struct
+    return b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + struct.pack('>II', w, h) + bytes([w % 251]) * 6000
+
+
+def test_f765_format_and_due():
+    f = lambda w, h: E.cover_format765(_png765(w, h))
+    assert f(1600, 2560) == '' and f(333, 500) == '' and f(600, 800).startswith('cut off') and f(900, 900) == 'square' and f(400, 900) == 'too narrow' and f(200, 300) == 'tiny'
+    now = time.time(); d = 86400
+    assert E.cover_due765({'cv': [now - 8 * d, 1]}) and not E.cover_due765({'cv': [now - 8 * d, 2]}) and E.cover_due765({'cv': [now - 91 * d, 9, 'artwork']})
+    assert not E.cover_due765({}) and not E.cover_due765(None)
+
+
+def test_f765_best_cover(monkeypatch):
+    full_, small_ = _png765(1600, 2560), _png765(333, 500)
+    monkeypatch.setattr(E, 'text_like750', lambda d: False); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    eds = [{'asin': 'B0AUDIO000', 'reading_format_id': 2}, {'asin': 'B0GERMAN00', 'reading_format_id': 4, 'language': {'language': 'German'}},
+           {'asin': 'B0KINDLE00', 'reading_format_id': 4, 'language': {'language': 'English'}},
+           {'asin': None, 'reading_format_id': 1, 'language': {'language': 'English'}, 'image': {'url': 'hc', 'width': 800, 'height': 1200}}]
+    monkeypatch.setattr(E, 'hc_ask760', lambda q, v=None: {'editions': eds})
+    asked = []; ans = {'B0KINDLE00': full_}
+    monkeypatch.setattr(E, 'amazon_cover765', lambda a: asked.append(a) or ans.get(a)); monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, _png765(800, 1200)))
+    em = {'title': 'X', 'language': 'English', 'authors': [{'name': 'A B'}]}
+    assert E.best_cover765(em, 5) == (full_, 'Kindle (Amazon)') and asked == ['B0KINDLE00']   # never the audiobook's or another language's
+    ans['B0KINDLE00'] = small_
+    assert E.best_cover765(em, 5)[1] == 'Hardcover edition'                                  # the larger right-format picture
+    eds.pop(); assert E.best_cover765(em, 5) == (small_, 'Kindle (Amazon, 500 px)') and E.best_cover765(em, 5, bad=lambda d: d == small_) == (None, '')
+    ans['B0KINDLE00'] = _png765(600, 800); assert E.best_cover765(em, 5) == (None, '')        # a cut-off one is no improvement
+    assert E.amazon_cover765 and E.best_cover765(em, None) == (None, '')
+
+
+def test_f765_amazon_asin(monkeypatch):
+    class R: content = b'x' * 43
+    monkeypatch.setattr(E, '_get750', lambda *a, **k: R())
+    assert E.amazon_cover765('B0KINDLE00') is None and E.amazon_cover765('1234567890') is None and E.amazon_cover765(None) is None

@@ -760,6 +760,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
     _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F758: before the fault check (twin-aware folder test)
     _EB_ISBN755.clear(); _REVIEW755.clear(); _CHECKED755.clear()
+    global _CVSTATE765
+    _CVSTATE765 = state
     _PUB_NAMES761.clear(); pn_ = {}
     _COVERLIST763.update(d=A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763)) or {}, changed=False)
     for _, it_ in all_:
@@ -782,7 +784,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     st['due'] = len(due)
     # F732: books processed before the series fix get it once (pre-checked on the listing, only proposed changes read the item)
     sweep_ = [] if new_only else [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and ((state.get(i_['id']) or {}).get('sv') != SERIES_VERSION732
-              or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755 or f"{l_}_{i_['id']}" in _COVERLIST763['d'])
+              or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755 or f"{l_}_{i_['id']}" in _COVERLIST763['d'] or cover_due765(state.get(i_['id'])))
               and f"{l_}_{i_['id']}" not in faulty_]
     if not due and not sweep_: logging.info("📕 E-books: nothing due"); return st
     # new books first, then the ones still without a Hardcover match under the current match rules (F761), then the oldest
@@ -859,7 +861,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1
         if not dry:
-            state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
+            state[it['id']] = {**({'cv': state[it['id']]['cv']} if (state.get(it['id']) or {}).get('cv') else {}), 't': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
             if n % 25 == 0:
                 # F759 (2026-12-21: 160 e-books matched in runs that were stopped by a deploy lost their cache entry - the state said 'done'
@@ -2217,10 +2219,10 @@ def cover_bad750(data):
     return ''
 
 
-def _get750(url, params=None, gap_state=None, gap=0.0):
+def _get750(url, params=None, gap_state=None, gap=0.0, per_run=None):
     import requests
     if gap_state is not None:
-        if gap_state['stopped'] or gap_state['live'] >= APPLE_PER_RUN: return None
+        if gap_state['stopped'] or gap_state['live'] >= (per_run or APPLE_PER_RUN): return None
         w = gap - (time.time() - gap_state['last'])
         if w > 0: time.sleep(w)
         gap_state['live'] += 1
@@ -2355,6 +2357,74 @@ def _file_cover763(iid):
     return epub_cover763(r.content) if r.status_code == 200 and r.content[:2] == b'PK' else None
 
 
+# F765 (user 2026-12-21: 'laufend versucht werden, Cover im richtigen Format zu finden ... gerne auch aus besseren Quellen ... von Kindle?'):
+# the Kindle edition's own cover (Hardcover names the Kindle ASIN of the sure book's e-book edition; Amazon's image server has it in full
+# size, 1600 x 2560) is asked first, then Apple Books, then the pictures of ALL Hardcover editions in the book's language. A cover of the
+# wrong FORMAT (squat like 600 x 800 = cut off top and bottom, square, over-tall) or under 500 px is replaced when a right one is found; else it is
+# asked again after 7, 30, 90 days (state 'cv': [time, tries]).
+AMZ_GAP765, AMZ_PER_RUN765 = 2.0, 1500
+_AMZ765 = {'live': 0, 'last': 0.0, 'stopped': None}
+CV_DAYS765 = (7, 30, 90)
+RATIO765 = (1.38, 1.75)
+
+
+def cover_due765(s_):
+    """A cover searched in vain (or only the audiobook artwork) is due again: 7, 30, then every 90 days."""
+    cv = (s_ or {}).get('cv')
+    return bool(cv and cv[1] and time.time() - cv[0] >= CV_DAYS765[min(cv[1], len(CV_DAYS765)) - 1] * 86400)
+
+
+def cover_format765(data):
+    """'' for a cover in book format (height 1.38 - 1.75 x width, 500+ px high), else what is wrong."""
+    sz = image_size742(data)
+    if not sz: return 'unreadable'
+    r_ = sz[1] / max(sz[0], 1)
+    if r_ < 1.15: return 'square'
+    if r_ < RATIO765[0]: return 'cut off (squat format)'
+    if r_ > RATIO765[1]: return 'too narrow'
+    return 'tiny' if sz[1] < 500 else ''
+
+
+def cover_good765(data): return bool(data) and not cover_format765(data) and not text_like750(data)
+
+
+def amazon_cover765(asin):
+    """The Kindle cover of an ASIN: full size, else the 500 px one -> bytes or None (Amazon answers a 43-byte dot when it has none)."""
+    if not re.fullmatch(r'B0[0-9A-Z]{8}', str(asin or '')): return None
+    for v_ in ('.01.MAIN._SCRM_.jpg', '.01._SCLZZZZZZZ_.jpg'):
+        r = _get750(f"https://m.media-amazon.com/images/P/{asin}{v_}", None, _AMZ765, AMZ_GAP765, AMZ_PER_RUN765)
+        if r is not None and len(r.content) > 5000 and image_size742(r.content): return r.content
+    return None
+
+
+def best_cover765(em, hid, bad=lambda d_: False):
+    """The best right-format cover of the SURE book -> (bytes, source) or (None, ''). bad(data): the picture must not be this one."""
+    lang = lang_of(em.get('language')); eds = []
+    if hid:
+        d_ = hc_ask760('query($id:Int!){ editions(where:{book_id:{_eq:$id}}, order_by:{users_count:desc_nulls_last}, limit:60){ asin title reading_format_id audio_seconds users_count '
+                       'image{ url width height } language{ language } } }', {'id': int(hid)})
+        eds = [e for e in (d_ or {}).get('editions') or [] if isinstance(e, dict) and not e.get('audio_seconds') and e.get('reading_format_id') != 2]
+    el = lambda e: lang_of(str(((e.get('language') or {}).get('language')) or ''))
+    fits = lambda e: el(e) == lang or (not el(e) and lang == 'english') or (not el(e) and core_title(e.get('title')) == core_title(em.get('title')))
+    small = None
+    for e in [e for e in eds if fits(e) and e.get('reading_format_id') in (4, None)][:4]:
+        c_ = amazon_cover765(e.get('asin'))
+        if c_ and cover_good765(c_) and not bad(c_):
+            if image_size742(c_)[1] >= 800: return c_, 'Kindle (Amazon)'
+            small = small or (c_, 'Kindle (Amazon, 500 px)')
+    authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
+    try: ap = apple_cover750(em.get('title'), authors, lang)
+    except Exception: ap = None
+    if ap and cover_good765(ap[1]) and not bad(ap[1]): return ap[1], 'Apple Books'
+    im_ = [(e['image'], e) for e in eds if fits(e) and (e.get('image') or {}).get('url')]
+    im_ = [(i, e) for i, e in im_ if RATIO765[0] <= (i.get('height') or 0) / max(i.get('width') or 1, 1) <= RATIO765[1] and (i.get('height') or 0) >= 500]
+    for i, e in sorted(im_, key=lambda x: -(min(x[0].get('height') or 0, 1600)))[:3]:
+        c_ = _candidate_ok750(i['url'])
+        if c_ and cover_good765(c_[1]) and not bad(c_[1]):
+            if (i.get('height') or 0) > (image_size742(small[0])[1] if small else 0): return c_[1], 'Hardcover edition'
+    return small or (None, '')
+
+
 def cover_check763(lid, it, dry, st, new=False):
     """F763 for one e-book (see above). -> True when a cover was set, None when nothing was to do."""
     iid = it['id']; key = f"{lid}_{iid}"
@@ -2374,45 +2444,51 @@ def cover_check763(lid, it, dry, st, new=False):
         if ok_ and ent and not dry: _COVERLIST763['d'].pop(key, None); _COVERLIST763['changed'] = True; review758(key, 'cover', None)
         return ok_ and not dry
     fine = lambda d_: bool(d_) and not cover_bad750(d_) and not (cur and same_picture763(d_, cur))
-    if fine(own): return put(own, "the e-book file's own cover")
+    if fine(own) and (not ent or not cover_format765(own)): return put(own, "the e-book file's own cover")
     if not ent: return None
-    authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
-    try: ap = apple_cover750(title, authors, lang_of(em.get('language')))
-    except Exception: ap = None
-    if ap and fine(ap[1]): return put(ap[1], 'Apple Books')
-    if ent['code'] != 'LANG' and (hid := (A.HC_CACHE.get(key) or {}).get('id')):
-        d_ = hc_ask760('query($id:Int!){ books(where:{id:{_eq:$id}}, limit:1){ image { url width height } } }', {'id': int(hid)})
-        im_ = (((d_ or {}).get('books') or [{}])[0] or {}).get('image') or {}
-        c_ = _candidate_ok750(im_['url']) if im_.get('url') else None
-        if c_ and fine(c_[1]): return put(c_[1], 'Hardcover')
+    c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(cur and same_picture763(d_, cur)))
+    if c_: return put(c_, src_)
     # a small file cover of the right book beats another book's picture and the audiobook artwork (user: 'lieber ein Cover mit nur 500px Höhe')
     if own and cover_bad750(own) == 'tiny' and (image_size742(own) or (0, 0))[1] >= 350 and not (cur and same_picture763(own, cur)): return put(own, "the e-book file's own (small) cover")
     tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
     if tw and ent['code'] in ('WRONG', 'BROKEN', 'SQUARE', 'LOWRES', 'PLAIN') and (ra := _abs_cover763(tw[1]['id'])) and min(image_size742(ra) or (0,)) >= 500 and (pt := portrait_from_square750(ra)) \
-            and not (cur and same_picture763(pt, cur)): return put(pt, 'the audiobook artwork as a portrait')
+            and not (cur and same_picture763(pt, cur)):
+        if not dry: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()), 1, 'artwork']
+        return put(pt, 'the audiobook artwork as a portrait')
     review758(key, 'cover', f"cover {ent['code']}: {ent.get('why')}; no better one found (file, Apple Books, Hardcover, audiobook)", title)
     return False
+
+
+_CVSTATE765 = {}  # the run's e-book state (run_task): 'cv' = [last cover search, tries]
 
 
 def cover_step742(lid, it, dry, st):
     """F742 / F745 / F750: a bad e-book cover -> a good portrait one. -> True when a cover was set."""
     iid = it['id']; key = f"{lid}_{iid}"
     has_ = bool((it.get('media') or {}).get('coverPath'))
-    why_ = 'no cover'
+    why_, soft_ = 'no cover', False
+    cv_ = (_CVSTATE765.get(iid) or {}).get('cv') or [0, 0]
+    if cv_[1] and time.time() - cv_[0] < CV_DAYS765[min(cv_[1], len(CV_DAYS765)) - 1] * 86400: return False  # asked before: again later
     if has_:
         try:
             rb = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
             if rb.status_code != 200: return False
-            why_ = cover_bad750(rb.content)
+            why_ = cover_bad750(rb.content) or cover_format765(rb.content) or ('audiobook artwork' if len(cv_) > 2 else '')
+            soft_ = why_ and not cover_bad750(rb.content)  # only the format / size is wrong: a found cover must be the right format; else it stays
             if not why_ or why_ == 'unreadable': return False  # a decent cover stays (never swapped for resolution alone)
         except Exception: return False
     f_ = full(iid); em = f_['media']['metadata']
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if {'lock_all', 'lock_cover'} & locks: return False
-    authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
     got, src = None, ''
-    try: got = apple_cover750(em.get('title'), authors, lang_of(em.get('language'))); src = 'Apple Books'
-    except Exception: got = None
+    c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(has_ and why_ == 'text-like' and same_picture763(d_, rb.content)))
+    if c_:
+        logging.info(f"   📕 '{em.get('title')}': {why_} cover -> {src_} cover"); st['cover'] = st.get('cover', 0) + 1; st[f'cover {src_}'] = st.get(f'cover {src_}', 0) + 1
+        ok_ = set_cover_bytes750(iid, key, em.get('title'), c_, COVER_SOURCE742, has_) and not dry
+        if ok_ and not dry: _CVSTATE765.setdefault(iid, {}).pop('cv', None)
+        return ok_
+    if not dry and not _HCF760['failed']: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()), cv_[1] + 1] + cv_[2:]
+    if soft_: return False
     if not got and (hid_ := (A.HC_CACHE.get(key) or {}).get('id')) and not A.HC_STATE.get('disabled'):
         try:
             d_ = A.hc_query('query($id:Int!){ books(where:{id:{_eq:$id}}, limit:1){ image { url width height } } }', {'id': hid_})
@@ -2430,6 +2506,7 @@ def cover_step742(lid, it, dry, st):
                 sz = image_size742(ra.content) if ra.status_code == 200 else None
                 if sz and min(sz) >= 500 and (pt := portrait_from_square750(ra.content)):
                     logging.info(f"   📕 '{em.get('title')}': {why_} cover -> the audiobook artwork as a portrait")
+                    if not dry: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()), 1, 'artwork']
                     st['cover'] = st.get('cover', 0) + 1
                     return set_cover_bytes750(iid, key, em.get('title'), pt, COVER_SOURCE742, has_) and not dry
             except Exception: pass
