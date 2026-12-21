@@ -455,3 +455,13 @@ def test_f740_no_hc_due_once(monkeypatch, tmp_path):
     monkeypatch.setattr(A, 'HC_CACHE', {'EB_hc': {'id': 1}})
     E.run_task(A, ['EB'], sf, max_books=10, refresh_days=90)
     assert seen == ['nohc'] and A.rw_json(sf)['nohc'].get('hv') == E.HC_VERSION740
+
+
+def test_f741_twin_without_series_and_spelling(monkeypatch):
+    # a self-named single novel whose sure twin has no series loses it; a title naming more than the series keeps it
+    assert E.series_fix732('Fight Club', ['Chuck Palahniuk'], [('Fight Club', '1')], {}, {E.series_key732('Fight Club'): 2}, [])[0] == []
+    assert E.series_fix732('The Sword of Kaigen: A Theonite War Story', ['M. L. Wang'], [('Theonite War', '1')], {}, {}, [])[0] is None
+    from collections import Counter
+    monkeypatch.setattr(E, '_EB_NAMES741', {E.series_key732('Die Phileasson-Saga'): Counter({'Die Phileasson-Saga': 6, 'Phileasson Saga': 2, 'Phileasson-Saga': 1})})
+    assert E.series_fix732('Himmelsturm', ['Bernhard Hennen'], [('Phileasson Saga', '2')], {}, {}, None)[0] == [('Die Phileasson-Saga', '2')]
+    assert E.series_fix732('Nordwärts', ['Bernhard Hennen'], [('Die Phileasson-Saga', '1')], {}, {}, None)[0] is None
