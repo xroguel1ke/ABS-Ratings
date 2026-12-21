@@ -14661,8 +14661,8 @@ def process_queue(work_queue, history, failed, recheck):
                                 and (br651 := own_bracket651(new_t, ser651_) or br651):
                             new_t = br651[1] if br651[1] and not series_prefix_siblings649(lib_id, key, ser651_) else br651[0]
                         # F654 (corpus batch 9, review300_g6 #246 'Die Reise des Wächters (Buch 1)'): a bare '(Buch N)' with the own number
-                        # user 2026-12-21 ('[Traveling] Merchant Crab (Book 2)': 'das (Book 2) soll weg'): also for library books (lib_ok_)
-                        if lib_ok_ and new_t and (nb654_ := own_num_bracket654(new_t, list(ser_now) + [{'name': x_.get('name'), 'sequence': x_.get('part')}
+                        # F743b: new books only - a library '(Buch N)' title stays (golden reg_syn_74 / reg_syn_79)
+                        if recent_ and new_t and (nb654_ := own_num_bracket654(new_t, list(ser_now) + [{'name': x_.get('name'), 'sequence': x_.get('part')}
                                                                                                        for x_ in md_raw.get('series') or [] if isinstance(x_, dict) and x_.get('name')])) \
                                 and not title_series_tail(new_t, ser_now, aud_title, new650=True):  # the older label cuts first ('His Dark Materials: X (Book 1)')
                             new_t = nb654_; br651 = br651 or (nb654_, None)
