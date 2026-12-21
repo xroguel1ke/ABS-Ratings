@@ -504,3 +504,23 @@ def test_f742_cover(monkeypatch):
         it = {'id': 'i', 'media': {'coverPath': '/x/cover.jpg' if cov else None}}
         assert E.cover_step742('L', it, False, {}) == want
         assert bool(calls) == want and (not calls or calls[0][1] == bool(cov))
+
+
+def test_f744_new_only(monkeypatch, tmp_path):
+    now = int(time.time() * 1000)
+    lib = [{'id': i, 'updatedAt': now, 'media': {'metadata': {'title': i}}, 'path': '/p/' + i} for i in ('new', 'old_changed')]
+    sf = str(tmp_path / 's.json')
+    A.rw_json(sf, {'old_changed': {'t': 1}})
+    seen = []
+    monkeypatch.setattr(E, 'items', lambda lid: lib if lid == 'EB' else [])
+    monkeypatch.setattr(E, 'twin_step', lambda *a: None)
+    monkeypatch.setattr(E, 'series_step732', lambda *a: None)
+    monkeypatch.setattr(E, 'lib_series_names732', lambda lid: set())
+    monkeypatch.setattr(E, 'hc_step', lambda lid, iid, st: seen.append(iid))
+    monkeypatch.setattr(E, 'load_year_journal', lambda: {})
+    monkeypatch.setattr(A, 'LIBRARY_IDS', ['AB'])
+    monkeypatch.setattr(A, 'HARDCOVER_ENABLED', True)
+    monkeypatch.setattr(A, 'HC_STATE', {})
+    monkeypatch.setattr(A, 'HC_CACHE', {})
+    E.run_task(A, ['EB'], sf, max_books=10, refresh_days=90, new_only=True)
+    assert seen == ['new']                                       # quick mode: the never-processed book only, no sweep

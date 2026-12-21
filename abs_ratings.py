@@ -146,6 +146,7 @@ LIBRARY_IDS = [l.strip() for l in os.getenv('LIBRARY_IDS', '').replace(';', ',')
 EBOOK_LIBRARY_IDS = [l.strip() for l in os.getenv('EBOOK_LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip() and l.strip() not in LIBRARY_IDS]
 EBOOK_PER_RUN = int(os.getenv('EBOOK_PER_RUN', '300') or 300)
 EBOOK_SERIES_AUDIO = os.getenv('EBOOK_SERIES_AUDIO', 'false').lower() == 'true'  # F730: e-book-only series -> their audiobooks on the missing list
+EBOOK_ONLY = os.getenv('EBOOK_ONLY', 'false').lower() == 'true'  # F744: the web UI's quick mode found new e-books only - just the e-book task
 
 # DATA_DIR: where history, caches, logs and reports live (the container sets it to /config).
 SCRIPT_DIR = os.getenv('DATA_DIR') or os.path.dirname(os.path.abspath(__file__))
@@ -17778,6 +17779,16 @@ def main():
                 # F225 (parallel review round 3): the hours-old copy of last_written.json is never written back (GR writes no watched field)
                 rw_json(SOURCE_STATE_FILE, SOURCE_STATE); rw_json(GR_CACHE_FILE, GR_CACHE)
             rw_json(RESULTS_FILE, RESULTS)
+        return
+    if EBOOK_ONLY:  # F744: quick mode, new e-books (the chain wrote their metadata.json from the audiobook): only the e-book task
+        if EBOOK_LIBRARY_IDS:
+            try:
+                import ebook_meta, sys as sys_
+                wait_for_abs_scan('the e-book task')
+                ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), min(EBOOK_PER_RUN, 50), REFRESH_DAYS, DRY_RUN, new_only=True)
+                save_source_caches(force=True); YS.save()
+            except Exception as e: logging.exception(f"E-book task failed: {e}")
+        log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
     if ABS_BACKUP and not DRY_RUN and not create_abs_backup():
         return fail_early(log_file, start_time, "ABS backup failed - nothing was written. Check ABS: Settings -> Backups (maximum backup size - the library grew -, backup path, disk space) or set ABS_BACKUP=false to run without a backup.")

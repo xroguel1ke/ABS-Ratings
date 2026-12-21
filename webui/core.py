@@ -822,6 +822,7 @@ class RunManager:
             if kind == 'item' or (kind == 'full' and only_items): extra['ONLY_ITEMS'] = ','.join(only_items or [])
             if kind == 'full' and only_items: extra['FOLLOW_UP_TASKS'] = 'true'  # selection run: merges + missing volumes afterwards
             if kind == 'full' and trigger == 'quick': extra['QUICK_RUN'] = 'true'  # 2026-12-06: only quick-mode runs embed metadata (EMBED_NEW_BOOKS)
+            if kind == 'ebook': extra['EBOOK_ONLY'] = 'true'  # F744: quick mode found new e-books only
             env = script_env(s, extra)
             if (run_settings or {}).get('REMOVE_RATINGS'): env['REMOVE_RATINGS'] = run_settings['REMOVE_RATINGS']  # remove-ratings task
             if (run_settings or {}).get('REWRITE_RATING_SYMBOLS'): env['REWRITE_RATING_SYMBOLS'] = 'true'  # rewrite all rating symbols
@@ -1163,7 +1164,17 @@ def quick_poll(s):
     if embed_due:
         try: embed_due = [] if EN.busy_tasks(abs_get(s, '/api/tasks', timeout=15).json()) else embed_due  # ABS busy: next poll
         except (requests.RequestException, ValueError, AttributeError): embed_due = []
-    _quick_state('checked', new=len(new), changed=len(changed), cover=len(cover_due), embed=len(embed_due))
+    # F744 (user 2026-12-21: neue E-Books sofort sauber): an e-book item never processed (not in ebook_state.json) - a short e-book run
+    new_eb = 0
+    if s.get('EBOOK_LIBRARY_IDS') and not s.get('DRY_RUN'):
+        try:
+            est_ = _load_json(os.path.join(CONFIG_DIR, 'ebook_state.json'), {})
+            flt_ = _load_json(os.path.join(CONFIG_DIR, 'ebook_faults.json'), {})  # wrong files (chain order list): never 'new'
+            for lib in [l.strip() for l in str(s.get('EBOOK_LIBRARY_IDS') or '').replace(';', ',').split(',') if l.strip()]:
+                for it in abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or []:
+                    if it.get('id') not in est_ and f"{lib}_{it.get('id')}" not in (flt_ or {}) and 'lock_all' not in ((it.get('media') or {}).get('tags') or []): new_eb += 1
+        except (requests.RequestException, ValueError, AttributeError): new_eb = 0
+    _quick_state('checked', new=len(new), changed=len(changed), cover=len(cover_due), embed=len(embed_due), new_ebooks=new_eb)
     if add:
         prints.update(add)
         try: os.makedirs(os.path.dirname(CHAPTER_FILES), exist_ok=True); _save_json(CHAPTER_FILES, prints)
@@ -1190,6 +1201,9 @@ def quick_poll(s):
             n_, prev_ = (retry.get(k) or {}).get('n'), _quick['cover'].get(k)
             _quick['cover'][k] = (n_, time.time(), (prev_[2] + 1) if prev_ and prev_[0] == n_ else 1)
         RUNNER.start('full', trigger='quick', only_items=cover_due[:int(s.get('BATCH_SIZE') or 300)], label=f'Quick mode: cover retry for {len(cover_due)} book(s)')
+    elif new_eb and time.time() - _quick.get('eb_t', 0) > 600:  # F744: at most every 10 min (a book the run cannot finish waits)
+        _quick['eb_t'] = time.time()
+        RUNNER.start('ebook', trigger='quick', label=f'Quick mode: {new_eb} new e-book(s)')
 
 
 def _quick_state(outcome, **kw):

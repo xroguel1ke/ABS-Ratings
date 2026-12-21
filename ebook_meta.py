@@ -439,7 +439,7 @@ def hc_step(lid, iid, st):
     return None
 
 
-def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False, force_all=False):
+def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False, force_all=False, new_only=False):
     """F729: the e-book libraries after the normal run. State {item id: {'t': ms, 'yp': year pending}}: a book is due when it is new,
     changed in ABS since (updatedAt), its year waits, or it is older than refresh_days. -> stats dict."""
     global A
@@ -457,6 +457,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             # 'done' from the bulk pass): the OPF repair (F731) tries once
             mm_old_ = s_.get('mm') != MM_VERSION and (s_.get('mm') or folder_mismatch(it))
             hc_old_ = s_.get('hv') != HC_VERSION740 and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id')  # F740: no Hardcover match yet - once more
+            if new_only:  # F744 quick mode: only books never processed
+                if not s_: due.append((lid, it))
+                continue
             if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or hc_old_ or now - s_.get('t', 0) > refresh_days * 86400000:
                 due.append((lid, it))
     if listed == set(lib_ids):  # wrong copies -> the chain's order list (review.json, export_review); only from complete listings
@@ -472,7 +475,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     faulty_ = set(ff_) if listed == set(lib_ids) else set()
     st['due'] = len(due)
     # F732: books processed before the series fix get it once (pre-checked on the listing, only proposed changes read the item)
-    sweep_ = [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and (state.get(i_['id']) or {}).get('sv') != SERIES_VERSION732
+    sweep_ = [] if new_only else [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and (state.get(i_['id']) or {}).get('sv') != SERIES_VERSION732
               and f"{l_}_{i_['id']}" not in faulty_]
     if not due and not sweep_: logging.info("📕 E-books: nothing due"); return st
     due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('t', 0)))  # new books first
