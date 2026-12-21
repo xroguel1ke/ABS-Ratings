@@ -374,6 +374,11 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
     em, am = ebf['media']['metadata'], abf['media']['metadata']
     ok, why = same_book(em, am)
     if not ok and how == 'folder' and (ok2 := folder_twin_ok739(em, am))[0]: ok, why = ok2  # the chain's folder is the proof
+    if not ok and how == 'folder' and 'volume number' in str(ok2[1]):
+        # F739b (chain 2026-12-21: 'Melody of Mana 5' in the folder of #1 IS volume 1 - the title came from an old ABS match, not the
+        # file): the file's own OPF title decides
+        ot_ = (parse_opf731(read_opf731(it['id'])) or {}).get('title') or ''
+        if ot_ and (ok3 := folder_twin_ok739(dict(em, title=ot_), am))[0]: ok, why = True, f"{ok3[1]} (the file's own title '{ot_[:40]}')"
     if not ok:
         logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken"); return False
     up, notes = ebook_updates(em, am, akey, journal)

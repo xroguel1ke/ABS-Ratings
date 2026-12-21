@@ -391,3 +391,24 @@ def test_f739_folder_twin():
     assert E._nums_ok739({'title': 'Fear the Sky (2014)'}, {'title': 'Fear the Sky', 'series': s_('The Fear Saga', '1')})
     assert E._nums_ok739({'title': '12 Miles Below V: The Warlock'}, {'title': 'The Warlock', 'series': s_('12 Miles Below', '5')})
     assert not E._nums_ok739({'title': 'Hell Difficulty Tutorial 7'}, {'title': 'Hell Difficulty Tutorial', 'series': s_('Hell Difficulty Tutorial', '1')})
+
+
+def test_f739b_opf_title_decides(monkeypatch):
+    path = '/data/media/books/ebooks/Wandering Agent/Melody of Mana/01 - Melody of Mana'
+    ait = {'id': 'a1', 'path': '/books/audiobooks/Wandering Agent/Melody of Mana/01 - Melody of Mana {N}', 'media': {'metadata': {'title': 'Melody of Mana'}}}
+    by = {('__folder__', E.folder_key739(path)): ('AB', ait)}
+    eb = {'id': 'e1', 'path': path, 'media': {'metadata': {'title': 'Melody of Mana 5', 'authorName': 'Wandering Agent'}}}
+    meta = {'e1': {'title': 'Melody of Mana 5', 'authors': [{'name': 'Wandering Agent'}], 'series': [], 'language': 'English'},
+            'a1': {'title': 'Melody of Mana', 'authors': [{'name': 'Wandering Agent'}], 'series': [{'name': 'Melody of Mana', 'sequence': '1'}],
+                   'language': 'English', 'description': 'x'}}
+    monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': meta[iid], 'tags': []}})
+    monkeypatch.setattr(A, 'RESULTS', {'AB_a1': {'status': 'ok'}})
+    monkeypatch.setattr(E, 'ebook_updates', lambda em, am, akey, j: ({'title': am['title']}, []))
+    got = []
+    monkeypatch.setattr(A, 'abs_update', lambda iid, key, t, up, em, src: got.append(up) or True)
+    monkeypatch.setattr(E, 'read_opf731', lambda iid: '')
+    for opf_title, want in (('Melody of Mana', [{'title': 'Melody of Mana'}]), ('Melody of Mana 5', []), ('', [])):
+        got.clear()
+        monkeypatch.setattr(E, 'parse_opf731', lambda x, t_=opf_title: {'title': t_})
+        E.twin_step('EB', eb, {}, by, {}, {}, False, {})
+        assert got == want, opf_title
