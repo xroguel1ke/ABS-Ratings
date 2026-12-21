@@ -179,6 +179,14 @@ def main():
             print("     ⏭️ a newer cover was set since - skipped (newer cover kept; undo the newer change first or use --force)"); skipped += 1; continue
         if e['field'] == 'file_tags':  # 2026-12-06 (EMBED_NEW_BOOKS): ABS embedded the metadata into the audio files
             print("     ℹ️ metadata embedded into the audio files - not undone here (since F634 without a backup copy; earlier embeds: ABS kept one in its metadata folder)"); mark_done(e); continue  # F493 (round 46): settled, like F335 'author'
+        if e['field'] == 'series_name':  # F788: a series object got another spelling (item 'series:<id>')
+            u_ = f"{url}/api/series/{str(e['item']).split(':', 1)[-1]}"; r_ = sess.get(u_, timeout=30)
+            if r_.status_code == 404: print('     ℹ️ the series is no longer in ABS - nothing to undo'); mark_done(e); continue
+            if r_.status_code != 200: print('     ⏭️ the series could not be read - skipped, undo again later'); skipped += 1; continue
+            if (r_.json() or {}).get('name') != e['new'] and not a.force: print('     ⏭️ renamed again since - skipped'); skipped += 1; continue
+            if sess.patch(u_, json={'name': e['old']}, timeout=30).status_code == 200: ok += 1; mark_done(e)
+            else: print('     ❌ not renamed'); fail += 1
+            continue
         if str(e['field']).startswith('author_'):  # F773: one field of an ABS author object (item 'author:<id>')
             res_, msg_ = undo_author(sess, url, e, a.force)
             print(f"     {msg_}") if msg_ else None

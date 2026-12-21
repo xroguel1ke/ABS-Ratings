@@ -54,7 +54,7 @@ app.jinja_env.filters['de'] = de
 FIELD_NAMES = {'asin': 'ASIN', 'title': 'Title', 'subtitle': 'Subtitle', 'description': 'Description', 'genres': 'Genres', 'cover': 'Cover',
                'language': 'Language', 'publisher': 'Publisher', 'publishedYear': 'Year', 'narrators': 'Narrators', 'authors': 'Authors',
                'series': 'Series', 'isbn': 'ISBN', 'explicit': 'Explicit', 'abridged': 'Abridged', 'tags': 'Tags', 'author': 'Empty author', 'chapters': 'Chapters',
-               'author_description': 'Author biography', 'author_image': 'Author photo', 'author_asin': 'Author ID'}
+               'author_description': 'Author biography', 'author_image': 'Author photo', 'author_asin': 'Author ID', 'series_name': 'Series name'}
 
 
 def field_label(f): return T(FIELD_NAMES.get(f, f))

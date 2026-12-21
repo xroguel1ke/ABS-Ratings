@@ -1278,3 +1278,38 @@ def test_f786_a_cover_that_is_no_picture(monkeypatch):
     monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda self, *a, **k: type('R', (), {'status_code': 200, 'content': b'<html>no picture</html>'})()})())
     monkeypatch.setattr(E, 'best_cover765', lambda *a, **k: (b'NEW', 'Apple Books')); monkeypatch.setattr(E, 'set_cover_bytes750', lambda *a: got.append(a[3]) or True)
     assert E.cover_step742('L', {'id': 'i', 'media': {'coverPath': '/x/cover.xhtml'}}, False, {}) is True and got == [b'NEW']
+
+
+def test_f787_plain_numbers():
+    f = E.clean_number787
+    assert [f(x) for x in ('21.0', '03', '2.5', '1-4', '', None, '10', '0', '1-16.5', '0.5', '02.5')] == ['21', '3', '2.5', '1-4', '', '', '10', '0', '1-16.5', '0.5', '2.5']
+    new, why = E.series_fix732('Spring Log IV', ['Isuna Hasekura'], [('Spice and Wolf', '21.0')], {}, {'spicewolf': 20})
+    assert new == [('Spice and Wolf', '21')] and why
+    assert E.series_fix732('Spring Log IV', ['Isuna Hasekura'], [('Spice and Wolf', '21')], {}, {'spicewolf': 20})[0] is None
+
+
+def test_f788_spelling():
+    b = E.best_spelling788
+    assert b({'ERAGON': 1, 'Eragon': 9}) == 'Eragon' and b({'Heroes Of Olympus': 9, 'Heroes of Olympus': 1}) == 'Heroes of Olympus'
+    assert b({'The Beginning After the End': 3, 'The Beginning after the End': 21}) == 'The Beginning After the End' and b({'Artemis fowl': 5, 'Artemis Fowl': 1}) == 'Artemis Fowl'
+    assert b({'The Bound and The Broken': 1, 'The Bound and the Broken': 1}) == 'The Bound and the Broken' and b({'Where the Hell is Tesla?': 3, 'Where the Hell Is Tesla?': 3}) == 'Where the Hell Is Tesla?'
+    assert b({'Die Unendliche Geschichte': 1, 'Die unendliche Geschichte': 1}, ['Die unendliche Geschichte'], True) == 'Die unendliche Geschichte'
+    assert b({'McX Y': 1, 'MCX Y': 1}) is None and b({'Gone With the Wind': 1, 'Gone with the Wind': 2}) == 'Gone with the Wind'
+
+
+def test_f788_rename_and_merge(monkeypatch):
+    it = lambda i, s: {'id': i, 'media': {'metadata': {'title': 't' + i, 'seriesName': s, 'language': 'English'}, 'tags': []}}
+    objs = {'a1': ('AU', 'Artemis Fowl'), 'e1': ('EB', 'Artemis fowl'), 'e2': ('EB', 'ERAGON'), 'e3': ('EB', 'Eragon')}; calls = []
+    class S:
+        def get(self, url, **k):
+            lid = url.rsplit('/', 1)[1]; return type('R', (), {'json': lambda s_: {'filterdata': {'series': [{'id': i, 'name': n} for i, (l, n) in objs.items() if l == lid]}}})()
+        def patch(self, url, json=None, **k):
+            i = url.rsplit('/', 1)[1]; objs[i] = (objs[i][0], json['name']); calls.append((i, json['name'])); return type('R', (), {'status_code': 200, 'json': lambda s_: {'name': json['name']}})()
+    monkeypatch.setattr(A, 'abs_session', S()); monkeypatch.setattr(A, 'DRY_RUN', False); monkeypatch.setattr(A, 'journal_change', lambda *a, **k: calls.append(('J', a[4], a[5]))); monkeypatch.setattr(E, 'lib_series_names732', lambda l: None)
+    monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': {'title': 't' + i, 'series': [{'name': 'ERAGON' + E.TEMP788, 'sequence': '2'}, {'name': 'Other', 'sequence': '1'}]}}})
+    up = []; monkeypatch.setattr(A, 'abs_update', lambda iid, key, title, u, old, src, **k: up.append((iid, u['series'], old['series'][0]['name'])) or True)
+    stock = [('AU', it('1', 'Artemis Fowl #1')), ('EB', it('2', 'Artemis fowl #1')), ('EB', it('3', 'ERAGON #2, Other #1')), ('EB', it('4', 'Eragon #1')), ('EB', it('5', 'Eragon #3'))]
+    assert E.series_spelling788(stock, {}, dry=True) == 2 and not calls
+    assert E.series_spelling788(stock, {}) == 2
+    assert ('e1', 'Artemis Fowl') in calls and ('J', 'Artemis fowl', 'Artemis Fowl') in calls and ('e2', 'ERAGON' + E.TEMP788) in calls and not any(c[0] in ('a1', 'e3') for c in calls)
+    assert up == [('3', [{'name': 'Eragon', 'sequence': '2'}, {'name': 'Other', 'sequence': '1'}], 'ERAGON')]

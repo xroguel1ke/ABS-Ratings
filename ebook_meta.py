@@ -1143,6 +1143,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         rf_ = os.path.join(A.SCRIPT_DIR, 'ebook_review.json'); live_ = {f"{l_}_{i_['id']}" for l_, i_ in all_}
         old_r = {k_: v_ for k_, v_ in (A.rw_json(rf_) or {}).items() if '|' in k_ and k_ not in _CHECKED755 and (k_.split('|')[0] in live_ or listed != set(lib_ids))}
         A.rw_json(rf_, {**old_r, **_REVIEW755})
+    if not new_only:
+        try: series_spelling788([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
+        except Exception as e: logging.warning(f"   📚 Series spelling failed ({type(e).__name__}: {e})")
     logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")
     return st
 
@@ -1719,7 +1722,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 761  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 787  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -1836,8 +1839,92 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
     for n, q in new:  # one entry per series (the numbered one)
         if n not in seen_ or (num(q) and not num(seen_[n])): seen_[n] = q
     new = [(n, seen_[n]) for n in dict.fromkeys(n for n, _ in new)]
-    if [(n, num(q)) for n, q in new] == [(n, num(q)) for n, q in series]: return None, why
+    new = [(n, clean_number787(q)) for n, q in new]
+    odd_ = [q for _, q in series if clean_number787(q) != str(q or '')]
+    if odd_: why.append(f"number {', '.join(odd_)} written plainly")  # num() below calls '21.0' and '21' equal: it was never corrected
+    if not odd_ and [(n, num(q)) for n, q in new] == [(n, num(q)) for n, q in series]: return None, why
     return new, why
+
+
+def clean_number787(q):
+    """F787 (full check 2026-12-21: 27 e-books with '21.0'): '21.0' -> '21', '03' -> '3'; '2.5', '1-4' and '' stay."""
+    q = str(q or '').strip()
+    return num(q) if re.fullmatch(r'\d+\.\d*0|0\d+(?:\.\d+)?', q) else q
+
+
+SMALL788 = {'of', 'the', 'a', 'an', 'and', 'or', 'in', 'on', 'to', 'for', 'by', 'at'}
+TEMP788 = ' (merge788)'
+
+
+def best_spelling788(counts, titles=(), german=False):
+    """F788: the right spelling of one series written with different capitals. counts: {spelling: books}. English: fewest capital mistakes
+    ('Heroes Of Olympus', 'Artemis fowl', 'ERAGON'), then most books, then the spelling a book title uses; German: the title first (a small
+    adjective is right there: 'Die unendliche Geschichte'). None on a tie: nothing is guessed."""
+    def bad(n):
+        ws, b = n.split(), 0
+        for i, w in enumerate(ws):
+            c = re.sub(r'^\W+|\W+$', '', w)
+            if not c or not c[0].isalpha(): continue
+            if len(c) > 3 and c.isupper(): b += 2; continue
+            free = i in (0, len(ws) - 1) or ws[i - 1][-1] in ':-–/('
+            if c.lower() in SMALL788: b += not free and c[0].isupper()
+            elif c.lower() not in ('with', 'from', 'as', 'into'): b += c[0].islower()  # both are used: the books decide
+        return b
+    caps = lambda n: sum(1 for w in n.split() if len(w) > 3 and w.isupper())
+    rank = {n: ((caps(n), -any(n in str(t) for t in titles), -c) if german else (bad(n), -c, -any(n in str(t) for t in titles))) for n, c in counts.items()}
+    top = sorted(rank, key=lambda n: rank[n])
+    return None if len(top) > 1 and rank[top[0]] == rank[top[1]] else top[0]
+
+
+def series_spelling788(stock, st, dry=False):
+    """F788 (user 2026-12-21: 'doppelte reihen mit leicht anderer schreibweise'): ABS compares series names without capitals and drops such a
+    change silently - 'ERAGON' -> 'Eragon' was journaled every run and never happened. The series OBJECT is renamed instead; two objects of
+    one library are merged (the wrong one gets a temporary name, its books are linked to the right one, ABS removes it when empty).
+    stock: [(library id, listed item)] of all libraries -> number of changed series."""
+    from collections import Counter
+    g, n_ = {}, 0
+    for lid, it in stock:
+        m = (it.get('media') or {}).get('metadata') or {}; tags = __import__('abs_series').expand_locks({t.strip() for t in (it.get('media') or {}).get('tags') or [] if isinstance(t, str)})
+        for sn, _ in A.split_series_name(m.get('seriesName'), lib_series_names732(lid)):
+            old_ = sn[:-len(TEMP788)] if sn.endswith(TEMP788) else sn  # left over from a stopped merge
+            if old_: g.setdefault(old_.lower(), []).append((old_, sn, lid, it, m, bool({'lock_all', 'lock_series'} & tags)))
+    ids = {}
+    for k, rows in sorted(g.items()):
+        if len({r[1] for r in rows}) < 2 or any(r[5] for r in rows): continue
+        best = best_spelling788(Counter(r[0] for r in rows), [r[4].get('title') for r in rows], sum(lang_of(r[4].get('language')) in ('de', 'german', 'deutsch') for r in rows) * 2 >= len(rows))
+        if not best: logging.info(f"   📚 Series spellings {sorted({r[1] for r in rows})}: no clear one"); continue
+        for lid in dict.fromkeys(r[2] for r in rows):
+            if lid not in ids:
+                try: ids[lid] = ((A.abs_session.get(f"{A.ABS_URL}/api/libraries/{lid}", params={'include': 'filterdata'}, timeout=120).json() or {}).get('filterdata') or {}).get('series') or []
+                except Exception as e: logging.info(f"   📚 Series of {lid} not listed ({type(e).__name__})"); ids[lid] = []
+            objs = [o for o in ids[lid] if str(o.get('name') or '') in {r[1] for r in rows if r[2] == lid}]
+            if not objs or all(o['name'] == best for o in objs): continue
+            cnt = Counter(r[1] for r in rows if r[2] == lid)
+            keep = sorted(objs, key=lambda o: (o['name'] != best, o['name'].endswith(TEMP788), -cnt[o['name']]))[0]
+            logging.info(f"   📚 Series {sorted(o['name'] for o in objs)} -> '{best}'")
+            if dry or A.DRY_RUN: n_ += 1; continue
+            ok = True
+            for o in objs:
+                if o is keep: continue
+                if not o['name'].endswith(TEMP788) and not _rename788(lid, o, o['name'] + TEMP788, None): ok = False; continue
+                was = o['name'] if not o['name'].endswith(TEMP788) else o['name'][:-len(TEMP788)]
+                for r in [r for r in rows if r[2] == lid and r[1] in (o['name'], was) and r[1] != keep['name']]:
+                    em = full(r[3]['id'])['media']['metadata']; cur = em.get('series') or []
+                    if not any(x.get('name') == was + TEMP788 for x in cur): continue
+                    new = [{'name': keep['name'] if x.get('name') == was + TEMP788 else x.get('name'), 'sequence': x.get('sequence')} for x in cur]
+                    em['series'] = [dict(x, name=was) if x.get('name') == was + TEMP788 else x for x in cur]
+                    ok = bool(A.abs_update(r[3]['id'], f"{lid}_{r[3]['id']}", em.get('title'), {'series': new}, em, 'series_spelling788')) and ok
+            if keep['name'] != best: ok = _rename788(lid, keep, best, keep['name']) and ok
+            n_ += bool(ok)
+    if n_: st['series_spelling'] = n_
+    return n_
+
+
+def _rename788(lid, obj, new, journal_old):
+    try: r = A.abs_session.patch(f"{A.ABS_URL}/api/series/{obj['id']}", json={'name': new}, timeout=60); ok = r.status_code == 200 and (r.json() or {}).get('name') == new
+    except Exception as e: ok = False; logging.info(f"   📚 Series '{obj['name']}': not renamed ({type(e).__name__})")
+    if ok and journal_old: A.journal_change(f"series:{obj['id']}", '', new, 'series_name', journal_old, new, 'series_spelling788', {'lib': lid})
+    return ok
 
 
 def series_step732(lid, it, ctx, dry, st):
