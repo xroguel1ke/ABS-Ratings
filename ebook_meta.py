@@ -699,7 +699,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 752  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 753  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -1548,7 +1548,8 @@ def ebook_genres752(genres, fallback=()):
     word off ("Children's Audiobooks" -> "Children's"), junk out, one entry per genre, at most GENRE_MAX. fallback: the twin's / Hardcover's
     genres when nothing usable is left."""
     from abs_series import canonical_genre as cg_, genre_key as gk_
-    known = A.known_genre_keys() | _AUDIO_GENRES752
+    # user 2026-12-21 ('weit weg von meiner audio library'): ONLY the genres the audiobook library uses (not every Audible category ever seen)
+    known = set(_AUDIO_GENRES752) or A.known_genre_keys()
     out, keys = [], set()
     for g in list(genres or []) + ['\x00'] + list(fallback or []):
         if g == '\x00':

@@ -648,3 +648,10 @@ def test_f752_genres_tags_description(monkeypatch):
     monkeypatch.setattr(A, 'RE_RATING_BLOCK', E.re.compile('x^'))
     d = 'A great story about a dragon who saves the kingdom from ruin and despair. Now an audiobook narrated by John Smith.'
     assert E.ebook_description752(d) == 'A great story about a dragon who saves the kingdom from ruin and despair.'
+
+
+def test_f753_only_audiobook_library_genres(monkeypatch):
+    monkeypatch.setattr(E, '_AUDIO_GENRES752', {'fantasy', 'sciencefiction', 'childrensaudiobooks'})
+    monkeypatch.setattr(A, 'known_genre_keys', lambda: {'fantasy', 'sciencefiction', 'magic', 'novella', 'childrensaudiobooks'})
+    monkeypatch.setattr(A, 'GENRE_MAX', 6)
+    assert E.ebook_genres752(['Fantasy', 'Magic', 'Novella', 'Sci-Fi', "Children's Audiobooks", 'Ebooks']) == ['Fantasy', 'Science Fiction', "Children's Books"]
