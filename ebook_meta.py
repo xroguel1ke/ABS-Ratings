@@ -643,7 +643,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 736  # state 'sv': the stage-3 fixes (F733 fields + F736 polish, F732 series) ran on this book (736: polish added)
+SERIES_VERSION732 = 737  # state 'sv': the stage-3 fixes (F733 fields + F736 polish, F732 series) ran on this book (737: review round 2)
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -789,7 +789,7 @@ FIELDS_SOURCE733 = 'ebook_fields733'
 FIELDS_VERSION733 = 733
 RE_BAD_TITLE733 = re.compile(r'(?i)^\(eng\)|microsoft word|\.(?:epub|mobi|azw3?|pdf|rtf|docx?)\b|^cr!|\(v\d[\d.]*\)|\((?:retail|mobi|epub)\)|'
                              r'\(\d{10,13}\)|\s[a-z]{2,4}-\d{1,3}$|\((?:[a-z0-9-]+\.)+(?:cc|com|org|net|ru)\)|\s/\s*ebook\b|\sebook$|'
-                             r'[a-z0-9]_[a-z0-9]|^\d+\)\s|^\d{1,3}(?:\.\d+)?\s*-\s+(?=\S)|#\d+\s*-\s|\s\d{2}\s+-\s')  # '8 - Monster ...', 'Shannara Saga #13 - Heritage 01 - '
+                             r'[a-z0-9]_[a-z0-9]|^\d+\)\s|^\d{1,3}(?:\.\d+)?\s*-\s+(?=\S)|#\d+\s*-\s|\s\d{2}\s+-\s|^\[[^\]]{2,60}\]\s*-\s')  # '8 - Monster ...', 'Shannara Saga #13 - Heritage 01 - '
 RE_BAD_AUTHOR733 = re.compile(r'(?i)@|\belib\b|^(?:star wars|warhammer[\w ]*|lucasfilm[\w ]*)$|\.(?:cc|com|net|org)\b|microsoft word|authors?_sort|^<?unknown>?$|\(v\d|\[[^\]]*\]|calibre|'
                               r'\(\d{4}\)|\(mobi\)|^star wars$')
 
@@ -814,7 +814,7 @@ def clean_title733(t):
     t = re.sub(r'(?i)\s*/\s*ebook\b.*$|\s+ebook$', '', t)
     t = re.sub(r'\s+[a-z]{2,4}-\d{1,3}$', '', t)
     t = re.sub(r'^(?:19|20)\d\d\s+(?=\S)', '', t)  # 'John Grisham - 1991 The Firm'
-    t = re.sub(r'^\d{1,3}\s*-\s+', '', t)  # '03 - Road of the Patriarch'
+    t = re.sub(r'^(?:\d{1,3}|\[[^\]]{2,60}\])\s*-\s+', '', t)  # '03 - Road of the Patriarch', '[Millennial Mage 02] - Mage'
     t = re.sub(r':\s*(?=\()', ' ', t)
     return re.sub(r'\s+', ' ', t).strip(' -:')
 
@@ -901,9 +901,15 @@ def polish736(title, year, series, it, ref):
         up['publishedYear'] = ''; why.append(f"year '{y}' is no year - cleared (the year step fills it)")
     if ref and title:
         t2 = RE_SERIES_PAREN736.sub('', clean_search_title(title)).strip(' -:')
+        sw_ = set().union(*(_words(n) for n, _ in series or [])) if series else set()
+        if (mp_ := re.search(r'\s*\(([^()]{2,80})\)\s*$', t2)) and len(_words(mp_.group(1)) & sw_) >= 2: t2 = t2[:mp_.start()].strip(' -:')  # '(The Thursday Murder Club 2)'
         if t2 and t2 != title and not RE_BAD_TITLE733.search(t2) and (core_title(t2) == core_title(ref[1]) or _words(t2) == _words(ref[1])):  # never a shorter title ('Azarinth Healer: Book Two')
             up['title'] = t2; why.append(f"title '{title[:60]}' -> '{t2}' (series label / shop tagline)")
     fs_, fn_ = folder_series736(it)
+    # 'Mushoku Tensei: Jobless Reincarnation' (the series name only) in '... Vol. 26': the folder's title with the volume
+    if ref and title and fn_ and 'title' not in up and any(fold(title) == fold(n) for n, _ in series or []) and '(' not in ref[1] \
+       and re.search(r'\d', ref[1]) and _words(title) < _words(ref[1]) | {fold(fn_)} and not re.search(r'\d', title):
+        up['title'] = ref[1]; why.append(f"title '{title[:60]}' -> '{ref[1]}' (the series name only - the folder's volume title)")
     t_ = up.get('title', title)
     fits_ = bool(ref and t_ and (core_title(t_) == core_title(ref[1]) or (_words(t_) and (_words(t_) <= _words(ref[1]) or _words(ref[1]) <= _words(t_)))))  # 'Half the World' in '01 - Half a King': no
     if fs_ and fn_ and series and fits_:

@@ -329,3 +329,17 @@ def test_f736_guards():
     assert f('Azarinth Healer: Book Two - A LitRPG Adventure', [], 'Rhaegar/Azarinth Healer/02 - Azarinth Healer Book Two') == {}
     assert f('Half the World', [('Shattered Sea', '2')], 'Joe Abercrombie/Shattered Sea/01 - Half a King') == {}
     assert f('Season of Storms', [('The Witcher', '0.5')], 'Andrzej Sapkowski/The Witcher (Publication order)/08 - Season of Storms') == {}
+
+
+def test_f736_round2():
+    def f(t, s, p):
+        i_ = {'path': '/data/media/books/ebooks/' + p}; return E._fields_all733(t, ['A B'], '2020', s, i_)[0]
+    assert f('[Millennial Mage 02] - Mage', [('Millennial Mage', '2')], 'A B/Millennial Mage/02 - Mage') == {'title': 'Mage'}
+    assert f('The Man Who Died Twice (The Thursday Murder Club 2)', [('A Thursday Murder Club Mystery', '2')],
+             'A B/A Thursday Murder Club Mystery/02 - The Man Who Died Twice') == {'title': 'The Man Who Died Twice'}
+    assert f('Mushoku Tensei: Jobless Reincarnation', [('Mushoku Tensei: Jobless Reincarnation', '26')],
+             'A B/Mushoku Tensei - Jobless Reincarnation/26 - Mushoku Tensei - Jobless Reincarnation, Vol. 26') == \
+        {'title': 'Mushoku Tensei - Jobless Reincarnation, Vol. 26'}
+    assert f('Dune', [('Dune', '1')], 'A B/Dune/01 - Dune') == {}                     # the series name IS the title
+    assert f('Portal to Nova Roma: The Rhine', [('Portal to Nova Roma', '3')], 'A B/Portal to Nova Roma/03 - Portal to Nova Roma - The Rhine, Book 3') == {}
+    assert f('Voidknight Ascension', [('Voidknight Ascension', '1')], 'A B/Voidknight Ascension/01 - Voidknight Ascension (Book 1)') == {}
