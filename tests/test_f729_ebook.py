@@ -630,3 +630,21 @@ def test_f751_language(monkeypatch):
     assert f('ar-SA', 'en_book') == 'English' and f('Ελληνικά', 'de_book') == 'German' and f('und', 'en_book') == 'English'
     assert f('spa', 'es_book') == 'Spanish'                                     # a real other language: its name, never a code
     assert f('nl', 'no_text') is None                                          # no readable text: never guessed
+
+
+def test_f752_genres_tags_description(monkeypatch):
+    monkeypatch.setattr(A, 'known_genre_keys', lambda: {'fantasy', 'epicfantasy', 'sciencefiction', 'litrpg', 'childrensaudiobooks', 'thriller', 'youngadult'})
+    monkeypatch.setattr(A, 'GENRE_MAX', 6)
+    g = E.ebook_genres752
+    assert g(['Fantasy', 'fantasy', 'Epic Fantasy', 'FICTION', 'General', 'Sci-Fi', 'sf_fantasy', 'Pern (Imaginary place) - Fiction',
+              'GameLit', 'Thrillers']) == ['Fantasy', 'Epic Fantasy', 'Science Fiction', 'LitRPG', 'Thriller']
+    assert g(["Children's Audiobooks", 'Young Adult']) == ["Children's Books", 'Young Adult']
+    assert g(['Fiction', 'Kindle'], fallback=['Fantasy']) == ['Fantasy']                 # nothing usable left: the twin's / Hardcover's
+    hc = '─── Ratings &amp; Infos ───<br />Hardcover (120):<br /><a href="https://hardcover.app/books/x" target="_blank">🏆</a> ⭐⭐⭐⭐ 4.3 / 5 - Rating<br />───────────────<br />Text'
+    t = E.ebook_tags752(['lock_year'], ['Dragons', 'Audible 4.7+', 'Full Cast', 'Hardcover 4.0+', 'lock_series'], hc)
+    assert t == ['lock_year', 'Dragons', 'Hardcover 4.2+']                                  # the recording's tags never; own Hardcover level
+    assert E.ebook_tags752([], None, 'no line', None) == []
+    monkeypatch.setattr(A, 'strip_rating_block', lambda d: d)
+    monkeypatch.setattr(A, 'RE_RATING_BLOCK', E.re.compile('x^'))
+    d = 'A great story about a dragon who saves the kingdom from ruin and despair. Now an audiobook narrated by John Smith.'
+    assert E.ebook_description752(d) == 'A great story about a dragon who saves the kingdom from ruin and despair.'

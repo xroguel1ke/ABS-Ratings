@@ -150,7 +150,7 @@ def ebook_updates(eb, ab, akey, journal):
     se = [{'name': ebook_series_name748(s['name']), 'sequence': s.get('sequence')} for s in ab.get('series') or [] if s.get('name')]
     if se and [(s['name'], str(s['sequence'] or '')) for s in se] != [(s.get('name'), str(s.get('sequence') or '')) for s in eb.get('series') or []]:
         up['series'] = se
-    g = [x for x in ab.get('genres') or [] if str(x).strip().lower() not in AUDIO_GENRES]
+    g = ebook_genres752(ab.get('genres'))  # F752: the audiobook vocabulary, no audio genre
     if g and g != list(eb.get('genres') or []): up['genres'] = g
     if ab.get('isbn') and not eb.get('isbn'): up['isbn'] = ab['isbn']
     if ab.get('language') and not lang_of(eb.get('language')) and str(ab['language']).strip().lower() not in ('und', 'unknown'): up['language'] = ab['language']  # review 5: 'und' = empty
@@ -425,8 +425,8 @@ def hc_step(lid, iid, st):
     if not A.strip_rating_block(base) and hc.get('description') and 'lock_description' not in tags: base = hc['description']
     nd = A.build_description(base, {'Hardcover': hc}, old)
     if 'lock_description' not in tags and nd and A.normalize_desc(nd) != A.normalize_desc(em.get('description') or ''): up['description'] = nd
-    g = [x for x in em.get('genres') or [] if not RE_JUNK_GENRE.match(str(x))]
-    if not g and 'lock_genres' not in tags and (hg := hc_genres(hc.get('genre_votes'))): up['genres'] = hg
+    g = ebook_genres752(em.get('genres'))  # F752
+    if not g and 'lock_genres' not in tags and (hg := ebook_genres752(hc_genres(hc.get('genre_votes')))): up['genres'] = hg
     if not str(em.get('isbn') or '').strip() and 'lock_isbn' not in tags:
         try: fx = A.hc_replacement_isbn(hc, None, None, A.map_language(em.get('language')) or 'English')
         except Exception: fx = None
@@ -496,6 +496,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     links, journal = plan_links(), load_year_journal()
     from collections import Counter
     _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F750: the audiobook artwork fallback
+    from abs_series import genre_key as _gk752
+    _AUDIO_GENRES752.clear(); _AUDIO_GENRES752.update(_gk752(g) for _, a_ in audio.values() for g in ((a_.get('media') or {}).get('metadata') or {}).get('genres') or [] if isinstance(g, str))
     ctx732 = {'idx': audio_series_index732(list(audio.values())), 'by_title': by_title,
               'only': only_names732(os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json')),
               'eb_counts': Counter(series_key732(sn) for l_, it_ in all_ for sn, _ in A.split_series_name(((it_.get('media') or {}).get('metadata') or {}).get('seriesName'), lib_series_names732(l_)))}
@@ -524,6 +526,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 series_step732(lid, it, ctx732, dry, st)
                 try: cover_step742(lid, it, dry, st)
                 except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
+                try: tags_step752(lid, it, dry, st)  # F752
+                except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': tags step failed ({type(e).__name__}: {e})")
             if A.HARDCOVER_ENABLED: res = hc_step(lid, it['id'], st)
             else: res = None
         except Exception as e:
@@ -544,6 +548,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': twin step failed ({type(e).__name__}: {e})")
         try: cover_step742(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
+        try: tags_step752(lid, it, dry, st)  # F752
+        except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': tags step failed ({type(e).__name__}: {e})")
         m = it['media']['metadata']; ser = A.split_series_name(m.get('seriesName'), lib_series_names732(lid))
         if ser:
             tw = _same_twin(m, {}, by_title, {}, it.get('path'))[0]
@@ -693,7 +699,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 751  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 752  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -990,7 +996,7 @@ def polish736(title, year, series, it, ref):
     return up, why
 
 
-def _fields_all733(title, authors, year, series, it, language=False):
+def _fields_all733(title, authors, year, series, it, language=False, genres=None, desc=None):
     ref = folder_ref733(it)
     up, why = fields_fix733(title, authors, ref)
     up2, why2 = polish736(up.get('title', title), year, series, it, ref)
@@ -998,6 +1004,10 @@ def _fields_all733(title, authors, year, series, it, language=False):
     up.update(up2)
     if language is not False and (l_ := language751(language, it.get('id'))):  # F751
         up['language'] = l_; why2 = why2 + [f"language '{language}' -> '{l_}'"]
+    if genres is not None and (g_ := ebook_genres752(genres)) != list(genres) and (g_ or genres):  # F752: audiobook vocabulary, no doubles
+        up['genres'] = g_; why2 = why2 + [f"genres {list(genres)[:6]} -> {g_}"]
+    if desc and (d_ := ebook_description752(desc)):  # F752: no sentence about the recording
+        up['description'] = d_; why2 = why2 + ['description without the audiobook sentences']
     return up, why + why2
 
 
@@ -1006,13 +1016,13 @@ def fields_step733(lid, it, dry, st):
     listing item. -> True when written."""
     m = (it.get('media') or {}).get('metadata') or {}
     up, why = _fields_all733(m.get('title'), author_list732(m.get('authorName')) if m.get('authorName') else [], m.get('publishedYear'),
-                             A.split_series_name(m.get('seriesName'), lib_series_names732(lid)), it, m.get('language'))
+                             A.split_series_name(m.get('seriesName'), lib_series_names732(lid)), it, m.get('language'), m.get('genres'), m.get('description'))
     if not up: return False
     f_ = full(it['id']); em = f_['media']['metadata']
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if 'lock_all' in locks: return False
     up, why = _fields_all733(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], em.get('publishedYear'),
-                             [(s.get('name'), str(s.get('sequence') or '')) for s in em.get('series') or [] if s.get('name')], it, em.get('language'))
+                             [(s.get('name'), str(s.get('sequence') or '')) for s in em.get('series') or [] if s.get('name')], it, em.get('language'), em.get('genres'), em.get('description'))
     up = {k: v for k, v in up.items() if f"lock_{k}" not in locks and not (k == 'publishedYear' and 'lock_year' in locks)}
     if not up: return False
     logging.info(f"   📕 '{em.get('title')}': {'; '.join(why)}")
@@ -1316,6 +1326,7 @@ def _ol_cover742(url):
 # only when the candidate itself is no text-like / blank image), and at last the audiobook twin's artwork as a portrait (blurred backdrop).
 # A decent cover is never swapped for resolution.
 _AUDIO_BY750 = {}  # by_title of run_task (folder keys -> audiobook twin), for the artwork fallback
+_AUDIO_GENRES752 = set()  # genre keys the audiobook library uses (run_task) - the e-book genre vocabulary
 _APPLE750 = {'live': 0, 'last': 0.0, 'stopped': None}
 APPLE_PER_RUN, APPLE_GAP = 300, 3.5
 
@@ -1518,3 +1529,84 @@ def language751(lang, iid):
     # the text decides; a real other language keeps its English name ('Spanish'), never a code
     if t_: return t_ if t_ != lang else None
     return None  # no readable text: an unclear code stays (never guessed from a possibly wrong code)
+
+
+# F752 (continuous review 2026-12-21, field scan of 4,845 e-books): 231 e-books carried the audiobook genre "Children's Audiobooks" (from
+# the twin), 32 junk genres ('Fiction', 'General', 'sf_fantasy', 'Pern (Imaginary place) - Fiction', 'Fiction / Science Fiction / ...',
+# 'Literature & Fiction|Science Fiction & Fantasy'); 25 descriptions spoke of the audiobook. An e-book's genres are cleaned (the audio word
+# off, junk out), and a sentence about the recording leaves the description text.
+RE_GENRE_JUNK752 = re.compile(r'(?i)^(?:kindle|unread|to-read|e-?books?|general|fiction|non-?fiction|adult|audiobooks?|literature|novels?|'
+                              r'book|books|fantasy fiction|\w+_\w+)$|[;|/]|\s-\s|--|\((?:imaginary|fictitious)|\b(?:fiction|literature);')
+RE_REC_SENTENCE752 = re.compile(r'(?i)[^.!?<>]*\b(?:audiobooks?|audio book|narrated by|read by|performed by|listening|unabridged|'
+                                r'hörbuch|gelesen von|ungekürzt)\b[^.!?<>]*[.!?]?')
+
+
+def ebook_genres752(genres, fallback=()):
+    """User 2026-12-21 ('die Genres bei den E-Books ... so verarbeitet wie bei den Audiobooks, nur Sinnvolles, keine Dopplungen'): the
+    e-book's genres in the audiobook library's vocabulary - every name in its canonical spelling (canonical_genre: 'Sci-Fi' -> 'Science
+    Fiction', 'GameLit' -> 'LitRPG', 'Thrillers' -> 'Thriller'), only names the library knows (Audible genres + synonym table), the audio
+    word off ("Children's Audiobooks" -> "Children's"), junk out, one entry per genre, at most GENRE_MAX. fallback: the twin's / Hardcover's
+    genres when nothing usable is left."""
+    from abs_series import canonical_genre as cg_, genre_key as gk_
+    known = A.known_genre_keys() | _AUDIO_GENRES752
+    out, keys = [], set()
+    for g in list(genres or []) + ['\x00'] + list(fallback or []):
+        if g == '\x00':
+            if out: break
+            continue
+        g0 = str(g or '').strip()
+        if not g0 or RE_GENRE_JUNK752.search(g0): continue
+        g1 = re.sub(r"(?i)\s*\baudio\s*books?\b|\s*\bhörbücher\b|\s*\bhörbuch\b", '', g0).strip(' -&,')
+        pick = None
+        for cand in ([g1, g0] if g1 != g0 else [g0]):
+            c_ = cg_(cand) if cand else None
+            if c_ and gk_(c_) in known and not RE_GENRE_JUNK752.search(c_):
+                pick = re.sub(r'(?i)\baudio\s*books?\b|\bhörbücher\b', 'Books', c_); break  # "Children's Audiobooks" -> "Children's Books"
+        if pick and gk_(pick) not in keys: out.append(pick); keys.add(gk_(pick))
+    return out[:A.GENRE_MAX] if A.GENRE_MAX else out
+
+
+def ebook_description752(desc):
+    """The description without sentences about the recording (the rating block untouched) -> new text or None."""
+    d = str(desc or '')
+    if not RE_AUDIO_TEXT.search(A.strip_rating_block(d)): return None
+    block = A.RE_RATING_BLOCK.search(d)
+    head, text = (d[:block.end()], d[block.end():]) if block else ('', d)
+    t2 = re.sub(r'\s{2,}', ' ', RE_REC_SENTENCE752.sub('', text)).strip()
+    if len(re.sub(r'<[^>]+>', '', t2)) < 60: return None  # nothing real left: keep it
+    return head + t2 if t2 != text else None
+
+
+# F752 tags (user 2026-12-21 'das gleiche gilt für Tags'): the e-books had no tags at all. Like the audiobooks: theme tags ('Dragons',
+# 'Time Travel') from the audiobook twin (never its 'Audible x+' / 'Full Cast' - the recording's), else Hardcover's voted themes; the
+# 'Hardcover 4.0+ / 4.2+ / 4.4+' level from the e-book's own Hardcover line (50+ ratings, highest level only); lock_* tags stay.
+RE_HC_LINE752 = re.compile(r'Hardcover \((\d+)\):(?:<br\s*/?>|\s)*(?:<a\b[^>]*>[^<]*</a>|\S*)\s*\S*\s*([\d.]+) / 5 - (?:Rating|Bewertung)')
+
+
+def ebook_tags752(cur, twin_tags, desc, hc_votes=None):
+    from abs_series import HC_RATING_TAGS
+    keep = [t for t in cur or [] if isinstance(t, str) and t.startswith('lock_')]
+    if twin_tags is not None:
+        themes = [t for t in twin_tags if isinstance(t, str) and not t.startswith('lock_') and not re.match(r'(?i)^(audible|hardcover)\s+\d', t)
+                  and t != 'Full Cast']
+    else:
+        themes = A.hc_fill_theme_tags([], hc_votes) if hc_votes else []
+    h_ = RE_HC_LINE752.search(str(desc or ''))
+    best = max((l for l in HC_RATING_TAGS if h_ and int(h_.group(1)) >= 50 and float(h_.group(2)) >= l), default=None)
+    return list(dict.fromkeys(keep + themes + ([f'Hardcover {best}+'] if best else [])))
+
+
+def tags_step752(lid, it, dry, st):
+    m = (it.get('media') or {}).get('metadata') or {}
+    cur = [t for t in (it.get('media') or {}).get('tags') or [] if isinstance(t, str)]
+    if {'lock_all', 'lock_tags'} & set(cur): return False
+    tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
+    twin_tags = [t for t in (tw[1].get('media') or {}).get('tags') or []] if tw else None
+    new = ebook_tags752(cur, twin_tags, m.get('description'), (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('gv'))
+    if new == cur: return False
+    f_ = full(it['id']); em = f_['media']['metadata']
+    logging.info(f"   📕 '{m.get('title')}': tags {cur} -> {new}")
+    st['tags'] = st.get('tags', 0) + 1
+    ok_ = bool(A.abs_update(it['id'], f"{lid}_{it['id']}", m.get('title'), {}, em, 'ebook_tags752', tags=new, old_tags=cur)) and not dry
+    it.setdefault('media', {})['tags'] = new
+    return ok_
