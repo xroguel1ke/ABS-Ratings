@@ -655,3 +655,132 @@ def test_f753_only_audiobook_library_genres(monkeypatch):
     monkeypatch.setattr(A, 'known_genre_keys', lambda: {'fantasy', 'sciencefiction', 'magic', 'novella', 'childrensaudiobooks'})
     monkeypatch.setattr(A, 'GENRE_MAX', 6)
     assert E.ebook_genres752(['Fantasy', 'Magic', 'Novella', 'Sci-Fi', "Children's Audiobooks", 'Ebooks']) == ['Fantasy', 'Science Fiction', "Children's Books"]
+
+
+def test_f755_title_rules():
+    tr = E.title_rules755
+    up, why = tr('Arcane Kingdom Online: The Siege (A LitRPG Adventure, Book 5)', [('Arcane Kingdom Online', '5')], ['A B'], 'English', '')
+    assert up.get('title') == 'Arcane Kingdom Online: The Siege'
+    up, _ = tr('Dual Class: A LitRPG Adventure', [], ['A B'], 'English', '')
+    assert up == {'title': 'Dual Class', 'subtitle': 'A LitRPG Adventure'}                  # tagline to the EMPTY subtitle
+    up, _ = tr('Dual Class: A LitRPG Adventure', [], ['A B'], 'English', 'Book One of the Saga')
+    assert 'title' not in up                                                                # a real subtitle: the title stays
+    up, _ = tr('Forgotten Realms #12: Legacy of the Drow 1 - The Legacy', [], ['R.A. Salvatore'], 'English', '')
+    assert 'title' not in up                                                                # a cut without an edition word is not made
+    up, _ = tr('Nordwärts (German Edition)', [], ['A B'], 'German', '')
+    assert up.get('title') == 'Nordwärts'
+    up, _ = tr('THE BOY WHO WOULD LIVE FOREVER', [], ['A B'], 'English', '')
+    assert up.get('title') == 'The Boy Who Would Live Forever'
+    up, _ = tr('Der Krieg der Zwerge', [('Die Zwerge', '2')], ['Markus Heitz'], 'German', 'Roman (Die Zwerge 2)')
+    assert up == {'subtitle': 'Roman'}
+    assert tr('', [], [], None, '') == ({}, []) and tr('Dune', [], ['Frank Herbert'], 'English', '') == ({}, [])
+
+
+def test_f755_childrens_books_stays(monkeypatch):
+    monkeypatch.setattr(E, '_AUDIO_GENRES752', {'fantasy', 'childrensaudiobooks'})
+    assert E.ebook_genres752(["Children's Audiobooks", 'Fantasy']) == ["Children's Books", 'Fantasy']
+    assert E.ebook_genres752(["Children's Books", 'Fantasy']) == ["Children's Books", 'Fantasy']   # the next pass keeps it
+
+
+def test_f755_title_subtitle_one_pass():
+    up, _ = E.title_rules755('The Grand Tournament: A LitRPG Adventure', [('Tower of Power', '3')], ['A B'], 'English', 'A LitRPG Adventure (Tower of Power Book 3)')
+    assert up == {'title': 'The Grand Tournament', 'subtitle': 'A LitRPG Adventure'}
+    assert E.title_rules755(up['title'], [('Tower of Power', '3')], ['A B'], 'English', up['subtitle']) == ({}, [])
+
+
+def test_f755_description_whole_texts(monkeypatch):
+    monkeypatch.setattr(A, 'description_junk', lambda d: False)
+    monkeypatch.setattr(A, 'description_is_reviews', lambda d: False)
+    monkeypatch.setattr(A, 'description_stub', lambda d: False)
+    plot = '<p>' + 'The old woman tells the children the story of the frozen kingdom and its lost queen, and the boy sets out to find her. ' * 2 + '</p>'
+    audio = plot + '<p>Read by Hugh Fraser. Theme music composed by James Hannigan.</p>'
+    c = E.desc_choice755
+    assert c(plot, 'English') == (None, '', None)                                           # clean text stays
+    nd, why, rev = c(audio, 'English', opf='', hc='', twin=audio)
+    assert nd and 'Hugh Fraser' not in nd and 'frozen kingdom' in nd and 'audio paragraphs out' in why   # audio-only paragraph out
+    opf = '<p>' + 'A different publisher text about the frozen kingdom and the lost queen who rules no more over the snow. ' * 2 + '</p>'
+    nd, why, _ = c(audio, "English", opf=opf, hc=E.A._plain_text(opf), twin=audio)
+    assert "different publisher text" in nd and "Hardcover" in why                         # Hardcover before the twin; the OPF is never used
+    mixed = '<p>' + 'In this audiobook the old woman tells the children the story of the frozen kingdom and its lost queen, narrated by Hugh Fraser. ' * 3 + '</p>'
+    nd, why, rev = c(mixed, 'English', twin=mixed)
+    assert nd is None and rev                                                               # long mixed paragraph: no cut, review list
+    de = '<p>' + 'Die alte Frau erzählt den Kindern die Geschichte vom gefrorenen Königreich und der verlorenen Königin, und der Junge zieht los. ' * 2 + '</p>'
+    nd, why, rev = c(de, 'English', hc='')
+    assert nd is None and rev and 'German' in rev                                           # wrong language, nothing better: listed
+    nd, _, _ = c(de, 'English', hc=E.A._plain_text(plot))
+    assert nd and 'frozen kingdom' in nd                                                    # Hardcover's English text
+    assert c('', 'English') == (None, '', None)
+    lower = '<p>Read by Hugh Fraser.</p><p>' + 'and then the story goes on with many more words about the frozen kingdom and its queen. ' * 2 + '</p>'
+    assert E.twin_paragraphs755(lower) == ''                                                # a kept text must start a sentence
+    assert E.audio_free755('<p>Listeners will love it.</p>') is False and E.audio_free755(plot) is True
+
+
+def test_f755_isbn_publisher():
+    ip = E.isbn_pub755
+    assert E.isbn_clean755('urn:isbn:9781101642610') == ('9781101642610', 'ok')
+    assert E.isbn_clean755('0441013597') == ('9780441013593', 'ok')                         # ISBN-10 -> ISBN-13
+    assert E.isbn10_755('9780441013593') == '0441013597'
+    assert E.isbn_clean755('0000000000000')[1] == 'bad' and E.isbn_clean755('9870575084162')[1] == 'bad' and E.isbn_clean755('')[1] == 'empty'
+    assert E.isbn_clean755('B00629AUZS')[1] == 'bad'                                         # an ASIN is no ISBN
+    eds = [{'isbn_13': '9781250406576', 'audio_seconds': 36000, 'reading_format_id': 2, 'publisher': {'name': 'Macmillan Audio'}, 'language': {'language': 'English'}},
+           {'isbn_13': '9781250406583', 'reading_format_id': 4, 'publisher': {'name': 'Tor Books'}, 'language': {'language': 'English'}},
+           {'isbn_13': '9781250406590', 'reading_format_id': 1, 'publisher': {'name': 'Tor Books'}, 'language': {'language': 'English'}},
+           {'isbn_13': '9781455812349', 'reading_format_id': None, 'publisher': {'name': 'Brilliance Audio'}, 'language': {'language': 'English'}}]
+    up, _ = ip('9781250406576', 'Macmillan Audio', eds, 'English')
+    assert up == {'isbn': '9781250406583', 'publisher': 'Tor Books'}                        # audio edition -> e-book edition + its publisher
+    up, _ = ip('', '', eds, 'English', lambda i: i == '9781250406583')
+    assert up == {'isbn': '9781250406590', 'publisher': 'Tor Books'}                        # e-book ISBN held by another e-book: print
+    up, _ = ip('', '', eds[3:], 'English')
+    assert up == {}                                                                         # a CD edition (audio publisher) is no print edition
+    up, _ = ip('9781455812349', '', [], 'English', own=eds[3:])
+    assert up == {'isbn': ''}                                                               # own ISBN found as audio edition, no other: removed
+    up, _ = ip('9781250406590', 'Tor', eds, 'English')
+    assert up == {}                                                                         # good ISBN + real publisher stay
+    up, _ = ip('', 'Simon & Schuster Audio', None, 'English')
+    assert up == {'publisher': ''}                                                          # no Hardcover: the audio publisher still goes
+    up, _ = ip('0000000000000', 'UNKNOWN', None, 'English')
+    assert up == {'isbn': '', 'publisher': ''}
+    up, _ = ip('', 'Podium Publishing', [], 'English')
+    assert up == {}                                                                         # Podium / Blackstone also publish e-books
+    up, _ = ip('', '', [{'isbn_13': '9783453319233', 'reading_format_id': 1, 'publisher': {'name': 'Heyne'}, 'language': {'language': 'German'}}], 'English')
+    assert up == {}                                                                         # German edition for an English book: no
+    up, _ = ip('', '', eds[2:3] + [{'isbn_13': '9780441013593', 'reading_format_id': 1, 'publisher': {'name': 'Ace'}, 'language': {'language': 'English'}}],
+               'English', twin_isbn='0441013597')
+    assert up['isbn'] == '9780441013593'                                                    # the twin's verified print ISBN before another print
+    assert E.publisher_clean755(' Tor&amp;Forge  (CD) ') == ('Tor&Forge', 'ok')
+
+
+def test_f755_own_bracket_no_subtitle():
+    up, _ = E.title_rules755('Pages of Dust: The Complete Tales of Terror (Pages of Dust: The Nightmare Collection)', [('Pages of Dust', '1')], ['A B'], 'English', '')
+    assert up.get('subtitle') in (None, '')
+
+
+def test_f755_audio_spelling(monkeypatch):
+    monkeypatch.setattr(E, '_AUDIO_GENRES752', {'cyberpunk', 'fantasy'})
+    monkeypatch.setattr(E, '_AUDIO_GENRE_NAMES755', {'cyberpunk': 'Cyberpunk'})
+    assert E.ebook_genres752(['cyberpunk', 'Fantasy']) == ['Cyberpunk', 'Fantasy']
+
+
+def test_f755_description_candidates_complete(monkeypatch):
+    monkeypatch.setattr(A, 'description_junk', lambda d: False)
+    monkeypatch.setattr(A, 'description_is_reviews', lambda d: False)
+    monkeypatch.setattr(A, 'description_stub', lambda d: False)
+    plot = 'The old woman tells the children the story of the frozen kingdom and its lost queen, and the boy sets out to find her. '
+    cur = '<p>' + plot * 6 + '</p><p>' + 'A long middle part about the war and the queen who is lost in the snow, and much more plot follows here, too. ' * 3 + 'Narrated by Hugh Fraser and many more who read with joy.</p>'
+    assert E.desc_complete755('<p>' + plot + 'and then she...</p>') and not E.desc_complete755('<p>' + plot + 'and then she</p>')
+    assert not E.desc_complete755('<p>Paperback, 384 pages Published 2021 ' + plot + '</p>')
+    assert not E.desc_complete755('<p>' + plot + 'It was alive!These words.Then more.</p>')
+    nd, _, rev = E.desc_choice755(cur, 'English', opf='<p>A tagline only about the frozen kingdom and the queen that is lost in the snow and wind.</p>')
+    assert nd is None and rev                                                                # a tagline is no replacement for the plot
+    assert E.audio_free755('<p>Gnat changed class to Listener and fought on.</p>')            # in-game class, no audio
+    assert not E.audio_free755('<p>Now available on Kindle and Audible!</p>')
+    assert not E.audio_free755('<p>© Derek Kunsken (P) Penguin Audio 2021</p>')
+
+
+def test_f755_narrator_names_and_junk(monkeypatch):
+    monkeypatch.setattr(E, '_NARR755', {'rx': E.re.compile(r'\b(?:Stefan Kaminski)\b')})
+    assert not E.audio_free755('<p>Stefan Kaminski lässt die Abenteuer von Kvothe wieder hautnah miterleben.</p>')
+    monkeypatch.setattr(E, '_NARR755', {'rx': None})
+    assert not E.audio_free755('<p>The final story of Waylander, available in audio for the first time.</p>')
+    assert not E.audio_free755('<p>Cast of Narrators: Andy Secombe, Eric Meyers.</p>')
+    assert E.RE_DESC_JUNK755.search('The story goes on. Watch a Video')
