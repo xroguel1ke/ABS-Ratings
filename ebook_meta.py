@@ -147,7 +147,7 @@ def ebook_updates(eb, ab, akey, journal):
         else: up['subtitle'] = ab['subtitle']
     au = [{'name': a['name']} for a in ab.get('authors') or [] if a.get('name')]
     if au and [a['name'] for a in au] != [a.get('name') for a in eb.get('authors') or []]: up['authors'] = au
-    se = [{'name': s['name'], 'sequence': s.get('sequence')} for s in ab.get('series') or [] if s.get('name')]
+    se = [{'name': ebook_series_name748(s['name']), 'sequence': s.get('sequence')} for s in ab.get('series') or [] if s.get('name')]
     if se and [(s['name'], str(s['sequence'] or '')) for s in se] != [(s.get('name'), str(s.get('sequence') or '')) for s in eb.get('series') or []]:
         up['series'] = se
     g = [x for x in ab.get('genres') or [] if str(x).strip().lower() not in AUDIO_GENRES]
@@ -542,7 +542,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         m = it['media']['metadata']; ser = A.split_series_name(m.get('seriesName'), lib_series_names732(lid))
         if ser:
             tw = _same_twin(m, {}, by_title, {}, it.get('path'))[0]
-            tws = A.split_series_name(tw[1]['media']['metadata'].get('seriesName'), lib_series_names732(tw[0])) if tw else None
+            tws = [(ebook_series_name748(n_), q_) for n_, q_ in A.split_series_name(tw[1]['media']['metadata'].get('seriesName'), lib_series_names732(tw[0]))] if tw else None
             if series_fix732(m.get('title'), author_list732(m.get('authorName')), ser, ctx732['idx'], ctx732['eb_counts'], tws, ctx732['only'])[0] is not None:
                 try: series_step732(lid, it, ctx732, dry, st)
                 except Exception as e: logging.warning(f"   📕 '{m.get('title')}': series fix failed ({type(e).__name__}: {e}) - again next run"); continue
@@ -688,7 +688,7 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
 # 'Library of America', 'avax', the author's name); a single novel that names its own 'series' (no audiobook series, no other e-book in
 # it, not on the chain's list of real e-book-only series) loses it
 SERIES_SOURCE732 = 'ebook_series732'
-SERIES_VERSION732 = 747  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
+SERIES_VERSION732 = 748  # state 'sv': the stage-3 sweep (F733 fields + F736 polish + F743 titles, F732 series, F738 hidden swaps, F743 twin, F742 cover) ran
 RE_SERIES_JUNK732 = re.compile(r'(?i)prize|winner|library of america|^new$|^short stor(?:y|ies)$|short stories$|\bepub\b|delphi|^avax$|'
                                r'marvel classics|bibliography|[#\[\]]|\bcollection\s*-|^(?:fiction|novels?|books?|ebooks?|kindle)$')
 RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequence|cycle|chronicles?|light novels?|novels?|mysteries|'
@@ -724,6 +724,7 @@ def audio_series_index732(audio_items):
     for lid, it in audio_items:
         m = (it.get('media') or {}).get('metadata') or {}
         for sn, _ in A.split_series_name(m.get('seriesName'), lib_series_names732(lid)):
+            sn = ebook_series_name748(sn)  # F748: 'Harry Potter (Full-Cast Edition)' counts as 'Harry Potter'
             if not sn or RE_AUDIO_SUB.search(sn) or re.search(r'(?i)gesprochen|sprecher', sn): continue
             for s_ in {surname(a) for a in author_list732(m.get('authorName'))}:
                 out.setdefault(s_, {})[sn] = out.get(s_, {}).get(sn, 0) + 1
@@ -820,7 +821,7 @@ def series_step732(lid, it, ctx, dry, st):
     tw = _same_twin({'title': em.get('title'), 'authorName': ', '.join(a.get('name') or '' for a in em.get('authors') or [])}, {}, ctx['by_title'], {}, it.get('path'))[0]
     if tw:
         am = full(tw[1]['id'])['media']['metadata']
-        if same_book(em, am)[0]: tws = [(s.get('name'), str(s.get('sequence') or '')) for s in am.get('series') or [] if s.get('name')]
+        if same_book(em, am)[0]: tws = [(ebook_series_name748(s.get('name')), str(s.get('sequence') or '')) for s in am.get('series') or [] if s.get('name')]
         else: unsure_ = True
     new, why = series_fix732(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], series, ctx['idx'],
                              ctx['eb_counts'], tws, ctx['only'], unsure_)
@@ -1336,3 +1337,15 @@ def cover_step742(lid, it, dry, st):
     logging.info(f"   📕 '{em.get('title')}': {'small' if has_ else 'no'} cover -> Open Library portrait cover")
     st['cover'] = st.get('cover', 0) + 1
     return bool(A.abs_set_cover(iid, key, em.get('title'), url, COVER_SOURCE742, replace=has_)) and not dry
+
+
+# F748 (continuous review 2026-12-21: audiobook series 'Harry Potter (Full-Cast Edition)', 'Harry Potter (Narrated by Stephen Fry)', 'Harry
+# Potter - Gesprochen von Rufus Beck' keep the RECORDINGS apart in the audiobook library): an e-book takes the series name without the
+# recording label
+RE_REC_LABEL748 = re.compile(r'(?i)\s*(?:\((?=[^)]*\b(?:narrat\w*|full[- ]cast|read by|gelesen|gesprochen|sprecher|dramati[sz]\w*|unabridged|'
+                             r'ungekürzt|hörspiel|audio)\b)[^)]*\)|\s[-–]\s+(?:gesprochen|gelesen|read|narrated)\b.*)$')
+
+
+def ebook_series_name748(name):
+    n = RE_REC_LABEL748.sub('', str(name or '')).strip()
+    return n or str(name or '')

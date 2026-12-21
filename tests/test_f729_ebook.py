@@ -558,3 +558,9 @@ def test_f747_und_language_from_twin(monkeypatch):
     assert up.get('language') == 'English'
     up, _ = E.ebook_updates({'title': 'Morning Star', 'language': 'en'}, {'title': 'Morning Star', 'language': 'English'}, 'k', {})
     assert 'language' not in up
+
+
+def test_f748_series_without_recording_label():
+    f = E.ebook_series_name748
+    assert f('Harry Potter (Full-Cast Edition)') == f('Harry Potter (Narrated by Stephen Fry)') == f('Harry Potter - Gesprochen von Rufus Beck') == 'Harry Potter'
+    assert f('Night Angel (Deutsch)') == 'Night Angel (Deutsch)' and f('A Jack Ryan Novel (chronological order)') == 'A Jack Ryan Novel (chronological order)'
