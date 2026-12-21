@@ -4620,6 +4620,7 @@ def normalize_genres(ctx, records):
                 if genre_key(g) == 'history' and not history_ok646(_lads646(r)): continue  # F646: only on books Audible files under History
             k = genre_key(g) if isinstance(g, str) else ''
             if not k or k.isdigit() or k in seen or (en_de and not is_latin(g)): continue
+            if ctx.get('genre_blocked') and ctx['genre_blocked'](g, r.get('lib')): continue  # F756: no novel genre / recording word
             g_ = _GENRE_SYN_KEYS.get(k) or best.get(k, g.strip())
             if isinstance(g_, str) and g_[:1].islower() and g_.isascii(): g_ = ' '.join(w[:1].upper() + w[1:] for w in g_.split(' '))  # 'speculative fiction'
             seen.add(k); out.append(g_)

@@ -3398,6 +3398,35 @@ def listing_field(item, field):
     md = (item.get('media') or {}).get('metadata') or {}
     return {'authors': md.get('authorName'), 'narrators': md.get('narratorName'), 'series': md.get('seriesName')}.get(field, md.get(field))
 
+# F756 (user 2026-12-21: 'was soll hard boiled sein? was sollen essays sein? ... gender specific topics' - 'ja mach das so, für beide
+# Bibliotheken'): Audible category-path leftovers that are no genre of a NOVEL ('Gender-Specific Topics', 'Essays', 'Birthdays', 'United
+# States', ...) never stay in a fiction library (every library whose name has no 'Non-Fiction' / 'Sachbuch'), and the recording words
+# 'Audiobook' / 'Dramatized' in no library. One place: every genre write (Audible, Hardcover, twin, series task) passes abs_update.
+GENRE_BLOCK_ALL756 = frozenset(('audiobook', 'audiobooks', 'dramatized', 'hörbuch', 'hörbücher'))
+GENRE_BLOCK_FICTION756 = frozenset(('authors', 'birthdays', 'unitedstates', 'baseballsoftball', 'difficultdiscussions', 'educationlearning',
+                                    'entertainmentperformingarts', 'genderspecifictopics', 'popularculture', 'relationships', 'socialsciences',
+                                    'wordslanguagegrammar', 'writingpublishing', 'biographiesmemoirs', 'essays'))
+_LIB_NF756 = {}  # library id -> True (non-fiction) / False (fiction); unknown library (test fakes, listing failed) = non-fiction (no block)
+
+
+def library_fiction756(lib_id):
+    lib_id = str(lib_id or '')
+    if lib_id not in _LIB_NF756 and not _LIB_NF756.get('_loaded'):
+        _LIB_NF756['_loaded'] = True
+        try:
+            for l_ in abs_session.get(f"{ABS_URL}/api/libraries", timeout=30).json().get('libraries') or []:
+                _LIB_NF756[str(l_.get('id'))] = bool(re.search(r'(?i)non[- ]?fiction|sachb', str(l_.get('name') or '')))
+        except Exception: pass
+    return _LIB_NF756.get(lib_id) is False
+
+
+def genre_blocked756(name, lib_id):
+    """F756: the genre may not stand in this library."""
+    from abs_series import genre_key as _gk
+    k = _gk(name) if isinstance(name, str) else ''
+    return bool(k) and (k in GENRE_BLOCK_ALL756 or (k in GENRE_BLOCK_FICTION756 and library_fiction756(lib_id)))
+
+
 def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=None, extra=None, written=None):
     # written: optional dict - filled with the fields really written (after the undo filters) (F201)
     """The only way this script writes metadata/tags to ABS. Journals every field (old -> new).
@@ -3417,6 +3446,12 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         else: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'narrators'}
         if 'narrators' in updates and updates['narrators'] == list((old_meta or {}).get('narrators') or []): updates.pop('narrators')
         if not updates and tags is None: return True
+    if isinstance(updates.get('genres'), list) and updates['genres'] and not str(source).startswith(('applied:', 'manual')):
+        g756_ = [g for g in updates['genres'] if not genre_blocked756(g, str(key).split('_', 1)[0])]  # F756
+        if g756_ != updates['genres']:
+            updates = dict(updates, genres=g756_)
+            if g756_ == list((old_meta or {}).get('genres') or []): updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'genres'}
+            if not updates and tags is None: return True
     if isinstance(updates.get('series'), list) and updates['series']:
         # F692 (user 2026-12-15, hard rule): a franchise umbrella series ('Star Wars' / 'Star Wars Legends') NEVER carries a number - from
         # no path (Audible's catch-all #55, folder 'Star Wars/55 - ...', series task, Hardcover, your own edits included); one
@@ -17858,7 +17893,7 @@ def main():
                 'decisions_file': os.path.join(SCRIPT_DIR, 'merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'merges.json'),
                 'review_file': os.path.join(SCRIPT_DIR, 'merge_review.json'), 'shared_desc_file': SHARED_DESC_FILE, 'summary_index': SUMMARY_INDEX,
                 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
-                'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_de_en': de_genre_en, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
+                'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_de_en': de_genre_en, 'genre_blocked': genre_blocked756, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
                 'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'aud_authors': {k_: v_['compare']['Autor'][1] for k_, v_ in list(RESULTS.items()) if isinstance(v_, dict) and isinstance(v_.get('compare'), dict) and isinstance(v_['compare'].get('Autor'), list) and len(v_['compare']['Autor']) > 1 and v_['compare']['Autor'][1]},  # F676: each book's Audible author list (remove_role_credits)
                 'journal': journal_change,
                 'audible_series_names': set(SERIES_ASINS),

@@ -246,6 +246,14 @@ def folder_mismatch(it):
     if not tw and ref and re.search(r'[\u0370-\u03ff\u0400-\u04ff\u0590-\u06ff\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]', t):
         return f"title '{t[:60]}' (another script) does not fit its folder '{parts[-1][:60]}'"
     if not tw or not ref or tw & ref: return ''
+    # F757 (27 e-books skipped for everything, 20 of them right: 'Alicization Awakening' in '17 - Sword Art Online 17'): the folder's
+    # audiobook twin carries this title (or it as subtitle / volume name) and the same author -> the folder name is only generic
+    twin_ = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
+    if twin_:
+        am_ = ((twin_[1].get('media') or {}).get('metadata') or {})
+        aw_ = _words(f"{am_.get('title') or ''} {am_.get('subtitle') or ''}")
+        same_author_ = {surname(a) for a in str(am_.get('authorName') or '').split(',')} & {surname(a) for a in str((it.get('media') or {}).get('metadata', {}).get('authorName') or '').split(',')} - {''}
+        if same_author_ and tw <= aw_: return ''
     return f"title '{t[:60]}' does not fit its folder '{parts[-1][:60]}'"
 
 
@@ -277,7 +285,7 @@ def file_faults(lib_items, now_iso=''):
 
 
 OPF_SOURCE731 = 'ebook_opf731'
-MM_VERSION = 731  # state 'mm': the folder check version that skipped the book
+MM_VERSION = 757  # F757: re-check with the twin-aware folder test; state 'mm': the folder check version that skipped the book
 
 
 def parse_opf731(xml):
@@ -1293,6 +1301,20 @@ def strip_author733(t, author):
     return t
 
 
+RE_PLACEHOLDER_TITLE757 = re.compile(r'(?i)\((?:working|tentative|untitled|provisional)\s+title\)|^\s*(?:untitled|tba|tbd|unknown|book\s*\d+)\s*$')
+
+
+def junk_title757(title, author):
+    """F757: the title is no title - a glued sentence (a word of 20+ letters with a lower/upper or comma join), the author's name (spaces /
+    dots / case ignored) or a placeholder ('(working title)', 'Untitled')."""
+    t = str(title or '').strip()
+    if not t: return False
+    if any(len(w) >= 20 and re.search(r"[a-z][A-Z]|\w,\w|[a-z]['’]s[a-z]", w) for w in t.split()): return True
+    sq_ = lambda x: re.sub(r'[\W_]+', '', fold(x))
+    if author and sq_(t) == sq_(author): return True
+    return bool(RE_PLACEHOLDER_TITLE757.search(t))
+
+
 def fields_fix733(title, authors, ref):
     """-> ({'title': ..., 'authors': [...]} with only the changed fields, [reasons]). ref: folder_ref733(). An author is replaced by the
     folder's only when it is broken (junk, the folder author in another word order, or a title in the author field) - a real
@@ -1304,6 +1326,12 @@ def fields_fix733(title, authors, ref):
     fs = surname(fa)
     t_bad = bool(title and (RE_BAD_TITLE733.search(title) or set(fold(title).split()) == fw
                             or (fs and len(fs) > 2 and fs in fold(title).split() and fs not in fold(ft).split())))
+    # F757 (user 2026-12-21: "DavidGemmell'sfirstnovel,Legend,waspublishedin1984" on 'The King Beyond the Gate', 'Ursula K. Leguin' on
+    # 'Planet of Exile', 'Mole Hunt (working title)' on 'A Traitor in Skyhold'): a title that is a glued sentence, the author's name in
+    # another spelling or a placeholder is no title - the folder's (made by the chain from the audiobook) takes its place
+    if title and not (_words(title) & _words(ft)) and (junk_title757(title, fa) or any(_words(a) and _words(a) <= _words(ft) for a in authors or [])):
+        up['title'] = ft; why.append(f"title '{title[:50]}' -> '{ft}' (no title: glued text / author name / placeholder / title in the author field)")
+        t_bad = False
     if t_bad:
         c_ = clean_title733(strip_author733(clean_title733(title), fa))
         cw_, fw_t = _words(c_), _words(ft)
@@ -1385,7 +1413,7 @@ def _fields_all733(title, authors, year, series, it, language=False, genres=None
     up.update(up2)
     if language is not False and (l_ := language751(language, it.get('id'))):  # F751
         up['language'] = l_; why2 = why2 + [f"language '{language}' -> '{l_}'"]
-    if genres is not None and (g_ := ebook_genres752(genres)) != list(genres) and (g_ or genres):  # F752: audiobook vocabulary, no doubles
+    if genres is not None and (g_ := [x for x in ebook_genres752(genres) if not A.genre_blocked756(x, it.get('libraryId'))]) != list(genres) and (g_ or genres):  # F752: audiobook vocabulary, no doubles; F756
         up['genres'] = g_; why2 = why2 + [f"genres {list(genres)[:6]} -> {g_}"]
     if subtitle is not None:  # F755: the audiobook library's Audible-independent title / subtitle rules
         tr_, w_ = title_rules755(up.get('title', title), series, up.get('authors') or authors, language if language is not False else None, subtitle)

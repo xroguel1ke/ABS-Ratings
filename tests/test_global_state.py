@@ -13,6 +13,7 @@ CONTAINER_CALLS = {'dict', 'set', 'list', 'defaultdict', 'OrderedDict', 'Counter
 # State of 2026-11-17, taken over as it was (run-wide caches, owner maps, file state, report lists, constants); per-book values are _TLDict.
 KNOWN = {
     'HC_ISBN_FAILED',  # F490: run-wide set of ASINs whose print-ISBN query failed
+    '_LIB_NF756',  # F756: run-wide cache library id -> non-fiction (from /api/libraries, read once)
     'ALL_MARKETS', 'ASIN_OWNERS', 'AUDIBLE_API_HOSTS', 'AUDIBLE_MARKETS', 'AUD_GENRES', 'AUD_PREFETCH',
     'AUTHOR_LINKS', 'AUTHOR_NOTES', 'BOOKS_DONE', 'BOOK_LANGUAGES', 'CHAPTER_REGION', 'COVER_STATE', 'COVER_RETRY', 'COVERS_SET',  # COVERS_SET: items with a URL cover this run (IO_LOCK, 2026-11-19)
     'DEBUG_ENV_KEYS', 'FILLED_NARR', 'GENRE_DROPS', 'GENRE_HC', 'GENRE_LADDERS', 'GENRE_MAP_DE',

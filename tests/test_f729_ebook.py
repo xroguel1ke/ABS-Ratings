@@ -784,3 +784,30 @@ def test_f755_narrator_names_and_junk(monkeypatch):
     assert not E.audio_free755('<p>The final story of Waylander, available in audio for the first time.</p>')
     assert not E.audio_free755('<p>Cast of Narrators: Andy Secombe, Eric Meyers.</p>')
     assert E.RE_DESC_JUNK755.search('The story goes on. Watch a Video')
+
+
+def test_f756_genre_block(monkeypatch):
+    monkeypatch.setattr(A, '_LIB_NF756', {'_loaded': True, 'fic': False, 'nf': True})
+    assert A.genre_blocked756('Gender-Specific Topics', 'fic') and A.genre_blocked756('Essays', 'fic')
+    assert not A.genre_blocked756('Essays', 'nf') and not A.genre_blocked756('Hard-Boiled', 'fic')
+    assert A.genre_blocked756('Audiobook', 'nf') and A.genre_blocked756('Dramatized', 'fic')
+    assert not A.genre_blocked756('Essays', 'unknown-lib')                                   # unknown library: no block
+
+
+def test_f757_junk_titles_and_generic_folders(monkeypatch):
+    ref = ('David Gemmell', 'The King Beyond the Gate')
+    up, _ = E.fields_fix733("DavidGemmell'sfirstnovel,Legend,waspublishedin1984", ['David Gemmell'], ref)
+    assert up.get('title') == 'The King Beyond the Gate'
+    up, _ = E.fields_fix733('Ursula K. Leguin', ['Ursula K. Le Guin'], ('Ursula K. Le Guin', 'Planet of Exile'))
+    assert up.get('title') == 'Planet of Exile'
+    up, _ = E.fields_fix733('Mole Hunt (working title)', ['John Bierce'], ('John Bierce', 'A Traitor in Skyhold'))
+    assert up.get('title') == 'A Traitor in Skyhold'
+    assert E.fields_fix733('The Final Empire', ['Brandon Sanderson'], ('Brandon Sanderson', 'Mistborn'))[0].get('title') is None   # a real title stays
+    assert not E.junk_title757('Alicization Awakening', 'Reki Kawahara') and not E.junk_title757('Mistborn: The Final Empire', 'Brandon Sanderson')
+    it = {'path': '/data/media/books/ebooks/Reki Kawahara/Sword Art Online/17 - Sword Art Online 17',
+          'media': {'metadata': {'title': 'Alicization Awakening', 'authorName': 'Reki Kawahara'}}}
+    monkeypatch.setattr(E, '_AUDIO_BY750', {})
+    assert E.folder_mismatch(it)
+    monkeypatch.setattr(E, '_AUDIO_BY750', {('__folder__', E.folder_key739(it['path'])): ('a', {'media': {'metadata': {
+        'title': 'Sword Art Online 17', 'subtitle': 'Alicization Awakening', 'authorName': 'Reki Kawahara'}}})})
+    assert E.folder_mismatch(it) == ''
