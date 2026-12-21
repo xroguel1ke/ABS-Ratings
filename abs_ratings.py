@@ -17880,6 +17880,31 @@ def main():
             logging.error("abs_series.py not found next to abs_ratings.py - series task skipped.")
         except Exception as e:
             logging.exception(f"Series task failed: {e}"); TASK_FAILED.add('series task failed')
+        # F754 (user 2026-12-21: 'alles was sinnvoll von der Logik des Audiobookteils genommen werden kann soll auch für E-Books übernommen
+        # werden'): the series & author library task once more on the e-book libraries - merges of spelling variants, author normalising,
+        # role credits (illustrator / translator / editor) out, empty authors deleted, folder series / numbers, volume-title harmony. Its genre,
+        # tag and language parts stay OFF there (ebook_meta's own rules: the audiobook vocabulary, no 'Full Cast' on an e-book); own state files
+        # so the audiobook review lists, index and report stay untouched
+        if EBOOK_LIBRARY_IDS and SERIES_MERGE:
+            try:
+                import abs_series
+                wait_for_abs_scan('the e-book series & author task')
+                eb_res_ = abs_series.run({
+                    'session': abs_session, 'abs_url': ABS_URL, 'library_ids': EBOOK_LIBRARY_IDS, 'dry_run': DRY_RUN,
+                    'abs_update': lib_update, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': False,
+                    'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
+                    'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': os.path.join(SCRIPT_DIR, 'ebook_series_index.json'),
+                    'decisions_file': os.path.join(SCRIPT_DIR, 'ebook_merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'ebook_merges.json'),
+                    'review_file': os.path.join(SCRIPT_DIR, 'ebook_merge_review.json'), 'shared_desc_file': os.path.join(SCRIPT_DIR, 'ebook_shared_descriptions.json'),
+                    'summary_index': {}, 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
+                    'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS,
+                    'genre_cleanup': False, 'book_languages': [], 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES),
+                    'aud_authors': {}, 'journal': journal_change, 'audible_series_names': set(SERIES_ASINS), 'franchise_members': franchise_members692(),
+                    'genre_max': GENRE_MAX, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3), 'extra': {},
+                })
+                logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")
+            except Exception as e:
+                logging.exception(f"E-book series task failed: {e}"); TASK_FAILED.add('e-book series task failed')
     if series_due_ and not series_done_:  # F550: not final - quick mode starts another run for the book (within 24 h)
         if embed_on(): logging.info("   🏷️ Metadata not embedded: the series & library task did not finish in this run (it may still change series / authors) - tried again at the next quick-mode poll")
     else:
