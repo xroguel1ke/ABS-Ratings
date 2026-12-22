@@ -1064,8 +1064,8 @@ def test_f763_epub_cover():
 
 def test_f763_cover_check(monkeypatch):
     done = []
-    it = {'id': 'i', 'path': '/x', 'media': {'metadata': {'title': 'Acme'}, 'coverPath': 'c'}}
-    monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': {'title': 'Acme', 'authors': [{'name': 'D V'}]}, 'coverPath': 'c', 'tags': []}})
+    it = {'id': 'i', 'path': '/x', 'media': {'metadata': {'title': 'Acme'}, 'coverPath': 'c.jpg'}}
+    monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': {'title': 'Acme', 'authors': [{'name': 'D V'}]}, 'coverPath': 'c.jpg', 'tags': []}})
     monkeypatch.setattr(E, '_abs_cover763', lambda i: b'other book'); monkeypatch.setattr(E, '_file_cover763', lambda i: b'own')
     monkeypatch.setattr(E, 'cover_bad750', lambda d: ''); monkeypatch.setattr(E, 'same_picture763', lambda a, b, limit=48: a == b)
     monkeypatch.setattr(E, 'cover_format765', lambda d: ''); monkeypatch.setattr(E, '_CVSTATE765', {}); monkeypatch.setattr(E, 'set_cover_bytes750', lambda i, k, t, data, src, rep: done.append(data) or True); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
@@ -1208,7 +1208,7 @@ def test_f774_slightly_cut_off(monkeypatch):
         def __init__(self): self.content = cur['d']
     monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda self, *a, **k: R()})())
     monkeypatch.setattr(E, 'best_cover765', lambda em, h, bad=None, like=None: (asked.append([bad(_png765(667, 1000)), bad(_png765(800, 1113)), bad(_png765(400, 620))]) or (None, '')))
-    it = {'id': 'i', 'media': {'coverPath': 'c'}}
+    it = {'id': 'i', 'media': {'coverPath': 'c.jpg'}}
     assert E.cover_step742('L', it, False, {}) is False and asked == [[False, True, True]]    # only the full format, about as large
     cur['d'] = _png765(1000, 1500); E._CVSTATE765.clear(); assert E.cover_step742('L', it, False, {}) is False and len(asked) == 1   # 1.5: fine, no search
 

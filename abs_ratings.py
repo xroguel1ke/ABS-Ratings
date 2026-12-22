@@ -3907,6 +3907,15 @@ def refresh_own_fingerprints():
     rw_json(META_FP_FILE, fp)
     logging.info(f"   Fingerprints refreshed for {n} book(s) written in this run (no 'manual update' next run)")
 
+def keep_own_writes(task):
+    """F856 review: the e-book task writes audiobooks too (authors, titles, spellings), after the fingerprints were taken - these were 'manual
+    updates' in the next run. Runs task(); when it wrote audiobooks, their values and fingerprints are saved (one listing per library)."""
+    before_ = set(OUR_WRITTEN); OUR_WRITTEN.clear()
+    try: return task()
+    finally:
+        if not DRY_RUN and any(k_.split('_', 1)[0] in LIBRARY_IDS for k_ in OUR_WRITTEN): rw_json(LAST_WRITTEN_FILE, LAST_WRITTEN); refresh_own_fingerprints()
+        OUR_WRITTEN.update(before_)
+
 def image_ext(data):
     """File extension from the image bytes (magic numbers)."""
     if data[:3] == b'\xff\xd8\xff': return 'jpg'
@@ -18627,6 +18636,12 @@ def main():
                 logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")
             except Exception as e:
                 logging.exception(f"E-book series task failed: {e}"); TASK_FAILED.add('e-book series task failed')
+    if LIBRARY_IDS and not SERIES_ONLY and (FILL_COVERS or UPDATE_COVERS) and not stats['aborted_ratelimit']:  # F853: covers of the audiobooks without an Audible edition - before the embed (it takes the cover into the file)
+        try:
+            import ebook_meta, sys as sys_
+            wait_for_abs_scan('the cover check')
+            ebook_meta.audio_covers853(sys_.modules[__name__], LIBRARY_IDS, EBOOK_LIBRARY_IDS, DRY_RUN, ONLY_ITEMS)
+        except Exception as e: logging.warning(f"Audiobook cover check failed ({type(e).__name__}: {e})")
     if series_due_ and not series_done_:  # F550: not final - quick mode starts another run for the book (within 24 h)
         if embed_on(): logging.info("   🏷️ Metadata not embedded: the series & library task did not finish in this run (it may still change series / authors) - tried again at the next quick-mode poll")
     else:
@@ -18646,7 +18661,7 @@ def main():
         try:
             import ebook_meta, sys as sys_
             wait_for_abs_scan('the e-book task')
-            ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), EBOOK_PER_RUN, REFRESH_DAYS, DRY_RUN)
+            keep_own_writes(lambda: ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), EBOOK_PER_RUN, REFRESH_DAYS, DRY_RUN))
             save_source_caches(force=True); YS.save()
         except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
     if YO.ENABLED and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F851: the last year step - audiobooks and e-books together, after every step that reads a year
