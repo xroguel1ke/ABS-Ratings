@@ -48,3 +48,25 @@ def test_missing_volumes_progress_lines(tmp_path, monkeypatch):
                                     ('10:10:00', '(100/100) [ETA: 0s] B [ASIN: Y]'), ('10:13:00', 'Fingerprints refreshed for 2 book(s)'),
                                     ('10:15:00', '   … 100/400 series checked')], dt.datetime(2026, 11, 16, 10, 15, 0), expired=300)
     assert d['eta'] == '6m 0s'  # 2 min for 100 series -> 300 left = 6 min
+
+
+def test_f805_bar_shows_the_step_that_is_running(tmp_path, monkeypatch):
+    # user 2026-12-22: 5 min of ABS backup filled half of the bar
+    d = _run(tmp_path, monkeypatch, [('10:00:00', 'start'), ('10:00:01', '💾 ABS is creating its backup, the books follow after it (last backup 5.6 GB, about 5:11 min)'),
+                                    ('10:02:31', '💾 ABS backup running: 2:30 min, about 48 %, 2:41 min left')], dt.datetime(2026, 11, 16, 10, 2, 41))
+    assert d['phase'] == 'backup' and d['pct'] == 48 and d['eta'] == '2m 31s'
+
+
+def test_f805_books_after_the_backup_start_at_zero(tmp_path, monkeypatch):
+    L = [('10:00:00', 'start'), ('10:05:30', '💾 ABS backup created before this run (5:30 min).'), ('10:05:35', '(1/50) [ETA: …] A [ASIN: X]')]
+    d = _run(tmp_path, monkeypatch, L, dt.datetime(2026, 11, 16, 10, 5, 40)); assert d['phase'] == 'books' and d['pct'] == 0 and d['n'] == 0 and d['eta'] == ''
+
+
+def test_f805_books_and_ebooks_are_counted(tmp_path, monkeypatch):
+    L = [('10:00:00', 'start'), ('10:00:00', '(1/50) [ETA: …] A [ASIN: X]'), ('10:02:00', '(11/50) [ETA: 1s] B [ASIN: Y]')]
+    d = _run(tmp_path, monkeypatch, L, dt.datetime(2026, 11, 16, 10, 2, 0)); assert (d['phase'], d['n'], d['total'], d['pct'], d['eta']) == ('books', 10, 50, 20.0, '8m 0s')
+
+
+def test_f805_ebook_part(tmp_path, monkeypatch):
+    L = [('10:00:00', 'start'), ('10:10:00', '📕 E-books: 3728 due, this run 300 (Hardcover + Goodreads only, audiobook twins)'), ('10:15:00', '📕 E-books: 100/300 done')]
+    d = _run(tmp_path, monkeypatch, L, dt.datetime(2026, 11, 16, 10, 15, 0)); assert (d['phase'], d['n'], d['total'], d['pct'], d['eta']) == ('ebooks', 100, 300, 33.3, '10m 0s')

@@ -193,7 +193,7 @@ def test_run_progress_incremental_equals_full_read(tmp_path):
     C._prog_cache.clear(); a = C.run_progress(str(p))
     C._prog_cache.clear(); C._prog_state.clear(); b = C.run_progress(str(p))
     a.pop('finish', None); b.pop('finish', None)
-    assert a == b and a['n'] == 8 and a['audible_found'] == 1 and a['titles'] == 1
+    assert a == b and a['n'] == 7 and a['audible_found'] == 1 and a['titles'] == 1  # F805: finished books (book 8 is being worked on)
 
 
 def test_run_start_survives_a_refused_save():

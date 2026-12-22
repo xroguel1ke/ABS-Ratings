@@ -1787,6 +1787,7 @@ def _prog_read(log_path, st):
             s_['ts'] = (s_['ts'] + _RE_PROG_TS.findall(txt))[-150:]
             s_['blocked'] = s_['blocked'] or bool(re.search(r'Goodreads still blocks|Bot challenge', txt))
             for m_ in re.finditer(r'… (\d+)/(\d+) series checked', txt): s_['mp'] = (int(m_.group(1)), int(m_.group(2)))
+            _step_read(s_, txt)
             t_ = _log_times(txt)
             for k in ('start', 'series', 'missing', 'end'):
                 if s_['times'][k] is None: s_['times'][k] = t_[k]
@@ -1818,7 +1819,7 @@ def run_progress(log_path, run=None):
                 if d['speed'] > 0 and left > 0:
                     d['finish'] = (datetime.now() + timedelta(minutes=left / d['speed'])).strftime('%H:%M')
         except ValueError: pass
-    d['_t'], d['_mp'] = dict(s_['times']), s_['mp']
+    d['_t'], d['_mp'], d['_step'] = dict(s_['times']), s_['mp'], dict(s_.get('step') or {})
     _prog_cache[log_path] = ((st.st_size, st.st_mtime), d)
     return _with_tail(d, run)
 
@@ -1828,7 +1829,58 @@ def _with_tail(d, run):
     try:
         if d.get('_t'): _tail_eta(out, d['_t'], d['_mp'], run)
     except Exception: pass  # the estimate is a nicety: never break the progress view
+    try: _step_view(out, d.get('_step') or {}, d.get('_t') or {})
+    except Exception: pass
     return out
+
+
+# F805 (user 2026-12-22: 'the bar is half through and not even the backup is done'): the bar was elapsed time / (elapsed + estimated time) of
+# the whole run - the 5 min of the ABS backup counted as progress and the e-book part (hours) was missing. Now: the step the run is in, and
+# how much of THAT step is really done.
+RE_STEP805 = re.compile(r'^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ - \w+ - ' r'(?:.*?(?P<bk0>💾 ABS is creating its backup)|.*?💾 ABS backup running: .*?about (?P<bk>\d+) %(?:, (?P<bkl>[\d:]+) min left)?|.*?(?P<bk1>💾 ABS backup (?:created|skipped))'
+                        r'|\((?P<n>\d+)/(?P<t>\d+)\) \[ETA|.*?(?P<lib>SERIES & LIBRARY TASK)|.*?(?P<mi>Missing volumes: checking|Fingerprints refreshed)|.*?… (?P<mn>\d+)/(?P<mt>\d+) series checked'
+                        r'|.*?📕 E-books: \d+ due, this run (?P<e0>\d+)|.*?📕 E-books: (?P<en>\d+)/(?P<et>\d+) done|.*?📕 E-books: (?P<sw>\d+)/(?P<swt>\d+) known books looked through)', re.M)
+
+
+def _step_read(s_, txt):
+    for m in RE_STEP805.finditer(txt):
+        g = m.groupdict(); at = datetime.strptime(m.group('ts'), '%Y-%m-%d %H:%M:%S'); cur = s_.get('step') or {}
+        if g['bk0'] or g['bk']: name, n, t = 'backup', int(g['bk'] or 0), 100
+        elif g['bk1']: name, n, t = 'start', 0, 0
+        elif g['n']: name, n, t = 'books', int(g['n']) - 1, int(g['t'])  # '(3/50)' = book 3 begins
+        elif g['lib']: name, n, t = 'library', 0, 0
+        elif g['mi']: name, n, t = 'missing', 0, 0
+        elif g['mn']: name, n, t = 'missing', int(g['mn']), int(g['mt'])
+        elif g['e0']: name, n, t = 'ebooks', 0, int(g['e0'])
+        elif g['en']: name, n, t = 'ebooks', int(g['en']), int(g['et'])
+        else: name, n, t = 'ebooks2', int(g['sw']), int(g['swt'])
+        since = cur['since'] if cur.get('name') == name else at
+        s_['step'] = {'name': name, 'n': max(n, cur.get('n', 0)) if cur.get('name') == name and cur.get('t') == t else n, 't': t, 'since': since, 'at': at, 'left': g['bkl']}
+
+
+def _step_view(d, s, t):
+    """Sets phase / pct / eta / finish of the current step from what is really done in it. No estimate from under 3 finished units."""
+    if not s:
+        if d.get('total'): return  # book lines without a time stamp
+        d.update(phase='start', pct=0, eta='', finish=''); return
+    now = datetime.now(); n, tot = s['n'], s['t']; el = (now - s['since']).total_seconds(); left = None
+    tail_ = (d.get('phase'), d.get('eta'), d.get('finish')); name = 'library' if s['name'] == 'books' and tail_[0] == 'library' else s['name']  # the last book began
+    d['phase'] = name
+    if name == 'library' or (name == 'missing' and not n):  # nothing countable: the time the last run needed for it (_tail_eta)
+        if tail_[0] != name: d.update(eta='', finish='', pct=0); return
+        lt_ = datetime.strptime(tail_[2], '%H:%M') if tail_[2] else None
+        left = (lt_.replace(year=now.year, month=now.month, day=now.day) - now).total_seconds() if lt_ else 0
+        left = left + 86400 if left < -43200 else max(left, 15)
+        d['pct'] = round(min(95, 100 * el / (el + left)), 1); return
+    if tot and s['name'] != 'backup' and n >= 3: left = max((s['at'] - s['since']).total_seconds(), 1) / n * (tot - n) - (now - s['at']).total_seconds()
+    if s['name'] == 'backup' and s.get('left'): left = int(s['left'].split(':')[0]) * 60 + int(s['left'].split(':')[1]) - (now - s['at']).total_seconds()
+    if s['name'] == 'books' and tot and n + 1 >= tot: left = None
+    d['pct'] = round(min(99, 100 * n / tot), 1) if tot else 0
+    if tot and s['name'] != 'backup': d['n'], d['total'] = n, tot
+    left = max(left, 5) if left is not None else None
+    d['eta'] = _fmt_left(left) if left is not None else ''
+    d['finish'] = (now + timedelta(seconds=left)).strftime('%H:%M') if left is not None else ''
+    d['step_min'] = int(el // 60)
 
 
 _RE_TS = r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ - \w+ - '

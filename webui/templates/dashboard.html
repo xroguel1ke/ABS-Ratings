@@ -13,9 +13,9 @@
  async function tick(){ try{ const j=await (await fetch('/api/run/'+c.dataset.run+'/progress')).json();
   if(j.status!=='running'){ location.reload(); return; }
   document.getElementById('lv-bar').style.transform='scaleX('+Math.min(1,(j.pct||0)/100)+')';
-  document.getElementById('lv-pos').textContent=j.total? j.n+' / '+j.total+' ('+Math.round(j.pct||0)+' %)' : '';
-  document.getElementById('lv-title').textContent=({library:T('Library tasks (series, authors, report) …'),missing:T('Checking missing volumes …')}[j.phase])||j.title||'';
-  document.getElementById('lv-eta').textContent=(j.finish? '{{ _('done around') }} '+j.finish : (j.eta||''))+(j.speed? ' · '+j.speed+' {{ _('books/min') }}':'');
+  const ph={start:T('Starting …'),backup:T('ABS is creating its backup …'),books:T('Audiobooks'),library:T('Library tasks (series, authors, report) …'),missing:T('Checking missing volumes …'),ebooks:T('E-books'),ebooks2:T('Looking through known e-books')}[j.phase]||'', cnt=['books','ebooks','ebooks2','missing'].includes(j.phase)&&j.total; document.getElementById('lv-pos').textContent=ph+(cnt? ': '+j.n+' / '+j.total : '')+(cnt||j.phase==='backup'? ' ('+Math.round(j.pct||0)+' %)' : '');
+  document.getElementById('lv-title').textContent=j.phase==='books'? (j.title||'') : '';
+  document.getElementById('lv-eta').textContent=(j.finish? T('this step is done around')+' '+j.finish : (j.eta||''))+(j.speed&&j.phase==='books'? ' · '+j.speed+' {{ _('books/min') }}':'');
   document.getElementById('lv-cnt').innerHTML=Object.keys(L).filter(k=>j[k]).map(k=>'<span class="badge'+(k==='errors'?' err':'')+'">'+L[k]+' '+j[k]+'</span>').join('');
  }catch(e){} setTimeout(tick, 4000); } tick(); })();</script>{% endif %}
 

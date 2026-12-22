@@ -17812,21 +17812,42 @@ def log_run_summary(start_time, series_result):
     logging.info("=" * 60)
     logging.debug(f"Raw stats: {stats}")
 
+BACKUP_STEP804 = 15.0
+def backup_progress804(stop, size, rate):
+    """F804 (user 2026-12-22: during ABS's backup, 5 minutes for 5.6 GB, the live log looked dead): a line at the start and every 15 s.
+    ABS reports no progress of its own: the percentage is an estimate from the size of the last backup and the measured speed (99 % at most)."""
+    t0, total = time.time(), max(size / rate, 1) if size and rate else 0
+    ms = lambda x: f"{int(x) // 60}:{int(x) % 60:02d} min"
+    logging.info("💾 ABS is creating its backup, the books follow after it" + (f" (last backup {size / 1e9:.1f} GB, about {ms(total)})" if total else ''))
+    while not stop.wait(BACKUP_STEP804):
+        el = time.time() - t0
+        logging.info(f"💾 ABS backup running: {ms(el)}" + (f", about {min(99, int(100 * el / total))} %" + (f", {ms(total - el)} left" if el < total else ', taking longer than last time') if total else ''))
+
 def create_abs_backup():
     """Ask ABS to create a backup before a real run (ABS: Settings -> Backups). Returns True on success. A failed backup STOPS the
     real run (it was requested, so nothing is written without it); set ABS_BACKUP=false to run consciously without one."""
     try:
         # at most one backup per ABS_BACKUP_HOURS (user 2026-11-10: 6 run backups in one day pushed every older backup out of ABS's
         # keep-limit; the journal undoes single runs, the backup is for disasters - a fresh one per day is enough)
+        size804_, bt804_ = 0, os.path.join(SCRIPT_DIR, 'backup_time.json')
         try:
             bl = abs_session.get(f"{ABS_URL}/api/backups", timeout=30).json().get('backups') or []
             newest = max((float(b_.get('createdAt') or 0) for b_ in bl), default=0) / 1000
             if newest and time.time() - newest < ABS_BACKUP_HOURS * 3600:
                 logging.info(f"💾 ABS backup skipped: the newest is {(time.time() - newest) / 3600:.1f} h old (one per {ABS_BACKUP_HOURS:g} h).")
                 return True
+            size804_ = float((max(bl, key=lambda b_: float(b_.get('createdAt') or 0)) if bl else {}).get('fileSize') or 0)
         except Exception as e: logging.debug(f"backup list not read ({e}): creating one")
-        r = abs_session.post(f"{ABS_URL}/api/backups", timeout=600)
-        if r.status_code == 200: logging.info("💾 ABS backup created before this run."); return True
+        try: rate804_ = float((rw_json(bt804_, track=False) or {}).get('rate') or 0) or 18e6  # bytes / s, measured 2026-12-22: 5.6 GB in 5 min
+        except Exception: rate804_ = 18e6
+        stop804_, t804_ = threading.Event(), time.time()
+        th804_ = threading.Thread(target=backup_progress804, args=(stop804_, size804_, rate804_), daemon=True); th804_.start()
+        try: r = abs_session.post(f"{ABS_URL}/api/backups", timeout=1800)
+        finally: stop804_.set(); th804_.join(5)
+        if r.status_code == 200:
+            el804_ = time.time() - t804_
+            if size804_ and el804_ > 5: rw_json(bt804_, {'rate': size804_ / el804_, 'seconds': round(el804_)})
+            logging.info(f"💾 ABS backup created before this run ({int(el804_) // 60}:{int(el804_) % 60:02d} min)."); return True
         logging.error(f"💾 ABS backup failed (HTTP {r.status_code}): {r.text[:150]}")
     except requests.RequestException as e:
         logging.error(f"💾 ABS backup failed: {e}")

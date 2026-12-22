@@ -1463,6 +1463,47 @@ def name_forms762(a):
     return sorted({x for x in (a, re.sub(r'\.(?=[A-Z]\b)', '. ', a), re.sub(r'(?<=\b[A-Z])\.\s+(?=[A-Z]\.)', '.', a), a.replace('.', '')) if x})
 
 
+SNAP803 = 'ebook_snapshot.json'  # {item key: {'c': ctime, 's': size, 'p': path, 'm': metadata of the listing}}
+_F803 = ('title', 'subtitle', 'authorName', 'seriesName', 'genres', 'description', 'language', 'isbn', 'asin', 'publisher', 'publishedYear')
+
+
+def _plain803(f, v):
+    """A field's value for the comparison (ABS re-writes '<br>' / '&' of a description on its own)."""
+    if f == 'genres': return sorted(str(x) for x in v or [])
+    s = str(v if v is not None else '')
+    return re.sub(r'\s+', ' ', __import__('html').unescape(re.sub(r'<[^>]+>', ' ', s))).strip() if f == 'description' else s.strip()
+
+
+def snapshot803(lid, its, state, dry, st, restore=True):
+    """F803 (night to 2026-12-22): the Unraid mover moved 681 e-books from the cache to the array; ABS took the moved files for changed ones and
+    read their metadata again - language 'eng', the file's genres / year / title over the cleaned values, 471 books at once. The state of every
+    e-book is kept after each run; same path and same size but another ctime = the same file, only moved: the kept values are written back and
+    the book is not due again (no Hardcover request). A file of another size is a new file: nothing is restored."""
+    f_ = os.path.join(A.SCRIPT_DIR, SNAP803); snap = A.rw_json(f_, track=False) or {}; n = 0
+    if not isinstance(snap, dict): snap = {}
+    for it in its:
+        key = f"{lid}_{it['id']}"; m = (it.get('media') or {}).get('metadata') or {}; old = snap.get(key)
+        cur = {f: m.get(f) for f in _F803}
+        if old and old.get('p') == it.get('path') and old.get('s') == it.get('size') and old.get('c') != it.get('ctimeMs'):
+            if not restore: continue  # moved while the run was working: the next run's start writes it back
+            want = {f: v for f, v in (old.get('m') or {}).items() if f in _F803 and _plain803(f, v) != _plain803(f, cur.get(f))}
+            if want:
+                up = {f: v if v is not None else ([] if f == 'genres' else '') for f, v in want.items() if f not in ('authorName', 'seriesName')}
+                if want.get('authorName'): up['authors'] = [{'name': a} for a in str(want['authorName']).split(', ') if a]
+                if 'seriesName' in want: up['series'] = [{'name': n_, 'sequence': q_ or None} for n_, q_ in A.split_series_name(want['seriesName'] or '', lib_series_names732(lid))]
+                if dry or not up: n += bool(up); continue
+                try: ok_ = A.abs_update(it['id'], key, m.get('title'), up, full(it['id'])['media']['metadata'], 'ebook_moved803')
+                except Exception as e: logging.warning(f"   📕 '{m.get('title')}': values not written back after the move ({type(e).__name__}: {e}) - again next run"); continue
+                if not ok_: continue
+                n += 1; m.update(want); cur.update(want)
+            if (state.get(it['id']) or {}).get('t'): state[it['id']]['t'] = int(time.time() * 1000) + 5000; st['moved'] = st.get('moved', 0) + 1
+        snap[key] = {'c': it.get('ctimeMs'), 's': it.get('size'), 'p': it.get('path'), 'm': cur}
+    ids = {f"{lid}_{i['id']}" for i in its}
+    if its: snap = {k: v for k, v in snap.items() if not k.startswith(lid + '_') or k in ids}
+    if n: st['moved_restored'] = st.get('moved_restored', 0) + n; logging.info(f"   📕 {n} e-books were only moved on the disk (ABS had read their files again): values written back")
+    if not dry and not A.DRY_RUN: A.rw_json(f_, snap)
+
+
 def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False, force_all=False, new_only=False):
     """F729: the e-book libraries after the normal run. State {item id: {'t': ms, 'yp': year pending}}: a book is due when it is new,
     changed in ABS since (updatedAt), its year waits, or it is older than refresh_days. -> stats dict."""
@@ -1474,6 +1515,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     for lid in lib_ids:
         try: its = items(lid)
         except Exception as e: logging.warning(f"E-book library {lid}: listing failed ({type(e).__name__}) - skipped"); continue
+        try: snapshot803(lid, its, state, dry, st)
+        except Exception as e: logging.warning(f"   📕 Moved e-books: check failed ({type(e).__name__}: {e})")
         listed.add(lid); all_ += [(lid, it) for it in its]
         for it in its:
             s_ = state.get(it['id']) or {}
@@ -1486,6 +1529,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 continue
             if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or hc_old_ or now - s_.get('t', 0) > refresh_days * 86400000:
                 due.append((lid, it))
+    if st.get('moved') and not dry: A.rw_json(state_file, state)  # F803
+    open803 = {it['id'] for _, it in due}
     audio, by_title = {}, {}
     for alid in A.LIBRARY_IDS:
         try:
@@ -1566,8 +1611,10 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     for l_, it_ in all_:
         for sn, _ in A.split_series_name(((it_.get('media') or {}).get('metadata') or {}).get('seriesName'), lib_series_names732(l_)):
             _EB_NAMES741.setdefault(series_key732(sn), Counter())[sn] += 1
+    closed803 = set()
     stop799 = False; _YIELD799.update(t=0.0, hit=False)
     for n, (lid, it) in enumerate(due, 1):
+        if n > 1 and n % 10 == 1: logging.info(f"📕 E-books: {n - 1}/{len(due)} done")  # F805: the web UI's bar
         if not new_only and n > 10 and audio_waiting799():
             logging.info(f"📕 E-books: new audiobooks are waiting - the other {len(due) - n + 1} e-books follow next run"); stop799 = True; break
         if A.HARDCOVER_ENABLED and (state.get(it['id']) or {}).get('t') and A.hc_backlog_used():
@@ -1607,7 +1654,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 iv_ok = False; logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': ISBN / publisher step failed ({type(e).__name__}: {e})")
         except Exception as e:
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
-        st['done'] += 1
+        st['done'] += 1; closed803.add(it['id'])
         if not dry:
             state[it['id']] = {**({'cv': state[it['id']]['cv']} if (state.get(it['id']) or {}).get('cv') else {}), 't': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
@@ -1669,7 +1716,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                     if not dry: state[it['id']].pop('yp', None)
             except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': year step failed ({type(e).__name__}: {e})")
         if not dry: state.setdefault(it['id'], {})['sv'] = SERIES_VERSION732
-        if not dry and (sw_n_ := sw_n_ + 1) % 50 == 0: A.rw_json(state_file, state)
+        if (sw_n_ := sw_n_ + 1) % 50 == 0:
+            logging.info(f"📕 E-books: {sw_n_}/{len(sweep_)} known books looked through")  # F805
+            if not dry: A.rw_json(state_file, state)
     if not dry:
         A.rw_json(state_file, state)
         if _COVERLIST763['changed']: A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763), _COVERLIST763['d'])
@@ -1687,6 +1736,18 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 import stock_check
                 stock_check.run(A, sys.modules[__name__], [(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], set(A.LIBRARY_IDS), os.path.join(A.SCRIPT_DIR, stock_check.FILE))
             except Exception as e: logging.warning(f"🔎 Full check failed ({type(e).__name__}: {e})")
+    if not dry and not A.DRY_RUN:
+        # F803: the state after this run is kept for a move of the files. The spelling passes write after a book was marked done - without this
+        # every one of these books was due again (with Hardcover requests) in the next run
+        for l_ in listed:
+            try:
+                its = items(l_)
+                for it in its:
+                    s_ = state.get(it['id']) or {}
+                    if s_.get('t') and it['id'] not in open803 - closed803 and (it.get('updatedAt') or 0) > s_['t']: s_['t'] = int(it['updatedAt']) + 1000
+                snapshot803(l_, its, state, dry, st, restore=False)
+            except Exception as e: logging.warning(f"   📕 State of the e-books not kept ({type(e).__name__}: {e})")
+        A.rw_json(state_file, state)
     logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")
     return st
 
