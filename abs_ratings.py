@@ -2008,6 +2008,7 @@ GR_CACHE = {}  # Filled in main()  # Set once Goodreads blocks us; GR is then sk
 reports = {"audible": {}, "goodreads": {}, "isbn": {}}
 AUTHOR_NOTES = []  # Author spelling differences between ABS and Audible (report only)
 SERIES_ALIASES, SERIES_INDEX = {}, {}  # Loaded in main()
+CO_AUTHORS889 = {}  # F889: {library_item: {'a': the co-authors added, 't': the title then}}
 NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the number it replaced}}
 CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
 YEAR_PAIR877 = {}  # F877: {library_item: {'y': year, 'bad': the year it replaced}}
@@ -3589,7 +3590,7 @@ def spell_map790():
     return _SPELL790['m']
 
 
-def guard867(key, updates, old_meta, title=None):
+def guard867(key, updates, old_meta, title=None, source=''):
     """F867 / F868: what the passes of the last run settled is not turned back by a source - 'Genghis' over 'Genghis: Birth of an Empire', the illustrator as
     a second author. title: the caller's, for an old_meta without one ({'subtitle': ...}). -> updates without it."""
     from ebook_meta import fold
@@ -3602,7 +3603,16 @@ def guard867(key, updates, old_meta, title=None):
     if 'title' in up and (c_ := CLEAN_TITLE879.get(key)) and fold(old_meta.get('title') or title) == fold(c_['t']):
         # also a form in between ('Arcane Kingdom Online: The Fallen City'); only the spelling was wrong ('the Bacta War'): exactly that one
         u_, t_, b_ = fold(up['title']), fold(c_['t']), fold(c_['b'])
-        if str(up['title']) == c_['b'] or u_ != t_ and f' {t_} ' in f' {u_} ' and set(u_.split()) <= set(b_.split()): up.pop('title')
+        if str(up['title']) == c_['b'] or u_ == b_ != t_ or u_ != t_ and f' {t_} ' in f' {u_} ' and set(u_.split()) <= set(b_.split()): up.pop('title')
+    if (c_ := CO_AUTHORS889.get(key)) and isinstance(up.get('authors'), list) and source != 'ebook_roles783':  # that one: this book's own Hardcover entry names him illustrator
+        # another book in this entry now (a swapped file): its own authors count
+        n_ = lambda x: str((x.get('name') if isinstance(x, dict) else x) or ''); old_, new_, add_ = [n_(x) for x in old_meta.get('authors') or []], [n_(x) for x in up['authors']], {name_key(x) for x in c_['a']}
+        cur_ = old_meta.get('title') or title; same_ = not (c_.get('t') and cur_ and not _related846(c_['t'], cur_) or cur_ and up.get('title') and not _related846(cur_, up['title']))
+        have_ = {name_key(x) for x in new_}; miss_ = [x for x in old_ if name_key(x) in add_ - have_]
+        if same_ and miss_ and new_ and have_ <= {name_key(x) for x in old_}:  # a source with the first author only: the co-author stays, a better spelling is taken
+            front_ = [x for x in miss_ if old_.index(x) < min(i_ for i_, o_ in enumerate(old_) if name_key(o_) in have_)]
+            up['authors'] = [x if isinstance(up['authors'][0], str) else {'name': x} for x in [*front_, *new_, *(x for x in miss_ if x not in front_)]]
+            if [n_(x) for x in up['authors']] == old_: up.pop('authors')
     if (q_ := NUMBER880.get(key)) and isinstance(up.get('series'), list):
         n_ = lambda v: re.sub(r'\.0$', '', str(v or '')); se_ = lambda L: [(str(x.get('name') or ''), n_(x.get('sequence'))) for x in L or [] if isinstance(x, dict)]
         if any(a.lower() == q_['n'].lower() and b == n_(q_['q']) for a, b in se_(old_meta.get('series'))):
@@ -3637,8 +3647,8 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         else: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'narrators'}
         if 'narrators' in updates and updates['narrators'] == list((old_meta or {}).get('narrators') or []): updates.pop('narrators')
         if not updates and tags is None: return True
-    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877')) and (key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880):
-        updates = guard867(key, updates, old_meta or {}, title)
+    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877', 'co_author889', 'side_credit868')) and (key in CO_AUTHORS889 or key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880):
+        updates = guard867(key, updates, old_meta or {}, title, source)
         if not updates and tags is None: return True
     if isinstance(updates.get('genres'), list) and updates['genres'] and key and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):
         # a write that turns the entry into another book (F731 repair of swapped metadata): only the new title counts, not what stood there before
@@ -18570,6 +18580,7 @@ def main():
     YS.load(SCRIPT_DIR)  # F690: cached first-publication answers (year_cache.json)
     YO.load(SCRIPT_DIR)  # F851: the originals' years (origin_years.json)
     SERIES_ALIASES.update(rw_json(SERIES_ALIASES_FILE))
+    CO_AUTHORS889.update(rw_json(os.path.join(SCRIPT_DIR, 'co_authors889.json'), track=False) or {})
     NUMBER880.update(rw_json(os.path.join(SCRIPT_DIR, 'number880.json'), track=False) or {})
     CLEAN_TITLE879.update(rw_json(os.path.join(SCRIPT_DIR, 'clean_title879.json'), track=False) or {})
     YEAR_PAIR877.update(rw_json(os.path.join(SCRIPT_DIR, 'year_pair877.json'), track=False) or {})
