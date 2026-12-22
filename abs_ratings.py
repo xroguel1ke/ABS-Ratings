@@ -1,3 +1,4 @@
+import sys
 import os
 import time
 import requests
@@ -14,6 +15,7 @@ from abs_series import name_key, plain_key, append_jsonl  # F97 / F99: one perso
 from abs_series import AUTHOR_NO_NAME as AUTHOR_NO_NAME645  # F645: placeholder author keys (N.N., Unknown)
 import missing_series as MS
 import year_source as YS  # F690: first-publication year (Wikidata / Open Library), optional sources
+import year_origin as YO  # F851: the original's year of translated light novels (Wikipedia's volume lists)
 import embed_new as EN  # user decision 2026-12-06: metadata into the audio files of new books (EMBED_NEW_BOOKS)
 import threading, queue as _queue_mod
 from concurrent.futures import ThreadPoolExecutor
@@ -3628,6 +3630,12 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
                 updates = dict(updates, title=t795_) if t795_ != (old_meta or {}).get('title') else {k_: v_ for k_, v_ in updates.items() if k_ != 'title'}
                 if not updates and tags is None: return True
         if isinstance(updates.get('subtitle'), str) and updates['subtitle']:
+            # F854 review: Hardcover / Audible / the twin fill an advertising line ('The Definitive Audio Collection') into the empty field again in every run
+            from ebook_meta import RE_SUB_AD854 as _ad854
+            if _ad854.fullmatch(updates['subtitle'].strip()):
+                updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'subtitle'}
+                if not updates and tags is None: return True
+        if isinstance(updates.get('subtitle'), str) and updates['subtitle']:
             # F791 (full check 2026-12-21, 'Bobiverse, Book 1', 'Codex Alera, Book 6'): a subtitle that only names the series is none
             from ebook_meta import sub_series761 as _ss761
             if _ss761(updates['subtitle'], [x_ for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)]):
@@ -3639,6 +3647,14 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             for f_ in ('publisher', 'narrators'):
                 if f_ in updates and (old_meta or {}).get(f_) and updates[f_] == (old_meta or {}).get(f_): updates = {k_: v_ for k_, v_ in updates.items() if k_ != f_}
             if not updates and tags is None: return True
+    if 'publishedYear' in updates and source != 'year_origin851' and not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
+        # F851: no other step moves the year away from the original's first publication (one place for all of them, else it flips in the next run)
+        o851_ = origin_year851(key, (old_meta or {}).get('title') or title, (old_meta or {}).get('publishedYear'))
+        if o851_ and str(updates['publishedYear'] or '').strip() != o851_:
+            updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'publishedYear'}
+            if not updates and tags is None:
+                if written is not None: written['_undone'] = True  # refused by a rule, no ABS error
+                return False
     if updates and key and not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
         # a change YOU undid (history / undo) is your decision: the script never writes the same value again (2026-11-09) - unless you apply it yourself
         journal_last(key, 'asin')
@@ -9552,6 +9568,9 @@ def hc_query(query, variables=None):
         return None
     throttle('hardcover')
     HC_STATE['requests'] += 1
+    f855_ = sys._getframe(1)  # F855: who asks - the run's log ends with the count per purpose
+    while f855_.f_back and f855_.f_code.co_name in ('hc_ask760', '_hc_live855', '<lambda>', 'step', '<genexpr>', '<listcomp>'): f855_ = f855_.f_back
+    with IO_LOCK: w855_ = HC_STATE.setdefault('who', {}); w855_[f855_.f_code.co_name] = w855_.get(f855_.f_code.co_name, 0) + 1
     simulated = recorder.REPLAY_DIR or recorder.RECORD_DIR
     hc_usage_today(); day817_ = HC_USAGE['day']
     slot_ = not simulated and hc_slot()  # F798: counted there
@@ -10688,6 +10707,21 @@ def eds840(key, title, genres, language, contributions=None):
     return {'ey': ey_, 'tr': tr, 'ln': is_light_novel(genres or [], titles=(title,)), 'en': (map_language(language) or 'English') == 'English'}
 
 
+def origin_year851(key, title, cur=None):
+    """F851: the original's proven year of this translated volume (year_origin.py, decided over the whole stock by ebook_meta.origin_task851), or
+    None. Bound to the title it was decided for; your own year and a value you undid win."""
+    e_ = (YO.DATA.get('years') or {}).get(key) if key and YO.ENABLED else None
+    if not e_ or YO.fold(title) != e_.get('t'): return None
+    if 'publishedYear' in (MANUAL_FIELDS.get(key) or {}) or user_year666(key, cur, False): return None
+    j_, cur_ = journal_last(key, 'publishedYear') or {}, str(cur or '').strip()
+    if cur_ and cur_ != e_['y']:
+        # review: your year from the web UI's book page ('applied:book-...'), or a year changed in ABS after this rule had written its own (a value back
+        # at the one before that write is an ABS rescan)
+        src_, new_, old_ = str(j_.get('source') or ''), str(j_.get('new') or '').strip(), str(j_.get('old') or '').strip()
+        if src_.startswith('applied:book') and new_ == cur_ or src_ == 'year_origin851' and new_ == e_['y'] and cur_ != old_: return None
+    return None if listing_value('publishedYear', e_['y']) in _UNDONE_VAL.get((key, 'publishedYear'), ()) else e_['y']
+
+
 def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None, hc_weak=None, contributions=None):
     """F690: the first-publication year step. True = decided (written, or already that year, or refused by your undo): the Hardcover year
     steps leave the year alone. False = no answer (or a library book while YEAR_WD_LIBRARY is off): the existing logic decides."""
@@ -10695,6 +10729,11 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
     if not YS.ENABLED or 'lock_year' in (tags or ()): return False
     cur_ = str((meta or {}).get('publishedYear') or '').strip()
     if user_year666(key, cur_, outside): return False  # F666 C: a year set by hand (the Hardcover steps log it)
+    if o851_ := origin_year851(key, (meta or {}).get('title') or title, cur_):  # F851: before every other source (they know the translation's year)
+        if cur_ == o851_: logging.info(f"        ✓ Year {o851_} = the first publication (the original's volume)")
+        elif write_ok and (update or abs_update)(iid, key, title, {'publishedYear': o851_}, meta, 'year_origin851'):
+            logging.info(f"        📅 Year: '{cur_}' -> '{o851_}' (first publication; the original's volume){' (DRY_RUN, not saved)' if DRY_RUN else ''}"); meta['publishedYear'] = o851_
+        return True
     e_, _ = YS.lookup(key, titles, authors)
     wy_, _ = YS.wd_year(e_.get('wd'), aud_year)
     if (str(hc_year or '').strip().isdigit() and (not wy_ or int(hc_year) < wy_)) or (hc_weak and not wy_):
@@ -10733,7 +10772,7 @@ def year_backfill690(update):
         if net_guard.any_down(): break
         f_ = LISTING690[k_]
         cur_ = str(f_['year'] or '').strip()
-        if 'lock_year' in _xl(set(f_['tags'])) or not f_['title'] or not f_['authors'] or user_year666(k_, cur_): continue
+        if 'lock_year' in _xl(set(f_['tags'])) or not f_['title'] or not f_['authors'] or user_year666(k_, cur_) or origin_year851(k_, f_['title'], cur_): continue
         e_, _ = YS.lookup(k_, [f_['title']], f_['authors'], live=YS.budget_left() > 0)
         if 'wd' not in e_: continue
         n_ += 1
@@ -18243,6 +18282,7 @@ def log_run_summary(start_time, series_result):
     hc = HC_STATE
     hc_line = (f"Hardcover: found {s['hc_found']} | not found {s['hc_missing']} | requests {hc['requests']}"
                + (f" (daily limit left: {hc['daily_left']})" if hc['daily_left'] is not None else '') + (f" (limit reset: {hc['reset']})" if hc.get('reset') else '')
+               + (' | asked by: ' + ', '.join(f'{k_} {n_}' for k_, n_ in sorted(hc['who'].items(), key=lambda x: -x[1])[:8]) if hc.get('who') else '')  # F855
                + (f" | stopped: {hc['disabled']}" if hc['disabled'] else '')) if HARDCOVER_ENABLED else "Hardcover: off"
     lines = [
         f"Books processed: {s['processed']} (skipped/locked: {s['skipped']}, manual updates: {s['manual_retrigger']}, re-checks: {s['recheck']})",
@@ -18414,6 +18454,7 @@ def main():
     GR_CACHE.update(rw_json(GR_CACHE_FILE))
     HC_CACHE.update(rw_json(HC_CACHE_FILE)); HC_WRONG849.update(rw_json(HC_WRONG849_FILE))
     YS.load(SCRIPT_DIR)  # F690: cached first-publication answers (year_cache.json)
+    YO.load(SCRIPT_DIR)  # F851: the originals' years (origin_years.json)
     SERIES_ALIASES.update(rw_json(SERIES_ALIASES_FILE))
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))
     AUD_GENRES.update((rw_json(AUD_GENRES_FILE) or {}).get('genres') or [])
@@ -18608,6 +18649,14 @@ def main():
             ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), EBOOK_PER_RUN, REFRESH_DAYS, DRY_RUN)
             save_source_caches(force=True); YS.save()
         except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
+    if YO.ENABLED and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F851: the last year step - audiobooks and e-books together, after every step that reads a year
+        try:
+            import ebook_meta, sys as sys_
+            wait_for_abs_scan('the years of the originals')
+            ebook_meta.A = sys_.modules[__name__]
+            if ebook_meta.origin_task851(list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN) and not DRY_RUN:
+                rw_json(LAST_WRITTEN_FILE, LAST_WRITTEN); refresh_own_fingerprints()  # our own writes are no 'manual update' in the next run
+        except Exception as e: logging.exception(f"Years of the originals failed: {e}"); TASK_FAILED.add('years of the originals failed')
     if AUTHOR_META and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F773: photo + biography of new authors (after every author merge)
         try:
             import authors_meta, sys as sys_

@@ -10,7 +10,7 @@ Per e-book (new, changed, or older than REFRESH_DAYS), after the normal run:
     tool's first-publication year step (F690: Wikidata / Hardcover + Open Library).
 abs_ratings.py calls run_task(<its own module>, ...) - this module never imports abs_ratings itself (the running script is __main__).
 CLI (in the container): python ebook_meta.py [--dry] [--limit N] [--all]"""
-import os, re, json, sys, logging, argparse, unicodedata, difflib, time
+import os, re, json, sys, logging, argparse, unicodedata, difflib, time, contextlib, hashlib, zlib
 
 A = None  # the abs_ratings module (bound by run_task)
 
@@ -18,7 +18,7 @@ A = None  # the abs_ratings module (bound by run_task)
 TWIN_SOURCE = 'ebook_twin725'
 # review 2026-12-20 (Der Krieg der Zwerge: 'book_year' 2001 of 2026-11-15, the book is from 2004): Hardcover's plain year before the
 # first-publication step (F690) is not sure enough - only Wikidata / Hardcover + Open Library / your own value, or a confirmation in the last log
-YEAR_OK_SOURCES = ('year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'manual', 'applied:', 'review')
+YEAR_OK_SOURCES = ('year_origin851', 'year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'manual', 'applied:', 'review')
 PLAN_FILES = [p for p in os.getenv('EB_PLAN_FILES', '').split(',') if p]  # optional: a distribution plan {eb_target, ab_target} (e-book copied FOR that audiobook)
 AUDIO_GENRES = {'audiobook', 'audiobooks', 'hörbuch', 'hörbücher', 'audio drama', 'hörspiel'}
 RE_TAGLINE = re.compile(r'(?i)\b(novel|novella|litrpg|gamelit|adventure|fantasy|saga|book|volume|vol|series|epic|thriller|progression|memoir|'
@@ -261,8 +261,66 @@ _HCF760 = {'failed': False, 'row': 0}
 _HC_POP760 = set()  # cache keys whose Hardcover book was rejected in this run (not taken back from the file when saving)
 
 
+# F855 (user 2026-12-22 'only 10k of 50k Hardcover requests left, please be more economical'; later 5,000 a day must do): Hardcover's edition
+# lists, series and author shelves hardly change, but after every new rule the same questions were asked again for the same books. The answers are
+# kept on disk (hardcover_answers.sqlite) 20-34 days (spread, not all due on one day), an empty answer 2 days. Never kept: book data with the
+# ratings (HC_BOOK_FIELDS), author data, failed requests. HC_ANSWERS=false switches it off; off in record / replay runs.
+_KEEP855 = {'path': None, 'hits': 0}
+
+
+def eds_key855(hid): return 'eds:' + hashlib.sha1((HC_EDITIONS766 + HC_EDITIONS819).encode()).hexdigest()[:8] + f':{int(hid)}'  # with the query text: a new field is asked for
+
+
+def open_answers855():
+    _KEEP855.update(path=None, hits=0)
+    if os.getenv('HC_ANSWERS', 'true').lower() != 'true' or not os.getenv('DATA_DIR') or A.recorder.REPLAY_DIR or A.recorder.RECORD_DIR: return
+    try:
+        import sqlite3
+        p_ = os.path.join(A.SCRIPT_DIR, 'hardcover_answers.sqlite')
+        for again_ in (False, True):
+            try:
+                with contextlib.closing(sqlite3.connect(p_, timeout=10)) as c, c:
+                    c.execute('CREATE TABLE IF NOT EXISTS a (k TEXT PRIMARY KEY, until REAL, v BLOB)'); c.execute('DELETE FROM a WHERE until < ?', (time.time(),))
+                break
+            except sqlite3.DatabaseError as e:  # a damaged file would switch the store off for good: it only holds copies - start anew (never for 'locked' / 'readonly')
+                if again_ or not re.search(r'not a database|malformed', str(e)): raise
+                logging.info(f"   📕 Kept Hardcover answers damaged ({e}) - started anew"); os.remove(p_)
+        _KEEP855['path'] = p_
+    except Exception as e: logging.info(f"   📕 Kept Hardcover answers not usable ({type(e).__name__}: {e}) - asked live")
+
+
+def answer_get855(key):
+    if not _KEEP855['path']: return None
+    try:
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(_KEEP855['path'], timeout=10)) as c: r = c.execute('SELECT v FROM a WHERE k=? AND until>?', (key, time.time())).fetchone()
+        d_ = json.loads(zlib.decompress(r[0])) if r else None
+    except Exception: return None
+    if isinstance(d_, dict): _KEEP855['hits'] += 1; return d_
+    return None
+
+
+def answer_put855(key, data):
+    if not _KEEP855['path'] or not isinstance(data, dict): return
+    full_ = bool(data['editions']) if 'editions' in data else any(data.values())  # a book without editions yet: its description alone is no full answer
+    days = 20 + int(hashlib.sha1(key.encode()).hexdigest(), 16) % 15 if full_ else 2
+    try:
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(_KEEP855['path'], timeout=10)) as c, c: c.execute('REPLACE INTO a VALUES (?,?,?)', (key, time.time() + days * 86400, zlib.compress(json.dumps(data, ensure_ascii=False).encode())))  # (an author shelf has 100+ kB)
+    except Exception as e: logging.debug(f"Hardcover answer not kept: {e}")
+
+
 def hc_ask760(query, variables=None, wait=60):
-    """A.hc_query that waits for the per-minute limit. -> data dict or None (then _HCF760['failed'] is set)."""
+    """The kept answer (F855) or A.hc_query that waits for the per-minute limit. -> data dict or None (then _HCF760['failed'] is set)."""
+    key_ = None if A.HC_BOOK_FIELDS in query or 'authors(' in query or query in (HC_EDITIONS766, HC_EDITIONS819) else \
+        hashlib.sha1(json.dumps([query, variables or {}], sort_keys=True, ensure_ascii=False).encode()).hexdigest()  # edition lists: kept per book
+    if key_ and (d_ := answer_get855(key_)) is not None: return d_
+    d_ = _hc_live855(query, variables, wait)
+    if key_ and d_ is not None: answer_put855(key_, d_)
+    return d_
+
+
+def _hc_live855(query, variables=None, wait=60):
     while True:
         if A.HC_STATE.get('disabled'): _HCF760['failed'] = True; return None
         try:
@@ -1088,6 +1146,7 @@ def year_step766(iid, key, em, tags, path, hc=None):
     """-> True when the twin's proven first publication decided the year (written or already right)."""
     if 'lock_year' in tags or 'lock_publishedYear' in tags or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}): return False
     y_, src_, why_ = twin_year766(em, path)
+    if o_ := A.origin_year851(key, em.get('title'), em.get('publishedYear')): y_, src_, why_ = o_, 'year_origin851', "the original's volume"  # F851
     if not y_ and (y_ := hc_year767(hc, em)): src_, why_ = 'year_hc767', f"Hardcover's first year {y_}, no earlier edition"
     if not y_ and not hc and not str(em.get('publishedYear') or '').strip() and (y_ := hc_year827(key, em)): src_, why_ = 'year_hc767', f"Hardcover's first year {y_}, no earlier edition"
     if not y_ and (not hc or 'wd' in A.YS.cached(key)) and (y_ := twin_hc_year833(key, em, hc)):  # full step: Wikidata is asked first (year690)
@@ -2161,7 +2220,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     global _CVSTATE765
     _CVSTATE765 = state
     _PUB_NAMES761.clear(); pn_ = {}
-    _PATH766.clear(); _PATH766.update({i_['id']: i_.get('path') for _, i_ in all_}); _EDS766.clear()
+    _PATH766.clear(); _PATH766.update({i_['id']: i_.get('path') for _, i_ in all_}); _EDS766.clear(); open_answers855()
     _COVERLIST763.update(d=A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763)) or {}, changed=False)
     for _, it_ in all_:
         if p_ := re.sub(r'\s+', ' ', str(((it_.get('media') or {}).get('metadata') or {}).get('publisher') or '')).strip():
@@ -2435,6 +2494,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📚 Series spelling failed ({type(e).__name__}: {e})")
         try: p847_ = [(l_, i_) for l_ in lib_ids for i_ in items(l_)]; any(not series_years847(p847_, st, dry) for _ in range(3))  # F847: a corrected year is the neighbour of the next one
         except Exception as e: logging.warning(f"   📕 Years against the series failed ({type(e).__name__}: {e})")
+        try: own_titles852([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
+        except Exception as e: logging.warning(f"   ⚠️ own series name in titles: {type(e).__name__}: {e}")
         try: litrpg_pass846([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 LitRPG genre failed ({type(e).__name__}: {e})")
         try: spelling_pass790([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
@@ -2456,6 +2517,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 snapshot803(l_, its, state, dry, st, restore=False)
             except Exception as e: logging.warning(f"   📕 State of the e-books not kept ({type(e).__name__}: {e})")
         A.rw_json(state_file, state)
+    if _KEEP855['hits']: st['hc_kept'] = _KEEP855['hits']  # F855: requests saved
     logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")
     return st
 
@@ -2683,14 +2745,16 @@ def sub_series761(sub, series):
     return False
 
 
-RE_TAIL790 = re.compile(r"(?i)\s*(?:\[(?:complete|completed|finished)\]|:\s*a (?:novel|novella|thriller))\s*$")
+RE_TAIL790 = re.compile(r"(?i)\s*(?:\[(?:complete|completed|finished)\]|:\s*a (?:novel|novella|thriller)|"
+                        r"(?::|\s[-–—])\s*(?:ein )?(?:(?:fantasy|kriminal|psycho|science[- ]fiction)-?)?(?:roman|thriller|krimi))\s*$")  # F852: 'Echsengötter: Roman'
 _GENRE790 = set('a an epic slice of life progression fantasy litrpg gamelit isekai cultivation cozy cosy adventure system apocalypse dungeon core portal romantasy and'.split())
 
 
-def title_tail790(t):
+def title_tail790(t, lang=None):
     """F790: 'Malibu Rising: A Novel', '... Volume 13 [Complete]' -> cut; 'Flockbound: A Slice of Life, Progression Fantasy' -> the tail (genre
     words only, two or more) is the subtitle."""
-    if (c := RE_TAIL790.sub('', t)) != t: return c
+    # review F852: 'New Promises: Roman' - in an English title Roman is a man's name
+    if (c := RE_TAIL790.sub('', t)) != t and not (lang_of(lang) == 'english' and re.search(r'(?i)(?:roman|krimi)$', t.strip())): return c
     h, sep, tail = t.rpartition(': ')
     ws = re.findall(r'[a-z]+', tail.lower())
     return (h, tail) if sep and len(ws) >= 3 and set(ws) <= _GENRE790 and {'fantasy', 'litrpg', 'gamelit', 'adventure', 'progression'} & set(ws) else t
@@ -2749,7 +2813,7 @@ def title_rules755(title, series, authors=(), lang=None, subtitle=''):
     step('capitals', lambda: A.caps_title654(t, l_))
     step('credit / format junk', lambda: A.title_junk667(t, au, ser, l_))
     step('genre tagline', lambda: A.title_tagline579(t, ser))
-    step('title tail', lambda: title_tail790(t))
+    step('title tail', lambda: title_tail790(t, l_))
     up = {}
     if t != t0: up['title'] = t
     if s != s0: up['subtitle'] = s
@@ -4486,20 +4550,25 @@ def prefetch819(keys, n_ed=10, books=True):
     if not A.HARDCOVER_ENABLED or A.HC_STATE.get('disabled'): return 0
     ids = sorted({int(i) for k in keys if (i := (A.HC_CACHE.get(k) or {}).get('id'))})
     if books and any(i not in A.HC_PREFETCH for i in ids): A.hc_prefetch(keys)
+    for i in ids:
+        if i not in _EDS766 and (k_ := answer_get855(eds_key855(i))) is not None: _EDS766[i] = k_  # F855
     todo = [i for i in ids if i not in _EDS766]
     for a in range(0, len(todo), n_ed):
         d_ = hc_ask760(HC_EDITIONS819, {'ids': todo[a:a + n_ed]})
         if d_ is None: break
         for b in d_.get('books') or []:
-            if isinstance(b, dict) and b.get('id') and isinstance(b.get('editions'), list): _EDS766[int(b['id'])] = {'books_by_pk': {'description': b.get('description')}, 'editions': b['editions']}
+            if isinstance(b, dict) and b.get('id') and isinstance(b.get('editions'), list): _EDS766[int(b['id'])] = {'books_by_pk': {'description': b.get('description')}, 'editions': b['editions']}; answer_put855(eds_key855(b['id']), _EDS766[int(b['id'])])
     return len(ids)
 
 
 def editions766(hid):
     """All data of the sure book's editions, asked once per run -> dict or None (Hardcover did not answer)."""
     if hid not in _EDS766:
-        d_ = hc_ask760(HC_EDITIONS766, {'id': int(hid)})
-        if d_ is None: return None
+        d_ = answer_get855(eds_key855(hid))  # F855
+        if d_ is None:
+            d_ = hc_ask760(HC_EDITIONS766, {'id': int(hid)})
+            if d_ is None: return None
+            answer_put855(eds_key855(hid), d_)
         _EDS766[hid] = d_
     return _EDS766[hid]
 
@@ -4799,6 +4868,91 @@ def series_genres761(series, vols=None):
     return []
 
 
+RE_SUB_AD854 = re.compile(r"(?i)a kaplan\b.*\bclassic|an? complete (?:[\w'-]+ ){0,4}series|the (?:definitive|complete) audio collection")
+
+
+def folder_title854(it):
+    """The title part of the import chain's folder name ('04 - The Gods of War {Paul Blake}')."""
+    f = re.sub(r'\s*\{[^{}]*\}\s*$', '', str(it.get('path') or it.get('relPath') or '').rstrip('/').split('/')[-1])
+    return re.sub(r'^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\s+-\s+', '', f).strip()
+
+
+def label_title854(t, ser, authors, ft):
+    """F854 (new imports 2026-12-22, the user found bad titles again): the import's file title stands as the title - 'Conn Iggulden - Emperor - 4 The
+    Gods of War' (its e-book twin took it over), 'Arcane Kingdom Online: The Chosen: LitRPG Adventure Series, Book 1', 'Nordwärts: Die Phileasson
+    Saga Band 1 - Roman (Die Phileasson-Saga)'. -> the title of its own or None. Author, series and number in front go only when the rest IS the
+    title of the folder; a label behind only with the word series / saga or the own series name, and the own number."""
+    Q = __import__('abs_series'); k_ = lambda x: re.sub(r'[\W_]+', '', re.sub(r'^(?:the|a|an|der|die|das)\s+', '', fold(x))); t0 = t
+    names = {series_key732(x['name']) for x in ser} - {''}; nums = {num(x.get('sequence')) for x in ser} - {''}
+    if m := re.match(r'^(.{2,}?)\s*:\s+([^:]+?),?\s+(?:book|band|buch|teil|volume|vol\.?)\s+#?0*(\d+(?:\.\d+)?)\b[^:]*$', t, re.I):
+        own_ = series_key732(m.group(2)) in names
+        if m.group(3) in nums and Q._real_title810(m.group(1)) and series_key732(m.group(1)) not in names and (own_ or re.search(r'(?i)\b(?:series|saga|reihe)$', m.group(2))): t = m.group(1).strip()
+    f_ = k_(ft)
+    if len(f_) > 3 and f_ != k_(t):
+        parts = [x.strip() for x in re.split(r'\s+[-–—]\s+|:\s+', t)]
+        for i in range(1, len(parts)):
+            head, rest = parts[:i], re.split(r'\s+[-–—]\s+|:\s+', t, maxsplit=i)[-1].strip(); rest = m.group(1) if (m := re.match(r'^0*\d{1,3}\s+([^\W\d_].+)$', rest)) and k_(rest) != f_ else rest
+            if k_(rest) == f_ and Q._real_title810(rest) and not Q.RE_LOOSE852.match(rest) and all(series_key732(h) in names or k_(h) in {k_(a) for a in authors} or re.fullmatch(r'\d{1,3}', h) for h in head) \
+                    and not any(Q._ser_key810(h) in Q._KEEP852 for h in head) and not (len(head) == 1 and k_(head[0]) in {k_(a) for a in authors}):  # 'Anne Frank: The Diary of a Young Girl'
+                t = rest; break
+        if len(parts) == 2 and k_(parts[0]) == f_ and series_key732(parts[1]) in names and series_key732(parts[0]) not in names and Q._real_title810(parts[0]): t = parts[0]  # 'Into the Labyrinth: Mage Errant' #1
+    return t if t != t0 else None
+
+
+def own_titles852(pairs, st, dry):
+    """F852 (reference check 2026-12-22: 9 audiobooks and 7 e-books 'Die Phileasson-Saga - Totenmeer', 'Legend of the Arch Magus: Havoc'): the
+    own series name in front of the title goes in the whole stock, not only when a book is checked again. With a dash: the rule for new books
+    (abs_series.own_title810). With a colon: e-books only, and only a prefix that is the series name and stands on two or more volumes of it
+    with a title of their own behind it, or two or more volumes do without it (a lone 'Dune: House Atreides' can be the real title; a franchise name stays)."""
+    Q = __import__('abs_series'); rows = []
+    for l_, it in pairs:
+        m = (it.get('media') or {}).get('metadata') or {}; ser = [{'name': n, 'sequence': q} for n, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)) if n]
+        if ser or RE_SUB_AD854.fullmatch(str(m.get('subtitle') or '').strip()): rows.append((l_, it, m, ser))
+    def colon_(m, ser):
+        h_, sep, r_ = str(m.get('title') or '').partition(':'); h_, r_ = h_.strip(), r_.strip()
+        if not sep or not Q._real_title810(r_) or Q.franchise_series692(h_) or re.search(r'(?i)\b(?:book|band|buch|teil|volume|vol|part|folge|episode)\b\.?\s*[#\d]', r_): return None
+        k_ = series_key732(h_)
+        if A.own_prefix_title574(m.get('title'), ser) != r_: return None  # the audiobooks' own rule for the same titles: "Publisher's Pack 2", 'Books 1-3', 'Term 1', a tagline are no title
+        return (k_, r_) if k_ and any(series_key732(s_['name']) == k_ for s_ in ser) and Q._ser_key810(h_) not in Q._KEEP852 | Q._FRANCH810 else None
+    def want_(l_, it, m, ser):
+        t = str(m.get('title') or ''); c_ = colon_(m, ser) if l_ not in A.LIBRARY_IDS else None
+        t_ = x_ if isinstance(x_ := title_tail790(t, m.get('language')), str) else t  # 'Die Chroniken von Azuhr – Der träumende Krieger: Roman'
+        lt_ = label_title854(t_, ser, author_list732(m.get('authorName')), folder_title854(it)); t_ = lt_ or t_  # F854
+        # Audible's title as in the per-book step: what it calls the book is not cut there, so not here
+        aud_ = (((A.RESULTS.get(f"{l_}_{it['id']}") or {}).get('compare') or {}).get('Titel') or [])[1:2] if l_ in A.LIBRARY_IDS else []
+        new = Q.own_title810(t_, ser, None, aud_[0] if aud_ else None) or lt_
+        return c_[1] if not new and c_ and len(n_.get((l_, c_[0])) or ()) >= 2 else new
+    n_, au_ = {}, None
+    for l_, it, m, ser in rows:
+        if l_ not in A.LIBRARY_IDS and (c_ := colon_(m, ser)): n_.setdefault((l_, c_[0]), set()).add(fold(c_[1]))
+    # review: once the prefix is gone from the other volumes, a new one ('Guild Mage: ...' #8) stands alone with it - two or more volumes without the series name are the same proof
+    for l_, it, m, ser in rows:
+        for x in ser if l_ not in A.LIBRARY_IDS else ():
+            if (k_ := series_key732(x['name'])) and k_ not in series_key732(m.get('title')): n_.setdefault((l_, k_), set()).add(fold(m.get('title')))
+    plan_ = {(l_, it['id']): x for l_, it, m, ser in rows if (x := want_(l_, it, m, ser))}; used_ = {}
+    for l_, it, m, ser in rows:  # title -> the volumes of a series that (would) carry it, per library; the same volume twice is one
+        for x in ser: used_.setdefault((l_, series_key732(x['name']), fold(plan_.get((l_, it['id'])) or m.get('title'))), set()).add(num(x.get('sequence')))
+    who_ = lambda m: (fold(m.get('title')), surname((author_list732(m.get('authorName')) or [''])[0]))
+    for l_, it, m, ser in sorted(rows, key=lambda r: r[0] not in A.LIBRARY_IDS):  # the audiobooks first: their titles after the pass count for the e-books
+        t = str(m.get('title') or ''); new = plan_.get((l_, it['id']))
+        if new and any(len(used_[(l_, series_key732(x['name']), fold(new))]) > 1 for x in ser): new = None  # 'Neon Genesis Evangelion: ANIMA, Vol. 2' ... 'Vol. 5' would all be 'Neon Genesis Evangelion'
+        if new and l_ not in A.LIBRARY_IDS:  # the audiobook keeps this title (your lock, your own value): twin_step would write it back in every run
+            if au_ is None: au_ = {who_(x) for a_, _, x, _ in rows if a_ in A.LIBRARY_IDS}
+            if who_(m) in au_: new = None
+        ad_ = bool(RE_SUB_AD854.fullmatch(str(m.get('subtitle') or '').strip()))
+        if not new and not ad_: continue
+        new = new or t; key = f"{l_}_{it['id']}"
+        man_ = A.MANUAL_FIELDS.get(key) or {}
+        if new == t and not ad_ or 'title' in man_ and new != t: continue
+        f_ = full(it['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+        if em.get('title') != t or {'lock_all', 'lock_title', 'lock_metadata'} & tags: continue
+        up = {'title': new} if new != t else {}
+        if (RE_SUB_AD854.fullmatch(str(em.get('subtitle') or '').strip()) or fold(em.get('subtitle') or '') in ('roman', 'thriller', 'novel', 'a novel', 'kriminalroman', 'psychothriller')) and 'lock_subtitle' not in tags and 'subtitle' not in man_: up['subtitle'] = ''
+        if not up: continue
+        if dry and not A.DRY_RUN or A.abs_update(it['id'], key, t, up, em, 'own_title852'):
+            m['title'] = new; m['subtitle'] = up.get('subtitle', m.get('subtitle')); st['own_title'] = st.get('own_title', 0) + 1; logging.info(f"   📚 '{t}': title -> '{new}' (series / author / label is no part of it)" if new != t else f"   📚 '{t}': subtitle '{em.get('subtitle') if A.DRY_RUN else ''}' removed (advertising)")
+
+
 def litrpg_pass846(pairs, st, dry):
     """F846: 'LitRPG' on the books whose own title named it (A.litrpg_known846), and on the other half of an audiobook / e-book pair in the same
     folder. Books without any genre wait for the genre steps (a lone 'LitRPG' would keep them away)."""
@@ -4873,6 +5027,52 @@ def series_years847(pairs, st, dry):
         if dry and not A.DRY_RUN or A.abs_update(i, key, em.get('title'), {'publishedYear': y_}, em, 'year_series847'):
             done += 1; st['year_series'] = st.get('year_series', 0) + 1; m['publishedYear'] = y_; logging.info(f"   📕 '{em.get('title')}': year '{cur}' -> '{y_}' ({why})")
     return done
+
+
+def origin_series851(pairs):
+    """{series name: books} of the translated light-novel series (year_origin.decide's input), audiobooks and e-books together. A series counts when
+    a quarter of its books are light novels (genre or publisher: one volume of an English series carried a light-novel publisher by mistake)."""
+    from collections import Counter
+    ser = {}
+    for l_, it in pairs:
+        m = (it.get('media') or {}).get('metadata') or {}; key = f"{l_}_{it['id']}"
+        if lang_of(m.get('language')) not in ('', 'english'): continue  # a German edition is cut and counted differently
+        ln = A.is_light_novel(m.get('genres') or [], publisher=m.get('publisher')); h = A.HC_CACHE.get(key) or {}
+        aud = ((A.RESULTS.get(key) or {}).get('compare') or {}).get('Jahr') or []
+        b = {'key': key, 'id': it['id'], 'title': m.get('title') or '', 'year': m.get('publishedYear'), 'isbn': m.get('isbn'), 'ln': ln, 'audio': bool((it.get('media') or {}).get('duration')),
+             'authors': [a.strip() for a in str(m.get('authorName') or '').split(',') if a.strip()], 'more': [*(h.get('ey') or []), *aud[1:2]]}
+        for n_, q_ in A.split_series_name(m.get('seriesName'), lib_series_names732(l_)):
+            if n_ and str(q_ or '').strip(): ser.setdefault(A.YO.skey(n_), []).append((n_, dict(b, seq=str(q_).strip())))
+    return {Counter(n for n, _ in v).most_common(1)[0][0]: [b for _, b in v] for k, v in ser.items() if k and sum(b['ln'] for _, b in v) * 4 >= len(v)}
+
+
+def origin_task851(lib_ids, dry, pairs=None):
+    """F851: publishedYear of translated light novels = the original's first book publication (year_origin.py). Asks for one series per run, decides
+    over the stored lists, keeps the decisions for the year steps of the next runs (abs_ratings.origin_year851). -> number of changes."""
+    if not A.YO.ENABLED: return 0
+    pairs = [(l_, i_) for l_ in dict.fromkeys(lib_ids) for i_ in items(l_)] if pairs is None else pairs
+    series = origin_series851(pairs); A.YO.refresh(series)
+    dec, open_ = {}, []
+    for name, books in sorted(series.items()):
+        e = A.YO.DATA['series'].get(A.YO.skey(name)) or {}
+        if not e.get('ts'): open_.append(name); continue
+        got, why = A.YO.decide(name, books, e.get('pages'))
+        if why != e.get('why'): e['why'] = why; A.YO._DIRTY[0] = True
+        for b in books:
+            if b['key'] in got: dec.setdefault(b['key'], (b, name, []))[2].append(got[b['key']])
+    years = {k: {'y': ys[0][0], 't': A.YO.fold(b['title']), 's': name, 'n': ys[0][1]} for k, (b, name, ys) in dec.items() if len({y for y, _ in ys}) == 1}  # two series, two answers: unclear
+    if years != A.YO.DATA['years']: A.YO.DATA['years'] = years; A.YO._DIRTY[0] = True
+    n = 0; from abs_series import expand_locks
+    for k, d in years.items():
+        b = dec[k][0]; cur = str(b['year'] or '').strip()
+        if cur == d['y'] or A.origin_year851(k, b['title'], cur) != d['y']: continue
+        f_ = full(b['id']); em = f_['media']['metadata']; tags = expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)}); cur = str(em.get('publishedYear') or '').strip()
+        if {'lock_all', 'lock_year', 'lock_publishedYear'} & tags or cur == d['y'] or A.origin_year851(k, em.get('title'), cur) != d['y']: continue
+        if dry and not A.DRY_RUN or A.abs_update(b['id'], k, em.get('title'), {'publishedYear': d['y']}, em, 'year_origin851'):
+            n += 1; logging.info(f"   📅 '{em.get('title')}': year '{cur}' -> '{d['y']}' (first publication of the original, volume {d['n']} of '{d['s']}')")
+    A.YO.save()
+    logging.info(f"📅 Originals of translated light novels: {len(series)} series, {len(years)} volumes with a proven year, {n} changed" + (f"; {len(open_)} series not asked yet" if open_ else ''))
+    return n
 
 
 def genre_step761(lid, it, dry, st):

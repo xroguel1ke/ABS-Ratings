@@ -7269,7 +7269,7 @@ _BARE810 = set('book band buch teil volume vol part folge episode staffel season
                'gesamtausgabe gesamt komplett trilogy trilogie series serie saga reihe zyklus prequel sequel novella novel roman thriller krimi story stories short hörbuch hörspiel audiobook '
                'unabridged ungekürzt abridged the a an der die das des of and und one two three four five six seven eight nine ten eins zwei drei vier fünf sechs sieben acht neun zehn '
                'definitive ultimate essential best first second third fourth fifth erster erste zweiter zweite dritter dritte vierter vierte i ii iii iv v vi vii viii ix x xi xii'.split())
-RE_TAG810 = re.compile(r"(?i)^(?:an?|ein|eine|the|der|die|das)\s.*\b(?:novel|novella|roman|thriller|krimi|litrpg|gamelit|isekai|romance|romantasy|fantasy|adventure|abenteuer|cultivation|progression|saga|series|reihe|fall)s?$")
+RE_TAG810 = re.compile(r"(?i)^(?:an?|ein|eine|the|der|die|das)\s.*\b(?:novel|novella|roman|thriller|krimi|litrpg|gamelit|isekai|romance|romantasy|fantasy|adventure|abenteuer|cultivation|progression|saga|series|serie|reihe|fall)s?$")
 # a franchise in front of its own sub-series is no title: 'Star Wars: Thrawn' (series Thrawn), 'Doctor Who: Time Lord Victorious'
 _FRANCH810 = {'star wars', 'star trek', 'doctor who', 'warhammer', 'warhammer 40000', 'warhammer 40k', 'warhammer 40 000', 'halo', 'marvel', 'dc', 'minecraft', 'dungeons dragons', 'dungeons and dragons',
               'forgotten realms', 'dragonlance', 'warcraft', 'world of warcraft', 'diablo', 'starcraft', 'mass effect', 'assassins creed', 'dragon age', 'the witcher', 'witcher', 'magic gathering',
@@ -7282,6 +7282,16 @@ def _real_title810(x):
         and any(not w.isdigit() and w not in _BARE810 for w in re.findall(r"[^\W_]+", x.lower()))
 
 
+# review F852 (all Audible titles we hold): what is left of 'Die Schwerter - Die komplette Serie', "Mage Errant: Publisher's Pack", 'The Faraway Paladin: Volume Three
+# Secundus', 'Sherlock Holmes ... - Ultimative Sammlung, Volume 2', 'Wicked - Eine Liebe zwischen Licht und Dunkelheit' names no volume - the series name stays
+RE_LOOSE852 = re.compile(r"(?i)^(?:(?:the|an?|der|die|das|eine?)\s+)?(?:"
+                         r"(?:books?|band|bände|buch|teil|volumes?|vol|parts?|folgen?|episodes?|staffel|season|term|year|arc)\b\.?\s*(?:[#\d]|[ivxl]+\b|(?:one|two|three|four|five|six|seven|eight|nine|ten|eins|zwei|drei|vier|fünf|sechs)\b)"
+                         r"|(?:publisher['’]?s?\s+)?packs?\b|(?:final|finale|premium|extras?|bonus|special)$"
+                         r"|(?:complete|collected|komplette[nrs]?|vollständige|gesamte|ultimate|ultimative|official|booktrack)\s+(?:\S+\s+){0,3}(?:series|serie|saga|reihe|set|collection|sammlung|edition|ausgabe|staffel|box|trilogy|trilogie|anthology|adventures)\b)"
+                         r"|^eine\s+(?:liebe|geschichte)\b")
+_KEEP852 = {'eragon'}  # user 2026-12-07: the German 'Eragon - Das Erbe der Macht' is the book's title and stays
+
+
 def own_title810(title, series, lang=None, aud_title=None):
     """F810 (new imports 2026-12-22, user: 'bad titles'): the own series name in front of or behind the title goes - 'Die Phileasson-Saga - Nordwärts'
     (series Phileasson), 'Invincible: The Lost Fleet', 'The Fourth Realm: The Ten Realms, Book 4'; a small article at the start is written
@@ -7290,13 +7300,15 @@ def own_title810(title, series, lang=None, aud_title=None):
     t0 = t = re.sub(r'\s+', ' ', str(title or '')).strip(); ak = _ser_key810(aud_title)
     names = {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict)} - {''}
     nums = {str(s_.get('sequence') or '').strip() for s_ in series or [] if isinstance(s_, dict)} - {''}
-    if names and (m := re.match(r'^(.{3,60}?)\s+[-–—]\s+(\S.*)$', t)) and _ser_key810(m.group(1)) in names and _ser_key810(m.group(1)) != ak:
+    if names and (m := re.match(r'^(.{3,60}?)(?:\s+[-–—]|[-–—])\s+(\S.*)$', t)) and _ser_key810(m.group(1)) in names - _KEEP852 and _ser_key810(m.group(1)) != ak:
         r_ = m.group(2).strip()
-        if _real_title810(r_) and not r_[0].islower() and _ser_key810(r_) not in names and not re.match(r'(?i)^(?:book|band|buch|teil|volume|vol|part|folge|episode|staffel)\b\.?\s*[#\d]', r_): t = r_
+        if _real_title810(r_) and not r_[0].islower() and _ser_key810(r_) not in names and not RE_LOOSE852.match(r_) \
+                and (nums or len(re.findall(r"[^\W_]+", r_)) > 1): t = r_  # ('Erklärs mir, als wäre ich 5 - Wirtschaft' in a series without numbers)
     if names and ':' in t:
         h_, _, r_ = t.partition(':'); h_, r_ = h_.strip(), r_.strip(); m = re.fullmatch(r'(?i)(.+?),?\s+(?:book|band|buch|teil|volume|vol\.?)\s+#?(\d+(?:\.\d+)?)', r_)
-        ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names and nums != {'1'}  # ('Nova Terra: Titan' #1 of 'The Titan': the series has the first book's name)
-        if ok_ and _real_title810(h_) and _ser_key810(h_) not in names | {_ser_key810(x) for x in _FRANCH810}: t = h_
+        ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names and {str(s_.get('sequence') or '').strip() for s_ in series if isinstance(s_, dict) and _ser_key810(s_.get('name')) == _ser_key810(r_)} != {'1'}  # its OWN number: 'The Force Unleashed: Star Wars Legends'
+        # ('Nova Terra: Titan' #1 of 'The Titan': the series has the first book's name)
+        if ok_ and _real_title810(h_) and _ser_key810(h_) not in names | {_ser_key810(x) for x in _FRANCH810} and _ser_key810(re.sub(r'\s+(?:\d+|[IVXL]+)$', '', h_)) not in names: t = h_
     if lang == 'English' and re.match(r'(?:the|a|an) [A-Z]', t): t = t[0].upper() + t[1:]
     return t if t != t0 else None
 

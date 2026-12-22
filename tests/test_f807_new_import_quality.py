@@ -125,7 +125,7 @@ def test_f810_the_rest_must_be_a_title():
                  ('Star Wars: Thrawn', SER(('Thrawn', '2'))), ('Nova Terra: Titan', SER(('The Titan', '1'))), ('Perry Rhodan - Silber Edition 12', SER(('Perry Rhodan', '12')))):
         assert S.own_title810(t, s, 'English') is None, t
     assert S.own_title810('Eragon - Das Erbe der Macht', SER(('Eragon', '4')), 'German', 'Eragon') is None  # Audible: the front part is the title
-    assert S.own_title810('Eragon - Das Erbe der Macht', SER(('Eragon', '4')), 'German', 'Eragon - Das Erbe der Macht') == 'Das Erbe der Macht'
+    assert S.own_title810('Eragon - Das Erbe der Macht', SER(('Eragon', '4')), 'German', 'Eragon - Das Erbe der Macht') is None  # F852: your decision of 2026-12-07
 
 
 def test_f810_folder_names_that_are_no_title():

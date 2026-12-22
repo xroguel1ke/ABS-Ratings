@@ -988,7 +988,7 @@ def test_f760_waits_for_the_minute_limit(monkeypatch):
         if len(calls) < 3: raise A.SourceBlockedException('HTTP 429')
         return {'x': 1}
     monkeypatch.setattr(A, 'hc_query', q); monkeypatch.setattr(E.time, 'sleep', naps.append)
-    monkeypatch.setitem(A.HC_STATE, 'disabled', None); E._HCF760.update(failed=False, row=0, last=0)
+    monkeypatch.setitem(E._KEEP855, 'path', None); monkeypatch.setitem(A.HC_STATE, 'disabled', None); E._HCF760.update(failed=False, row=0, last=0)
     assert E.hc_ask760('q') == {'x': 1} and naps == [60, 60] and not E._HCF760['failed'] and not A.HC_STATE['disabled']
     monkeypatch.setattr(A, 'hc_query', lambda *a, **k: None)
     assert E.hc_ask760('q') is None and E._HCF760['failed']                                 # no answer: the book stays open
