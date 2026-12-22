@@ -3043,6 +3043,7 @@ def is_boxset_subtitle(t):
 ASIN_OWNERS = {}  # asin -> set of item keys (ABS library + ASINs planned in this run); an ASIN is never given to a second book
 ISBN_OWNERS = {}  # isbn -> set of item keys (an ISBN is never given to a second book)
 AUTHOR_LANG = {}  # (library, first author key) -> Counter of book languages (F390)
+NARR_LANG801 = {}  # F801: narrator key -> Counter of the languages of the library's audiobooks they read
 
 
 def author_language(lib_id, authors):
@@ -3053,6 +3054,20 @@ def author_language(lib_id, authors):
     if not c: return None
     l_, n_ = c.most_common(1)[0]
     return l_ if n_ >= 2 and n_ >= 0.9 * sum(c.values()) else None
+def spoken_language801(title, subtitle, description, narrators):
+    """F801 (2026-12-22: 25 imports without an ASIN stayed without a language - Forester, Fahrenheit 451, Stalingrad): the language a book was
+    READ in: every narrator known from 2+ other audiobooks reads only that language, and neither the description nor the title says another
+    one; without a known narrator the description's clear language AND the title's own words must agree. None = unclear, nothing is written."""
+    ns = [c for n in narrators or [] if (c := NARR_LANG801.get(name_key(n)))]
+    known = {l for c in ns for l in c}
+    dl, tl = map_language(text_language(re.sub(r'<[^>]+>', ' ', str(description or ''))) or '') or None, search_lang_hint680(title, subtitle)
+    if known:
+        if len(known) != 1 or not any(sum(c.values()) >= 2 for c in ns): return None
+        l = next(iter(known))
+        return l if (tl or l) == l and (dl or l) == l else None
+    return dl if dl and dl == tl else None
+
+
 def author_language_sure(lib_id, authors):
     """F436 (user decision 2026-12-03): the language WRITTEN to a book that has none and gets none from Audible (no ASIN / other edition) -
     at least 3 other books of its first author in the library, all in one language (F390's 2 books / 90 % stay for the search only)."""
@@ -11466,6 +11481,11 @@ def note_listing_item(lib_id, it):
         with IO_LOCK:
             from collections import Counter as _C
             AUTHOR_LANG.setdefault((lib_id, name_key(a0_)), _C())[KEY_LANG[key]] += 1
+    if KEY_LANG[key]:  # F801
+        for n_ in {name_key(x) for x in str(md_.get('narratorName') or '').split(', ') if x.strip()}:
+            with IO_LOCK:
+                from collections import Counter as _C
+                NARR_LANG801.setdefault(n_, _C())[KEY_LANG[key]] += 1
     KEY_DUR[key] = (it.get('media') or {}).get('duration')
     LISTING690[key] = {'id': it['id'], 'title': str(md_.get('title') or '').strip(), 'year': md_.get('publishedYear'), 'tags': sorted(item_tags(it)),  # F690
                        'authors': [a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()], 'added': float(it.get('addedAt') or 0) / 1000}
@@ -17614,6 +17634,16 @@ def process_queue(work_queue, history, failed, recheck):
                     elif abs_update(iid, key, title, {'language': al_}, meta, 'author_language'):
                         meta['language'] = al_
                         logging.info(f"        🛠️ Language: -> '{al_}' (all other books of {authors[0]} in the library){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+
+                if not str(meta.get('language') or '').strip() and 'lock_language' not in tags and not ov.get('ignore') and 'language' not in (locals().get('abs_updates') or {}) \
+                        and (sl801_ := spoken_language801(title, meta.get('subtitle'), meta.get('description'), meta.get('narrators'))) and book_lang_allowed(sl801_) \
+                        and abs_update(iid, key, title, {'language': sl801_}, meta, 'narrator_language'):
+                    meta['language'] = sl801_
+                    logging.info(f"        🛠️ Language: -> '{sl801_}' (narrator's other books / title and text){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                if 'lock_title' not in tags and not ov.get('ignore') and 'title' not in (MANUAL_FIELDS.get(key) or {}) \
+                        and (ft800_ := __import__('abs_series').folder_title800(meta.get('title'), item.get('path'), authors, meta.get('series'), meta.get('language'))) \
+                        and abs_update(iid, key, title, {'title': ft800_}, meta, 'folder_title800'):
+                    logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{ft800_}' (file junk around the folder's title){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
 
                 # F665b: the file length this check saw - an in-place audio swap (another recording, same folder) shows as a changed length
                 # next run (swap guard above). Not on a network outage: the guarded search may not have run

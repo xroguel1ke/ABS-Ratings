@@ -7204,6 +7204,32 @@ def apply_spellings790(updates, m):
 SMALL795 = {w.capitalize(): w for w in 'of the and to in a an for on at by or'.split()}
 
 
+def folder_title800(title, path, authors, series, lang=None):
+    """F800 (imports of 2026-12-22: 'Conn Iggulden - Emperor - 4 The Gods Of War', '01 - Battleground', 'Phantasm (Unabridged)'): the file
+    tag's title holds the folder's title plus ONLY the author, the series, the book's own number and format words -> the title alone, in the
+    tag's own punctuation. Needs a ' - ' / leading number / 'unabridged' as proof of the junk. None = nothing to do."""
+    t = re.sub(r'\s+', ' ', str(title or '')).strip()
+    f = re.sub(r'\s*\{[^{}]*\}\s*$', '', str(path or '').rstrip('/').split('/')[-1]); f = re.sub(r'^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\s+-\s+', '', f).strip()
+    w_ = lambda x: re.findall(r"[^\W_]+", re.sub(r"['’`]", '', str(x or '')).lower())
+    fw = w_(f)
+    if not t or not fw or not re.search(r'(?i)\s[-–—]\s|^\d+\s*[-.]\s|[(\[](?:unabridged|ungek(?:ü|ue)rzt)', t): return None
+    toks = [(m.start(), m.end(), re.sub(r"['’`]", '', m.group(0)).lower()) for m in re.finditer(r"[^\W_]+(?:['’`][^\W_]+)*", t)]
+    hits = [i for i in range(len(toks) - len(fw) + 1) if [x[2] for x in toks[i:i + len(fw)]] == fw]
+    if not hits: return None
+    i = hits[-1]; rest = [x[2] for x in toks[:i] + toks[i + len(fw):]]
+    nums = {str(s_.get('sequence') or '').strip().lstrip('0') for s_ in series or [] if isinstance(s_, dict)} - {''}
+    ok = {x for a in authors or [] for x in w_(a)} | {x for s_ in series or [] if isinstance(s_, dict) for x in w_(s_.get('name'))} | set(fw) \
+        | {'unabridged', 'ungekürzt', 'ungekuerzt', 'book', 'band', 'buch', 'vol', 'volume', 'teil', 'the', 'series', 'reihe', 'saga'}
+    if not rest or any(x not in ok and not (x.isdigit() and (x.lstrip('0') in nums or t.startswith(x))) for x in rest): return None
+    # a real title may name its series ('Star Wars - Bloodline', 'Mistborn - The Final Empire'): then the author, a number or a format word must be there too
+    au = {x for a in authors or [] for x in w_(a)}
+    if not (any(x.isdigit() or x in ('unabridged', 'ungekürzt', 'ungekuerzt') for x in rest) or au and au <= set(rest)): return None
+    new = t[toks[i][0]:toks[i + len(fw) - 1][1]]; tail = t[toks[i + len(fw) - 1][1]:]
+    if re.match(r'[!?]', tail): new += tail[0]
+    if str(lang or '') == 'English': new = small_words795(new)
+    return new if new != t and len(new) >= 2 else None
+
+
 def small_words795(title):
     """F795 (full check 2026-12-21, 30 English titles as Audible writes them: 'Streets Of Laredo', 'This Is How You Lose The Time War'): small
     words inside an English title are small. Not the first or last word, nothing after ':' (titles inside titles), a comma or a number."""

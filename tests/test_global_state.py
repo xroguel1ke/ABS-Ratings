@@ -14,6 +14,7 @@ CONTAINER_CALLS = {'dict', 'set', 'list', 'defaultdict', 'OrderedDict', 'Counter
 KNOWN = {
     'HC_ISBN_FAILED',  # F490: run-wide set of ASINs whose print-ISBN query failed
     '_LIB_NF756',  # F756: run-wide cache library id -> non-fiction (from /api/libraries, read once)
+    'NARR_LANG801',  # F801: run-wide narrator -> languages of the library listing
     '_SPELL790',  # F790: run-wide copy of spellings790.json (publisher / narrator spellings, reloaded when the file changes)
     'ALL_MARKETS', 'ASIN_OWNERS', 'AUDIBLE_API_HOSTS', 'AUDIBLE_MARKETS', 'AUD_GENRES', 'AUD_PREFETCH',
     'AUTHOR_LINKS', 'AUTHOR_NOTES', 'BOOKS_DONE', 'BOOK_LANGUAGES', 'CHAPTER_REGION', 'COVER_STATE', 'COVER_RETRY', 'COVERS_SET',  # COVERS_SET: items with a URL cover this run (IO_LOCK, 2026-11-19)
