@@ -12,7 +12,7 @@ Usage (inside the abs_ratings image, repo at /src, corpus at /corpus):
   --golden-out  a FIXED subset (ASIN hash order, salt 'corpus-golden-v1': the same books for every run of the same corpus) with its
                 current final metadata = the accepted state after a manual review. --golden F compares a run with it (exit 1 on any
                 deviation). Planned use in tools/regress.sh (NOT wired yet): build the golden chunk once
-                  tools/corpus_run.sh /mnt/dl_cache/abs_corpus/full train golden_<date> 500 4   (or a corpus file with only the golden ASINs)
+                  tools/corpus_run.sh /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/full train golden_<date> 500 4   (or a corpus file with only the golden ASINs)
                 then in regress.sh: run the same corpus_run.sh with a fresh run name and
                   python -I tools/corpus_eval.py <run> --golden tests/private/corpus_golden.json   (exit code joins 'fail')
 Final values: a FAKE_WRITE=1 run (patches.jsonl = what was written into the fake ABS, per-book step + library task) is preferred;

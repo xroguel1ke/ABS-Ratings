@@ -66,3 +66,32 @@ def test_first_published_by_the_author(monkeypatch):  # 'Blood Song': 28 edition
     monkeypatch.setattr(E, 'A', A)
     P = lambda eds: E.year_pair_plan892([('h', True, 'Blood Song', 'Anthony Ryan', '2012', []), ('e', False, 'Blood Song', 'Anthony Ryan', '2011', [])], lambda k: (eds, None, '', ('year_wikidata', '2012') if k == 'h' else ('', '')))
     assert not P([2011] * 28 + [2012]) and P([2011] * 5 + [2012])['e'][0] == '2012'
+
+
+def test_advance_entry(monkeypatch):  # F898: Hardcover's earliest edition is a single advance entry
+    monkeypatch.setattr(E, 'A', A)
+    def P(eds, y, last=('year_hc767', '2016'), kn=(None, None), h=None):
+        rows = [('e', False, 'City of Miracles', 'Robert Jackson Bennett', y, [])] + ([('h', True, 'City of Miracles', 'Robert Jackson Bennett', h, [])] if h else [])
+        return {k: v[0] for k, v in E.early_entry898(rows, lambda k: (eds, kn, '', last)).items()}
+    assert P([2016] + [2017] * 9, '2016') == {'e': '2017'} and P([2016] + [2017] * 9, '2016', h='2017') == {'e': '2017'}
+    assert not P([2016] + [2017] * 9, '2016', h='2016') and not P([2016] + [2017] * 9, '2016', kn=(2016, None)) and not P([2016] + [2017] * 9, '2016', last=('year_wikidata', '2016'))
+    assert not P([2016] + [2017] * 9, '2016', last=('', '')) and not P([1998] + [1999] * 21, '1998', last=('', ''))  # the file's own year ('The Mad Ship')
+    assert not P([2098] + [2099] * 9, '2098', last=('year_hc767', '2098'))  # not into the future
+    assert not P([2016] + [2017] * 4, '2016') and not P([2016] * 3 + [2017] * 20, '2016') and not P([2015, 2016] + [2017] * 9, '2016') and not P([2016] + [2018] * 9, '2016') and not P([2017] * 9, '2017')
+
+
+def test_advance_entry_pass(monkeypatch, tmp_path):  # F898 in the pass: stays over the next runs, gives way to Wikidata, never without Wikidata's answer
+    ys = {'b_e': {'wd': []}}; monkeypatch.setattr(A.YS, 'cached', lambda k: dict(ys.get(k) or {})); hc = {'b_e': {'ey': [2016] + [2017] * 9}}
+    b = [('b', 'e', '2016', 'year_hc767')]; r = _pass(monkeypatch, tmp_path, b, hc); assert [w for w, _ in r] == [[('e', '2017')], [], []] and r[1][1] == []
+    g = lambda src: A.guard867('b_e', {'publishedYear': '2016'}, {'publishedYear': '2017'}, 'Some Book', src)
+    assert g('year_hc767') == {} == g('year_series847') and g('year_wikidata') == {'publishedYear': '2016'}
+    # the audiobook with Audible's 2019 gets the book's year in the same run, not the advance entry's
+    r = _pass(monkeypatch, tmp_path / 'x', [('a', 'h', '2019', 'audible_meta'), *b], hc) if (tmp_path / 'x').mkdir() is None else 0; assert ('h', '2016') not in r[0][0] and [w for w, _ in r][1:] == [[], []] and ('e', '2017') in r[0][0]
+    ys.clear(); (tmp_path / 'y').mkdir(); assert [w for w, _ in _pass(monkeypatch, tmp_path / 'y', b, hc)] == [[], [], []]  # 'The Lords of the North' (2006, British first): Wikidata was never asked
+    ys['b_e'] = {'wd': []}; (tmp_path / 'z').mkdir(); assert [w for w, _ in _pass(monkeypatch, tmp_path / 'z', [('a', 'h', '2016', 'year_wikidata'), *b], hc)] == [[], [], []]
+
+
+def test_advance_entry_follows_a_later_audiobook(monkeypatch, tmp_path):  # a new audiobook with Wikidata's 2016: the e-book goes back once, no ping-pong
+    monkeypatch.setattr(A.YS, 'cached', lambda k: {'wd': []}); (tmp_path / 'year_pair877.json').write_text('{"b_e": {"y": "2017", "bad": "2016", "adv": 1}}')
+    r = _pass(monkeypatch, tmp_path, [('a', 'h', '2016', 'year_wikidata'), ('b', 'e', '2017', 'year_pair877')], {'b_e': {'ey': [2016] + [2017] * 9}})
+    assert [w for w, _ in r] == [[('e', '2016')], [], []]

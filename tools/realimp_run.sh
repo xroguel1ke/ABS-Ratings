@@ -8,7 +8,7 @@
 #           chunk 40 over a chunk-30 recording = 3272 misses, chunk 30 = 0)
 #   replay  offline: containers --network none, REPLAY_DIR = <RI>/recordings (Audible AND Hardcover; a missing answer = HTTP 599 + misses)
 #   record  fills the recordings: ONE sequential container (WORKERS=1, chunk by chunk, newest imports first) with network, every chunk under
-#           flock /mnt/dl_cache/abs_corpus/net.lock, RECORD_REUSE=1 (known answers offline), spacing per host by tools/realimp_record.py (Audible API 0.8 s, web 3 s, Hardcover 1.2 s; 429 = stop),
+#           flock /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/net.lock, RECORD_REUSE=1 (known answers offline), spacing per host by tools/realimp_record.py (Audible API 0.8 s, web 3 s, Hardcover 1.2 s; 429 = stop),
 #           Hardcover budget: HC_BUDGET (default 1500) on top of today's live hardcover_usage.json; DEADLINE=<epoch s> stops before the next chunk.
 #           HC_USED=<requests in the live hardcover_usage.json today> is required (read it busy-gated before the start).
 #           The Hardcover token is read from the live settings.json like tools/run_round.sh (only into the container env, never printed).
@@ -21,7 +21,7 @@ set -e
 RUN="$1"; CHUNK="${2:-30}"; JOBS="${3:-6}"; MODE="${4:-replay}"; LIMIT="${5:-0}"
 [[ "$RUN" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "usage: $0 <run_name> [chunk] [jobs<=6] [replay|record] [limit]" >&2; exit 2; }
 [ "$JOBS" -le 6 ] || { echo "jobs > 6 not allowed" >&2; exit 2; }
-RI=${RI:-/mnt/dl_cache/abs_corpus/realimp}
+RI=${RI:-/mnt/dl_cache/claude_work/abs_ratings/abs_corpus/realimp}
 REPO=${REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 DEV=/mnt/user/appdata/abs_ratings_dev
 IMG=${IMG:-ghcr.io/xroguel1ke/abs_ratings:latest}
@@ -67,7 +67,7 @@ run_chunk() {
     -e SERIES_MERGE=true -e AUTHOR_NORMALIZE=true -e REMOVE_ROLE_CREDITS=true
     $IMG sh /src/tools/round_entry.sh)
   if [ "$MODE" = record ]; then
-    HARDCOVER_TOKEN="$(jq -r '.HARDCOVER_TOKEN // ""' "$SET")" flock /mnt/dl_cache/abs_corpus/net.lock "${CMD[@]}" > "$d/console.log" 2>&1 && rc=0 || rc=$?
+    HARDCOVER_TOKEN="$(jq -r '.HARDCOVER_TOKEN // ""' "$SET")" flock /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/net.lock "${CMD[@]}" > "$d/console.log" 2>&1 && rc=0 || rc=$?
     jq -r '.requests' "$d/hardcover_usage.json" > "$OUT/hc_used" 2>/dev/null || true  # carried into the next chunk's budget
   else "${CMD[@]}" > "$d/console.log" 2>&1 && rc=0 || rc=$?; fi
   [ "$MODE" = record ] && misses=$(grep -c . "$RI/recordings/_misses.jsonl" || true) || misses=$(wc -l < "$d/_misses.jsonl")

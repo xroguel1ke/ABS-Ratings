@@ -3595,7 +3595,8 @@ def guard867(key, updates, old_meta, title=None, source=''):
     a second author. title: the caller's, for an old_meta without one ({'subtitle': ...}). -> updates without it."""
     from ebook_meta import fold
     up = dict(updates); e_ = SAME_TITLE867.get(key)
-    if 'publishedYear' in up and (y_ := YEAR_PAIR877.get(key)) and str(old_meta.get('publishedYear')) == y_['y'] and str(up['publishedYear']) == y_['bad']: up.pop('publishedYear')
+    if 'publishedYear' in up and (y_ := YEAR_PAIR877.get(key)) and str(old_meta.get('publishedYear')) == y_['y'] and str(up['publishedYear']) == y_['bad'] \
+            and not (y_.get('adv') and source == 'year_wikidata'): up.pop('publishedYear')  # F898 stands only as long as Wikidata does not know the book
     if isinstance(e_, dict) and fold(old_meta.get('title') or title) == fold(e_.get('t')):
         if 'title' in up and fold(up['title']) in (fold(e_.get('b')), fold(e_.get('t'))): up.pop('title')
         # also 'Birth of an Empire (Conqueror, Book 1)'; an empty one (the cleanup) is written
@@ -15798,6 +15799,7 @@ def process_queue(work_queue, history, failed, recheck):
                     new_pub = (md_raw.get('publisher') or {}).get('name') if same_rec_fill_ else None
                     # loop 2026-11-29 ('Atmende B&uuml;cher GmbH'): Audible's value can carry HTML entities - written as the text they mean
                     new_pub = html_lib.unescape(new_pub).strip() if new_pub else new_pub
+                    if new_pub and re.search(r'(?i)\ball rights reserved\b', new_pub): new_pub = __import__('ebook_meta').pub_catalogue897(new_pub)  # F897: else written with the note, cleaned a run later
                     # Publisher and year are only filled when empty (Audible has the audiobook edition's data)
                     if 'lock_publisher' not in tags:
                         if new_pub and not meta.get('publisher'):
@@ -15824,6 +15826,12 @@ def process_queue(work_queue, history, failed, recheck):
                             # the audiobook's publisher (like an Audible placeholder, F72)
                             abs_updates['publisher'] = new_pub
                             log_updates.append(f"Publisher: '{meta.get('publisher')}' -> '{new_pub}' (print placeholder)")
+                        elif lib_ok_ and 'publisher' not in (MANUAL_FIELDS.get(key) or {}) and re.search(r'(?i)\ball rights reserved\b', meta.get('publisher') or ''):
+                            # F897: 'Brilliance Audio, all rights reserved.' (The Poisonwood Bible)
+                            fmt_new_ = __import__('ebook_meta').pub_catalogue897(meta['publisher'])
+                            if fmt_new_ and fmt_new_ != meta['publisher']:
+                                abs_updates['publisher'] = fmt_new_
+                                log_updates.append(f"Publisher: '{meta['publisher']}' -> '{fmt_new_}' (rights note)")
                         elif lib_ok_ and meta.get('publisher') and PUB_FORMAT_TAG_RE.search(meta['publisher']):
                             # F624: 'Oakhill Publishing (CD)' (The Inheritance) - the CD edition's listing: Audible's same recording names the
                             # publisher, else the value without the format tag

@@ -2289,7 +2289,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     in_ = {i_['id'] for _, i_ in sweep_}
     for l_, i_ in [] if new_only else all_:
         s8_, m8_ = state.get(i_['id']) or {}, (i_.get('media') or {}).get('metadata') or {}; p8_ = str(m8_.get('publisher') or '')
-        if not s8_.get('t') or f"{l_}_{i_['id']}" in faulty_ or not p8_ or s8_.get('pb') == p8_ or publisher_clean755(p8_)[1] != 'unknown' and not foreign_pub824(p8_, m8_.get('isbn')): continue
+        if not s8_.get('t') or f"{l_}_{i_['id']}" in faulty_ or not p8_ or s8_.get('pb') == p8_ or 'publisher' in (A.MANUAL_FIELDS.get(f"{l_}_{i_['id']}") or {}): continue
+        if publisher_clean755(p8_)[1] != 'unknown' and not foreign_pub824(p8_, m8_.get('isbn')) and pub_catalogue897(p8_) == p8_.strip(): continue  # F897: a catalogue line too
         if not dry: s8_['iv'] = 0; s8_['pb'] = p8_
         if i_['id'] not in in_: sweep_.append((l_, i_))
     in_ = {i_['id'] for _, i_ in sweep_}
@@ -2903,12 +2904,30 @@ _PUB_NAMES761 = {}  # F761: publisher key -> the spelling most e-books use ('Del
 def pub_key761(p): return re.sub(r'^the', '', re.sub(r'[\W_]+|®|™', '', fold(str(p or '').replace('&', ' and ').replace('’', "'"))))
 
 
+_CITY897 = r"(?:new york(?:,? n\.?y\.?)?|london|oxford|boston|toronto|chicago|philadelphia|san francisco|cambridge|berlin|m(?:ü|ue)nchen|frankfurt(?: am main)?|hamburg|k(?:ö|oe)ln|stuttgart|z(?:ü|ue)rich)"
+RE_PUB_CITY897 = re.compile(rf'(?i)^(?:{_CITY897}\s*[:;]\s+)+')  # also 'London ; New York : Routledge' in one go
+RE_PUB_ABBR897 = r'\b(?:inc|co|corp|ltd|llc|bros|pub|publ|cie|gmbh|sons|u\.?s\.?a)\.'
+
+
+def pub_catalogue897(p):
+    """F897 (300 books read 2026-12-22): a library catalogue's line ('New York : Little, Brown, 2006.', 'London : Arrow, 1998, c1997') -> the publisher in it; a rights
+    note or a web address behind the name goes ('Simon and Schuster Inc. All rights reserved.' keeps its 'Inc.'); a bare web address is no publisher -> ''."""
+    x = str(p or '').strip()
+    if re.fullmatch(r'(?i)(?:https?://|www\.)\S+', x): return ''
+    y = re.sub(rf'(?i)({RE_PUB_ABBR897})?[\s,.;]*\ball rights reserved\b.*$', r'\1', x); y = re.sub(r'(?i)\s*\((?:https?://|www\.)[^)]*\)\s*$', '', y)
+    c = RE_PUB_CITY897.sub('', y); y2 = re.sub(r'(?i)(?:,\s*\[?(?:c|©|p)?\s*(?:1[89]|20)\d\d\]?)+\s*\.?\s*$', '', c)
+    if c != y and y2 == c and y2.endswith('.') and not re.search(rf'(?i){RE_PUB_ABBR897}$', y2): y2 = y2[:-1]  # 'New York : Ballantine Books.'
+    return y2.strip() or x
+
+
 def publisher_clean755(p):
     """A publisher in tidy form (entities, spaces, a '(CD)' tag off) -> (text, kind) with kind 'audio' (an audiobook publisher: wrong on an
     e-book), 'unknown' (a placeholder word) or 'ok'; ('', 'empty') for none."""
     x = re.sub(r'\s+', ' ', __import__('html').unescape(str(p or ''))).strip()
     x = A.PUB_FORMAT_TAG_RE.sub('', x).strip()
     if not x: return '', 'empty'
+    if not pub_catalogue897(x): return x, 'unknown'  # F897: a bare web address ('www.royalroad.com') is taken off like a placeholder word
+    x = pub_catalogue897(x)
     if RE_PUB_UNKNOWN755.match(x) or A.placeholder_publisher(x): return x, 'unknown'
     if RE_AUDIO_PUB755.search(x): return x, 'audio'
     return _PUB_NAMES761.get(pub_key761(x), x), 'ok'
@@ -3196,7 +3215,7 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
             built = A.build_description(nd_, {}, old_)
             if built and A.normalize_desc(built) != A.normalize_desc(cur_d): up['description'] = built; why.append(dwhy)
         if rev: review758(key, 'description', rev, em.get('title'))
-    for k_ in [k_ for k_ in up if f"lock_{k_}" in locks]: up.pop(k_)
+    for k_ in [k_ for k_ in up if f"lock_{k_}" in locks or k_ == 'publisher' and k_ in (A.MANUAL_FIELDS.get(key) or {})]: up.pop(k_)
     if 'isbn' in up:
         _EB_ISBN755.get(cur, set()).discard(key)
         if up['isbn']: _EB_ISBN755.setdefault(up['isbn'], set()).add(key)
@@ -3537,6 +3556,12 @@ def clean_series818(name, titles=()):
     return x if len(re.sub(r'\W', '', x)) >= 3 and not re.fullmatch(r'(?i)(?:the )?(?:light|web|graphic|book|novel|mystery|short|original|new|main|first|second)', x) else n
 
 
+def series_small899(name):
+    """F899: the small words of an English series name in small letters, like a title's (small_words795); the letter A of a class or rank is none ('Rank A Hunters')."""
+    new = __import__('abs_series').small_words795(name).split(' '); old = str(name or '').split(' ')
+    return ' '.join(o if o == 'A' and re.fullmatch(r'(?i)rank|class|grade|type|plan|team|level|tier|vitamin|section|group|project', old[i - 1]) else n for i, (o, n) in enumerate(zip(old, new)))
+
+
 def order_clash818(rows):
     """Two reading orders of one series in ONE library: the same number on two different books -> the names stay apart."""
     seen, own_ = {}, {}
@@ -3598,14 +3623,16 @@ def series_spelling788(stock, st, dry=False):
     if hold821_: logging.info("   📚 Series names stay as they are (series_names818.hold)")
     for k, rows in [] if hold821_ else sorted(g.items()):
         best_ = clean_series818(rows[0][0], [r[4].get('title') for r in rows])
+        if {lang_of(r[4].get('language')) for r in rows} - {''} == {'english'}: best_ = series_small899(best_)  # F899: 'Heroes Of Olympus', 'Chronicles of The One'
         if best_ != rows[0][0] and not any(r[5] for r in rows): clean_[k] = best_
     dec_ = {}  # review: a rename you undid stays undone (abs_undo.py notes it like an undone merge)
     for f_ in ('merge_decisions.json', 'ebook_merge_decisions.json'):
         d_ = A.rw_json(os.path.join(A.SCRIPT_DIR, f_), track=False)
         if isinstance(d_, dict): dec_.update(d_)
     kept_ = __import__('abs_series').kept_apart
+    undone_ = set()  # F899: only undone in ONE library - the other one's new capitals did not count as the better spelling either
     for k, new in clean_.items():
-        if any(kept_(dec_, 'series', l_, n_, new) for l_, n_ in {(r[2], r[0]) for r in g[k]}): clean_[k] = None; continue
+        if any(kept_(dec_, 'series', l_, n_, new) for l_, n_ in {(r[2], r[0]) for r in g[k]}): clean_[k] = None; undone_ |= {k} if new.lower() == k else set(); continue
         k2 = new.lower(); rows = g[k]; there = g.get(k2) if k2 != k else None
         sur = lambda rs: {surname(a) for r in rs for a in author_list732(r[4].get('authorName'))}
         if there and (any(r[5] for r in there) or not sur(there) & sur(rows) or order_clash818(rows + there)):
@@ -3614,8 +3641,9 @@ def series_spelling788(stock, st, dry=False):
     want_ = {v.lower(): v for v in clean_.values() if v}
     ids = {}
     for k, rows in sorted(g.items()):
-        if (len({r[1] for r in rows}) < 2 and k not in want_) or any(r[5] for r in rows): continue
+        if (len({r[1] for r in rows}) < 2 and k not in want_) or k in undone_ or any(r[5] for r in rows): continue
         best = want_[k] if k in want_ and {r[0].lower() for r in rows} != {k} else best_spelling788(Counter(r[0] for r in rows), [r[4].get('title') for r in rows], sum(lang_of(r[4].get('language')) in ('de', 'german', 'deutsch') for r in rows) * 2 >= len(rows))
+        if best and k in want_ and best.lower() == want_[k].lower(): best = want_[k]  # F899: another capital only
         if not best: logging.info(f"   📚 Series spellings {sorted({r[1] for r in rows})}: no clear one"); continue
         for lid in dict.fromkeys(r[2] for r in rows):
             if lid not in ids:
@@ -3644,7 +3672,7 @@ def series_spelling788(stock, st, dry=False):
                     ok = bool(A.abs_update(r[3]['id'], f"{lid}_{r[3]['id']}", em.get('title'), {'series': new}, em, 'series_spelling788')) and ok
             if keep['name'] != best: ok = _rename788(lid, keep, best, keep['name']) and ok
             if ok and k in want_:
-                for old_ in sorted({r[0] for r in rows if r[2] == lid and r[0] != best}): aliases818(old_, best, [lid])
+                for old_ in sorted({r[0] for r in rows if r[2] == lid and r[0] != best}): aliases818(old_, best, [lid])  # another capital only too (F899): older aliases led to 'Heroes Of Olympus', the index named it
             n_ += bool(ok)
     if n_: st['series_spelling'] = n_
     return n_
@@ -4532,6 +4560,24 @@ def year_pair_plan892(rows, ev):
     return out
 
 
+def early_entry898(rows, ev):
+    """F898 (300 books read 2026-12-22): Hardcover's year is its earliest edition, often one advance entry a year too early ('City of Miracles' 2016: 1 edition, 2017: 9;
+    'The Winter of the Witch' 2018: 1, 2019: 20). An e-book's year that stands on at most two such entries, with five times as many (five or more) in the very next
+    year -> that year. Not when another witness has the present one: the audiobook ('The Lords of the North' 2006, British first), Wikidata, Open Library, or a year not
+    from Hardcover (none of our writes: the file's own, 'The Mad Ship' 1998). -> {key: (year, why)}"""
+    from collections import Counter
+    out, aud = {}, {}
+    for r in rows:
+        if r[1] and r[3]: aud.setdefault((fold(r[2]), surname(r[3])), set()).add(str(r[4] or ''))
+    for k, is_audio, t, a, y, _ in rows:
+        y = str(y or '')
+        if is_audio or not a or not re.fullmatch(r'\d{4}', y) or y in aud.get((fold(t), surname(a)), ()): continue
+        eds, kn, _, last = ev(k); c = Counter(str(e) for e in eds or ()); n = str(int(y) + 1)
+        if last != ('year_hc767', y) or int(n) > time.gmtime().tm_year or y in {str(x) for x in kn or () if x} or not 1 <= c[y] <= 2 or c[n] < max(5, 5 * c[y]) or min(c) < y: continue
+        out[k] = (n, f"{c[n]} of Hardcover's editions; {y} is an advance entry")
+    return out
+
+
 def year_pair_pass877(books, dry, st):
     A.journal_last('', 'publishedYear'); Q = __import__('abs_series'); path = os.path.join(A.SCRIPT_DIR, 'year_pair877.json'); kept = A.rw_json(path, track=False) or {}; rows, by = [], {}
     for l_, it in books:
@@ -4542,9 +4588,17 @@ def year_pair_pass877(books, dry, st):
     def ev892(k):
         c_, j_ = A.HC_CACHE.get(k) or {}, A.journal_last(k, 'publishedYear') or {}; v_ = [*(((A.RESULTS.get(k) or {}).get('compare') or {}).get('Jahr') or ()), '', ''][1]
         y_ = A.YS.vol840(A.YS.cached(k)); return c_.get('ey') or [], (A.YS.wd_year(y_.get('wd'))[0], (y_.get('ol') or {}).get('y')), v_, (str(j_.get('source') or ''), str(j_.get('new') or ''))
-    plan = year_pair_plan877(rows)
-    try: plan = {**year_pair_plan892([(*r[:4], plan[r[0]][0], *r[5:]) if r[0] in plan else r for r in rows], ev892), **plan}  # as F877 leaves them: never both editions at once (they would swap)
-    except Exception as e: logging.warning(f"   📅 Years of audiobook and e-book not compared ({type(e).__name__}: {e})")
+    plan, adv = year_pair_plan877(rows), {}; as_ = lambda p_: [(*r[:4], p_[r[0]][0], *r[5:]) if r[0] in p_ else r for r in rows]  # the rows as a plan leaves them: never both editions at once (they would swap)
+    try:  # F898 before F892: else the audiobook took the advance entry's year in the same run. Only when Wikidata was asked ('The Lords of the North' never was: 2006 is right)
+        fy_ = {}
+        for it in by.values():
+            if (it.get('media') or {}).get('duration') and (f_ := folder_key739(it.get('path'))): fy_.setdefault(f_, set()).add(str(it['media']['metadata'].get('publishedYear') or ''))
+        yr_ = {r[0]: str(r[4] or '') for r in as_(plan)}
+        adv = {k: v for k, v in early_entry898(as_(plan), ev892).items() if k not in plan and A.YS.cached(k).get('wd') is not None and yr_[k] not in fy_.get(folder_key739(by[k].get('path')), ())}
+    except Exception as e: logging.warning(f"   📅 Advance entries not checked ({type(e).__name__}: {e})")
+    try: pair_ = year_pair_plan892(as_({**adv, **plan}), ev892)
+    except Exception as e: pair_ = {}; logging.warning(f"   📅 Years of audiobook and e-book not compared ({type(e).__name__}: {e})")
+    adv = {k: v for k, v in adv.items() if k not in pair_}; plan = {**adv, **pair_, **plan}
     for k, (y_, ne) in plan.items():
         if (dry or A.DRY_RUN) and (A.YEAR_PAIR877.get(k) or {}).get('y') == y_: new[k] = A.YEAR_PAIR877[k]; continue  # planned at the start of this run
         locked_ = lambda i_: {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'} & Q.expand_locks({x.strip() for x in i_['media'].get('tags') or [] if isinstance(x, str)})
@@ -4553,9 +4607,9 @@ def year_pair_pass877(books, dry, st):
             f_ = full(by[k]['id']); em = f_['media']['metadata']; old = str(em.get('publishedYear') or '')
             if old == y_: continue
             if locked_(f_) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or A.user_year666(k, old, False): continue
-            if (k in new and y_ == str(new[k].get('bad'))) or y_ in A._UNDONE_VAL.get((k, 'publishedYear'), ()) or str((A.journal_last(k, 'publishedYear') or {}).get('source') or '').startswith(('manual', 'applied:', 'review')): continue
+            if (k in new and y_ == str(new[k].get('bad')) and (k in adv or not new[k].get('adv'))) or y_ in A._UNDONE_VAL.get((k, 'publishedYear'), ()) or str((A.journal_last(k, 'publishedYear') or {}).get('source') or '').startswith(('manual', 'applied:', 'review')): continue
             if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'publishedYear': y_}, em, 'year_pair877'):
-                new[k] = {'y': y_, 'bad': old}; st['year_pair'] = st.get('year_pair', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year {old} -> {y_} (the other edition's; {ne if isinstance(ne, str) else f'the neighbour volumes are from {ne}'})")
+                pre_ = '' if k in adv else "the other edition's; "; new[k] = {'y': y_, 'bad': old, **({'adv': 1} if k in adv else {})}; st['year_pair'] = st.get('year_pair', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year {old} -> {y_} ({pre_}{ne if isinstance(ne, str) else f'the neighbour volumes are from {ne}'})")
         except Exception as e: logging.warning(f"   📅 '{k}': year failed ({type(e).__name__}: {e})")
     if new != kept and not dry and not A.DRY_RUN: A.rw_json(path, new)
     A.YEAR_PAIR877.clear(); A.YEAR_PAIR877.update(new)

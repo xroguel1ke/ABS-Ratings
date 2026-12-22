@@ -60,3 +60,31 @@ def test_f821_gap_task_without_aliases(monkeypatch, tmp_path):
     monkeypatch.setattr(A, 'LISTING_FAILED', set()); monkeypatch.setattr(A, 'EBOOK_LIBRARY_IDS', []); monkeypatch.setattr(A, 'BOOK_LANGUAGES', []); monkeypatch.setattr(A, 'prefetch_series_relationships', lambda *a: None)
     monkeypatch.setattr(A, 'series_members_full', lambda h, sa, c: asked.append(sa) or [{'asin': 'B1', 'title': 'The Ruins of Gorlan', 'num': '1'}])
     A.missing_in_series_task(); assert set(asked) == {'BCHRON'}
+
+
+def test_f899_small_words(monkeypatch, tmp_path):  # 'Heroes Of Olympus': renamed once in every library, German names and locked books stay
+    objs = {'a': ('AU', 'Heroes Of Olympus'), 'e': ('EB', 'Heroes Of Olympus')}; calls = _setup(monkeypatch, tmp_path, objs)
+    assert E.series_spelling788([('AU', _it('1', 'Heroes Of Olympus #1')), ('EB', _it('2', 'Heroes Of Olympus #1'))], {}) == 2
+    assert {n for _, n in objs.values()} == {'Heroes of Olympus'} and A.SERIES_ALIASES['EB'] == {'Heroes Of Olympus': 'Heroes of Olympus'}  # Audible's and older names lead to the new one
+    assert A.canonical_series('AU', 'Heroes Of Olympus', ['Ann Bee'])[0] == A.canonical_series('AU', 'Heroes of Olympus', ['Ann Bee'])[0] == 'Heroes of Olympus'
+    assert E.series_spelling788([('AU', _it('1', 'Heroes of Olympus #1')), ('EB', _it('2', 'Heroes of Olympus #1'))], {}) == 0 and len(calls) == 2
+    de = _it('1', 'Krieg In Mittelerde #1'); de['media']['metadata']['language'] = 'German'; objs = {'a': ('AU', 'Krieg In Mittelerde')}; calls = _setup(monkeypatch, tmp_path, objs)
+    assert E.series_spelling788([('AU', de)], {}) == 0 and not calls
+    objs = {'a': ('AU', 'Heroes Of Olympus')}; calls = _setup(monkeypatch, tmp_path, objs)
+    assert E.series_spelling788([('AU', _it('1', 'Heroes Of Olympus #1', tags=['lock_series']))], {}) == 0 and not calls
+
+
+def test_f899_review(monkeypatch, tmp_path):
+    objs = {'e': ('EB', 'Heroes Of Olympus')}; calls = _setup(monkeypatch, tmp_path, objs)  # an old alias to the wrong capitals (live 2026-12-22) follows
+    A.SERIES_ALIASES['EB'] = {'Heroes of Olympus': 'Heroes Of Olympus', 'The Heroes Of Olympus Series': 'Heroes Of Olympus'}
+    assert E.series_spelling788([('EB', _it('2', 'Heroes Of Olympus #1'))], {}) == 1 and calls == [('Heroes Of Olympus', 'Heroes of Olympus')]
+    assert A.SERIES_ALIASES['EB'] == {'The Heroes Of Olympus Series': 'Heroes of Olympus', 'Heroes Of Olympus': 'Heroes of Olympus'}
+    # undone in one library: stays, though the other library has the new capitals
+    objs = {'a': ('AU', 'Heroes Of Olympus'), 'e': ('EB', 'Heroes of Olympus')}; calls = _setup(monkeypatch, tmp_path, objs)
+    (tmp_path / 'merge_decisions.json').write_text(json.dumps({'series|AU|Heroes Of Olympus->Heroes of Olympus': {'action': 'undone'}}))
+    assert E.series_spelling788([('AU', _it('1', 'Heroes Of Olympus #1')), ('EB', _it('2', 'Heroes of Olympus #1'))], {}) == 0 and not calls
+    fr = _it('1', 'Rendez-vous A Paris #1'); fr['media']['metadata']['language'] = 'French'; objs = {'a': ('AU', 'Rendez-vous A Paris')}; calls = _setup(monkeypatch, tmp_path, objs)
+    assert E.series_spelling788([('AU', fr)], {}) == 0 and not calls  # English names only
+    assert E.series_small899('Rank A Hunters') == 'Rank A Hunters' and E.series_small899('Once Upon A Time') == 'Once Upon a Time' and E.series_small899('Outcast In Another World') == 'Outcast in Another World'
+    (tmp_path / 'merge_decisions.json').unlink(); objs = {'a': ('AU', 'Heroes Of Olympus')}; calls = _setup(monkeypatch, tmp_path, objs); monkeypatch.setattr(A, 'DRY_RUN', True); al = json.dumps(A.SERIES_ALIASES)
+    assert E.series_spelling788([('AU', _it('1', 'Heroes Of Olympus #1'))], {}) == 1 and not calls and objs['a'][1] == 'Heroes Of Olympus' and json.dumps(A.SERIES_ALIASES) == al

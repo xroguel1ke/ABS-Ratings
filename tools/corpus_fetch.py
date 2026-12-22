@@ -22,7 +22,7 @@ Skips books of the user's library (tests/private/abs_snapshot.json: ASIN, or sam
 products without title/author, other-language products of a store.
 
 Usage (inside the abs_ratings image, repo at /src):
-  python -I tools/corpus_fetch.py --out /mnt/dl_cache/abs_corpus/full --split train --name train --n-en 13300 --n-de 6700 --max-requests 4000
+  python -I tools/corpus_fetch.py --out /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/full --split train --name train --n-en 13300 --n-de 6700 --max-requests 4000
   python -I tools/corpus_fetch.py --out ... --select-only        (no network: rebuild corpus_<split>.json + recordings from the pool)
   python -I tools/corpus_fetch.py --out ... --select-only --split any --exclude corpus_train.json corpus_holdout.json --name fresh1
          --n-en 2000 --n-de 1000 --min-per-leaf 1   (no network: a FRESH set of pooled books in none of the excluded corpus files, same stratified

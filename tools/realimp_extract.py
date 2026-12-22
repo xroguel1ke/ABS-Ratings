@@ -1,7 +1,7 @@
 """Real-import replay, step 1 (READ ONLY, runs INSIDE the live absRatings container):
   busy gate (tests/private/import_check/busy.py -> 0 three times, 10 s apart; never 02:30-05:30), then
   docker exec -i absRatings python - < tools/realimp_extract.py
-  docker cp absRatings:/config/_realimp_tmp/snapshot.json /mnt/dl_cache/abs_corpus/realimp/snapshot_live.json   (same for journal.json)
+  docker cp absRatings:/config/_realimp_tmp/snapshot.json /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/realimp/snapshot_live.json   (same for journal.json)
   docker exec absRatings rm -rf /config/_realimp_tmp
 Reads the Audiobooks + Non-Fiction Audiobooks libraries (GET + POST items/batch/get, nothing is written to ABS) and every journal entry of
 their books (changes.jsonl + changes_manual_*.jsonl, undone flag from undone.jsonl, no cover/chapter bodies), embedded.json and

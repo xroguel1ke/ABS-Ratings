@@ -1655,7 +1655,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   ladder name of the book -> its parts when all are known, else dropped next to other genres ('Suspense, Family Life, Literature &
   Fiction' is no Audible category: the live book kept it beside the real genres); 'Adventurers, Explorers & Survival', 'Revolutions,
   Uprisings & Rebellions' stay. (6) tests/private/import_check/imp3.py (private, not in the repo): proposed patch
-  /mnt/dl_cache/abs_corpus/patch_b19_imp3.diff - the 'glued genre' check whitelists the real Audible comma names. Not done: German
+  /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/patch_b19_imp3.diff - the 'glued genre' check whitelists the real Audible comma names. Not done: German
   '-Serie' / Virtual Voice regency taglines (F579 / F644: genre taglines are kept subtitles), B0HN791KWB 'Architecture' only ladder.
   Corpus / library numbers: see the F664 report (scratchpad b19). tests/test_f664_batch19.py.
   F663 (corpus batch 18, reviews review300_g21 / g22 / g23 = 900 never-seen imports, code 99e146f; NEW books unless noted). (1) series_merge
@@ -2972,10 +2972,14 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
 - Web UI: keep texts short (help texts <= ~100 chars, user 2026-11-15: human readability first). Series and missing volumes are ONE page (series.html, two views). Screenshots: tools/ui_shots.sh <snapshot> <port> name=/path ... (FULL=0 = viewport only); never commit them (private data).
 
 ## Testing
+- **Work copies** only with `tests/private/deploy/wk.sh new|check|done|list <name>` -> `/mnt/dl_cache/claude_work/abs_ratings/abs_work/<name>`, NEVER a folder directly in
+  /mnt/dl_cache: Unraid makes a share of every top-level pool folder (2026-12-22: 66 `wk*` folders in the share list). `done` right after the package is
+  live and verified; it refuses while code exists only there. Review agents get a path under abs_work too. Gate: `tests/private/deploy/gate.sh <name> <number>`
+  (with `msg_n<number>.txt`), then `deploy.sh`; the old gateNN.sh are history.
 - **pytest:** `tools/pytest_all.sh` (one process per test file; also step 2a of the gate).
 - **Corpus cleanliness test (2026-12-11, offline):** real Audible books as fresh chain imports. `tools/corpus_fetch.py` (ONE sequential
   process, api.audible.de/.com only, >= 0.6 s; category tree -> min per leaf + proportional fill; `--split train|holdout` by ASIN hash 2:1,
-  never overlapping; pool.jsonl + recordings in /mnt/dl_cache/abs_corpus/<name>; `--fill-misses <run>` fetches what a replay missed, e.g.
+  never overlapping; pool.jsonl + recordings in /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/<name>; `--fill-misses <run>` fetches what a replay missed, e.g.
   series relationships + member lists) -> `tools/corpus_run.sh <corpus> <split> <run> [chunk] [jobs]` (tools/corpus_items.py builds the
   items; containers `--network none`, REPLAY_DIR, fake ABS + library snapshot; FAKE_WRITE=1 = writes only into the in-container fake ABS so
   the library task sees the per-book changes - DRY_RUN alone keeps 'Audiobook' etc.) -> `tools/corpus_eval.py <run>` (clusters by rule +
@@ -2996,7 +3000,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   clean runs t2_c1 / t2_pc1: 0.6 % / 0.6 % books with an error; also flags ALL-CAPS kept, a translated-title bracket kept, a series
   label as subtitle); soft kinds (extra series, a 2nd Audible series or co-author missing)
   are listed, not counted. A messy run asks Audible far more (language empty -> other stores + searches; ASIN gone -> searches):
-  `flock /mnt/dl_cache/abs_corpus/net.lock ... corpus_fetch.py --fill-misses <run>` (all api.audible.* stores since 2026-12-14; the
+  `flock /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/net.lock ... corpus_fetch.py --fill-misses <run>` (all api.audible.* stores since 2026-12-14; the
   www.audible.* HTML fallback is never recorded) and replay again until the misses stop shrinking (t2: 15.8k -> 2.8k -> 0.8k missed
   requests after 3,000 + 1,618 fills; error rate 23.8 % -> 5.7 % -> 2.8 %: score only a well-recorded run; --max-chunk-misses N). Popular sets: `corpus_fetch.py
   --select-only --split any --popular --name popN` (most-rated first, <= --per-leaf-cap per leaf, --classics-frac from titles with
@@ -3004,7 +3008,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   tests/test_corpus_messy.py.
 - **Real-import replay (2026-12-14, offline):** the corpus starts every book from CLEAN Audible data, real chain imports arrive messy (narrator
   in authors, ISBN as ASIN, raw genres, full dates, Hardcover fills). This test replays every REAL import (Audiobooks + Non-Fiction, added since
-  2026-11-24) from its ORIGINAL state and compares with the current (known-good) state. Data in /mnt/dl_cache/abs_corpus/realimp.
+  2026-11-24) from its ORIGINAL state and compares with the current (known-good) state. Data in /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/realimp.
   1. `tools/realimp_extract.py` (READ ONLY, inside absRatings, busy gate first, never 02:30-05:30; docker cp snapshot.json/journal.json out
      to snapshot_live.json/journal_live.json, then rm -rf /config/_realimp_tmp). 2. `tools/realimp_items.py --dir /r --dataset` -> dataset.json
      (original = per field the 'old' of the FIRST journal entry, else current; expected = current; gold = manual journal / lock_* / manual_fields /
@@ -3013,7 +3017,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
      FAKE_WRITE=1, Hardcover ON (replayed from the recordings like Audible; HC_FULL_QUERY=1 = the LIVE Hardcover queries with release_year /
      editions / tags / roles - the only hook in abs_ratings.py, the regress recordings keep the old query), Goodreads/chapters off, RUNS=1
      (tools/round_entry.sh RUNS=N runs the script N times on the same fake ABS; a record run needs the same N). `record` (HC_USED=<live hardcover_usage
-     today> required, HC_BUDGET, DEADLINE) = ONE sequential container per chunk under flock /mnt/dl_cache/abs_corpus/net.lock, RECORD_REUSE,
+     today> required, HC_BUDGET, DEADLINE) = ONE sequential container per chunk under flock /mnt/dl_cache/claude_work/abs_ratings/abs_corpus/net.lock, RECORD_REUSE,
      entry tools/realimp_record.py (Audible API 0.8 s, web 3 s, Hardcover 1.2 s per host, Hardcover 429 = stop; ENTRY_PY of round_entry.sh);
      newest imports first, continue later with a new run name (known answers are reused). 4. `tools/realimp_eval.py <run> --md --tsv --json [--max-chunk-misses 0 = only fully recorded chunks, F681]
      [--complete-keys]`: per book + field replay vs expected, directions kept_original / replay_changed / both_differ, clusters with examples,
