@@ -946,6 +946,8 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
         review758(f"{lid}_{it['id']}", 'twin', f"the audiobook '{am.get('title')}' (same folder / title) is not the same book: {why}", em.get('title')); return False
     review758(f"{lid}_{it['id']}", 'twin', None)
     up, notes = ebook_updates(em, am, akey, journal)
+    # F846: the genres as abs_update will write them - a twin without 'LitRPG' (locked) was reported as a change in every run
+    if up.get('genres') and A.litrpg846(f"{lid}_{it['id']}", up['genres'], em.get('title'), em.get('subtitle')) == list(em.get('genres') or []): up.pop('genres')
     if lang761_: up['language'] = lang761_
     if 'subtitle' not in up and (A.RESULTS.get(akey) or {}).get('status') == 'ok' and 'subtitle' not in (A.MANUAL_FIELDS.get(f"{lid}_{it['id']}") or {}) and twin_no_sub835(em.get('subtitle'), em.get('title'), am): up['subtitle'] = ''; notes.append(f"subtitle '{em['subtitle']}' removed (the audiobook has none)")
     # user 2026-12-21 ('120 Reihen mehr als bei den Hörbüchern'): the sure twin has NO series -> the e-book keeps none either ('Fight Club',
@@ -1092,6 +1094,8 @@ def year_step766(iid, key, em, tags, path, hc=None):
     if not y_: return False
     cur_ = str(em.get('publishedYear') or '').strip()
     if cur_ != y_:
+        # F847: Hardcover's single edition does not raise the year again that its series put right
+        if src_ == 'year_hc767' and cur_.isdigit() and int(y_) > int(cur_) and any(e_.get('source') == 'year_series847' and str(e_.get('new')) == cur_ for e_ in year_writes847(key)): return False
         if A.user_year666(key, cur_, False): return False
         if not A.abs_update(iid, key, em.get('title'), {'publishedYear': y_}, em, src_): return False
         logging.info(f"   📕 '{em.get('title')}': year '{cur_}' -> '{y_}' (first publication: {why_})"); em['publishedYear'] = y_
@@ -2065,7 +2069,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         try: verify_matches771(all_, state, dry, st)
         except Exception as e: logging.warning(f"   📕 Hardcover verification failed ({type(e).__name__}: {e})")
     # F759: the twin's Hardcover book (twin_hc759) and the split-edition guard (split_twin759: language + title core of every matched e-book)
-    _CTX759.clear(); _CTX759.update(audio=audio, links=links, idx={})
+    _CTX759.clear(); _CTX759.update(audio=audio, links=links, idx={}); _YEARJ847.clear()
     for l_, it_ in all_:
         if hid_ := (A.HC_CACHE.get(f"{l_}_{it_['id']}") or {}).get('id'):
             m_ = (it_.get('media') or {}).get('metadata') or {}
@@ -2163,7 +2167,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if pos822_.get(it['id'], 1) % 100 == 0 and not stop799:
             try: prefetch819([f"{l_}_{i_['id']}" for l_, i_ in need822_[pos822_[it['id']]:pos822_[it['id']] + 100]], books=False)
             except Exception as e: logging.info(f"   📕 Hardcover bulk data failed ({type(e).__name__}) - asked book by book")
-        if stop799 or (not new_only and sw_n_ > 10 and audio_waiting799()): break  # F799
+        if stop799 or (not new_only and sw_n_ > 40 and audio_waiting799()): break  # F799
         if it['id'] in done_: continue
         try: fields_step733(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': field repair failed ({type(e).__name__}: {e}) - again next run"); continue
@@ -2222,6 +2226,10 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     if not new_only:
         try: series_spelling788([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 Series spelling failed ({type(e).__name__}: {e})")
+        try: p847_ = [(l_, i_) for l_ in lib_ids for i_ in items(l_)]; any(not series_years847(p847_, st, dry) for _ in range(3))  # F847: a corrected year is the neighbour of the next one
+        except Exception as e: logging.warning(f"   📕 Years against the series failed ({type(e).__name__}: {e})")
+        try: litrpg_pass846([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
+        except Exception as e: logging.warning(f"   📚 LitRPG genre failed ({type(e).__name__}: {e})")
         try: spelling_pass790([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 Publisher / narrator spelling failed ({type(e).__name__}: {e})")
         if not dry and not A.DRY_RUN:
@@ -4582,6 +4590,82 @@ def series_genres761(series, vols=None):
         out = [g for g, k in c.most_common() if k >= 0.6 * len(vs)]
         if out: return out[:A.GENRE_MAX] if A.GENRE_MAX else out
     return []
+
+
+def litrpg_pass846(pairs, st, dry):
+    """F846: 'LitRPG' on the books whose own title named it (A.litrpg_known846), and on the other half of an audiobook / e-book pair in the same
+    folder. Books without any genre wait for the genre steps (a lone 'LitRPG' would keep them away)."""
+    pairs = [(l_, it, (it.get('media') or {}).get('metadata') or {}) for l_, it in pairs if A.library_fiction756(l_)]
+    known = {id(it) for l_, it, m in pairs if A.litrpg_known846(f"{l_}_{it['id']}", m.get('title'), m.get('subtitle'))}
+    folders = {f_ for l_, it, m in pairs if id(it) in known and (f_ := folder_key739(it.get('path')))}
+    for l_, it, m in pairs:
+        g = m.get('genres') or []
+        if not g or any(str(x).lower() == 'litrpg' for x in g) or id(it) not in known and folder_key739(it.get('path')) not in folders: continue
+        key = f"{l_}_{it['id']}"
+        if A.litrpg_refused846(key) or 'genres' in (A.MANUAL_FIELDS.get(key) or {}): continue  # your decision
+        f_ = full(it['id']); em = f_['media']['metadata']; g = em.get('genres') or []
+        tags = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+        if {'lock_all', 'lock_genres', 'lock_metadata'} & tags or not g or any(str(x).lower() == 'litrpg' for x in g): continue
+        n_ = A.with_litrpg846(g)
+        if dry and not A.DRY_RUN or A.abs_update(it['id'], key, em.get('title'), {'genres': n_}, em, 'litrpg846'):
+            A._LITRPG846[key] = True; m['genres'] = n_; st['litrpg'] = st.get('litrpg', 0) + 1; logging.info(f"   📚 '{em.get('title')}': genre LitRPG (named by the book's own title)")
+
+
+_YEARJ847 = {}  # book key -> its year writes (load_year_journal, without the ones you undid), read at most once per run
+
+
+def year_writes847(key):
+    if not _YEARJ847:
+        und_ = A._undone_ids(); _YEARJ847['_'] = []
+        try: j_ = load_year_journal()
+        except OSError: j_ = {}  # no journal yet
+        for k_, v_ in j_.items(): _YEARJ847[k_] = [e for e in v_ if f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in und_]
+    return _YEARJ847.get(key) or []
+
+
+def before847(key, cur):
+    """The year the book had before Hardcover raised it to cur (also when a move of the file wrote cur back later); a year put right that ABS read
+    from the file again: the corrected one. Not the old value of a move (F803): that is only the file's year."""
+    for e in reversed(year_writes847(key)):
+        if e.get('source') == 'year_hc767' and str(e.get('new')) == cur: return e.get('old')
+        if e.get('source') == 'year_series847' and str(e.get('old')) == cur: return e.get('new')
+    return None
+
+
+def series_years847(pairs, st, dry):
+    """F847: the e-books whose year does not lie between their neighbour volumes (year_source.series_year847; stored Hardcover answers only, no
+    requests). A proven year (Wikidata, your own, a lock) is never touched; light novels carry the original's or the translation's year: left alone."""
+    ser_, by = {}, {}
+    for l_, it in pairs:
+        m = (it.get('media') or {}).get('metadata') or {}; by[it['id']] = (l_, it, m)
+        for n_, q_ in A.split_series_name(m.get('seriesName'), lib_series_names732(l_)):
+            if re.fullmatch(r'\d+(\.\d+)?', str(q_ or '').strip()): ser_.setdefault((l_, series_key732(n_)), {}).setdefault(float(q_), []).append(it['id'])
+    yr = lambda ids: min([int(y) for i in ids if str(y := by[i][2].get('publishedYear') or '').isdigit()] or [0])
+    hits = {}
+    for vols in ser_.values():
+        ks = sorted(vols)
+        for a, b, c in zip(ks, ks[1:], ks[2:]):
+            for i in vols[b]:
+                l_, it, m = by[i]; key = f"{l_}_{i}"; h = A.HC_CACHE.get(key) or {}; cur = str(m.get('publishedYear') or '')
+                if A.is_light_novel(m.get('genres') or []) or not cur: continue
+                bf = before847(key, cur) if b == int(b) else None  # a novella ('2.5') often comes out after the next volume
+                if r := A.YS.series_year847(cur, yr(vols[a]), yr(vols[c]), h.get('y'), h.get('ey'), bf): hits.setdefault(i, set()).add(r)
+    for i, (l_, it, m) in by.items():  # F848: without a neighbour as witness only a clear majority of the editions
+        h = A.HC_CACHE.get(f"{l_}_{i}") or {}
+        if i not in hits and h.get('ey') and not A.is_light_novel(m.get('genres') or []) and (r := A.YS.first_edition_year848(m.get('publishedYear'), h.get('y'), h['ey'], (A.YS.cached(f"{l_}_{i}").get('ol') or {}).get('y'))): hits[i] = {r}
+    done = 0
+    for i, rs in hits.items():
+        l_, it, m = by[i]; key = f"{l_}_{i}"; cur = str(m.get('publishedYear'))
+        if len({r[0] for r in rs}) != 1: continue  # two series, two answers: unclear
+        y_, why = min(rs); em = (f_ := full(i))['media']['metadata']
+        tags = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+        if {'lock_all', 'lock_year', 'lock_publishedYear'} & tags or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}) or str(em.get('publishedYear')) != cur: continue
+        if A.user_year666(key, cur, False) or str((A.journal_last(key, 'publishedYear') or {}).get('source') or '').startswith((*YEAR_OK_SOURCES, TWIN_SOURCE)): continue
+        # proven without a write of ours (the year was right already), or Wikidata knows the book: the year steps decide (they would write it back)
+        if any(x.get('y') for x in A.YS.cached(key).get('wd') or [] if isinstance(x, dict)) or twin_year766(em, it.get('path'))[0] == cur: continue
+        if dry and not A.DRY_RUN or A.abs_update(i, key, em.get('title'), {'publishedYear': y_}, em, 'year_series847'):
+            done += 1; st['year_series'] = st.get('year_series', 0) + 1; m['publishedYear'] = y_; logging.info(f"   📕 '{em.get('title')}': year '{cur}' -> '{y_}' ({why})")
+    return done
 
 
 def genre_step761(lid, it, dry, st):

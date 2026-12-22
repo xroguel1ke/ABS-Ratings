@@ -3460,6 +3460,75 @@ def library_fiction756(lib_id):
     return _LIB_NF756.get(lib_id) is False
 
 
+RE_LITRPG846 = re.compile(r'(?i)\blit-?rpgs?\b|\bgamelit\b')
+_LITRPG846 = {}  # {'_': loaded, book key: True} - books whose own (earlier) title or subtitle names LitRPG, or that the pass below marked
+
+
+def _related846(a, b):
+    """Both titles name the same book: the words of one stand in the other ('Voidgod' / 'Voidgod: A LitRPG Adventure')."""
+    a, b = (' ' + ' '.join(re.findall(r'\w+', str(x or '').lower())) + ' ' for x in (a, b))
+    return bool(a.strip() and b.strip()) and (a in b or b in a)
+
+
+def litrpg_known846(key, *texts):
+    """F846 (2026-12-22, 55 e-books and 30 of their audiobooks: 'Discount Dan: A LitRPG Adventure', 'Induction: A Litrpg Apocalypse'): the title clean-up takes
+    the label off, Audible's shelves do not name the genre. The book's own title is the proof - read from the journal's old titles, once per process."""
+    if any(RE_LITRPG846.search(str(t or '')) for t in texts): return True
+    if '_' not in _LITRPG846:
+        und_ = _undone_ids()
+        with IO_LOCK:
+            if '_' not in _LITRPG846:  # filled as a whole: the other book threads wait here instead of reading a half list
+                got_, other_ = {'_': True}, {}
+                try:
+                    for line in open(CHANGES_FILE, encoding='utf-8', errors='replace'):
+                        if 'litrpg' not in (l_ := line.lower()) and 'lit-rpg' not in l_ and 'gamelit' not in l_ and '"ebook_opf731"' not in line: continue
+                        try: e = json.loads(line)
+                        except ValueError: continue
+                        if not isinstance(e, dict) or e.get('dry_run'): continue
+                        k_, src_ = str(e.get('key')), str(e.get('source') or '')
+                        if f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in und_:
+                            if src_ == 'litrpg846': got_[k_] = False  # you took the genre off again: never added again
+                            continue
+                        if src_ == 'ebook_opf731' and e.get('field') == 'title' and e.get('old') and not _related846(e.get('old'), e.get('new')):
+                            got_.pop(k_, None); other_[k_] = e.get('ts'); continue  # ABS had shown another book's metadata: what was said before is not about this one
+                        if got_.get(k_) is False: continue
+                        if src_ == 'litrpg846' or e.get('field') in ('title', 'subtitle') and RE_LITRPG846.search(str(e.get('old') or '')) \
+                                and src_.startswith(('ebook_fields733', 'ebook_opf731', 'ebook_twin725', 'audible_meta')) \
+                                and (e['field'] == 'subtitle' and other_.get(k_, 0) != e.get('ts') or e['field'] == 'title' and _related846(e.get('old'), e.get('new'))): got_[k_] = True
+                except OSError: pass
+                _LITRPG846.update(got_)
+    return bool(_LITRPG846.get(str(key)))
+
+
+def litrpg_refused846(key):
+    """You decided against the genre: taken off on the review list, our write undone, or taken out by your own last genre write."""
+    if 'litrpg' in user_dropped(key, 'genres'): return True
+    litrpg_known846(key)
+    if _LITRPG846.get(str(key)) is False: return True
+    j_ = journal_last(key, 'genres') or {}
+    has_ = lambda f_: 'litrpg' in {str(g).lower() for g in j_.get(f_) or []}
+    return str(j_.get('source') or '').startswith(('applied:', 'manual', 'review', 'book_page')) and has_('old') and not has_('new')
+
+
+def litrpg_book846(key, *texts):
+    return library_fiction756(str(key).split('_', 1)[0]) and litrpg_known846(key, *texts) and not litrpg_refused846(key)
+
+
+def with_litrpg846(genres):
+    """The genres + 'LitRPG'; a full list (GENRE_MAX) loses its last ordinary genre - never the main genre, the audience or 'Light Novel' (F473)."""
+    from abs_series import genre_key as gk_, HINT_KEYS, MAIN_GENRES, AUDIENCE_GENRES
+    out = list(genres)
+    while GENRE_MAX and len(out) >= GENRE_MAX:
+        out.pop(next((i_ for i_ in range(len(out) - 1, -1, -1) if gk_(str(out[i_])) not in {*HINT_KEYS, *MAIN_GENRES, *AUDIENCE_GENRES}), len(out) - 1))
+    return out + ['LitRPG']
+
+
+def litrpg846(key, genres, *texts):
+    """The genres with 'LitRPG' when the book's own title names it (fiction libraries only)."""
+    if any(str(g).lower() == 'litrpg' for g in genres) or not litrpg_book846(key, *texts): return genres
+    return with_litrpg846(genres)
+
+
 def genre_blocked756(name, lib_id):
     """F756: the genre may not stand in this library."""
     from abs_series import genre_key as _gk
@@ -3497,6 +3566,15 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         else: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'narrators'}
         if 'narrators' in updates and updates['narrators'] == list((old_meta or {}).get('narrators') or []): updates.pop('narrators')
         if not updates and tags is None: return True
+    if isinstance(updates.get('genres'), list) and updates['genres'] and key and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):
+        # a write that turns the entry into another book (F731 repair of swapped metadata): only the new title counts, not what stood there before
+        if updates.get('title') and (old_meta or {}).get('title') and not _related846(old_meta['title'], updates['title']):
+            g846_ = litrpg846(key, updates['genres'], updates['title'], updates.get('subtitle')) if RE_LITRPG846.search(f"{updates['title']} {updates.get('subtitle') or ''}") else updates['genres']
+        else: g846_ = litrpg846(key, updates['genres'], title, (old_meta or {}).get('title'), (old_meta or {}).get('subtitle'), updates.get('title'), updates.get('subtitle'))
+        if g846_ != updates['genres']:
+            updates = dict(updates, genres=g846_)
+            if g846_ == list((old_meta or {}).get('genres') or []): updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'genres'}
+            if not updates and tags is None: return True
     if isinstance(updates.get('genres'), list) and updates['genres'] and not str(source).startswith(('applied:', 'manual')):
         g756_ = [g for g in updates['genres'] if not genre_blocked756(g, str(key).split('_', 1)[0])]  # F756
         if g756_ != updates['genres']:
@@ -15493,7 +15571,7 @@ def process_queue(work_queue, history, failed, recheck):
                         lads_ = md_raw.get('ladders') or []
                         # F420 (user 2026-12-03: ABS stops reading the file tags - LitRPG / Light Novel came only from them on most books): from
                         # Audible's title, subtitle, series names, summary and publisher and from Hardcover's votes of an earlier run ('gv')
-                        hint_all688_ = _ghints([title, meta.get('subtitle'), aud_data.get('title_raw'), aud_data.get('subtitle_raw')]
+                        hint_all688_ = _ghints([title, meta.get('subtitle'), aud_data.get('title_raw'), aud_data.get('subtitle_raw'), 'LitRPG' if litrpg_book846(key) else None]  # F846
                                                + [s_.get('name') for s_ in (md_raw.get('series') or []) + (meta.get('series') or []) if isinstance(s_, dict)],
                                                aud_data.get('summary'), (md_raw.get('publisher') or {}).get('name') or meta.get('publisher'),
                                                GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv'), lads_, current_genres, numbered=bool(md_raw.get('series')))

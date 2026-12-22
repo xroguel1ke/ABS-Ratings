@@ -488,3 +488,42 @@ def author_lang723(name, live=True):
 
 def cached(key):
     with _CLOCK: return dict(CACHE.get(key) or {})
+
+
+# F847 (2026-12-22: 67 e-books whose year does not lie between their neighbour volumes - Murder on the Orient Express 2011, Harry Potter 1 2017,
+# Die zwei Tuerme 2026: the reprint's year from the file; Mark of the Fool 3 2023 -> 2026, Arcane Kingdom Online 2 2019 -> 2021: raised by
+# Hardcover's only edition). The series is the second witness: Hardcover's own first editions decide only where the neighbours say the same.
+def series_year847(cur, prev, nxt, hc_y, eds, before=None):
+    """cur = the book's year, prev / nxt = the years of the volumes around it, hc_y / eds = Hardcover's main year and its editions' years, before =
+    the year the book had before Hardcover's single edition raised it. -> (year, why) or None. Only when cur lies outside prev..nxt, never a later year."""
+    n = lambda v: int(v) if str(v or '').isdigit() and 1400 < int(v) < 2100 else None
+    cur, prev, nxt, hc_y, before = n(cur), n(prev), n(nxt), n(hc_y), n(before)
+    if not cur or not prev or not nxt or prev > nxt or prev <= cur <= nxt: return None
+    e = sorted(x for x in (n(v) for v in eds or []) if x)
+    if before and before < cur and prev <= before <= nxt and len(e) < 3 and cur > nxt: return str(before), f"back to {before}: Hardcover's {len(e)} edition(s) of {cur} are later than the next volume ({nxt})"
+    if hc_y and e.count(hc_y) >= 2 and sum(1 for x in e if abs(x - hc_y) <= 1) >= 3:  # one lone edition of the main year: unclear
+        # the year most of the first editions carry (Hardcover's main year is one early for Second Foundation 1953 and The ABC Murders 1936)
+        y = max((hc_y, hc_y + 1, hc_y - 1), key=e.count)
+        if cur - y >= 3 and prev <= y <= nxt and e.count(y) >= 2: return str(y), f"most of Hardcover's first editions {y}, between the volumes around it ({prev}-{nxt}); {cur} is a reprint"
+    return None
+
+
+def first_edition_year848(cur, hc_y, eds, ol_y=None):
+    """F848 (2026-12-22: Harry Potter 1 2017, A Study in Scarlet 2017, The Secret Garden 2024 - the reprint's year from the file, Wikidata not asked yet or
+    without an answer): the year at least 5 AND at least half of Hardcover's editions (the 60 earliest) carry, 3+ years before the book's. Measured on 391
+    books with a Wikidata year: 357 the same, 26 one year apart, 8 further (half of them Wikidata's error). Few of many (Fall of Giants 2005: 8 of
+    60, Cannery Row 1943) says nothing. -> (year, why) or None. A Wikidata answer still wins later.
+    Review: Hardcover's main year one AFTER the editions' = the serial or a pre-release date before the book (The Secret Garden 1910 / 1911, Great Expectations
+    1861, Jane Eyre 1847; 4 of 5 right against Wikidata, the fifth - The War of the Worlds 1897 - is its serial): the main year, unless Open Library (ol_y)
+    names the editions' (The Lord of the Rings 1954 / 1955). A second strong year = two books or a wrong date in one entry (Livewired 2014 / 2020, The
+    Rise of the Dragon 2018 / 2022, Flowers for Algernon 1959 / 1966): unclear."""
+    n = lambda v: int(v) if str(v or '').isdigit() and 1400 < int(v) < 2100 else None
+    cur, hc_y = n(cur), n(hc_y); e = sorted(x for x in (n(v) for v in eds or []) if x)
+    if not cur or not hc_y or not e: return None
+    y = max((hc_y, hc_y + 1, hc_y - 1), key=e.count); k = e.count(y)
+    if y > hc_y and e.count(hc_y) == 1: return None  # one lone earlier edition: unclear (A Hero's Guide to Deadly Dragons 2007 / 2008)
+    if cur - y < 3 or k < 5 or k * 2 < len(e) or sum(1 for x in e if x < y - 1) * 10 > len(e): return None
+    if any(abs(x - y) > 1 and e.count(x) >= max(3, 0.3 * len(e)) for x in set(e)): return None
+    if y < hc_y and n(ol_y) != y:
+        return (str(hc_y), f"Hardcover's main year {hc_y}, {k} of its {len(e)} earliest editions are of {y}; {cur} is a reprint") if cur - hc_y >= 3 else None
+    return str(y), f"{k} of Hardcover's {len(e)} earliest editions are of {y}; {cur} is a reprint"
