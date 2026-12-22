@@ -26,7 +26,7 @@ def test_count_is_kept_and_a_new_day_starts_at_one(tmp_path, monkeypatch):
 
 
 def test_backlog_share(monkeypatch):
-    A.hc_usage_today(); monkeypatch.setattr(A, 'HC_DAILY_LIMIT', 5000)
+    A.hc_usage_today(); monkeypatch.setattr(A, 'HC_DAILY_LIMIT', 5000); monkeypatch.setattr(A, 'hc_day_left836', lambda: 1.0)
     monkeypatch.setitem(A.HC_USAGE, 'requests', 2999); assert not A.hc_backlog_used()
     monkeypatch.setitem(A.HC_USAGE, 'requests', 3000); assert A.hc_backlog_used()
 

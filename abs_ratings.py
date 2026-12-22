@@ -9434,10 +9434,17 @@ def hc_slot():
         logging.debug(f"Hardcover pace file not usable: {e}"); return False
 
 HC_BACKLOG_SHARE = 0.6
+def hc_day_left836():
+    """The part of Hardcover's day (UTC) that is left, 1.0 .. 0.0."""
+    return 1 - (time.time() % 86400) / 86400
+
+
 def hc_backlog_used():
     """F798 (user 2026-12-22: 50,000 a day must be enough now, 5,000 later): repeated checks of known e-books stop at 60 % of the day's budget -
     the rest stays for new books."""
-    return hc_usage_today() >= HC_DAILY_LIMIT * HC_BACKLOG_SHARE
+    # F836 (2026-12-22 13:26: 14,000 requests were left and the e-books stopped for 11 hours): what is kept for new books shrinks with the day
+    # (Hardcover's day ends at 00:00 UTC) - the whole reserve in the morning, a tenth of it at the end
+    return hc_usage_today() >= HC_DAILY_LIMIT * (1 - (1 - HC_BACKLOG_SHARE) * max(0.1, hc_day_left836()))
 
 def hc_query(query, variables=None):
     """One GraphQL request. Returns the data dict or None. Raises SourceBlockedException on HTTP 429."""
