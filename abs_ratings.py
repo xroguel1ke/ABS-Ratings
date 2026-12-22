@@ -17576,6 +17576,9 @@ def process_queue(work_queue, history, failed, recheck):
                 update_report("goodreads", key, title, authors[0] if authors else "", meta.get('isbn'), "Not found", has_gr)
                 
                 no_ratings_yet = bool(aud_data and aud_data.get('page_ok') and not has_aud)
+                # F806 (user 2026-12-22: '30 books, 9 found, 10 not found - what about the other 11?'): exactly one result line per book for
+                # the counters of the web UI ('SUCCESS on' stood only in the log of books that were searched, also for rejected editions)
+                logging.info(f"      -> 📊 Audible result: {'rated' if has_aud else 'unrated' if no_ratings_yet else 'none'}")
                 # per-source state (source_state.json): Audible found -> the book is done for Audible; a missing Goodreads/Hardcover
                 # rating is asked again on its own (next day, 5 misses -> pause), see the rating-only passes in build_queue
                 if has_aud:

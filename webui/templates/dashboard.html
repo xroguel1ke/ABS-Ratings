@@ -9,7 +9,7 @@
  <div class="pbar"><span id="lv-bar" style="transform:scaleX(0)"></span></div>
  <div class="row small" style="justify-content:space-between;gap:12px"><span id="lv-pos" class="muted"></span><span id="lv-title" class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60%"></span></div>
  <div class="row small" id="lv-cnt" style="gap:6px;margin-top:6px"></div></a>
-<script>(function(){ const c=document.getElementById('livecard'); if(!c) return; const L={audible_found:'{{ _('Audible') }}',hardcover:'Hardcover',new_asin:'{{ _('new ASIN') }}',series:'{{ _('series') }}',titles:'{{ _('titles') }}',covers:'{{ _('covers') }}',reviews:'{{ _('review list') }}',errors:'{{ _('errors') }}'};
+<script>(function(){ const c=document.getElementById('livecard'); if(!c) return; const L={audible_found:'{{ _('Audible') }}',no_audible:'{{ _('recording not on Audible') }}',hardcover:'Hardcover',new_asin:'{{ _('new ASIN') }}',series:'{{ _('series') }}',titles:'{{ _('titles') }}',covers:'{{ _('covers') }}',reviews:'{{ _('review list') }}',errors:'{{ _('errors') }}'};
  async function tick(){ try{ const j=await (await fetch('/api/run/'+c.dataset.run+'/progress')).json();
   if(j.status!=='running'){ location.reload(); return; }
   document.getElementById('lv-bar').style.transform='scaleX('+Math.min(1,(j.pct||0)/100)+')';

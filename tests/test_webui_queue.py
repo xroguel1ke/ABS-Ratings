@@ -90,7 +90,7 @@ def test_isbn_checksum():
 
 def test_run_progress_parser():
     log = os.path.join(cfg, 'logs', 'prog.log'); os.makedirs(os.path.dirname(log), exist_ok=True)
-    open(log, 'w').write('2026 - INFO - (3/10) [ETA: 1m 5s] Some Book [ASIN: B0X]\n  SUCCESS on www.audible.com\n  ✅ Hardcover via ISBN: x\n  NEW ASIN Found: B0Y\n  No Audible data\n')
+    open(log, 'w').write('2026 - INFO - (3/10) [ETA: 1m 5s] Some Book [ASIN: B0X]\n  📊 Audible result: rated\n  ✅ Hardcover via ISBN: x\n  NEW ASIN Found: B0Y\n  📊 Audible result: none\n')
     p = core.run_progress(log)
     assert (p['n'], p['total'], p['pct'], p['eta'], p['title']) == (3, 10, 30.0, '1m 5s', 'Some Book'), p
     assert (p['audible_found'], p['hardcover'], p['new_asin'], p['no_audible']) == (1, 1, 1, 1), p

@@ -185,7 +185,7 @@ def test_api_status_reads_the_newest_logs_by_time(monkeypatch, tmp_path):
 def test_run_progress_incremental_equals_full_read(tmp_path):
     """I10: the run log is parsed incrementally - the numbers equal a fresh full read."""
     lines = ['2026-12-01 10:00:0%d,1 - INFO - (%d/10) [ETA: 1m] Book %d [ASIN: B0%08d] (Try 1/5)\n' % (i, i, i, i) for i in range(1, 9)]
-    lines += ['2026-12-01 10:00:09,1 - INFO -         -> ✅ SUCCESS on www.audible.com\n', '2026-12-01 10:00:09,1 - INFO -   -> Title: x\n']
+    lines += ['2026-12-01 10:00:09,1 - INFO -         -> 📊 Audible result: rated\n', '2026-12-01 10:00:09,1 - INFO -   -> Title: x\n']
     p = tmp_path / 'run_x.log'; p.write_text('', encoding='utf-8')
     for l in lines:
         with open(p, 'a', encoding='utf-8') as f: f.write(l)

@@ -70,3 +70,9 @@ def test_f805_books_and_ebooks_are_counted(tmp_path, monkeypatch):
 def test_f805_ebook_part(tmp_path, monkeypatch):
     L = [('10:00:00', 'start'), ('10:10:00', '📕 E-books: 3728 due, this run 300 (Hardcover + Goodreads only, audiobook twins)'), ('10:15:00', '📕 E-books: 100/300 done')]
     d = _run(tmp_path, monkeypatch, L, dt.datetime(2026, 11, 16, 10, 15, 0)); assert (d['phase'], d['n'], d['total'], d['pct'], d['eta']) == ('ebooks', 100, 300, 33.3, '10m 0s')
+
+
+def test_f806_every_book_is_counted_once(tmp_path, monkeypatch):
+    L = [('10:00:00', '(1/4) [ETA: …] A [ASIN: X]'), ('10:00:01', '✅ SUCCESS on www.audible.com (Count: 9, Rating: 4)'), ('10:00:02', '      -> 📊 Audible result: none'),
+         ('10:00:03', '(2/4) [ETA: …] B [ASIN: Y]'), ('10:00:04', '      -> 📊 Audible result: rated'), ('10:00:05', '(3/4) [ETA: …] C [ASIN: Z]'), ('10:00:06', '      -> 📊 Audible result: unrated')]
+    d = _run(tmp_path, monkeypatch, L, dt.datetime(2026, 11, 16, 10, 0, 6)); assert (d['audible_found'], d['audible_unrated'], d['no_audible']) == (1, 1, 1)

@@ -1760,7 +1760,7 @@ def safe_path(kind, name):
 RE_PROG = re.compile(r'\((\d+)/(\d+)\) \[ETA: ([^\]]*)\] (.+?) \[ASIN: ([^\]]*)\]')
 _prog_cache = {}
 
-_PROG_PATS = {'audible_found': r'SUCCESS on', 'no_audible': r'No Audible data', 'hardcover': r'✅ Hardcover via',
+_PROG_PATS = {'audible_found': r'📊 Audible result: rated', 'audible_unrated': r'📊 Audible result: unrated', 'no_audible': r'📊 Audible result: none', 'hardcover': r'✅ Hardcover via',
               'goodreads': r'✅ Goodreads via|Found via cached URL', 'new_asin': r'NEW ASIN', 'reviews': r'added to the review list|review list\)',
               'errors': r' - (?:ERROR|WARNING) - .*(?:Error|Traceback)', 'titles': r'-> Title: ', 'series': r'-> Series: ',
               'covers': r'Cover (?:replaced|added|set)', 'merges': r'🔗 MERGE'}
