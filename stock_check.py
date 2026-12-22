@@ -13,7 +13,7 @@ KINDS = {'title_junk': 'file junk in the title', 'title_caps': 'title in capital
          'isbn_broken': 'ISBN with a wrong check digit', 'isbn_double': 'one ISBN on two books', 'asin_double': 'one ASIN on two books',
          'text_empty': 'no description', 'text_marks': 'markup / broken characters in the description', 'text_double': 'one description on two books',
          'text_language': 'description in another language', 'text_audio': 'e-book description speaks of the audiobook', 'genre_empty': 'no genre', 'year_empty': 'no year',
-         'publisher_empty': 'no publisher', 'isbn_empty': 'no ISBN', 'cover_empty': 'no cover', 'pair_year': 'audiobook and e-book: other year',
+         'publisher_empty': 'no publisher', 'isbn_empty': 'no ISBN', 'cover_empty': 'no cover', 'pair_year': 'audiobook and e-book: other year', 'year_order': 'year does not fit between the neighbouring volumes',
          'pair_authors': 'audiobook and e-book: other authors', 'pair_series': 'audiobook and e-book: other series', 'book_double': 'one book twice in a library'}
 
 
@@ -77,6 +77,13 @@ def check(A, E, stock, audio_ids):
     for (lid, n), v in nums.items():
         for q, bs in v.items():
             if len({k_(b['t']) for b in bs}) > 1 and len({b['m'].get('language') for b in bs}) == 1: add('series_double', bs[0], f"{n} #{q}: " + ' / '.join(b['t'] for b in bs))
+    # F850 (The Library Policeman 2011, Harry Potter 1 2017: a reprint's year): the volumes before and after are in order, this one lies
+    # outside them by more than a year. A measuring only - a prequel written later is right and stays in the count
+    for (lid, n), v in nums.items():
+        row = sorted((float(q), int(y), i, b) for q, bs in v.items() if re.fullmatch(r'\d+(?:\.\d+)?', q)
+                     for i, b in enumerate(bs) if re.fullmatch(r'\d{4}', y := str(b['m'].get('publishedYear') or '')))
+        for (_, y1, _, _), (q, y2, _, b), (_, y3, _, _) in zip(row, row[1:], row[2:]):
+            if y1 <= y3 and not y1 - 1 <= y2 <= y3 + 1: add('year_order', b, f'{n} #{q:g}: {y1} [{y2}] {y3}')
     for v in twice.values():
         if len(v['x']) > 1: add('book_double', v['x'][0], len(v['x']))
     for e in B:

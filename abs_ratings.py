@@ -252,6 +252,7 @@ WATCH_FIELDS = ('title', 'subtitle', 'asin', 'authors', 'narrators', 'series', '
 LOOKUP_HITS = _TLDict('lookup_hits', {'hardcover': None, 'goodreads': None, 'audible': None})  # result count of the last lookup (0 = no such book at all), per thread
 HC_USAGE_FILE = os.path.join(SCRIPT_DIR, 'hardcover_usage.json')  # {'day': 'YYYY-MM-DD' (UTC), 'requests': n}
 HC_CACHE_FILE = os.path.join(SCRIPT_DIR, "hardcover_cache.json")  # key -> {'id': Hardcover book id, 'slug': ...}
+HC_WRONG849_FILE = os.path.join(SCRIPT_DIR, 'hc_wrong849.json')  # F849: key -> {Hardcover id: {'t': own title, 'n': series numbers, 'h': Hardcover's title, 'why', 'ts', 'open', 'off': values taken off}} proven to be another volume
 # Order of the sources in the rating block (unknown names are ignored, missing ones are appended)
 RATING_SOURCES = ['Audible', 'Goodreads', 'Hardcover']
 RATING_ORDER = [s for s in (x.strip().capitalize() for x in os.getenv('RATING_ORDER', 'audible,goodreads,hardcover').split(',')) if s in RATING_SOURCES]
@@ -4626,7 +4627,7 @@ def redownload_clear(key, kinds=None):
 _LOADED = {}  # path -> {key: fingerprint} of a shared per-book state file as THIS process read it last
 
 def _merged_files():
-    return {RESULTS_FILE, SOURCE_STATE_FILE, HISTORY_FILE, FAILED_FILE, RECHECK_FILE, GR_CACHE_FILE, HC_CACHE_FILE, COVER_STATE_FILE, COVER_RETRY_FILE, LAST_WRITTEN_FILE}  # F225: last_written too
+    return {RESULTS_FILE, SOURCE_STATE_FILE, HISTORY_FILE, FAILED_FILE, RECHECK_FILE, GR_CACHE_FILE, HC_CACHE_FILE, COVER_STATE_FILE, COVER_RETRY_FILE, LAST_WRITTEN_FILE, HC_WRONG849_FILE}  # F225: last_written too
 
 def _base_of(path, d):
     """Merge base of a state file: per book, and for source_state.json per book AND source (F513)."""
@@ -10015,7 +10016,150 @@ def hc_prefetch(keys):
         try: data = hc_query(f"query($ids:[Int!]){{ books(where:{{id:{{_in:$ids}}}}){{ {HC_BOOK_FIELDS} }} }}", {'ids': ids[i:i + 100]})
         except SourceBlockedException: break
         for b in (data or {}).get('books') or []: HC_PREFETCH[b['id']] = b
+    note849(HC_PREFETCH)
     if ids: logging.info(f"Hardcover: {len(HC_PREFETCH)}/{len(ids)} cached books refreshed in bulk.")
+
+# F849 (stock check of 9,800 books 2026-12-22: 'Foundation' #3 with 'Second Foundation', 'Harry Potter und der Gefangene von Askaban' with
+# 'Philosopher's Stone', 'Die Henkerstochter und die Schwarze Madonna' #9 with volume 2): a book never carries the Hardcover match of ANOTHER
+# VOLUME of its series. The other volumes of the library are the witnesses - at the match itself and once over the stock (ebook_meta.sibling_pass849)
+HC_WRONG849 = {}  # HC_WRONG849_FILE
+SIB849 = {}  # (library, series name lower) -> [{'key', 'num', 'title', 'lang'}] of all libraries (ebook_meta.run_task); before that SERIES_BOOKS
+
+
+def fold849(t):
+    t = re.sub(r'[\W_]+', ' ', fold_accents(html_lib.unescape(str(t or ''))).lower().replace('&', ' and ').replace("'", '').replace('’', '')).strip()
+    return re.sub(r'^(?:the|an?|der|die|das) (?=\w)', '', t).replace(' ', '')
+
+
+def num849(q):
+    q = str('' if q is None else q).strip()
+    return float(q) if re.fullmatch(r'\d+(?:\.\d+)?', q) else None
+
+
+RE_VOLTAIL849 = re.compile(r'(?i)[\s,:\-–]*(?:(?:\b(?:book|volume|vol|part|teil|band|buch|no)\b\.?\s*)?#?\b(?:\d{1,3}|[ivx]{1,4}|one|two|three|four|five|six|eins|zwei|drei|vier|fünf|sechs)'
+                           r'(?:\s*(?:of|von|/)\s*\d{1,3})?|\b(?:erster|zweiter|dritter|vierter|fünfter) (?:teil|band))\s*$')
+
+
+def own849(titles, names):
+    """Every folded form that is still the book's OWN title: whole, its parts around ':' / ' - ', without brackets, a volume / part number at the
+    end ('Part 2 of 5', 'zweiter Teil') or the series name in front. The bare series name counts only as the whole title ('Foundation'; 'Mountain Man 2' is not 'Mountain Man')."""
+    ns, out = {fold849(n) for n in names if n} - {''}, set()
+    for t in [str(t) for t in titles or [] if t]:
+        b_ = re.sub(r'(?:\s*(?:\([^()]*\)|\[[^\[\]]*\]))+\s*$', '', t); out |= {fold849(t), fold849(b_)}
+        cut_ = RE_VOLTAIL849.sub('', b_)
+        parts = {fold849(x) for x in (*re.split(r'\s*:\s*|\s+[-–]\s+', b_), cut_)}
+        parts |= {f[len(n):] for f in (fold849(t), fold849(b_)) for n in ns if f.startswith(n)}
+        out |= {x for x in parts if x not in ns}
+    return out - {''}
+
+
+def hc_series849(b):
+    """[Hardcover series name lower, position] of a book as Hardcover answers it, or None."""
+    fs = (b or {}).get('featured_series') or (b or {}).get('cached_featured_series') or {}
+    n_ = re.sub(r'\s*\([^)]*\)\s*$', '', ((fs.get('series') or {}).get('name') or '')).strip().lower()
+    return [n_, float(fs['position'])] if n_ and num849(fs.get('position')) is not None else None
+
+
+def note849(books):
+    """The title ('t') and the series position ('sp') of every book of a bulk answer into the cache entries: the check over the stock asks nothing."""
+    if DRY_RUN: return
+    for e in list(HC_CACHE.values()):
+        b = books.get(e.get('id')) if isinstance(e, dict) else None
+        if not b or not b.get('title'): continue
+        e['t'] = b['title']; sp_ = hc_series849(b)
+        if sp_: e['sp'] = sp_
+        else: e.pop('sp', None)
+
+
+def hc_title849(e):
+    """Hardcover's title of a cache entry; an entry from before F849 has only the slug ('second-foundation', '...-allegiance-2013')."""
+    if e.get('t'): return e['t']
+    s_ = str(e.get('slug') or '')
+    if (m := re.search(r'-(\d{4})$', s_)) and int(m.group(1)) in {e.get('y'), *(e.get('ey') or [])}: s_ = s_[:m.start()]
+    return s_.replace('-', ' ')
+
+
+def place849(e, libpos=None):
+    """{series: number} of a cached Hardcover book: its position there; libpos (stock pass): the number of the library's volume with exactly
+    Hardcover's title in ANOTHER series ('Philosopher's Stone' #1 of the English edition says where the German volumes' book stands)."""
+    b = HC_PREFETCH.get(e.get('id')); sp_ = hc_series849(b) if b else e.get('sp')
+    return {**((libpos or {}).get(str(e.get('id'))) or {}), **({'hc:' + str(sp_[0]): float(sp_[1])} if sp_ else {})}
+
+
+def other_volume849(key, titles, lang, series, hc, libpos=None):
+    """F849: Hardcover's book hc {'id', 'title', 'place'} is another volume of the book's series -> reason or ''. Witness = another volume (same
+    library, series and language, another number):
+    a) Hardcover's title is exactly the witness' title and none of our own title's forms, and the witness holds the same Hardcover book or
+       Hardcover's position is not our number either ('Second Foundation' #3 there = #5 here, for 'Foundation' #3). A book in another language
+       at Hardcover's very position is the translation: there the witness (an English title under a German tag) is the wrong one;
+    b) the witness holds the same Hardcover book at Hardcover's own number, we have another whole number, and the next matched volume beyond ours
+       stands at its own number there too (and not fewer of them do than stand at another: one wrong neighbour proves nothing). In a translation split in two ('Sphären der Macht' #3 + 'Schattenblender' #4 = 'The Broken Eye')
+       every volume after it is shifted: the same id twice is right there.
+    Never against your manual Hardcover link."""
+    lib, own_id = str(key or '').split('_', 1)[0], str((hc or {}).get('id') or '')
+    if not own_id or not lang or not titles or (OVERRIDES.get(key) or {}).get('hardcover'): return ''
+    names = [n for n, _ in series or [] if n]; own = own849(titles, names); ht = fold849(hc.get('title')); place = hc.get('place') or {}
+    if not ht or ht in own: return ''
+    for name, q_ in series or []:
+        q = num849(q_)
+        if not name or q is None: continue
+        k_ = (lib, str(name).strip().lower())
+        rows = [(num849(r.get('num')), r) for r in SIB849.get(k_) or SERIES_BOOKS.get(k_) or [] if r.get('key') != key and r.get('lang') == lang]
+        rows = [(n, r) for n, r in rows if n is not None and n != q and fold849(r.get('title')) and fold849(r.get('title')) not in own]
+        hid_ = lambda r: str((HC_CACHE.get(r['key']) or {}).get('id') or '')
+        apart = bool(place) and q not in place.values()
+        if ht != fold849(name) or apart:
+            for n, r in rows:
+                if ht in (fold849(r['title']), fold849(f"{name} {r['title']}")) and (apart or hid_(r) == own_id and (lang == 'English' or q not in place.values())):
+                    return f"'{hc.get('title')}' is volume {n:g} of the series, this is volume {q:g}"
+        if not q.is_integer(): continue
+        for n, r in rows:
+            if hid_(r) != own_id: continue
+            for s_, p in place.items():
+                if s_ == k_[1] or p != n: continue  # the numbers of our own series prove nothing about Hardcover's
+                beyond = sorted(((abs(n2 - q), n2, r2) for n2, r2 in rows if n2.is_integer() and (n2 > q) == (q > n) and hid_(r2) not in ('', own_id)), key=lambda x: x[:2])
+                at = [(n2, p2) for _, n2, r2 in beyond if (p2 := place849(HC_CACHE.get(r2['key']) or {}, libpos).get(s_)) is not None]; at_ = at[0] if at else None
+                if at_ and at_[0] == at_[1] and 2 * sum(a == b for a, b in at) > len(at): return f"'{hc.get('title')}' is volume {n:g} ('{r['title']}'), this is volume {q:g} (volume {at_[0]:g} stands at its own number on Hardcover)"
+    return ''
+
+
+def nums849(series): return {str(n).strip().lower(): q for n, q_ in series or [] if n and (q := num849(q_)) is not None}
+
+
+def wrong849(key, titles, series=()):
+    """{Hardcover id: Hardcover's folded title then} proven to be another volume than this book - as long as it carries the title and the series
+    number it had then (a corrected title / number is judged anew, so is a renamed Hardcover entry: same_wrong849)."""
+    if (OVERRIDES.get(key) or {}).get('hardcover'): return {}
+    fs_, ns_ = {fold849(t) for t in titles or [] if t}, nums849(series)
+    return {h: r.get('h') or '' for h, r in (HC_WRONG849.get(key) or {}).items() if r.get('t') in fs_ and all(ns_.get(n, q) == q for n, q in (r.get('n') or {}).items())}
+
+
+def same_wrong849(wrong, book):
+    h = (wrong or {}).get(str((book or {}).get('id')))
+    return h is not None and (not h or not book.get('title') or fold849(book['title']) == h)
+
+
+def remember849(key, title, hid, slug, why, desc=None, series=(), hc_title=None):
+    """Keeps the wrong id; 'open' = what it wrote still has to go (ebook_meta.reset849). An id known from before that stood in the cache again (a
+    manual link taken back, a run stopped before the cache was saved, another title) is opened again."""
+    if DRY_RUN or not key: return
+    old = (HC_WRONG849.get(key) or {}).get(str(hid)) or {}
+    r = {'t': fold849(title), 'why': why, 'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'slug': slug or old.get('slug'), 'open': 1}
+    if n_ := nums849(series): r['n'] = n_
+    if hc_title: r['h'] = fold849(hc_title)
+    if desc and len(d_ := fold849(_plain_text(desc))) >= 60: r['d'] = d_[:300]
+    elif old.get('d'): r['d'] = old['d']
+    with IO_LOCK: HC_WRONG849[key] = {**(HC_WRONG849.get(key) or {}), str(hid): r}
+
+
+def hc_other849(book, targets, abs_series=()):
+    """The F849 check of one Hardcover answer for the book being looked up (HC_CTX) -> reason or ''."""
+    key = HC_CTX.get('key')
+    if not key or not (book or {}).get('id'): return ''
+    if same_wrong849(HC_CTX.get('wrong849'), book): return 'proven to be another volume of the series before (F849)'
+    sp_ = hc_series849(book)
+    return other_volume849(key, [*targets, HC_CTX.get('title')], HC_CTX.get('lang'), abs_series, {'id': book['id'], 'title': book.get('title'), 'place': {'hc:' + sp_[0]: sp_[1]} if sp_ else {}})
+
 
 def hc_title_score(targets, book, extra_names=(), pure=False):
     """Best title similarity between our titles and the Hardcover title (with/without subtitle, alternative titles,
@@ -10135,6 +10279,7 @@ def hc_veto762(targets, book, abs_series=(), extra_names=()):
 def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=(), pure=False):
     """Same strict rules as the other sources. Returns (ok, score, reason).
     pure=True is the title search: stricter, because the hit is not tied to our ASIN/ISBN."""
+    if why849_ := hc_other849(book, targets, abs_series): return False, 0, why849_  # F849
     # A Hardcover book without any author entry cannot contradict us; for ASIN/ISBN-tied hits (not a title search) the identifier decides.
     if authors and (hc_authors(book) or pure) and not match_author(authors, ', '.join(a for a in hc_authors(book) if a)):
         return False, 0, f"author {hc_authors(book)[:3]}"
@@ -10261,6 +10406,7 @@ def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_c
     HC_CTX['lang'] = map_language(lang) if lang else None
     HC_CTX['recent'] = bool(recent)
     HC_CTX['title'] = abs_title
+    HC_CTX['key'] = key; HC_CTX['wrong849'] = wrong849(key, [*(targets or []), abs_title], abs_series)  # F849
     HC_CTX['ebook'] = bool(ebook)  # F759: the e-book step (ebook_meta.hc_step) - hc_acceptable also reads the volume of Hardcover's MAIN title
     HC_CTX['kin'] = set()  # Hardcover books the F72 rule proved to be another book (the caller removes their old rating line)
     # audit 2026-11-28 (Relict Pyramid: the search asked 'The Mysteries of the Relict Pyramid Andrew Schmitt - translator'): role credits
@@ -10312,7 +10458,13 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
             book = ((data or {}).get('books') or [None])[0]
         # F364 (parallel review round 17): a cached EDITION without ratings ('The Hidden Kingdom: Special Edition', 0) was kept for good -
         # such a cache entry is searched again (the main book has the ratings)
-        if book and not int(book.get('ratings_count') or 0) and RE_HC_EDITION.search(str(book.get('title') or '')):
+        if book and (why849_ := hc_other849(book, targets, abs_series)):
+            # F849: what this match wrote (year, genres ...) goes in the next stock pass (ebook_meta.reset849), its rating line by the caller
+            logging.info(f"        ♻️ Cached Hardcover '{book.get('title')}' dropped ({why849_}): searching again...")
+            HC_CTX['kin'] = set(HC_CTX.get('kin') or ()) | {book.get('id')}
+            remember849(key, (targets or [''])[0] if HC_CTX.get('ebook') else HC_CTX.get('title') or (targets or [''])[0], book['id'], book.get('slug'), why849_, book.get('description'), abs_series, book.get('title')); book = None
+            if not DRY_RUN: HC_CACHE.pop(key, None)
+        elif book and not int(book.get('ratings_count') or 0) and RE_HC_EDITION.search(str(book.get('title') or '')):
             logging.info(f"        ↪️ Cached Hardcover '{book.get('title')}' is a special edition without ratings: searching again..."); book = None
         elif book and HC_CTX.get('recent') and hc_thin668(book):
             # F668 (live import 2026-12-13 'The Thirty-Nine Steps': the cached entry was an unrated duplicate with one 2008 edition - it blocked
@@ -11411,6 +11563,7 @@ def save_source_caches(force=False):
     _SRC_SAVE_N[0] += 1
     if not force and _SRC_SAVE_N[0] % SOURCE_SAVE_EVERY: return
     rw_json(GR_CACHE_FILE, GR_CACHE); rw_json(HC_CACHE_FILE, HC_CACHE); rw_json(SOURCE_STATE_FILE, SOURCE_STATE)
+    if HC_WRONG849: rw_json(HC_WRONG849_FILE, HC_WRONG849)  # F849
 
 def item_tags(item):
     """Collect tags from all places ABS may put them (root, media, media.metadata)."""
@@ -13547,6 +13700,10 @@ def hc_cache_entry(key, hc_data):
     if str(hc_data.get('year') or '').isdigit(): e['y'] = int(hc_data['year'])
     elif old.get('y') and old.get('id') == hc_data['id']: e['y'] = old['y']
     if hc_data.get('year_raw'): e['yr'] = int(hc_data['year_raw'])  # F828 review: the lone early edition 'y' was corrected from
+    if hc_data.get('title'):  # F849: Hardcover's title and position, for the check against the other volumes
+        e['t'] = hc_data['title']
+        if sp_ := next(([str(n).strip().lower(), float(p)] for n, p in hc_data.get('series') or [] if n and num849(p) is not None), None): e['sp'] = sp_
+    elif old.get('id') == hc_data['id']: e.update({k_: old[k_] for k_ in ('t', 'sp') if old.get(k_)})
     if hc_data.get('edition_years'): e['ey'] = [int(y) for y in hc_data['edition_years'][:60]]
     elif old.get('ey') and old.get('id') == hc_data['id']: e['ey'] = old['ey']
     return e
@@ -18255,7 +18412,7 @@ def main():
     logging.info("--- Start ---")
     history, failed, recheck = rw_json(HISTORY_FILE), rw_json(FAILED_FILE), rw_json(RECHECK_FILE)
     GR_CACHE.update(rw_json(GR_CACHE_FILE))
-    HC_CACHE.update(rw_json(HC_CACHE_FILE))
+    HC_CACHE.update(rw_json(HC_CACHE_FILE)); HC_WRONG849.update(rw_json(HC_WRONG849_FILE))
     YS.load(SCRIPT_DIR)  # F690: cached first-publication answers (year_cache.json)
     SERIES_ALIASES.update(rw_json(SERIES_ALIASES_FILE))
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))

@@ -13,6 +13,7 @@ CONTAINER_CALLS = {'dict', 'set', 'list', 'defaultdict', 'OrderedDict', 'Counter
 # State of 2026-11-17, taken over as it was (run-wide caches, owner maps, file state, report lists, constants); per-book values are _TLDict.
 KNOWN = {
     'HC_ISBN_FAILED',  # F490: run-wide set of ASINs whose print-ISBN query failed
+    'HC_WRONG849', 'SIB849',  # F849: hc_wrong849.json (IO_LOCK) / run-wide listing rows per series (filled before the e-book task, read only)
     '_EY840', '_LITRPG846',  # F840: run-wide index Hardcover id -> edition years (read only)
     'UNCLEAR840',  # F840: keys whose year sources contradict each other in this run (IO_LOCK)
     '_LIB_NF756',  # F756: run-wide cache library id -> non-fiction (from /api/libraries, read once)

@@ -35,3 +35,17 @@ def test_run_writes_counts_and_names_growth(monkeypatch, tmp_path, caplog):
 
 def test_file_is_in_the_image():
     assert 'stock_check.py' in open('Dockerfile').read()
+
+
+def test_f850_year_outside_the_neighbours(monkeypatch):
+    row = lambda *ys: [book(str(i), f'Volume {w}', seriesName=f'Tower #{i}', publishedYear=y) for i, (w, y) in enumerate(zip(('One', 'Two', 'Three', 'Four'), ys), 1)]
+    assert _check(monkeypatch, [], row('1997', '2017', '1999', '2000'))['year_order'] == ['Volume Two']
+    assert 'year_order' not in _check(monkeypatch, [], row('1997', '1998', '1999', '2000'))
+    assert 'year_order' not in _check(monkeypatch, [], row('1997', '2000', '1999', '2000'))  # one year apart: sources differ
+    assert 'year_order' not in _check(monkeypatch, [], row('2010', '1950', '1999', None))  # the neighbours are not in order themselves
+
+
+def test_f850_same_number_twice_and_odd_numbers(monkeypatch):
+    b = [book('1', 'Red', seriesName='Tower #1', publishedYear='1990'), book('2', 'Blue', seriesName='Tower #1', publishedYear='1990'), book('3', 'Green', seriesName='Tower #1-3', publishedYear='2020'),
+         book('4', 'Grey', seriesName='Tower', publishedYear='1950'), book('5', 'Gold', seriesName='Tower #2', publishedYear='')]
+    assert 'year_order' not in _check(monkeypatch, [], b)
