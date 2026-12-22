@@ -3516,6 +3516,20 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             if [(x.get('name'), str(x.get('sequence') or '')) for x in ser692_] == [(x['name'], str(x['sequence'] or '')) for x in old692_]:
                 updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'series'}
                 if not updates and tags is None: return True
+    if not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
+        # F842 (2026-12-22: 'Queen's Hope' written in every run, 69 e-books again and again): ABS keeps its own order of a book's series - the same
+        # entries in another order are no change (series_order842). Not for authors: the first author is relinked alone before the write (F402),
+        # their order does stick (journal: 36 of 36 e-books kept the audiobook's order after one write)
+        if isinstance(updates.get('series'), list) and isinstance((old_meta or {}).get('series'), list):
+            from abs_series import series_order842 as _so842
+            s842_ = _so842(updates['series'], old_meta['series'])
+            if s842_ is None: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'series'}
+            elif s842_ is not updates['series']: updates = dict(updates, series=s842_)
+        # ... and the folder rule does not bring back a series the audiobook twin took off ('The Maid's War' in the folder 'Muirwood and Mirrowen')
+        if source == 'folder_series' and isinstance(updates.get('series'), list) and (e_ := journal_last(key, 'series')) and e_.get('source') == 'ebook_twin725':
+            nm_ = lambda v_: {str(x_.get('name') or '').lower() for x_ in v_ or [] if isinstance(x_, dict)}
+            if nm_(updates['series']) - nm_((old_meta or {}).get('series')) <= nm_(e_.get('old')) - nm_(e_.get('new')): return False
+        if not updates and tags is None: return True
     if not str(source).startswith(('applied:', 'review', 'manual', 'book_page')):
         # F693 (user 2026-12-15): names without inner double spaces ('Daniel José  Older'), no 'Western' next to 'Westerns' (Lonesome Dove)
         sp693_ = lambda n_: ' '.join(n_.split()) if isinstance(n_, str) else n_
@@ -3524,7 +3538,11 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
                 updates = dict(updates, **{f_: [dict(x_, name=sp693_(x_.get('name'))) if isinstance(x_, dict) else sp693_(x_) for x_ in updates[f_]]})
         if isinstance(updates.get('genres'), list):
             from abs_series import genre_dups693 as _gd693
-            if len(g693_ := _gd693(updates['genres'])) != len(updates['genres']): updates = dict(updates, genres=g693_)
+            if len(g693_ := _gd693(updates['genres'])) != len(updates['genres']):
+                updates = dict(updates, genres=g693_)
+                if g693_ == list((old_meta or {}).get('genres') or []):  # F845 review: only the refused genre was new - nothing to write (else in every run)
+                    updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'genres'}
+                    if not updates and tags is None: return True
         if isinstance(updates.get('title'), str) and map_language(updates.get('language') or (old_meta or {}).get('language') or '') == 'English':
             from abs_series import small_words795 as _sw795
             if (t795_ := _sw795(updates['title'])) != updates['title']:
@@ -9859,6 +9877,8 @@ def hc_own_year828(hc, aud_year=None, light_novel=False):
 
 
 def hc_result(book, source):
+    # F840 review: no shift of 31 December dates - counted over ALL recorded dates it is no placeholder (158 of 124,805; live 49 of 69,473, a bare year is
+    # 1 January: 19,598) but a real day ('The Fork, the Witch, and the Worm' 2018-12-31, 16 editions). A lone early edition is F828's case
     eys_ = sorted(int(e['release_date'][:4]) for e in (book.get('editions') or []) if re.match(r'\d{4}', str((e or {}).get('release_date') or '')))
     votes_ = [(str(t.get('tag') or '').strip(), int(t.get('count') or 0)) for t in ((book.get('cached_tags') or {}).get('Genre') or [])[:15] if isinstance(t, dict)]
     y0_ = book.get('release_year'); y_ = hc_lone_year828(y0_, eys_, book.get('contributions'))
@@ -10415,10 +10435,33 @@ def year690_titles(*titles):
     return [t for t in dict.fromkeys(str(t or '').strip() for t in titles) if t]
 
 
-def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None, hc_weak=None):
+_EY840 = {}  # Hardcover book id / 's:' + title + author (YS.sig) -> its longest list of edition years in HC_CACHE (built once per run; '' = built)
+UNCLEAR840 = set()  # keys whose sources contradict each other: no Hardcover year step moves the year either
+
+
+def eds840(key, title, genres, language, contributions=None):
+    """F840: Hardcover's edition years of this book (its own, else those of the other copy with the same Hardcover id, else of a copy with
+    the same title and author under another Hardcover id: Nerilka's Story, an empty entry beside the one with 11 editions) for YS.veto840."""
+    h = HC_CACHE.get(key) or {}; hid = str(h.get('id') or ''); sig_ = 's:' + str(YS.cached(key).get('sig') or '')
+    if not HC_CACHE: return None
+    with IO_LOCK:
+        if not _EY840:
+            _EY840[''] = []
+            for k_, v in list(HC_CACHE.items()):
+                if not isinstance(v, dict) or not v.get('id') or not v.get('ey'): continue
+                for i_ in (str(v['id']), 's:' + str(YS.cached(k_).get('sig') or '')):
+                    if i_ != 's:' and len(v['ey']) > len(_EY840.get(i_) or []): _EY840[i_] = v['ey']
+    if contributions is None and (b := HC_PREFETCH.get(h.get('id'))) is not None: contributions = b.get('contributions') or []
+    tr = None if contributions is None else any('translat' in str((c or {}).get('contribution') or '').lower() for c in contributions if isinstance(c, dict))
+    ey_ = h.get('ey') or hid and _EY840.get(hid) or _EY840.get(sig_) or []
+    if not hid and not ey_: return None
+    return {'ey': ey_, 'tr': tr, 'ln': is_light_novel(genres or [], titles=(title,)), 'en': (map_language(language) or 'English') == 'English'}
+
+
+def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None, hc_weak=None, contributions=None):
     """F690: the first-publication year step. True = decided (written, or already that year, or refused by your undo): the Hardcover year
     steps leave the year alone. False = no answer (or a library book while YEAR_WD_LIBRARY is off): the existing logic decides."""
-    with IO_LOCK: DONE690.add(key)
+    with IO_LOCK: DONE690.add(key); UNCLEAR840.discard(key)
     if not YS.ENABLED or 'lock_year' in (tags or ()): return False
     cur_ = str((meta or {}).get('publishedYear') or '').strip()
     if user_year666(key, cur_, outside): return False  # F666 C: a year set by hand (the Hardcover steps log it)
@@ -10428,7 +10471,10 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
         # F698 (rerun47A Path of Destruction: the weak match 'Darth Bane, Path of Destruction: A Novel of the Old Republic', 2 ratings, has
         # no year - Open Library was never asked, F697 had nothing to compare): a weak Hardcover match always gets the Open Library answer
         e_, _ = YS.lookup(key, titles, authors, want_ol=True)
-    y_, src_, why_ = YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year, hc_weak=hc_weak)  # F697: a weak Hardcover match yields to an earlier Open Library year
+    y_, src_, why_ = YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year, hc_weak=hc_weak, eds=eds840(key, title, (meta or {}).get('genres'), (meta or {}).get('language'), contributions), cur=cur_)  # F697: a weak Hardcover match yields to an earlier Open Library year
+    if src_ == 'unclear840' and cur_:
+        with IO_LOCK: UNCLEAR840.add(key)
+        logging.info(f"        ℹ️ First publication unclear ({why_}) - the year {cur_} stays"); return False
     if not y_:
         if 'wd' in e_: logging.info(f"        ℹ️ First publication: {why_} - Hardcover / Audible decide")
         return False
@@ -10467,7 +10513,7 @@ def year_backfill690(update):
         wy_, _ = YS.wd_year(e_.get('wd'), ay_)
         if hy_ and (not wy_ or int(hy_) < wy_):
             e_, _ = YS.lookup(k_, [f_['title']], f_['authors'], want_ol=True, live=YS.budget_left() > 0)
-        y_, src_, why_ = YS.decide(e_.get('wd'), hy_, e_.get('ol'), ay_)
+        y_, src_, why_ = YS.decide(e_.get('wd'), hy_, e_.get('ol'), ay_, eds=eds840(k_, f_['title'], f_.get('genres'), f_.get('language')), cur=cur_)
         if not y_ or str(y_) == cur_: continue
         # F828 review: the book's own step keeps a REAL lone early edition (light novel, a recording of that year) - no moving back and forth
         if src_ == 'year_hc_ol' and cur_ and cur_ == str((HC_CACHE.get(k_) or {}).get('yr') or ''): continue
@@ -11334,7 +11380,7 @@ def run_libraries(history, failed, recheck):
     urgent = [it for it in pool if f"{it['_lib']}_{it['id']}" not in history or it.get('_manual_trigger') or it.get('_reverted')]
     # never processed books before 'manual updates' (loop 2026-11-15: an ABS rescan stamped ~1900 books as updated, 25 of them per run
     # pushed new books back by days); the order inside each group stays random
-    urgent.sort(key=lambda it: f"{it['_lib']}_{it['id']}" in history)
+    urgent = urgent_order844(urgent, history, failed)
     rest = [it for it in pool if it not in urgent]
     never = sum(1 for it in pool if f"{it['_lib']}_{it['id']}" not in history and f"{it['_lib']}_{it['id']}" not in failed)
     mode = RUN_MODE if RUN_MODE in ('buildup', 'maintain') else ('buildup' if never or not history else 'maintain')
@@ -11576,7 +11622,7 @@ def note_listing_item(lib_id, it):
                 from collections import Counter as _C
                 NARR_LANG801.setdefault(n_, _C())[KEY_LANG[key]] += 1
     KEY_DUR[key] = (it.get('media') or {}).get('duration')
-    LISTING690[key] = {'id': it['id'], 'title': str(md_.get('title') or '').strip(), 'year': md_.get('publishedYear'), 'tags': sorted(item_tags(it)),  # F690
+    LISTING690[key] = {'genres': md_.get('genres'), 'language': md_.get('language'), 'id': it['id'], 'title': str(md_.get('title') or '').strip(), 'year': md_.get('publishedYear'), 'tags': sorted(item_tags(it)),  # F690
                        'authors': [a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()], 'added': float(it.get('addedAt') or 0) / 1000}
     if t_ := normalize_title_text(md_.get('title') or ''): TITLE_OWNERS.setdefault((lib_id, t_), set()).add((key, _first_author(md_.get('authorName'))))
     if i_ := normalize_isbn(md_.get('isbn')): ISBN_OWNERS.setdefault(i_, set()).add(key)
@@ -13079,6 +13125,14 @@ def watch_changes(key, item):
         # list fields: ABS sorts the listing ('A #1, B #2'), we may have written another order -> compare as sets
         lst = (lambda s: ', '.join(sorted(str(s or '').split(', ')))) if field in ('authors', 'narrators', 'series') else (lambda s: s)
         if lst(cur) == lst(e.get('ours')): continue
+        # F843 (2026-12-22: 306 audiobooks checked again as 'changed outside the script' - 117 publisher spellings and the e-book step's fills, all
+        # written by this tool after the run had stored its values): our own last journaled write is no outside change
+        # (not for the ASIN and not for hand fixes journaled as 'manual' / 'review': the re-check is wanted there, build_queue's time stamp rule skips
+        # journaled writes - this is the only trigger)
+        if field != 'asin' and (j_ := journal_last(key, field)) and not str(j_.get('source') or '').startswith(('manual', 'review')) and str(cur or '') and lst(cur) == lst(listing_value(field, j_.get('new'))):
+            # review: 'old' too - an ABS rescan that restores the value before THAT write is 'back at its old value' (re-apply, year rule F666 C)
+            with IO_LOCK: e.update(ours=cur, old=listing_value(field, j_.get('old')))
+            continue
         # user decision 2026-11-08: old value back OR any other value -> checked again; only lock_<field> tags protect a field.
         # 'ours' becomes the current value, so a value the script then accepts does not trigger a re-check in every run.
         reverted = True
@@ -13646,6 +13700,18 @@ def goodreads_background():
     if written: refresh_own_fingerprints()
     rw_json(GR_MODE_FILE, st)
     logging.info(f"📖 Goodreads background mode stopped ({written} rating block(s) written in this session)")
+
+
+def urgent_order844(urgent, history, failed):
+    """New books never tried, then changed ones, then new books an earlier run already tried without a result. F844 (2026-12-22: the same 50 audiobooks
+    without Audible data filled three runs in a row, 8 minutes each; 364 others never got their turn). A tenth of the batch stays for the tried
+    ones: with more new / changed books than one batch in every run they would never reach MAX_FAIL_ATTEMPTS."""
+    def rank(it):
+        k = f"{it['_lib']}_{it['id']}"
+        return 1 if k in history else 2 if failed.get(k) else 0
+    out = sorted(urgent, key=rank)
+    n_ = sum(rank(it) < 2 for it in out); keep_ = min(len(out) - n_, MAX_BATCH_SIZE // 10); cut_ = MAX_BATCH_SIZE - keep_
+    return out[:cut_] + out[n_:n_ + keep_] + out[cut_:n_] + out[n_ + keep_:] if n_ > cut_ >= 0 else out
 
 
 def process_queue(work_queue, history, failed, recheck):
@@ -17044,8 +17110,9 @@ def process_queue(work_queue, history, failed, recheck):
                         yr690_ran_ = True
                         if (y690_dec_ := year690(iid, key, title, meta, tags, year690_titles(meta.get('title'), title, aud_data.get('title_raw')),
                                                  list(dict.fromkeys([*authors, *(aud_data.get('authors_raw') or [])])), ay_, hy_, recent_ or YS.LIBRARY_WRITES,
-                                                 bool(item.get('_user_year666')), hc_weak=hc_weak697(hc_data, meta.get('language') or lang))):
+                                                 bool(item.get('_user_year666')), hc_weak=hc_weak697(hc_data, meta.get('language') or lang), contributions=hc_data.get('contributions') or [])):
                             hy_ = None  # F690: the first publication is decided (Wikidata / Hardcover + Open Library) - no Hardcover year step moves it
+                        elif hy_ and key in UNCLEAR840: hy_ = None  # F840: a translation's / a pre-release year is not better than the one that stands there
                         elif hy_ and hc_foreign697(hc_data.get('title'), meta.get('language') or lang):
                             # F697: a foreign-language Hardcover edition ('Il Sentiero della Distruzione' 2012) never decides the year
                             logging.info(f"        ⏭️ Hardcover's year {hy_} not used: '{hc_data.get('title')}' is a foreign-language edition"); hy_ = None
@@ -18215,11 +18282,12 @@ def main():
         lib_written = set()
         def lib_update(iid, key, *a, **kw):  # library-task writes are OUR writes: not a 'manual update' in the next run
             scan_gate()  # no write while an ABS scan runs (it would overwrite it)
+            w_ = kw['written'] = kw['written'] if isinstance(kw.get('written'), dict) else {}
             try: ok = abs_update(iid, key, *a, **kw)
             except requests.exceptions.RequestException as e:
                 # code loop 2026-11-30 (F102): one timed-out write stopped the whole library task (genres, tags, numbers, review files after it)
                 logging.warning(f"        ⚠️ ABS write for '{a[0] if a else key}' failed ({type(e).__name__}) - skipped, the next run tries again"); return False
-            if ok and not DRY_RUN: lib_written.add(key)
+            if ok and not DRY_RUN and (w_ or kw.get('tags') is not None or len(a) > 4 and a[4] is not None): lib_written.add(key)  # F842 review: nothing written = no new history time (never due again)
             return ok
         if not SERIES_ONLY:  # F690: first-publication years of the library (cached answers + YEAR_LOOKUPS_PER_RUN live ones)
             try: year_backfill690(lib_update)

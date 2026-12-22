@@ -261,20 +261,50 @@ def ol_parse(data, title, authors):
     return None
 
 
-def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None):
-    """(year, source, why) by the F690 order, or (None, None, why) = the existing Hardcover / Audible logic decides.
+def main840(eds):
+    """(Hardcover's clear main edition year or None, {year: editions}): 3+ editions and half of all."""
+    ey = [int(y) for y in (eds or {}).get('ey') or [] if str(y).isdigit() and MIN_YEAR <= int(y) <= time.gmtime().tm_year]
+    n = {y: ey.count(y) for y in set(ey)}; m = min(n, key=lambda y: (-n[y], y)) if n else None
+    return (m if m and n[m] >= 3 and n[m] >= 0.5 * len(ey) else None), n
+
+
+def veto840(wy, eds, oy=None):
+    """F840 (measured 2026-12-22, 3,095 books with a Wikidata year and Hardcover's editions): Hardcover's clear main year against a Wikidata year no
+    edition knows. Earlier than it = the short story / serial before the book (Ender's Game 1977, Exhalation 2008, The Silent Blade 1996: 14 of 14
+    right with Hardcover); 2+ years later = a later edition (Hereticus 2007, Metro 2033 2007: 5 of 6, the sixth a German title). ONE year later
+    is mostly Wikidata's case (Hardcover dates by a pre-release entry: The Third Kingdom 2012, Cloak of Deception 2000). 20+ years earlier = Hardcover knows reprints only.
+    eds: {'ey': edition years, 'tr': translated? None = unknown, 'ln': light novel, 'en': English book}. -> Hardcover's year or None."""
+    m, n = main840(eds)
+    if not wy or not m or eds.get('ln') or oy == wy: return None
+    if wy < m: return m if wy not in n and m - wy < 20 and not any(v >= 2 for y, v in n.items() if y < m) else None
+    return m if wy - m >= 2 and n.get(wy, 0) < 3 and eds.get('en') else None
+
+
+def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=None):
+    """(year, source, why) by the F690 order, or (None, None, why) = the existing Hardcover / Audible logic decides, or (None, 'unclear840', why) =
+    the sources contradict each other: the year that stands there stays (cur = that year).
     hc_weak (F697): why the cross-checked Hardcover match is weak (<= 3 ratings, an edition / franchise label in its title, a foreign-language
     edition) - without a Wikidata year Open Library's EARLIER year then wins over it ('Il Sentiero della Distruzione' 2012 vs Open Library 2006)."""
     hi = int(max_year) if max_year else time.gmtime().tm_year
-    wy, wq = wd_year(wd_cands, max_year)
+    wy, wq = wd_year(wd_cands, max_year); m0 = main840(eds)[0]
+    if wy and m0 and wy < m0 and (p_ := wd_year([dict(w, dy=0) for w in wd_cands if isinstance(w, dict)], max_year))[0] == m0: wy, wq = p_  # F840: a description's earlier year against Wikidata's own date AND Hardcover's main year ('Stardust': the 1998 comic, the novel is from 1999)
     hy = int(hc_year) if str(hc_year or '').strip().isdigit() else None
     oy = (ol or {}).get('y') if isinstance(ol, dict) else None
     agree = bool(hy and oy and hy == oy and MIN_YEAR <= hy <= hi)
+    if wy and (m840 := veto840(wy, eds, oy)):
+        why840 = f"Wikidata {wq} says {wy}, most of Hardcover's editions {m840}"
+        if m840 > wy and (eds or {}).get('tr') is not False: return None, 'unclear840', why840 + (' - a translation, the original may be older' if eds.get('tr') else ' - who translated it is not known')
+        return m840, 'year_hc_ed840', why840
+    if wy and m0 == oy == wy - 1 and str(cur or '').strip() == str(m0) and not (eds or {}).get('ln'):
+        # F840 review: one year apart, Hardcover's main year AND Open Library against Wikidata - 4 of 6 right (House of Open Wounds 2023, Magic's Price 1990,
+        # The Invisible Library 2014, The Wright Brothers 2015; wrong: The Third Kingdom, The Caves of Steel): not sure enough to move a year that stands there
+        return None, 'unclear840', f"Wikidata {wq} says {wy}, Hardcover's editions and Open Library {m0}"
     if wy:
         # F713 (user 2026-12-18 'so richtig wie möglich'; all 6 live cases): 1 year earlier = mostly the magazine serial / an announcement
         # (The Valley of Fear 1914, Sad Cypress 1939, Malorie 2019 - only Oliver Twist 1838 was right), 4+ years = a data error (Shadow of
         # the Giant 2000 for 2005); 2-3 years = Wikidata's later edition (The Last Full Measure 1998 for 2000) - only then Hardcover + Open Library win
-        if agree and 2 <= wy - hy <= 3:
+        ey_ = (eds or {}).get('ey') or []
+        if agree and 2 <= wy - hy <= 3 and not ey_.count(wy) > ey_.count(hy):  # F840: Hardcover's own editions name Wikidata's year more often ('Lies Sleeping' 2018, not 2016)
             return hy, 'year_hc_ol', f"Hardcover and Open Library agree on {hy}, before Wikidata's {wy} ({wq})"
         return wy, 'year_wikidata', f"Wikidata {wq}: first publication {wy}"
     if agree:
@@ -293,7 +323,7 @@ def load(data_dir):
     try:
         with open(_CACHE_FILE[0], encoding='utf-8') as f: d = json.load(f)
     except (OSError, ValueError): d = {}
-    with _CLOCK: CACHE.clear(); _SIG815.clear(); CACHE.update(d if isinstance(d, dict) else {})
+    with _CLOCK: CACHE.clear(); _SIG815.clear(); _SIG_FULL840[0] = False; CACHE.update(d if isinstance(d, dict) else {})
     return CACHE
 
 
@@ -364,13 +394,15 @@ def _get(url, params, accept, free=False):
         return None
 
 
+_SIG_FULL840 = [False]  # the index below was built from the whole cache (the first live answer alone filled it before: 2,241 audiobooks never got their e-book's answer)
 _SIG815 = {}  # book (sig) -> the cache key that holds its answers (under _CLOCK)
 
 
 def shared815(s, key):
     """F815 (2026-12-22: 572 of 4,520 books held as audiobook AND e-book had two different years - Wikidata's answer lay only at the e-book, the
     audiobook had never been asked): the same title + author is the same work, one answer serves every copy. Call under _CLOCK."""
-    if not _SIG815 and CACHE:
+    if not (_SIG_FULL840[0] and _SIG815) and CACHE:
+        _SIG_FULL840[0] = True
         for k, v in CACHE.items():
             if isinstance(v, dict) and v.get('sig') and 'wd' in v: _SIG815.setdefault(v['sig'], k)
     k = _SIG815.get(s)
@@ -380,6 +412,20 @@ def shared815(s, key):
 
 
 def lookup(key, titles, authors, want_ol=False, live=True):
+    """_lookup840 without the entries that cannot be this volume: a later volume ('Mushoku Tensei, Vol. 5', 'The Great Cleric: Volume 3') was asked with
+    the cut title too, and an entry whose labels are not known yet (F809 fetches them later) is then the series' first book, not this one."""
+    e, got = _lookup840(key, titles, authors, want_ol, live)
+    return vol840(e), got
+
+
+def vol840(e):
+    """The entry without those candidates - a copy, the cache keeps the full answer."""
+    t0 = str(e.get('sig') or '').split(' | ')[0]; m = RE_VOL816.search(t0)
+    if e.get('wd') and m and int(m.group(1)) >= 2: e = dict(e, wd=[w for w in e['wd'] if not isinstance(w, dict) or w.get('lb')])
+    return e
+
+
+def _lookup840(key, titles, authors, want_ol=False, live=True):
     """Cached / live answers for the book: (entry, asked_live). entry = {'sig', 'wd': [cands] | [] | None, 'ol': {...} | None, ...};
     a field missing from the entry = no answer yet (not cached, not asked, or the request failed)."""
     s = sig(titles, authors)

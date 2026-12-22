@@ -137,13 +137,14 @@ def test_f519_library_task_does_not_stamp_history(env, monkeypatch):
     """main() with SERIES_ONLY: the library task writes a pending manual book and a normal book - only the normal one gets the stamp."""
     import abs_series
     old_ts = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat(timespec='seconds')
-    A.rw_json(A.HISTORY_FILE, {KEY: old_ts, f'{LIB}_n': old_ts})
+    A.rw_json(A.HISTORY_FILE, {KEY: old_ts, f'{LIB}_n': old_ts, f'{LIB}_same': old_ts})
     A.rw_json(A.PENDING_MANUAL_FILE, [KEY])
     for n, v in (('SERIES_ONLY', True), ('SERIES_MERGE', True), ('LIBRARY_REPORT', False), ('MISSING_SERIES', False), ('ABS_BACKUP', False),
                  ('ONLY_ITEMS', []), ('ABS_URL', 'http://fake'), ('API_TOKEN', 'x'), ('REPORT_DIR', env)):
         monkeypatch.setattr(A, n, v)
-    monkeypatch.setattr(A, 'abs_session', S([item(), item(iid='n')]))
-    monkeypatch.setattr(A, 'abs_update', lambda *a, **kw: True)
+    monkeypatch.setattr(A, 'abs_session', S([item(), item(iid='n'), item(iid='same')]))
+    # like the real one: what was sent stands in 'written' (nothing sent = nothing in it, F842)
+    monkeypatch.setattr(A, 'abs_update', lambda *a, **kw: a[1].endswith('_same') or kw['written'].update(a[3]) or True)
     monkeypatch.setattr(A, 'wait_for_abs_scan', lambda *a, **kw: None)
     monkeypatch.setattr(A, 'scan_gate', lambda *a, **kw: None)
     monkeypatch.setattr(A, 'embed_new_books', lambda: None)
@@ -151,11 +152,12 @@ def test_f519_library_task_does_not_stamp_history(env, monkeypatch):
         monkeypatch.setattr(A, n, lambda *a, **kw: None)
 
     def fake_run(cfg):
-        for k in (KEY, f'{LIB}_n'): cfg['abs_update'](k.split('_', 1)[1], k, 'T', {'genres': ['X']}, {})
+        for k in (KEY, f'{LIB}_n', f'{LIB}_same'): cfg['abs_update'](k.split('_', 1)[1], k, 'T', {'genres': ['X']}, {})
         return {'merges': 0}
     monkeypatch.setattr(abs_series, 'run', fake_run)
     A.main()
     h = A.rw_json(A.HISTORY_FILE)
     assert h[f'{LIB}_n'] != old_ts  # our library write is stamped as before
+    assert h[f'{LIB}_same'] == old_ts  # F842: nothing written = no new history time
     assert h[KEY] == old_ts, 'pending manual update got the library task history stamp'
     assert A.rw_json(A.PENDING_MANUAL_FILE) == [KEY]  # a series-only run leaves the pending file as it was

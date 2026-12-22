@@ -2760,9 +2760,21 @@ def light_novel_rule(genres):
     return [g for g in genres if not (isinstance(g, str) and genre_key(g) in FORMAT_GENRES)]
 
 
+KIDS845 = frozenset(genre_key(x) for x in ("Children's Audiobooks", "Children's Books", "Children's", 'Children'))
+
+
+def kids_litrpg845(genres):
+    """F845 (2026-12-22: Dungeon World, The Path of Ascension 3, Mark of the Crijik ... 13 audiobooks and their e-books): LitRPG is written for
+    adults - Audible's children's shelf on such a book is a wrong filing, also taken over by the e-book ("Children's Books")."""
+    k_ = lambda g: genre_key(g) if isinstance(g, str) else ''
+    if 'litrpg' not in {k_(g) for g in genres or []}: return genres
+    return [g for g in genres if k_(g) not in KIDS845]
+
+
 def genre_dups693(genres):
     """F693 (user 2026-12-15, Lonesome Dove got 'Westerns' AND 'Western'): audible.com's 'Western' is History > Europe > Western (F641) -
     next to the fiction genre 'Westerns' it is the same word twice -> 'Western' goes; alone it stays."""
+    genres = kids_litrpg845(genres)
     ks_ = {genre_key(g) for g in genres or () if isinstance(g, str)}
     if not {'western', 'westerns'} <= ks_: return list(genres or [])
     return [g for g in genres if not (isinstance(g, str) and genre_key(g) == 'western')]
@@ -4310,6 +4322,7 @@ def series_genre_fill(ctx, records):
             big_ok = k in ('fantasy', 'sciencefiction') and not have & {'fantasy', 'sciencefiction'}
             if k in MAIN_GENRES and has_main and need != 1 and not big_ok: continue
             if k in FORMAT_GENRES and 'lightnovel' in have: continue
+            if k in KIDS845 and 'litrpg' in have: continue  # F845: abs_update refuses it, the step would report it in every run
             if k == 'epic' and 'epicfantasy' in have: continue
             # F377 (parallel review round 25): the F301 / F368 rules here too - 'Historical' next to Historical Fiction was removed by the
             # cleanup and added back by this fill in every run (13 books)
@@ -6452,6 +6465,20 @@ def umbrella_series692(name):
     return bool(c_) and c_[0] == 'umbrella'
 
 
+def series_order842(new, old):
+    """F842: the series list to write when ABS has old. new itself when an entry (name or number) differs or nothing does; the same entries in another
+    order: None (ABS lists them in link order, a write changes nothing) - except the umbrella wanted last ('Star Wars' before its sub-series):
+    abs_update unlinks and links it again (F694). That only works with the sub-series in ABS's own order, so they come in that order."""
+    ent = lambda x: (str(x.get('name') or ''), str(x.get('sequence') or ''))
+    if not new or not old or not all(isinstance(x, dict) for x in [*new, *old]): return new
+    n_, o_ = [ent(x) for x in new], [ent(x) for x in old]
+    if n_ == o_ or sorted(n_) != sorted(o_): return new
+    if umbrella_series692(n_[-1][0]):
+        by_ = sorted(new, key=lambda x: (umbrella_series692(x.get('name')), o_.index(ent(x))))
+        if [ent(x) for x in by_] != o_ and not umbrella_series692(by_[0].get('name')): return by_
+    return None
+
+
 def strip_umbrella_numbers692(series):
     """F692: the series list with every umbrella series unnumbered (other series untouched; the same list object when nothing changes)."""
     if not any(isinstance(x, dict) and x.get('sequence') not in (None, '') and umbrella_series692(x.get('name')) for x in series or []): return series
@@ -6906,7 +6933,8 @@ def franchise_books692(ctx, records):
     for r, t, st, ser, notes in plans:
         tags = r['tags']
         upd = {}
-        if 'lock_series' not in tags and [(x['name'], x.get('sequence')) for x in ser] != [(x['name'], x.get('sequence')) for x in r['series']]:
+        if 'lock_series' not in tags and [(x['name'], x.get('sequence')) for x in ser] != [(x['name'], x.get('sequence')) for x in r['series']] \
+                and (ser := series_order842(ser, r['series'])) is not None:  # F842: another order alone is no change (reported in every run)
             upd['series'] = ser
         if 'lock_title' not in tags and t != r['title']: upd['title'] = t
         if not tags & {'lock_title', 'lock_subtitle'} and (st or '') != (r.get('subtitle') or ''):
@@ -6915,7 +6943,9 @@ def franchise_books692(ctx, records):
             else: upd['subtitle'] = st
         if not upd: continue
         old_ = {k: r.get(k) for k in upd}
-        if 'series' in old_ and r['id'] in orig_: old_['series'] = orig_[r['id']]  # F695: journaled from the series before the case step (as F341)
+        if 'series' in old_ and r['id'] in orig_ and sorted((x['name'], str(x.get('sequence') or '')) for x in ser) \
+                != sorted((x['name'], str(x.get('sequence') or '')) for x in orig_[r['id']]):  # F842 review: the same entries = 'no change', the unlinked series would stay off
+            old_['series'] = orig_[r['id']]  # F695: journaled from the series before the case step (as F341)
         if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], upd, old_, 'franchise692'):
             changed += 1
             logging.info(f"   🎬 FRANCHISE{' (DRY_RUN)' if dry else ''}: '{r['title']}': " + '; '.join(

@@ -18,7 +18,7 @@ A = None  # the abs_ratings module (bound by run_task)
 TWIN_SOURCE = 'ebook_twin725'
 # review 2026-12-20 (Der Krieg der Zwerge: 'book_year' 2001 of 2026-11-15, the book is from 2004): Hardcover's plain year before the
 # first-publication step (F690) is not sure enough - only Wikidata / Hardcover + Open Library / your own value, or a confirmation in the last log
-YEAR_OK_SOURCES = ('year_wikidata', 'year_hc_ol', 'year_ol697', 'manual', 'applied:', 'review')
+YEAR_OK_SOURCES = ('year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'manual', 'applied:', 'review')
 PLAN_FILES = [p for p in os.getenv('EB_PLAN_FILES', '').split(',') if p]  # optional: a distribution plan {eb_target, ab_target} (e-book copied FOR that audiobook)
 AUDIO_GENRES = {'audiobook', 'audiobooks', 'hörbuch', 'hörbücher', 'audio drama', 'hörspiel'}
 RE_TAGLINE = re.compile(r'(?i)\b(novel|novella|litrpg|gamelit|adventure|fantasy|saga|book|volume|vol|series|epic|thriller|progression|memoir|'
@@ -148,8 +148,9 @@ def ebook_updates(eb, ab, akey, journal):
     au = [{'name': a['name']} for a in ab.get('authors') or [] if a.get('name')]
     if au and [a['name'] for a in au] != [a.get('name') for a in eb.get('authors') or []]: up['authors'] = au
     se = [{'name': ebook_series_name748(s['name']), 'sequence': s.get('sequence')} for s in ab.get('series') or [] if s.get('name')]
-    if se and [(s['name'], str(s['sequence'] or '')) for s in se] != [(s.get('name'), str(s.get('sequence') or '')) for s in eb.get('series') or []]:
-        up['series'] = se
+    if se and [(s['name'], str(s['sequence'] or '')) for s in se] != [(s.get('name'), str(s.get('sequence') or '')) for s in eb.get('series') or []] \
+            and (s842_ := __import__('abs_series').series_order842(se, eb.get('series') or [])) is not None:  # F842: another order alone is no change
+        up['series'] = s842_
     g = ebook_genres752(ab.get('genres'))  # F752: the audiobook vocabulary, no audio genre
     if g and g != list(eb.get('genres') or []): up['genres'] = g
     # F755: the e-book's own title rules on the twin's title / subtitle too (same result as fields_step733: no ping-pong)
@@ -800,7 +801,7 @@ def repair_from_opf731(lid, it, dry):
           'description': o['description']}
     if o['authors']: up['authors'] = [{'name': a} for a in o['authors']]
     if o['language']: up['language'] = A.map_language(o['language']) or o['language']
-    up = {k: v for k, v in up.items() if f"lock_{k}" not in tags and v != em.get(k) and not (k == 'authors' and [x['name'] for x in v] == [x.get('name') for x in em.get('authors') or []])}
+    up = {k: v for k, v in up.items() if not _locked837(k, tags) and v != em.get(k) and not (k == 'authors' and [x['name'] for x in v] == [x.get('name') for x in em.get('authors') or []])}
     logging.warning(f"   📕 '{em.get('title')}' -> '{o['title']}': ABS showed another book's metadata - the e-book's own data (OPF) restored ({', '.join(sorted(up))})")
     if not dry and up: A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, OPF_SOURCE731)
     md = it.setdefault('media', {}).setdefault('metadata', {})
@@ -975,14 +976,16 @@ def twin_year766(em, path):
     if not tw: return None, None, ''
     akey = f"{tw[0]}_{tw[1]['id']}"; am = (tw[1].get('media') or {}).get('metadata') or {}; e_ = A.YS.cached(akey)
     if 'wd' not in e_ and 'ol' not in e_: return None, None, ''
+    e_ = A.YS.vol840(e_)  # F840: like the audiobook's own step, else the series' first year came back through its e-book
     ab = {'title': am.get('title'), 'subtitle': am.get('subtitle'), 'language': am.get('language'), 'authors': [{'name': a} for a in author_list732(am.get('authorName'))],
           'series': [{'name': n_, 'sequence': q_} for n_, q_ in A.split_series_name(am.get('seriesName'), lib_series_names732(tw[0]))] if am.get('seriesName') else []}
     if not (same_book(em, ab)[0] or folder_twin761(em, ab, (folder_ref733({'path': path}) or ('',))[0])[0]): return None, None, ''
     cmp_ = ((A.RESULTS.get(akey) or {}).get('compare') or {}).get('Jahr') or []
     ay_ = int(cmp_[1]) if len(cmp_) > 1 and str(cmp_[1] or '').isdigit() else None
     h_ = A.HC_CACHE.get(akey) or {}
-    y_, src_, why_ = A.YS.decide(e_.get('wd'), A.hc_own_year828({'year': h_.get('y'), 'year_raw': h_.get('yr')}, ay_, A.is_light_novel(am.get('genres') or [])), e_.get('ol'), ay_)
-    return (str(y_), src_, why_) if y_ and src_ in ('year_wikidata', 'year_hc_ol') else (None, None, '')
+    y_, src_, why_ = A.YS.decide(e_.get('wd'), A.hc_own_year828({'year': h_.get('y'), 'year_raw': h_.get('yr')}, ay_, A.is_light_novel(am.get('genres') or [])), e_.get('ol'), ay_,
+                                eds=A.eds840(akey, am.get('title'), am.get('genres'), am.get('language')), cur=em.get('publishedYear'))
+    return (str(y_), src_, why_) if y_ and src_ in ('year_wikidata', 'year_hc_ol', 'year_hc_ed840') else (None, None, '')
 
 
 def first_year828(eys):
@@ -1141,7 +1144,7 @@ def hc_step(lid, iid, st):
         if A.abs_update(iid, key, title, up, em, HC_SOURCE2): st['written'] = st.get('written', 0) + 1
     if year_step766(iid, key, em, tags, f_.get('path'), hc): return None
     if A.YS._STATE.get('stopped'): return 'pending'  # Wikidata blocks (429): the year waits for a later run
-    A.year690(iid, key, title, dict(em), tags, A.year690_titles(title, title.split(':')[0].strip()), authors, None, hc.get('year'), True,
+    A.year690(iid, key, title, dict(em), tags, A.year690_titles(title, title.split(':')[0].strip()), authors, None, hc.get('year'), True, contributions=hc.get('contributions') or [],
               hc_weak=A.hc_weak697(hc, em.get('language')))
     return None
 
@@ -1649,34 +1652,162 @@ def _plain803(f, v):
     return re.sub(r'\s+', ' ', __import__('html').unescape(re.sub(r'<[^>]+>', ' ', s))).strip() if f == 'description' else s.strip()
 
 
+_API837 = {'authorName': 'authors', 'seriesName': 'series'}  # listing field -> field of the change journal / the ABS API
+_BACK837 = {v: k for k, v in _API837.items()}
+
+
+def _list837(f, v):
+    """An 'authors' / 'series' value of the journal in the form of the ABS listing (A.listing_value folds the case)."""
+    if isinstance(v, str) or not v: return v or ''
+    return ', '.join(str(x.get('name')) + (f" #{x.get('sequence')}" if f == 'series' and x.get('sequence') not in (None, '') else '') for x in v if isinstance(x, dict) and x.get('name'))
+
+
+def _locked837(f, tags):
+    """The field (listing or API name) is locked by one of the book's (expanded) lock tags - the year's lock is called 'lock_year'."""
+    f = _API837.get(f, f)
+    return bool(({f'lock_{f}', 'lock_all'} | {'publishedYear': {'lock_year'}, 'subtitle': {'lock_title'}}.get(f, set())) & set(tags))
+
+
+def _junk837(f, e, good):
+    """The write only emptied junk of the file ('0101' as the year) that stood over the good value for a moment - no decision against the good value."""
+    v = lambda x: _plain803(_BACK837.get(f, f), _list837(f, x) if f in ('authors', 'series') else x)
+    return not e.get('new') and bool(e.get('old')) and e.get('source') != OPF_SOURCE731 and bool(good) and v(e['old']) != v(good)
+
+
+def tool_values837(since, kept=None):
+    """F837: {(item key, listing field): (value in the listing's form, value for the API)} - the tool's last real write of a field after the
+    book's kept state was taken. since: {item key: ISO time}; kept: {item key: kept metadata}. Undone writes do not count."""
+    out = {}
+    if not since: return out
+    undone, oldest = A._undone_ids(), min(since.values())
+    try: f = open(A.CHANGES_FILE, encoding='utf-8', errors='replace')
+    except OSError: return out
+    with f:
+        for line in f:
+            t_ = re.search(r'"ts": "([^"]+)"', line)
+            if not t_ or t_.group(1) < oldest: continue
+            try: e = json.loads(line)
+            except ValueError: continue
+            if not isinstance(e, dict) or e.get('dry_run') or e.get('ts', '') < since.get(e.get('key'), '~'): continue
+            f_ = _BACK837.get(e.get('field'), e.get('field'))
+            if f_ not in _F803 or f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in undone: continue
+            if 'undo' in str(e.get('source') or ''): out.pop((e['key'], f_), None); continue
+            if _junk837(e['field'], e, out[(e['key'], f_)][0] if (e['key'], f_) in out else ((kept or {}).get(e['key']) or {}).get(f_)): continue
+            v = e.get('new')
+            out[(e['key'], f_)] = (_list837(e['field'], v) if f_ in _API837 else v, v)
+    return out
+
+
 def snapshot803(lid, its, state, dry, st, restore=True):
     """F803 (night to 2026-12-22): the Unraid mover moved 681 e-books from the cache to the array; ABS took the moved files for changed ones and
     read their metadata again - language 'eng', the file's genres / year / title over the cleaned values, 471 books at once. The state of every
     e-book is kept after each run; same path and same size but another ctime = the same file, only moved: the kept values are written back and
-    the book is not due again (no Hardcover request). A file of another size is a new file: nothing is restored."""
+    the book is not due again (no Hardcover request). A file of another size is a new file: nothing is restored.
+    F837 (2026-12-22: 802 files moved WHILE a run worked; the next run wrote the state from before that run over its results - 131 good values of
+    genres, authors, series, years lost): what the tool itself wrote after the kept state always counts more than the kept state."""
     f_ = os.path.join(A.SCRIPT_DIR, SNAP803); snap = A.rw_json(f_, track=False) or {}; n = 0
     if not isinstance(snap, dict): snap = {}
+    now_ = time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(time.time() - 60))  # the listing was read a little earlier
+    gone_ = lambda it, o: o and o.get('p') == it.get('path') and o.get('s') == it.get('size') and o.get('c') != it.get('ctimeMs')
+    moved_ = {k: o for it in its for k in [f"{lid}_{it['id']}"] for o in [snap.get(k)] if gone_(it, o)} if restore else {}
+    own = tool_values837({k: o.get('t') or '' for k, o in moved_.items()}, {k: o.get('m') or {} for k, o in moved_.items()})
     for it in its:
         key = f"{lid}_{it['id']}"; m = (it.get('media') or {}).get('metadata') or {}; old = snap.get(key)
         cur = {f: m.get(f) for f in _F803}
-        if old and old.get('p') == it.get('path') and old.get('s') == it.get('size') and old.get('c') != it.get('ctimeMs'):
+        if gone_(it, old):
             if not restore: continue  # moved while the run was working: the next run's start writes it back
-            want = {f: v for f, v in (old.get('m') or {}).items() if f in _F803 and _plain803(f, v) != _plain803(f, cur.get(f))}
+            keep = {f: v for f, v in (old.get('m') or {}).items() if f in _F803}; api = {}
+            tags_ = __import__('abs_series').expand_locks({t.strip() for t in (it.get('media') or {}).get('tags') or [] if isinstance(t, str)})
+            for f in _F803:
+                if (key, f) not in own: continue
+                if _locked837(f, tags_): keep.pop(f, None); continue  # locked after the tool's write: what stands there is your value
+                lv, av = own[(key, f)]
+                if old.get('t'): keep[f] = lv; api[f] = av
+                elif _plain803(f, lv) == _plain803(f, cur.get(f)): keep.pop(f, None)  # a state without its time (before F837): only never over the tool's value
+            want = {f: v for f, v in keep.items() if _plain803(f, v) != _plain803(f, cur.get(f))}
             if want:
                 up = {f: v if v is not None else ([] if f == 'genres' else '') for f, v in want.items() if f not in ('authorName', 'seriesName')}
-                if want.get('authorName'): up['authors'] = [{'name': a} for a in str(want['authorName']).split(', ') if a]
-                if 'seriesName' in want: up['series'] = [{'name': n_, 'sequence': q_ or None} for n_, q_ in A.split_series_name(want['seriesName'] or '', lib_series_names732(lid))]
+                if want.get('authorName'): up['authors'] = api.get('authorName') or [{'name': a} for a in str(want['authorName']).split(', ') if a]
+                if 'seriesName' in want and 'seriesName' in api: up['series'] = api['seriesName'] or []
+                elif 'seriesName' in want: up['series'] = [{'name': n_, 'sequence': q_ or None} for n_, q_ in A.split_series_name(want['seriesName'] or '', lib_series_names732(lid))]
                 if dry or not up: n += bool(up); continue
                 try: ok_ = A.abs_update(it['id'], key, m.get('title'), up, full(it['id'])['media']['metadata'], 'ebook_moved803')
                 except Exception as e: logging.warning(f"   📕 '{m.get('title')}': values not written back after the move ({type(e).__name__}: {e}) - again next run"); continue
                 if not ok_: continue
                 n += 1; m.update(want); cur.update(want)
             if (state.get(it['id']) or {}).get('t'): state[it['id']]['t'] = int(time.time() * 1000) + 5000; st['moved'] = st.get('moved', 0) + 1
-        snap[key] = {'c': it.get('ctimeMs'), 's': it.get('size'), 'p': it.get('path'), 'm': cur}
+        snap[key] = {'c': it.get('ctimeMs'), 's': it.get('size'), 'p': it.get('path'), 'm': cur, 't': now_}
     ids = {f"{lid}_{i['id']}" for i in its}
     if its: snap = {k: v for k, v in snap.items() if not k.startswith(lid + '_') or k in ids}
     if n: st['moved_restored'] = st.get('moved_restored', 0) + n; logging.info(f"   📕 {n} e-books were only moved on the disk (ABS had read their files again): values written back")
     if not dry and not A.DRY_RUN: A.rw_json(f_, snap)
+
+
+FIX837 = 'ebook_fix837.json'  # marker: the one repair of 2026-12-22 is done
+
+
+def plan837(lines, by_id):
+    """F837, once: (a) a value the tool had set, overwritten by 'ebook_moved803' with the older state, and still standing like that -> the tool's
+    value (a description: its text, the ratings of both; a year of which the tool had only removed file junk stays); (b) a Goodreads rating that went with the text through 'ebook_moved803' / the false swap repair (F738) of the same book -> back into
+    the block, and what that false repair emptied and nothing filled since. lines: journal entries in order; by_id: {item id: metadata}. -> {item id: {field: value}}; field 'gr' = the Goodreads lines."""
+    last, a_, gr, out = {}, {}, {}, {}
+    val = lambda f, v: _list837(f, v) if f in ('authors', 'series') else _plain803(f, A.RE_RATING_BLOCK.sub('', str(v or '')) if f == 'description' else v)
+    for e in lines:
+        k, f, src = e.get('item'), e.get('field'), str(e.get('source') or '')
+        if k not in by_id or e.get('dry_run'): continue
+        w = last.get((k, f))
+        if src == 'ebook_moved803' and f != 'title' and w and val(f, w.get('new')) == val(f, e.get('old')) and not _junk837(f, w, e.get('new')):
+            if not (f == 'series' and [clean_series818(x.get('name')) for x in e.get('old') or []] == [x.get('name') for x in e.get('new') or []]): a_[(k, f)] = (e.get('old'), e.get('new'))
+        elif f == 'description' and (k, f) in a_ and val(f, e.get('new')) == val(f, a_[(k, f)][1]): pass  # only the ratings changed
+        elif f == 'genres' and src == 'ebook_genres825' and (k, f) in a_ and set(e.get('new') or []) < set(a_[(k, f)][0] or []): a_[(k, f)] = (a_[(k, f)][0], e.get('new'))  # refilled with fewer genres than the tool's own list
+        else: a_.pop((k, f), None)
+        if f == 'title' and src == OPF_SOURCE731: gr.setdefault(k, {})['same'] = same_title837(e.get('old'), e.get('new'))
+        if f == 'description':
+            g_ = A.parse_rating_block(e.get('old') or '').get('Goodreads'); n_ = 'Goodreads' in A.parse_rating_block(e.get('new') or '')
+            if src == 'goodreads779' or n_: gr.pop(k, None) if src == 'goodreads779' else gr.get(k, {}).pop('g', None)
+            elif g_ and src in ('ebook_moved803', OPF_SOURCE731): gr.setdefault(k, {}).update(g=g_, src=src)
+        last[(k, f)] = e
+    for (k, f), (o, n) in a_.items():
+        if f == 'genres' and not o or f == 'description' and (not val(f, o) or val(f, o) == val(f, n)): continue  # emptied only for the next step to fill / only the ratings differ
+        m = by_id[k]; c = m.get({'authors': 'authorName', 'series': 'seriesName'}.get(f, f))
+        if val(f, n) == (c or '') if f in ('authors', 'series') else val(f, n) == val(f, c): out.setdefault(k, {})[f] = o if o is not None else ([] if f in ('genres', 'series') else '')
+    for (k, f), e in last.items():  # emptied by the false swap repair and not filled again since (3 books without text and ISBN)
+        if e.get('source') != OPF_SOURCE731 or f == 'title' or not gr.get(k, {}).get('same') or not val(f, e.get('old')) or val(f, e.get('new')): continue
+        if not val(f, by_id[k].get({'authors': 'authorName', 'series': 'seriesName'}.get(f, f))): out.setdefault(k, {})[f] = e['old']
+    for k, g in gr.items():
+        if g.get('g') and (g['src'] == 'ebook_moved803' or g.get('same')) and 'Goodreads' not in A.parse_rating_block(by_id[k].get('description') or ''): out.setdefault(k, {})['gr'] = g['g']
+    return out
+
+
+def repair837(all_, dry, st):
+    f_ = os.path.join(A.SCRIPT_DIR, FIX837)
+    if os.path.exists(f_): return
+    lines = []
+    with open(A.CHANGES_FILE, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            t_ = re.search(r'"ts": "([^"]+)"', line)
+            if not t_ or t_.group(1) < '2026-12-19': continue
+            try: e = json.loads(line)
+            except ValueError: continue
+            if isinstance(e, dict) and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in A._undone_ids(): lines.append(e)
+    lid_ = {i['id']: (l, i) for l, i in all_}; ok_ = True
+    for k, up in plan837(lines, {i: x[1]['media']['metadata'] for i, x in lid_.items()}).items():
+        l, it = lid_[k]
+        try:
+            fm = full(k)['media']; em = fm['metadata']; up = dict(up); g_ = up.pop('gr', None)
+            tags = __import__('abs_series').expand_locks({t.strip() for t in fm.get('tags') or [] if isinstance(t, str)})
+            if g_ or 'description' in up:
+                d_ = up.get('description') or em.get('description') or ''; r_ = {**A.parse_rating_block(d_), **A.parse_rating_block(em.get('description') or '')}
+                up['description'] = A.build_description(d_, {}, dict(r_, Goodreads=g_) if g_ else r_)
+            up = {f: v for f, v in up.items() if not _locked837(f, tags)}; w_ = {}
+            if up and not dry:
+                if not A.abs_update(k, f"{l}_{k}", em.get('title'), up, em, 'ebook_fix837', written=w_):
+                    ok_ = ok_ and bool(w_.get('_undone')); continue  # not taken by ABS: again next run (undone by you: never)
+                for f, v in up.items(): it['media']['metadata'][{'authors': 'authorName', 'series': 'seriesName'}.get(f, f)] = _list837(f, v) if f in ('authors', 'series') else v
+            st['fixed837'] = st.get('fixed837', 0) + bool(up)
+        except Exception as e: ok_ = False; logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': values not put back ({type(e).__name__}: {e}) - again next run")
+    if st.get('fixed837'): logging.info(f"   📕 {st['fixed837']} e-books: values lost to an older kept state put back")
+    if ok_ and not dry and not A.DRY_RUN: A.rw_json(f_, {'done': time.strftime('%Y-%m-%d %H:%M'), 'n': st.get('fixed837', 0)})
 
 
 def sure812(em, am, folder=False):
@@ -1775,6 +1906,13 @@ def save_review755(all_, complete):
 JUNK_GENRES812 = {'audiobook', 'audiobooks', 'hörbuch', 'hörbücher', 'horbuch', 'horbucher', 'general', 'unknown', 'other', 'speech', 'spokenword', 'nonfiction', 'fiction', 'books', 'ebook'}
 
 
+def veto_due840(lid, it):
+    """F840: the shown year is Wikidata's short story / late edition against Hardcover's clear main year (Ender's Game 1977): asked again, once."""
+    m = (it.get('media') or {}).get('metadata') or {}; y = str(m.get('publishedYear') or ''); key = f"{lid}_{it['id']}"
+    if not y.isdigit() or A.YS.wd_year(A.YS.vol840(A.YS.cached(key)).get('wd'))[0] != int(y): return False
+    return bool(A.YS.veto840(int(y), A.eds840(key, m.get('title'), m.get('genres'), m.get('language'), []), (A.YS.cached(key).get('ol') or {}).get('y')))
+
+
 def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False, force_all=False, new_only=False):
     """F729: the e-book libraries after the normal run. State {item id: {'t': ms, 'yp': year pending}}: a book is due when it is new,
     changed in ABS since (updatedAt), its year waits, or it is older than refresh_days. -> stats dict."""
@@ -1794,13 +1932,17 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             # skipped by an older check, or processed BEFORE the folder check existed (2026-12-20: The Hobbit 'Season of Storms' stayed
             # 'done' from the bulk pass): the OPF repair (F731) tries once
             mm_old_ = s_.get('mm') != MM_VERSION and (s_.get('mm') or folder_mismatch(it))
+            y840_ = not s_.get('y840') and veto_due840(lid, it)
             hc_old_ = s_.get('hv') != HC_VERSION740 and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id')  # F740: no Hardcover match yet - once more
             if new_only:  # F744 quick mode: only books never processed
                 if not s_: due.append((lid, it))
                 continue
-            if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or hc_old_ or now - s_.get('t', 0) > refresh_days * 86400000:
+            if force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or s_.get('yp') or mm_old_ or hc_old_ or y840_ or now - s_.get('t', 0) > refresh_days * 86400000:
                 due.append((lid, it))
     if st.get('moved') and not dry: A.rw_json(state_file, state)  # F803
+    if not new_only and listed == set(lib_ids):
+        try: repair837(all_, dry, st)
+        except Exception as e: logging.warning(f"   📕 Repair F837 failed ({type(e).__name__}: {e})")
     open803 = {it['id'] for _, it in due}
     audio, by_title = {}, {}
     for alid in A.LIBRARY_IDS:
@@ -1956,7 +2098,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     stop799 = False; _YIELD799.update(t=0.0, hit=False)
     for n, (lid, it) in enumerate(due, 1):
         if n > 1 and n % 10 == 1: logging.info(f"📕 E-books: {n - 1}/{len(due)} done")  # F805: the web UI's bar
-        if not new_only and n > 10 and audio_waiting799():
+        if not new_only and n > 40 and audio_waiting799():  # 40 = about 8 min (10: 2,384 due e-books got 10 per run while the chain imported)
             logging.info(f"📕 E-books: new audiobooks are waiting - the other {len(due) - n + 1} e-books follow next run"); stop799 = True; break
         if A.HARDCOVER_ENABLED and (state.get(it['id']) or {}).get('t') and A.hc_backlog_used():
             logging.info(f"📕 E-books: {A.hc_usage_today()} of {A.HC_DAILY_LIMIT} Hardcover requests used today, the rest is for new books - the other {len(due) - n + 1} follow tomorrow"); break
@@ -1973,7 +2115,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 skipped: {mm_} - ABS shows another book's metadata (rescan the item in ABS)")
             review758(f"{lid}_{it['id']}", 'folder', f"{mm_} - nothing taken until it fits", it['media']['metadata'].get('title'))
             st['folder_mismatch'] = st.get('folder_mismatch', 0) + 1
-            if not dry: state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'mm': MM_VERSION}
+            if not dry: state[it['id']] = {'t': int(time.time() * 1000) + 5000, 'mm': MM_VERSION, 'y840': 1}
             continue
         try: hidden_swap738(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': OPF check failed ({type(e).__name__}: {e})")
@@ -2000,7 +2142,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1; closed803.add(it['id'])
         if not dry:
-            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
+            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'y840': 1, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
             if n % 25 == 0:
                 # F759 (2026-12-21: 160 e-books matched in runs that were stopped by a deploy lost their cache entry - the state said 'done'
@@ -3575,6 +3717,21 @@ def gr_ebook_step735(key):
 # Throne of Glass Novella'): a swap the word check of folder_mismatch cannot see because the other book's title shares words with the
 # folder. Prefilter on the listing, then the file's OWN OPF decides: when the OPF title is the folder's book and not the ABS title, the
 # F731 repair takes the OPF's data. (Same OPF title as ABS = the file itself is another book or a title variant: never touched here.)
+def same_title837(t, ot, series=()):
+    """F837 (2026-12-22: 'The Ascension' <-> 'Mark of the Crijik 5: The Ascension: A LitRPG Adventure' swapped in every run, 9 books, and lost their
+    Goodreads rating each time): one title is a whole part of the other one between ':' / ' - ' = the same book, no swap. Words in brackets
+    ('Sunrise on the Reaping (The Hunger Games)'), a name in series ('Chapterhouse: Dune') and a bare 'Volume 3' name no book."""
+    k = lambda x: fold(re.sub(r"['’‘`]", '', str(x or '')))
+    split = lambda x: [k(p_) for p_ in re.split(r'\s*:\s*|\s+[-–—]\s+', re.sub(r'\s*[(\[][^()\[\]]*[)\]]', '', str(x or '')))]
+    no_ = {k(x) for x in series} | {''}
+    a, b = k(t), k(ot)
+    if not a or not b: return False
+    if a == b: return True
+    # the FIRST part alone is often only the series ('Mistborn' in 'Mistborn: The Final Empire') - it does not make two volumes one book
+    in_ = lambda x, y: x in split(y)[1:] and x != split(y)[0] and x not in no_ and not re.fullmatch(r'(?:vol|volume|book|part|band|teil|buch) ?(?:\d+|[ivx]+|one|two|three)?', x)
+    return in_(a, ot) or in_(b, t)
+
+
 def hidden738(it):
     m = (it.get('media') or {}).get('metadata') or {}; t = m.get('title') or ''; ref = folder_ref733(it)
     if not ref or not t or folder_mismatch(it): return False
@@ -3589,6 +3746,8 @@ def hidden_swap738(lid, it, dry, st):
     o = parse_opf731(read_opf731(it['id'])); ot = o.get('title') or ''
     if not ot or fold(ot) == fold(t) or _words(ot) == _words(t) or core_title(ot) == core_title(t): return False
     if fold(t).startswith(fold(ot)) or fold(t).endswith(fold(ot)): return False  # 'Star Wars: Thrawn' = OPF 'Thrawn'
+    au_ = ((it['media']['metadata']).get('authorName') or '').split(', ')  # the same words by another author ('Awakening') = another book
+    if same_title837(t, ot, [x['name'] for x in o.get('series') or []]) and (not o.get('authors') or not any(au_) or any(same_author761(x, y) for x in o['authors'] for y in au_)): return False
     if not (core_title(ot) == core_title(ref[1]) or _words(ref[1]) <= _words(ot) or _words(ot) <= _words(ref[1])): return False
     ok_ = repair_from_opf731(lid, it, dry)
     if ok_: st['hidden_swap'] = st.get('hidden_swap', 0) + 1
@@ -4373,6 +4532,8 @@ def ebook_genres752(genres, fallback=()):
             if c_ and (gk_(c_) in known or gk_(re.sub(r'(?i)\bbooks\b', 'Audiobooks', c_)) in known) and not RE_GENRE_JUNK752.search(c_):
                 pick = re.sub(r'(?i)\baudio\s*books?\b|\bhörbücher\b', 'Books', _AUDIO_GENRE_NAMES755.get(gk_(c_), c_)); break  # "Children's Audiobooks" -> "Children's Books"; F755: the audiobook library's spelling
         if pick and gk_(pick) not in keys: out.append(pick); keys.add(gk_(pick))
+    from abs_series import kids_litrpg845
+    out = kids_litrpg845(out)  # F845
     return out[:A.GENRE_MAX] if A.GENRE_MAX else out
 
 
