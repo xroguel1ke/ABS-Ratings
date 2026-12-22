@@ -5359,6 +5359,7 @@ def clean_series_label_subtitle(sub, series, lang=None):
     an English book a subtitle in another language ('La révolte' on Mockingjay)."""
     if not sub: return sub
     series = edition_free_series599(series)  # F599: 'Harry Potter 1' on 'Harry Potter - Gesprochen von Rufus Beck' #1
+    if (s818_ := RE_SHOP_NOTE818.sub('', sub).strip()) and s818_ != sub and clean_series_label_subtitle(s818_, series, lang) == '': return ''  # F818 review: 'A Jack Ryan Novel (chronological order), Book 16' on Jack Ryan
     if _subtitle_label(sub, series): return ''
     if range_label577(sub, series): return ''  # F577: 'Legend of the Arch Magus, Book 11-12' on #11-12
     if own_range_label608(sub, series): return ''  # F608: 'Die Chroniken von Waldsee Trilogie 1-3' on the series without a number
@@ -6951,6 +6952,11 @@ def run(ctx):
                     if (dec_now.get(merge_id('series', lib_, mem_, tgt_)) or {}).get('action') == 'undone' or \
                             (cur_al is not None and mem_ not in (cur_al.get(lib_) or {}) and mem_ not in (ctx.get('aliases_added') or set())):
                         m_.pop(mem_, None)
+            # F818 review: aliases another process (the e-book pass renames series) added since this run started were dropped by writing the start copy
+            for lib_, m_ in (cur_al or {}).items():
+                tgts_ = set((ctx['aliases'].get(lib_) or {}).values())
+                for mem_, tgt_ in (m_ or {}).items():
+                    if mem_ not in tgts_ and (dec_now.get(merge_id('series', lib_, mem_, tgt_)) or {}).get('action') != 'undone': ctx['aliases'].setdefault(lib_, {}).setdefault(mem_, tgt_)
             try:
                 _write_atomic(ctx['aliases_file'], json.dumps(ctx['aliases'], indent=2, ensure_ascii=False))
             except OSError as e: logging.error(f"   Could not write series aliases: {e}")
@@ -7204,7 +7210,13 @@ def apply_spellings790(updates, m):
 _KIND810 = {'the', 'a', 'an', 'der', 'die', 'das', 'series', 'serie', 'saga', 'reihe', 'zyklus', 'cycle', 'trilogy', 'trilogie'}
 
 
+RE_SHOP_NOTE818 = re.compile(r'(?i)\s*[(\[](?:(?:in-world )?(?:chronological|publication|published|reading)(?: order)?|formerly [^()\[\]]*)[)\]]')
+
+
 def _ser_key810(s):
+    # F818 review: the series is called 'Hercule Poirot' now - Audible's 'A Hercule Poirot Mystery', 'Last Kingdom (formerly Saxon Tales)' is still its label
+    s = RE_SHOP_NOTE818.sub('', str(s or '')).strip()
+    if m := re.fullmatch(r'(?i)an?\s+(\S.*\S)\s+(?:novel|mystery|thriller)s?', s): s = m.group(1)
     return ' '.join(w for w in re.findall(r"[^\W_]+", re.sub(r"['’`]", '', str(s or '')).lower()) if w not in _KIND810)
 
 
@@ -7215,34 +7227,65 @@ def label_sub810(sub, series):
     return bool(m) and _ser_key810(m.group(1)) in {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict)} - {''}
 
 
-def own_title810(title, series, lang=None):
+# F810 review: what is left after the cut must be a title - not 'Book One', 'Box Set 2', 'The Complete Collection', 'Silber Edition 12', 'III'
+_BARE810 = set('book band buch teil volume vol part folge episode staffel season nr no omnibus box boxset boxed set sets bundle collection collected complete sammelband edition silber '
+               'gesamtausgabe gesamt komplett trilogy trilogie series serie saga reihe zyklus prequel sequel novella novel roman thriller krimi story stories short hörbuch hörspiel audiobook '
+               'unabridged ungekürzt abridged the a an der die das des of and und one two three four five six seven eight nine ten eins zwei drei vier fünf sechs sieben acht neun zehn '
+               'definitive ultimate essential best first second third fourth fifth erster erste zweiter zweite dritter dritte vierter vierte i ii iii iv v vi vii viii ix x xi xii'.split())
+RE_TAG810 = re.compile(r"(?i)^(?:an?|ein|eine|the|der|die|das)\s.*\b(?:novel|novella|roman|thriller|krimi|litrpg|gamelit|isekai|romance|romantasy|fantasy|adventure|abenteuer|cultivation|progression|saga|series|reihe|fall)s?$")
+# a franchise in front of its own sub-series is no title: 'Star Wars: Thrawn' (series Thrawn), 'Doctor Who: Time Lord Victorious'
+_FRANCH810 = {'star wars', 'star trek', 'doctor who', 'warhammer', 'warhammer 40000', 'warhammer 40k', 'warhammer 40 000', 'halo', 'marvel', 'dc', 'minecraft', 'dungeons dragons', 'dungeons and dragons',
+              'forgotten realms', 'dragonlance', 'warcraft', 'world of warcraft', 'diablo', 'starcraft', 'mass effect', 'assassins creed', 'dragon age', 'the witcher', 'witcher', 'magic gathering',
+              'battletech', 'shadowrun', 'pathfinder', 'stargate', 'sherlock holmes', 'discworld', 'scheibenwelt', 'cosmere', 'perry rhodan', 'mechwarrior', 'resident evil', 'battlestar galactica'}
+
+
+def _real_title810(x):
+    """The rest of a cut title is a title of its own."""
+    return len(re.findall(r'[^\W\d_]', x)) >= 3 and not RE_TAG810.match(x) and not marketing_subtitle(x) \
+        and any(not w.isdigit() and w not in _BARE810 for w in re.findall(r"[^\W_]+", x.lower()))
+
+
+def own_title810(title, series, lang=None, aud_title=None):
     """F810 (new imports 2026-12-22, user: 'bad titles'): the own series name in front of or behind the title goes - 'Die Phileasson-Saga - Nordwärts'
     (series Phileasson), 'Invincible: The Lost Fleet', 'The Fourth Realm: The Ten Realms, Book 4'; a small article at the start is written
-    large ('the Bacta War'). -> the new title or None."""
-    t0 = t = re.sub(r'\s+', ' ', str(title or '')).strip()
+    large ('the Bacta War'). Not when the rest is no title: a continued sentence ('Die drei ??? - und der Super-Papagei'), a tagline ('Phantasm -
+    An Isekai LitRPG'), a bare label, or when Audible's title IS the part that would go. -> the new title or None."""
+    t0 = t = re.sub(r'\s+', ' ', str(title or '')).strip(); ak = _ser_key810(aud_title)
     names = {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict)} - {''}
     nums = {str(s_.get('sequence') or '').strip() for s_ in series or [] if isinstance(s_, dict)} - {''}
-    if names and (m := re.match(r'^(.{3,60}?)\s+[-–—]\s+(\S.*)$', t)) and _ser_key810(m.group(1)) in names:
+    if names and (m := re.match(r'^(.{3,60}?)\s+[-–—]\s+(\S.*)$', t)) and _ser_key810(m.group(1)) in names and _ser_key810(m.group(1)) != ak:
         r_ = m.group(2).strip()
-        if len(re.findall(r'[^\W\d_]', r_)) >= 3 and _ser_key810(r_) not in names and not re.match(r'(?i)^(?:book|band|buch|teil|volume|vol|part|folge|episode|staffel)\b', r_): t = r_
+        if _real_title810(r_) and not r_[0].islower() and _ser_key810(r_) not in names and not re.match(r'(?i)^(?:book|band|buch|teil|volume|vol|part|folge|episode|staffel)\b\.?\s*[#\d]', r_): t = r_
     if names and ':' in t:
         h_, _, r_ = t.partition(':'); h_, r_ = h_.strip(), r_.strip(); m = re.fullmatch(r'(?i)(.+?),?\s+(?:book|band|buch|teil|volume|vol\.?)\s+#?(\d+(?:\.\d+)?)', r_)
-        ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names
-        if ok_ and len(re.findall(r'[^\W\d_]', h_)) >= 3 and _ser_key810(h_) not in names: t = h_
+        ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names and nums != {'1'}  # ('Nova Terra: Titan' #1 of 'The Titan': the series has the first book's name)
+        if ok_ and _real_title810(h_) and _ser_key810(h_) not in names | {_ser_key810(x) for x in _FRANCH810}: t = h_
     if lang == 'English' and re.match(r'(?:the|a|an) [A-Z]', t): t = t[0].upper() + t[1:]
     return t if t != t0 else None
 
 
-def folder_name810(title, subtitle, path):
+def folder_name810(title, subtitle, path, series=()):
     """F810 (rule of the import chain): a recording without an Audible number has the folder's title - the file tag names the subtitle ('The First
     and Last Days of the War on Drugs' for 'Chasing the Scream') or a shelf mark ('X-Wing 09: Starfighters Of Adumar'). -> (title, subtitle
-    or None = unchanged) or None. A folder name with '_' (a character the file system lacks) is never copied."""
-    f = re.sub(r'\s*\{[^{}]*\}\s*$', '', str(path or '').rstrip('/').split('/')[-1]); f = re.sub(r'^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\s+-\s+', '', f).strip()
-    n_ = lambda x: re.sub(r'[\W_]+', '', re.sub(r'^(?:the|a|an|der|die|das)\s+', '', str(x or '').lower()))
-    t = re.sub(r'\s+', ' ', str(title or '')).strip()
-    if len(f) < 2 or '_' in f or ' - ' in f or not n_(f) or n_(f) == n_(t): return None
-    if ':' in t and n_(t.partition(':')[0]) == n_(f): return t.partition(':')[0].strip(), (t.partition(':')[2].strip() if not str(subtitle or '').strip() else None)
-    if n_(f).startswith(n_(t)) and len(n_(t)) >= 4: return None
+    or None = unchanged) or None. Never copied (all of these exist as folder names in the library): a name with '_' (a character the file system
+    lacks), brackets or a file extension, only the series name with or without a number ('Mistborn', 'Chrysalis 6'), a tagline ('A Humorous
+    Romantic Fantasy'), another spelling of the title we have ('The Armour of Light', no accents); a volume number in the title is never lost."""
+    nfc = lambda x: re.sub(r'\s+', ' ', unicodedata.normalize('NFC', str(x or ''))).strip()
+    f = re.sub(r'\s*\{[^{}]*\}\s*$', '', nfc(str(path or '').rstrip('/').split('/')[-1])); f = re.sub(r'^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\s+-\s+', '', f).strip()
+    n_ = lambda x: re.sub(r'[\W_]+', '', re.sub(r'^(?:the|a|an|der|die|das)\s+', '', re.sub(r'\s*&\s*', ' and ', ''.join(c for c in unicodedata.normalize('NFKD', str(x or '')) if not unicodedata.combining(c)).lower())))
+    t = nfc(title); nf, nt = n_(f), n_(t)
+    if len(f) < 2 or '_' in f or ' - ' in f or re.search(r'[\[\](){}]|\.(?:m4b|m4a|mp3|mp4|flac|ogg|opus|aac)$', f, re.I) or not nf or nf == nt: return None
+    if f.islower() and not t.islower() or not (f.isdigit() or _real_title810(f)): return None
+    bare = _ser_key810(re.sub(r'(?i)[\s,:-]*(?:(?:book|band|buch|teil|volume|vol\.?|part)\s*)?#?(?:\d+(?:\.\d+)?|[ivx]+)$', '', f))
+    if {_ser_key810(f), bare} & ({_ser_key810(p_) for s_ in series or [] if isinstance(s_, dict) for p_ in (s_.get('name'), str(s_.get('name') or '').split(':')[-1])} - {''}): return None
+    vol = lambda x: set(re.findall(r'(?i)\b(?:book|band|buch|teil|volume|vol\.?|part)\s*#?(\d+|[ivx]+)\b', x))
+    if ':' in t and n_(t.partition(':')[0]) == nf:
+        head, tail = (x.strip() for x in t.partition(':')[::2])
+        if vol(tail) or nfc(subtitle) and n_(subtitle) != n_(tail): return None  # (an own label ': The Ten Realms, Book 4' is own_title810's)
+        return head, (tail if not nfc(subtitle) and _ser_key810(tail) not in {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict)} else None)
+    if nf.startswith(nt) and len(nt) >= 4 or nt.startswith(nf) or nf.endswith(nt): return None
+    if nt.endswith(nf): return (f, None) if re.search(r'(?:\d|[:–—-])\s*(?:(?:the|a|an|der|die|das)\s+)?$', t[:max(0, len(t) - len(f))], re.I) else None
+    if vol(t) - vol(f) or difflib.SequenceMatcher(None, nf, nt).ratio() >= 0.8: return None
     return f, None
 
 

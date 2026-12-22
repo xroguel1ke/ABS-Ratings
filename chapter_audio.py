@@ -195,10 +195,12 @@ def split_silences807(path, dur, n=None):
         if p.returncode != 0: raise OSError(f'part {i + 1}: ffmpeg exit {p.returncode}')
         got = parse_silences(p.stderr.decode('utf-8', errors='replace').splitlines())
         if a and got and got[0][0] < 0.05 and got[0][1] > 30.0: raise OSError(f'part {i + 1}: a pause over the overlap')
-        return [(x + a, y + a) for x, y in got if edge[i] <= y + a < edge[i + 1]]
+        out_ = [(x + a, y + a) for x, y in got if edge[i] <= y + a < edge[i + 1]]
+        if not out_: raise OSError(f'part {i + 1}: no pause in {(min(edge[i + 1], dur) - edge[i]) / 60:.0f} min')  # 10+ min of speech without one: a failed seek (exit 0) looks the same
+        return out_
     try:
         with ThreadPoolExecutor(n) as ex: return sorted(x for p in ex.map(part, range(n)) for x in p)
-    except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+    except (subprocess.TimeoutExpired, OSError, ValueError, RuntimeError) as e:  # RuntimeError: no new thread
         logging.info(f"        ℹ️ Pause analysis in parts not possible for {os.path.basename(str(path))} ({e}) - the whole file is read"); return None
 
 

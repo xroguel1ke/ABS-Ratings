@@ -780,7 +780,7 @@ def test_f755_description_candidates_complete(monkeypatch):
     assert not E.desc_complete755('<p>Paperback, 384 pages Published 2021 ' + plot + '</p>')
     assert not E.desc_complete755('<p>' + plot + 'It was alive!These words.Then more.</p>')
     nd, _, rev = E.desc_choice755(cur, 'English', opf='<p>A tagline only about the frozen kingdom and the queen that is lost in the snow and wind.</p>')
-    assert nd is None and rev                                                                # a tagline is no replacement for the plot
+    assert nd and "tagline" not in nd and nd.count("The old woman tells") == 6 and "much more plot follows" in nd and "Narrated by" not in nd and not rev  # a tagline is no replacement for the plot; F820: only the narrator sentence goes
     assert E.audio_free755('<p>Gnat changed class to Listener and fought on.</p>')            # in-game class, no audio
     assert not E.audio_free755('<p>Now available on Kindle and Audible!</p>')
     assert not E.audio_free755('<p>© Derek Kunsken (P) Penguin Audio 2021</p>')

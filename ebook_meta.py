@@ -1504,45 +1504,89 @@ def snapshot803(lid, its, state, dry, st, restore=True):
     if not dry and not A.DRY_RUN: A.rw_json(f_, snap)
 
 
-def fill_audio812(audio, ebooks, faulty=(), dry=False, st=None, limit=200):
+def sure812(em, am, folder=False):
+    """F812 review: same_book() plus what a write into the AUDIOBOOK needs - the author on both sides, no volume number on one side only while the
+    title is just the series' name, and a title tail of the audiobook that the e-book has too ('Mistborn: The Well of Ascension' is not the e-book 'Mistborn') - unless both lie in the same Author / Series / NN - Title folder."""
+    ok, why = same_book(em, am)
+    if not ok: return ok, why
+    if not ({surname(a.get('name')) for a in em.get('authors') or []} & {surname(a.get('name')) for a in am.get('authors') or []} - {''}): return False, 'no shared author'
+    q = lambda m: {num(s_.get('sequence')) for s_ in m.get('series') or []} - {''}
+    names = {fold(s_.get('name')) for m in (em, am) for s_ in m.get('series') or []}
+    if bool(q(em)) != bool(q(am)) and core_title(am.get('title')) in names and q(em) | q(am) != {'1'}: return False, 'volume number on one side only'
+    tail = str(am.get('title') or '').split(':', 1)[1] if ':' in str(am.get('title') or '') else ''
+    if not folder and fold(tail) and not RE_TAGLINE.search(tail) and fold(tail) not in fold(f"{em.get('title') or ''} {em.get('subtitle') or ''}"): return False, f"title tail '{tail.strip()[:40]}' is not the e-book's"
+    return True, why
+
+
+def plan812(em, am, tags, key, vocab=(), lang_ok=True, year_ok=lambda y: False):
+    """The empty fields of the audiobook (metadata am) its e-book twin (em) can fill -> {field: value}."""
+    from abs_series import genre_key as _gk
+    plain = lambda d: A._plain_text(A.strip_rating_block(d or '')).strip()
+    real = lambda gs: [g for g in gs or [] if isinstance(g, str) and re.sub(r'[\W_]+', '', g.lower()) not in JUNK_GENRES812]
+    locks = __import__('abs_series').expand_locks({t.strip() for t in tags or [] if isinstance(t, str)}); up = {}
+    txt = plain(em.get('description')); tl = lang_of(A.text_language(txt) or ''); el = lang_of(em.get('language')); al = lang_of(am.get('language'))
+    lang = al or (el if el and lang_ok and (not tl or tl == el) else '')
+    if not al and lang in ('english', 'german') and A.book_lang_allowed(lang.capitalize()): up['language'] = lang.capitalize()
+    if len(plain(am.get('description'))) < 100 and len(txt) >= 100 and tl and tl == lang:
+        up['description'] = A.build_description(A.strip_rating_block(em.get('description')), {}, A.parse_rating_block(am.get('description') or ''))
+    if not real(am.get('genres')):
+        # only the library's own genres: raw e-book lists hold 'Hornblower; Horatio (Fictitious Character)', 'Great Britain', 'Novela'
+        known, drop, sp_ = A.known_genre_keys() | set(vocab), A.user_dropped(key, 'genres'), dict(vocab)
+        if g := list(dict.fromkeys(sp_.get(_gk(g), g) for g in real(em.get('genres')) if _gk(g) in known and _gk(g) not in drop and not re.search(r'[;/]| - ', g)))[:A.GENRE_MAX or 6]: up['genres'] = g
+    if not str(am.get('publishedYear') or '').strip() and str(em.get('publishedYear') or '').strip() and year_ok(em['publishedYear']): up['publishedYear'] = str(em['publishedYear'])
+    man = A.MANUAL_FIELDS.get(key) or {}
+    return {f: v for f, v in up.items() if 'lock_all' not in locks and f not in man and not {f"lock_{f}", 'lock_year' if f == 'publishedYear' else ''} & locks}
+
+
+def fill_audio812(audio, ebooks, faulty=(), dry=False, st=None, limit=200, state=None):
     """F812 (user 2026-12-22, new audiobooks without text / genres): a recording Audible does not sell has no text, genres or language there -
     the same book lies in the e-book library with all of it. Fills ONLY empty fields of processed audiobooks from their sure e-book
-    twin (same_book: title, author, language, volume); the text must be in the book's language; year only when both have none else."""
+    twin (sure812: title, author, language, volume); the text must be in the book's language; the year only when it is a verified first publication.
+    state (e-book state): only e-books the tool has processed itself. Everything is planned from the listings first - the two items are only
+    loaded for a book that gets something (else every run asked for the same ~100 items again)."""
     idx, st = {}, st if st is not None else {}
+    sers = lambda x: [{'name': g_.group(1), 'sequence': g_.group(2) or ''} for p_ in str(x or '').split(', ') if p_ and (g_ := re.match(r'(.*?)(?: #([\d.\-]+))?$', p_))]
+    lst = lambda m: {**m, 'authors': m.get('authors') or [{'name': x} for x in str(m.get('authorName') or '').split(', ') if x], 'series': m.get('series') if isinstance(m.get('series'), list) else sers(m.get('seriesName'))}
+    keys_ = lambda i_, m_: [k_ for k_ in (('__folder__', folder_key739(i_.get('path'))), (core_title(m_.get('title')), surname((m_.get('authorName') or '').split(',')[0]))) if k_[1]]
     for l_, i_ in ebooks:
-        if f"{l_}_{i_['id']}" in faulty: continue
-        m_ = (i_.get('media') or {}).get('metadata') or {}
-        idx.setdefault((core_title(m_.get('title')), surname((m_.get('authorName') or '').split(',')[0])), []).append((l_, i_))
-        if fk_ := folder_key739(i_.get('path')): idx.setdefault(('__folder__', fk_), []).append((l_, i_))
-    real = lambda gs: [g for g in gs or [] if isinstance(g, str) and re.sub(r'[\W_]+', '', g.lower()) not in JUNK_GENRES812]
-    plain = lambda d: A._plain_text(A.strip_rating_block(d or '')).strip()
-    n = 0
+        if f"{l_}_{i_['id']}" in faulty or state is not None and not (state.get(i_['id']) or {}).get('t'): continue
+        for k_ in keys_(i_, (i_.get('media') or {}).get('metadata') or {}): idx.setdefault(k_, []).append((l_, i_))
+    cnt = {}  # audiobooks per key: 'Carrie {A}' and 'Carrie {B}' may be the German and the English reading - then the e-book says nothing about the language
+    for _, a_ in audio.values():
+        for k_ in keys_(a_, (a_.get('media') or {}).get('metadata') or {}): cnt[k_] = cnt.get(k_, 0) + 1
+    from abs_series import genre_key as _gk
+    vc_ = {}
+    for _, a_ in audio.values():
+        for g in ((a_.get('media') or {}).get('metadata') or {}).get('genres') or []:
+            if isinstance(g, str): d_ = vc_.setdefault(_gk(g), {}); d_[g] = d_.get(g, 0) + 1
+    vocab = {g_: max(d_, key=d_.get) for g_, d_ in vc_.items() if sum(d_.values()) >= 20}  # the genres the audiobook library uses, in its spelling
+    n, jr = 0, []
+    def year_ok(ekey, y):
+        if ((state or {}).get(ekey.split('_', 1)[-1]) or {}).get('yp'): return False
+        if not jr:
+            try: jr.append(load_year_journal())
+            except OSError: jr.append({})  # no change log yet
+        return year_verified(ekey, y, jr[0])
     for al_, a_ in audio.values():
         key = f"{al_}_{a_['id']}"; m = (a_.get('media') or {}).get('metadata') or {}
         if n >= limit: break
-        if not (A.RESULTS.get(key) or {}).get('status'): continue  # never processed yet
-        miss = [f for f, e in (('description', len(plain(m.get('description'))) < 100), ('genres', not real(m.get('genres'))), ('language', not str(m.get('language') or '').strip()),
-                               ('publishedYear', not str(m.get('publishedYear') or '').strip())) if e]
-        if not miss: continue
-        c_ = idx.get(('__folder__', folder_key739(a_.get('path')))) or idx.get((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0]))) or []
-        if len({i_['id'] for _, i_ in c_}) != 1: continue
-        em_ = (c_[0][1].get('media') or {}).get('metadata') or {}
-        if not any((plain(em_.get('description')), real(em_.get('genres')), em_.get('language'), em_.get('publishedYear'))): continue
-        ab, eb = full(a_['id']), full(c_[0][1]['id']); am, em = ab['media']['metadata'], eb['media']['metadata']
-        ok, why = same_book(em, am)
-        if not ok: logging.info(f"   📖 '{am.get('title')}': the e-book '{em.get('title')}' is not surely the same book ({why}) - nothing taken"); continue
-        locks = __import__('abs_series').expand_locks({t.strip() for t in ab['media'].get('tags') or [] if isinstance(t, str)}); up = {}
-        txt = plain(em.get('description')); tl = lang_of(A.text_language(txt) or ''); el = lang_of(em.get('language')); al = lang_of(am.get('language'))
-        lang = al or (el if el and (not tl or tl == el) else '')
-        if not al and lang in ('english', 'german'): up['language'] = lang.capitalize()
-        if len(plain(am.get('description'))) < 100 and len(txt) >= 100 and tl and tl == lang:
-            up['description'] = A.build_description(A.strip_rating_block(em.get('description')), {}, A.parse_rating_block(am.get('description') or ''))
-        if not real(am.get('genres')) and real(em.get('genres')): up['genres'] = real(em.get('genres'))
-        if not str(am.get('publishedYear') or '').strip() and str(em.get('publishedYear') or '').strip(): up['publishedYear'] = str(em['publishedYear'])
-        for f in [f for f in up if f"lock_{f}" in locks or 'lock_all' in locks]: up.pop(f)
-        if not up: continue
-        n += 1; logging.info(f"   📖 '{am.get('title')}': from your e-book: {', '.join(sorted(up))}")
-        A.abs_update(a_['id'], key, am.get('title'), up, am, 'ebook_fill812')
+        if (A.RESULTS.get(key) or {}).get('status') in (None, '', 'ignored', 'error'): continue  # never processed yet / not to be touched
+        try:
+            ks_ = keys_(a_, m); c_ = next((idx[k_] for k_ in ks_ if k_ in idx), [])
+            if len({i_['id'] for _, i_ in c_}) != 1: continue
+            e_, ekey = c_[0][1], f"{c_[0][0]}_{c_[0][1]['id']}"
+            pl_ = lambda em, am, tags: plan812(em, am, tags, key, vocab, all(cnt[k_] == 1 for k_ in ks_), lambda y: year_ok(ekey, y))
+            em, am = lst((e_.get('media') or {}).get('metadata') or {}), lst(m)
+            if not pl_(em, am, (a_.get('media') or {}).get('tags')): continue
+            fo_ = any(k_[0] == '__folder__' and k_ in idx for k_ in ks_); ok, why = sure812(em, am, fo_)
+            if ok: ab, eb = full(a_['id']), full(e_['id']); am, em = ab['media']['metadata'], eb['media']['metadata']; ok, why = sure812(em, am, fo_)
+            if not ok: logging.info(f"   📖 '{am.get('title')}': the e-book '{em.get('title')}' is not surely the same book ({why}) - nothing taken"); continue
+            up = pl_(em, am, ab['media'].get('tags'))
+            if not up or dry and not A.DRY_RUN or not A.abs_update(a_['id'], key, am.get('title'), up, am, 'ebook_fill812'): continue
+            n += 1; logging.info(f"   📖 '{am.get('title')}': from your e-book: {', '.join(sorted(up))}{' (DRY_RUN, not saved)' if A.DRY_RUN else ''}")
+            if up.get('genres'):
+                with A.IO_LOCK: A.AUD_GENRES.update(up['genres'])  # like Hardcover's: the series task never removes them as 'only this book has it'
+        except Exception as e: logging.warning(f"   📖 '{m.get('title')}': gaps not filled ({type(e).__name__}: {e})")  # one unreadable item never stops the others
     if n: st['audio_filled'] = n; logging.info(f"📖 {n} audiobook(s) without Audible data got their gaps filled from the e-book")
 
 
@@ -1613,7 +1657,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     sweep_ = [] if new_only else [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and ((state.get(i_['id']) or {}).get('sv') != SERIES_VERSION732
               or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755 or f"{l_}_{i_['id']}" in _COVERLIST763['d'] or cover_due765(state.get(i_['id'])))
               and f"{l_}_{i_['id']}" not in faulty_]
-    try: fill_audio812(audio, all_, faulty_, dry, st)
+    try: fill_audio812(audio, all_, faulty_, dry, st, state=state)
     except Exception as e: logging.warning(f"   📖 Audiobook gaps from the e-books: failed ({type(e).__name__}: {e})")
     if not due and not sweep_: logging.info("📕 E-books: nothing due"); return st
     # new books first, then the ones still without a Hardcover match under the current match rules (F761), then the oldest
@@ -1666,6 +1710,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.info(f"📕 E-books: new audiobooks are waiting - the other {len(due) - n + 1} e-books follow next run"); stop799 = True; break
         if A.HARDCOVER_ENABLED and (state.get(it['id']) or {}).get('t') and A.hc_backlog_used():
             logging.info(f"📕 E-books: {A.hc_usage_today()} of {A.HC_DAILY_LIMIT} Hardcover requests used today, the rest is for new books - the other {len(due) - n + 1} follow tomorrow"); break
+        if n % 100 == 1:  # F819: in portions - a run stopped early has not asked for all
+            try: prefetch819([f"{l_}_{i_['id']}" for l_, i_ in due[n - 1:n + 99]])
+            except Exception as e: logging.info(f"   📕 Hardcover bulk data failed ({type(e).__name__}) - asked book by book")
         if A.HARDCOVER_ENABLED and A.HC_STATE.get('disabled'):
             logging.info(f"📕 E-books: Hardcover stopped ({A.HC_STATE['disabled']}) - the other {len(due) - n + 1} books follow next run"); break
         try: fields_step733(lid, it, dry, st)  # F733 first: the folder's title / author for file junk (then the twin is found)
@@ -1889,6 +1936,36 @@ def twin_paragraphs755(html):
     return t2 if first and not first.islower() else ''
 
 
+# review: 'liest' only with 'Band N' ('Anna liest Das Tagebuch der Anne Frank und ...' is plot) - or the twin's narrator reads (checked in the function)
+RE_REC820 = re.compile(r"^(?:[A-ZÄÖÜ][\w.'’-]+ ){1,3}liest (?:auch )?Band \d+\b|^(?:Read|READ|Narrated|Performed|Gelesen|Ungekürzt gelesen|Vorgelesen) (?:by|BY|von)\b|"
+                       r"^(?:Now )?available on Audible\b|^Audible listeners agree|^(?:An?|The) [\w ]*Audio production\b|^\([Pp]\) ?\d{4}\b|\bungekürzte[rn]? Lesung[.!]$", re.I)
+
+
+ABBR820 = r'Dr|Mr|Mrs|Ms|St|Prof|Hr|Fr|Jr|Sr|Nr|No|Vol|Bd|vs'
+
+
+def audio_sentences820(html, lang):
+    """F820 (2026-12-22, seven Harry Potter e-books: 'Rufus Beck liest Band 3 von Harry Potter. Natürlich weiß Harry ...'): plot and recording in
+    ONE paragraph - only whole sentences about the recording go (at most 40 words each, at most a third of the text, never half a sentence, never
+    across a tag). -> text or '' (nothing to cut / the rest is no clean text)."""
+    if not html or audio_free755(html): return ''
+    out, plain = html, A._plain_text(html)
+    for s_ in re.split(r'(?<=[.!?…])\s+(?=["“„»\'‘(]?[A-ZÄÖÜ])', re.sub(r'<[^>]+>', '\n', html).replace('\n', ' \n ')):
+        for x in (y.strip() for y in s_.split('\n')):
+            if not x or audio_free755(x): continue
+            nr_ = _NARR755['rx'].match(x) if _NARR755['rx'] else None
+            if not (RE_REC820.search(x) or nr_ and re.match(r' liest\b', x[nr_.end():])) or re.search(r'\b(?:[A-ZÄÖÜ]|' + ABBR820 + r')\.$', x): return ''  # not clearly only the recording / cut at an initial ('narrator R.C. Bray')
+            if len(x.split()) > 40 or not re.search(r'[.!?…]["”“»’)]?$', x) or not re.match(r'["“„»\'‘(]?[A-ZÄÖÜ]', x) or out.count(x) != 1: return ''
+            i = out.index(x); before = re.sub(r'<[^>]+>\s*$', '\n', out[:i]).rstrip(' ')
+            if re.search(r'\b(?:' + ABBR820 + r')\.$', before): return ''  # 'Dr. Smith liest Band 3.': 'Dr.' stayed behind
+            if re.match(r'(?i)(?:read|performed)\b', x) and re.search(r"(?i)\b(?:is|was|were|are|has|had|have|tells?|follows?|play|novel|story|book)\b", x): return ''  # 'Performed by Shakespeare's company in 1603, the play was ...'
+            if re.match(r"\s*(?:He|She|They|His|Her|Their|Er|Sie|Seine?|Ihre?)\b", out[i + len(x):]): return ''  # 'Read by Ann Lee. She won ...': the next sentence hangs on this one
+            if before and not re.search(r'(?:\n|[.!?…]["”“»’)]?)$', before): return ''  # 'Dr. Smith liest ...': the split was no sentence start
+            out = out[:i] + out[i + len(x):].lstrip(' ')
+    out = re.sub(r'(?i)<(p|div|b|i|em|strong)\b[^>]*>\s*</\1>', '', out); out = re.sub(r'(?i)^(?:\s*<br\s*/?>)+|(?:<br\s*/?>\s*)+$', '', out).strip()
+    return out if out != html and desc_ok755(out, lang) and _letters755(out) >= 0.66 * len(re.sub(r'\W', '', plain)) else ''
+
+
 def desc_choice755(cur, lang, opf='', hc='', twin=''):
     """-> (new description text without rating block or None = keep the current one, reason, review reason or None).
     cur / twin: HTML with or without the rating block; opf: the file's description; hc: Hardcover's plain text."""
@@ -1908,6 +1985,7 @@ def desc_choice755(cur, lang, opf='', hc='', twin=''):
             if A.normalize_desc(cand) == A.normalize_desc(c_): return None, '', None
             why = 'empty' if not A._plain_text(c_) else 'speaks of the audiobook' if not audio_free755(c_) else 'wrong language / junk / incomplete'
             return cand, f"description ({why}) -> {name} text", None
+    if c820_ := audio_sentences820(c_, lang): return c820_, 'description (speaks of the audiobook) -> the own text without those sentences', None  # F820
     p_ = A._plain_text(c_)
     if not p_: return None, '', None  # nothing anywhere: stays empty (Open Library: no_hc734)
     if not audio_free755(c_): return None, '', 'description speaks of the audiobook; no clean text found (file / Hardcover / twin)'
@@ -1929,7 +2007,7 @@ RE_EDITION_CUT755 = re.compile(r'(?i)edition|ausgabe|auflage|unabridged|ungekür
 
 
 RE_SUB_PROMO761 = re.compile(r"(?i)\bthat inspired\b|\baudio (?:collection|edition)\b|^(?:the )?(?:#?1 )?(?:new york times |sunday times |international )?bestsell(?:er|ing)\b[^:]{0,40}$")
-_LABEL761 = frozenset(('a an the of in and from der die das des den dem ein eine aus zur zum novel novels book books volume vol band buch teil part roman romane trilogy '
+_LABEL761 = frozenset(('mystery mysteries thriller a an the of in and from der die das des den dem ein eine aus zur zum novel novels book books volume vol band buch teil part roman romane trilogy '
                        'series saga cycle sequence chronicle chronicles universe novella story tale reihe serie zyklus trilogie first second third fourth fifth sixth seventh '
                        'eighth ninth tenth one two three four five six seven eight nine ten i ii iii iv v vi vii viii ix x').split())
 
@@ -2574,6 +2652,67 @@ def best_spelling788(counts, titles=(), german=False):
     return None if len(top) > 1 and rank[top[0]] == rank[top[1]] else top[0]
 
 
+RE_ORDER818 = re.compile(r'(?i)\s*\((?:chronological|publication|published|reading)(?:\s+order)?\)$')
+
+
+def clean_series818(name, titles=()):
+    """F818 (reading 2026-12-22: 56 series names of 704 books): shop wording is no part of a series name - 'Animus Series', 'A Hercule Poirot
+    Mystery', 'A Jack Ryan Novel (chronological order)', 'Last Kingdom (formerly Saxon Tales)', '86--EIGHTY-SIX'. 'The Stormheart Series' ->
+    'Stormheart', but 'The House Witch' when a book is called that. Editions ('Harry Potter (Full-Cast Editions)') and umbrellas stay."""
+    n = str(name or '').strip()
+    if not n or re.search(r'[(\[][^()\[\]]*(?:cast|narrated|gesprochen|gelesen|dramati|abridged|edition)', n, re.I): return n
+    x = re.sub(r'(?i)\s*\(formerly [^()]*\)$', '', RE_ORDER818.sub('', n)).strip()
+    if m := re.fullmatch(r'(.+\w) Series', x):
+        x = m[1]
+        if x.startswith('The ') and len(x) > 7 and not any(str(t or '').lower().startswith(x.lower()) for t in titles): x = x[4:]
+    if m := re.fullmatch(r'An? (.+\w) (?:Novel|Mystery|Thriller)s?', x): x = m[1]
+    x = re.sub(r'(?<=\w)--(?=\w)', '—', x)
+    return x if len(re.sub(r'\W', '', x)) >= 3 and not re.fullmatch(r'(?i)(?:the )?(?:light|web|graphic|book|novel|mystery|short|original|new|main|first|second)', x) else n
+
+
+def order_clash818(rows):
+    """Two reading orders of one series in ONE library: the same number on two different books -> the names stay apart."""
+    seen, own_ = {}, {}
+    for _, sn, lid, it, m, _ in rows:
+        for s_, q in A.split_series_name(m.get('seriesName'), lib_series_names732(lid)):
+            if s_ == sn and q and seen.setdefault((lid, num(q)), fold(m.get('title'))) != fold(m.get('title')): return True
+            if s_ == sn and q and own_.setdefault((lid, it['id']), num(q)) != num(q): return True  # review: one book in BOTH orders - a number would be lost
+    return False
+
+
+def aliases818(old, new, lids):
+    """Audible's name leads to the new one from now on (else the next sync writes it back); earlier aliases and hidden gaps follow."""
+    with A.IO_LOCK:
+        for lid, m_ in (A.rw_json(A.SERIES_ALIASES_FILE, track=False) or {}).items():  # another process may have added some
+            for k, v in (m_ or {}).items(): A.SERIES_ALIASES.setdefault(lid, {}).setdefault(k, v)
+        for lid in lids:
+            al = A.SERIES_ALIASES.setdefault(lid, {})
+            for k in [k for k, v in al.items() if v == old]: al[k] = new
+            al.pop(new, None); al[old] = new
+        A.rw_json(A.SERIES_ALIASES_FILE, A.SERIES_ALIASES)
+    # review: the series index (rebuilt by the next series task only) still named the old series - Audible's 'Animus' became 'Animus Series' again
+    import abs_series as S
+    f_ = A.rw_json(A.SERIES_INDEX_FILE, track=False) or {}
+    for ix_ in (f_, A.SERIES_INDEX):
+        for lid in lids:
+            d_ = ix_.get(lid) or {}
+            for k, e in list(d_.items()):
+                if old not in [e.get('name')] + list(e.get('names') or []): continue
+                e['names'] = sorted({new if n == old else n for n in e.get('names') or []}); e['name'] = new if e.get('name') == old else e.get('name')
+                if (k2 := f"{','.join(sorted(S.series_variant(new)))}|{S.series_key(new)}") != k and e['names'] == [new]: d_.pop(k); d_.setdefault(k2, e)
+    if f_: A.rw_json(A.SERIES_INDEX_FILE, f_)
+    # review: the change watch saw 'series was changed outside the script' on every renamed audiobook (92 on 2026-12-22) and checked each one again at all sources
+    rx_ = re.compile(r'(^|, )' + re.escape(A.listing_value('series', old)) + r'(?= #|, |$)'); hit_ = False
+    with A.IO_LOCK:
+        for key, m_ in A.LAST_WRITTEN.items():
+            w_ = m_.get('series') if isinstance(m_, dict) and key.split('_')[0] in lids else None
+            if isinstance(w_, dict) and (o_ := rx_.sub(lambda m: m.group(1) + A.listing_value('series', new), str(w_.get('ours') or ''))) != w_.get('ours'): w_['ours'] = o_; hit_ = True
+    if hit_: A.rw_json(A.LAST_WRITTEN_FILE, A.LAST_WRITTEN)
+    p = os.path.join(A.SCRIPT_DIR, 'missing_hidden.json'); hid = A.rw_json(p, track=False) or {}; hs = hid.get('series') if isinstance(hid, dict) else None
+    if isinstance(hs, list) and (add := [x.replace(old, new) for x in hs if x == old or str(x).endswith('|' + old)]):
+        hid['series'] = hs + [x for x in add if x not in hs]; A.rw_json(p, hid)
+
+
 def series_spelling788(stock, st, dry=False):
     """F788 (user 2026-12-21: 'doppelte reihen mit leicht anderer schreibweise'): ABS compares series names without capitals and drops such a
     change silently - 'ERAGON' -> 'Eragon' was journaled every run and never happened. The series OBJECT is renamed instead; two objects of
@@ -2586,10 +2725,30 @@ def series_spelling788(stock, st, dry=False):
         for sn, _ in A.split_series_name(m.get('seriesName'), lib_series_names732(lid)):
             old_ = sn[:-len(TEMP788)] if sn.endswith(TEMP788) else sn  # left over from a stopped merge
             if old_: g.setdefault(old_.lower(), []).append((old_, sn, lid, it, m, bool({'lock_all', 'lock_series'} & tags)))
+    # F818: the names without shop wording join the group of the clean name (same author, no two orders in one library)
+    clean_ = {}
+    hold821_ = os.path.exists(os.path.join(A.SCRIPT_DIR, 'series_names818.hold'))  # F821: Shelfhound's copy of the gap task must know the new names first
+    if hold821_: logging.info("   📚 Series names stay as they are (series_names818.hold)")
+    for k, rows in [] if hold821_ else sorted(g.items()):
+        best_ = clean_series818(rows[0][0], [r[4].get('title') for r in rows])
+        if best_ != rows[0][0] and not any(r[5] for r in rows): clean_[k] = best_
+    dec_ = {}  # review: a rename you undid stays undone (abs_undo.py notes it like an undone merge)
+    for f_ in ('merge_decisions.json', 'ebook_merge_decisions.json'):
+        d_ = A.rw_json(os.path.join(A.SCRIPT_DIR, f_), track=False)
+        if isinstance(d_, dict): dec_.update(d_)
+    kept_ = __import__('abs_series').kept_apart
+    for k, new in clean_.items():
+        if any(kept_(dec_, 'series', l_, n_, new) for l_, n_ in {(r[2], r[0]) for r in g[k]}): clean_[k] = None; continue
+        k2 = new.lower(); rows = g[k]; there = g.get(k2) if k2 != k else None
+        sur = lambda rs: {surname(a) for r in rs for a in author_list732(r[4].get('authorName'))}
+        if there and (any(r[5] for r in there) or not sur(there) & sur(rows) or order_clash818(rows + there)):
+            logging.info(f"   📚 Series '{rows[0][0]}' keeps its name: '{new}' is there with other books / another order"); clean_[k] = None; continue
+        if k2 != k: g[k2] = (there or []) + g.pop(k)
+    want_ = {v.lower(): v for v in clean_.values() if v}
     ids = {}
     for k, rows in sorted(g.items()):
-        if len({r[1] for r in rows}) < 2 or any(r[5] for r in rows): continue
-        best = best_spelling788(Counter(r[0] for r in rows), [r[4].get('title') for r in rows], sum(lang_of(r[4].get('language')) in ('de', 'german', 'deutsch') for r in rows) * 2 >= len(rows))
+        if (len({r[1] for r in rows}) < 2 and k not in want_) or any(r[5] for r in rows): continue
+        best = want_[k] if k in want_ and {r[0].lower() for r in rows} != {k} else best_spelling788(Counter(r[0] for r in rows), [r[4].get('title') for r in rows], sum(lang_of(r[4].get('language')) in ('de', 'german', 'deutsch') for r in rows) * 2 >= len(rows))
         if not best: logging.info(f"   📚 Series spellings {sorted({r[1] for r in rows})}: no clear one"); continue
         for lid in dict.fromkeys(r[2] for r in rows):
             if lid not in ids:
@@ -2610,9 +2769,15 @@ def series_spelling788(stock, st, dry=False):
                     em = full(r[3]['id'])['media']['metadata']; cur = em.get('series') or []
                     if not any(x.get('name') == was + TEMP788 for x in cur): continue
                     new = [{'name': keep['name'] if x.get('name') == was + TEMP788 else x.get('name'), 'sequence': x.get('sequence')} for x in cur]
+                    by_ = {}  # review: a book in both spellings is linked once, with its number
+                    for x in new:
+                        if not (by_.get(x['name']) or {}).get('sequence'): by_[x['name']] = x
+                    new = list(by_.values())
                     em['series'] = [dict(x, name=was) if x.get('name') == was + TEMP788 else x for x in cur]
                     ok = bool(A.abs_update(r[3]['id'], f"{lid}_{r[3]['id']}", em.get('title'), {'series': new}, em, 'series_spelling788')) and ok
             if keep['name'] != best: ok = _rename788(lid, keep, best, keep['name']) and ok
+            if ok and k in want_:
+                for old_ in sorted({r[0] for r in rows if r[2] == lid and r[0] != best}): aliases818(old_, best, [lid])
             n_ += bool(ok)
     if n_: st['series_spelling'] = n_
     return n_
@@ -3583,6 +3748,25 @@ def amazon_cover765(asin):
 _EDS766 = {}  # Hardcover book id -> answer of HC_EDITIONS766 (this run)
 HC_EDITIONS766 = ("query($id:Int!){ books_by_pk(id:$id){ description } editions(where:{book_id:{_eq:$id}}, order_by:{users_count:desc_nulls_last}, limit:60){ "
                   "isbn_13 isbn_10 asin title audio_seconds reading_format_id users_count publisher{ name } language{ language } image{ url width height } } }")
+
+
+HC_EDITIONS819 = ("query($ids:[Int!]){ books(where:{id:{_in:$ids}}){ id description editions(order_by:{users_count:desc_nulls_last}, limit:60){ "
+                  "isbn_13 isbn_10 asin title audio_seconds reading_format_id users_count publisher{ name } language{ language } image{ url width height } } } }")
+
+
+def prefetch819(keys, n_ed=10):
+    """F819 (user 2026-12-22 'the runs take too long' + 5,000 requests a day later): the known Hardcover books of the next e-books in bulk - the
+    book data 100 per request, the edition lists 10 per request - instead of two requests per book. What is missing here is asked singly as before."""
+    if not A.HARDCOVER_ENABLED or A.HC_STATE.get('disabled'): return 0
+    ids = sorted({int(i) for k in keys if (i := (A.HC_CACHE.get(k) or {}).get('id'))})
+    if any(i not in A.HC_PREFETCH for i in ids): A.hc_prefetch(keys)
+    todo = [i for i in ids if i not in _EDS766]
+    for a in range(0, len(todo), n_ed):
+        d_ = hc_ask760(HC_EDITIONS819, {'ids': todo[a:a + n_ed]})
+        if d_ is None: break
+        for b in d_.get('books') or []:
+            if isinstance(b, dict) and b.get('id') and isinstance(b.get('editions'), list): _EDS766[int(b['id'])] = {'books_by_pk': {'description': b.get('description')}, 'editions': b['editions']}
+    return len(ids)
 
 
 def editions766(hid):

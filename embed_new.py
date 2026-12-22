@@ -252,8 +252,10 @@ def embed_book(session, abs_url, iid, sleep=None, monotonic=None, wait_sec=None)
         except Exception: return None
         return out_ or None
     def _changed(old):
-        try: return all((lambda s_: (s_.st_mtime_ns, s_.st_size, s_.st_ino))(os.stat(p_)) != v_ for p_, v_ in old.items())
+        # ABS writes '<name>.tmp<ext>' beside the file, copies it INTO the file and removes it only then: while one is there the copy runs or broke off
+        try: return not _tmp(old) and all((lambda s_: (s_.st_mtime_ns, s_.st_size, s_.st_ino))(os.stat(p_)) != v_ for p_, v_ in old.items())
         except OSError: return False
+    _tmp = lambda ps_: [p_ for p_ in ps_ or () if os.path.exists('.tmp'.join(os.path.splitext(p_)))]
     disk_ = _disk()
     before_ = _stamps()
     r = session.post(f"{abs_url}/api/tools/item/{iid}/embed-metadata", params={'forceEmbedChapters': '1', 'backup': '0'}, timeout=60)  # F634: no backup copy (main cache)
@@ -273,6 +275,8 @@ def embed_book(session, abs_url, iid, sleep=None, monotonic=None, wait_sec=None)
                 + " - counted as embedded (no second embed), not rescanned"
     if mine and (mine.get('isFailed') or mine.get('error')):
         return False, f"ABS embed task failed: {str(mine.get('error') or mine.get('description') or '')[:200]}"
+    if _tmp(disk_):  # the task is gone but its temp file is not: the embed failed or ABS was restarted in the middle of the copy - never rescanned as done
+        return False, f"ABS's embed did not finish (its temp file is still there: {os.path.basename(_tmp(disk_)[0])})"
     try: r = session.post(f"{abs_url}/api/items/{iid}/scan", timeout=300)
     except Exception as e: return True, f"embedded, but the rescan failed ({type(e).__name__}: {e})"[:300]
     if r.status_code != 200: return True, f"embedded, but the rescan was refused (HTTP {r.status_code})"

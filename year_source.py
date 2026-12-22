@@ -138,8 +138,8 @@ def wd_query(titles):
 
 # F809 (new imports 2026-12-22): Wikidata's own short description corrects its date ('1965 spy novel by John le Carré' with the date 1969) and
 # names what is no single book ('Japanese light novel series')
-RE_DESC_YEAR809 = re.compile(r"^(\d{4})\b[^.]{0,60}\b(?:novel|novella|book|story|play|collection|memoir|work|roman|biography)\b", re.I)
-RE_DESC_SERIES809 = re.compile(r"^(?!.*\b(?:in|of|from)\s+(?:the|a|an|his|her)\b.*\bseries\b)[\w\s'-]{0,50}\b(?:novel|book|manga|fantasy|fiction)s?\s+series\b", re.I)
+RE_DESC_YEAR809 = re.compile(r"^(\d{4})\b(?!.*\b(?:film|movie|series|adaptation|based on|translation|edition|short stor(?:y|ies)|game|album|song)\b)[^.]{0,60}\b(?:novel|novella|book|memoir|roman|biography)\b", re.I)  # no play / short story: that year is the stage's / the magazine's, not the book's
+RE_DESC_SERIES809 = re.compile(r"^(?!.*\b(?:in|of|from)\b.*\bseries\b)[\w\s'-]{0,50}\b(?:novel|book|manga|fantasy|fiction)s?\s+series\b", re.I)
 
 
 def desc_facts809(de):
@@ -148,27 +148,64 @@ def desc_facts809(de):
     return (int(m.group(1)) if m else 0), bool(RE_DESC_SERIES809.match(str(de or '').strip()))
 
 
+RE_VOL816 = re.compile(r'\b(?:vol|volume|book|band|part|teil|buch)\s+0*(\d{1,3})\b')
+
+
+def foreign816(t0, w, others=()):
+    """F816 (2026-12-22: nine Great Cleric volumes and seven of Mushoku Tensei had the year of ONE entry, the series start; 'How to Betray a
+    Dragon's Hero' that of book 1): is this entry another volume / the series for the folded title t0? Asked with the cut title too, so a hit
+    says little: a later volume needs its number in a label of the entry; any title needs a label that begins or ends like it.
+    others = the titles of the author's other books that hold this entry: 'Artemis Fowl: The Last Guardian' next to 'Artemis Fowl'."""
+    lb = [x for x in w.get('lb') or [] if x]
+    if not lb: return False  # no labels known: as before
+    if t0 in lb: return False
+    m = RE_VOL816.search(t0) or re.search(r'\D 0*(\d{1,3})$', t0)  # review: also 'mushoku tensei 6' (a title like 'catch 22' is a label of its entry)
+    if m and int(m.group(1)) >= 2: return not any(re.search(r'\b0*' + m.group(1) + r'\b', x) for x in lb)
+    bare = lambda x: re.sub(r'^(?:the|a|an|der|die|das) ', '', x)
+    b0 = bare(t0)
+    if any(bare(o) in {bare(x) for x in lb} and b0.startswith(bare(o) + ' ') for o in others): return True
+    return not any(b0 == (b := bare(x)) or b0.startswith(b + ' ') or b.startswith(b0 + ' ') or b.endswith(' ' + b0) or b0.replace(' ', '') == b.replace(' ', '') for x in lb)
+
+
+def mark816(e, sib=None):
+    """Marks the entries of other volumes in this book's own candidate list (x = 2: not used by wd_year)."""
+    t0 = str(e.get('sig') or '').split(' | ')[0]
+    for w in e.get('wd') or []:
+        if isinstance(w, dict) and not w.get('x') and foreign816(t0, w, (sib or {}).get(w.get('q')) or ()): w['x'] = 2
+
+
 def _facts809(works, ids):
     """Asks the descriptions + types of these entries (one request, at most 50) and notes them in the candidate dicts. -> False = no answer."""
-    d = _get('https://www.wikidata.org/w/api.php', {'action': 'wbgetentities', 'ids': '|'.join(ids), 'props': 'descriptions|claims', 'languages': 'en', 'format': 'json'}, 'application/json', free=True)
-    if not d: return False
+    d = _get('https://www.wikidata.org/w/api.php', {'action': 'wbgetentities', 'ids': '|'.join(ids), 'props': 'descriptions|claims|labels|aliases', 'languages': 'en|de|mul|en-gb|en-us', 'format': 'json'}, 'application/json', free=True)
+    if not d or not isinstance(d.get('entities'), dict): return False  # (an API error comes with HTTP 200 - it was noted as 'no year' for good)
     val = lambda c: ((c.get('mainsnak') or {}).get('datavalue') or {}).get('value')
-    for w in works:
-        if w.get('q') not in ids or 'dy' in w: continue
-        x = (d.get('entities') or {}).get(w['q']) or {}
-        w['dy'], ser = desc_facts809(((x.get('descriptions') or {}).get('en') or {}).get('value'))
-        if ser or {val(c).get('id') for c in (x.get('claims') or {}).get('P31') or [] if isinstance(val(c), dict)} & NOT_BOOK: w['x'] = 1
+    with _CLOCK:  # save() walks through these dicts
+        for w in works:
+            if w.get('q') not in ids or 'lb' in w: continue
+            x = d['entities'].get(w['q']) or {}
+            y_, ser = desc_facts809(((x.get('descriptions') or {}).get('en') or {}).get('value'))
+            if ser or {val(c).get('id') for c in (x.get('claims') or {}).get('P31') or [] if isinstance(val(c), dict)} & NOT_BOOK: w['x'] = 1
+            w['dy'] = y_
+            w['lb'] = sorted({fold(v_.get('value')) for v_ in list((x.get('labels') or {}).values()) + [a_ for l_ in (x.get('aliases') or {}).values() for a_ in l_] if isinstance(v_, dict)})[:40]  # F816
     return True
 
 
 def wd_backfill809(max_calls=6):
     """Descriptions for the cached candidates from before F809 (50 entries per request, a few requests per run)."""
     if not ENABLED or SIMULATED: return 0
-    with _CLOCK: works = [w for e in CACHE.values() if isinstance(e, dict) and isinstance(e.get('wd'), list) for w in e['wd'] if isinstance(w, dict) and w.get('q') and 'dy' not in w]
+    with _CLOCK: works = [w for e in CACHE.values() if isinstance(e, dict) and isinstance(e.get('wd'), list) for w in e['wd'] if isinstance(w, dict) and w.get('q') and 'lb' not in w]
     todo = sorted({w['q'] for w in works}); n = 0
     for i in range(0, min(len(todo), 50 * max_calls), 50):
         if not _facts809(works, todo[i:i + 50]): break
         n += len(todo[i:i + 50]); _DIRTY[0] = True
+    if n:
+        with _CLOCK:
+            es_ = [e for e in CACHE.values() if isinstance(e, dict) and isinstance(e.get('wd'), list)]
+            sib = {}
+            for e in es_:
+                for w in e['wd']:
+                    if isinstance(w, dict): sib.setdefault(w.get('q'), set()).add(str(e.get('sig') or '').split(' | ')[0])
+            for e in es_: mark816(e, sib)
     return n
 
 
@@ -256,7 +293,7 @@ def load(data_dir):
     try:
         with open(_CACHE_FILE[0], encoding='utf-8') as f: d = json.load(f)
     except (OSError, ValueError): d = {}
-    with _CLOCK: CACHE.clear(); CACHE.update(d if isinstance(d, dict) else {})
+    with _CLOCK: CACHE.clear(); _SIG815.clear(); CACHE.update(d if isinstance(d, dict) else {})
     return CACHE
 
 
@@ -300,8 +337,8 @@ def budget_left():
 def _get(url, params, accept, free=False):
     """One live request (recorder / replay included). None = no answer (network, HTTP error, budget, stopped)."""
     with _LOCK:
-        if _STATE['stopped'] or not free and _STATE['live'] >= LOOKUPS_PER_RUN: return None  # free (F809): belongs to a counted lookup / a batch of 50
-        wait = GAP - (time.monotonic() - _STATE['last'])
+        if _STATE['stopped'] or free and _STATE.get('free_stop') or not free and _STATE['live'] >= LOOKUPS_PER_RUN: return None  # free (F809): belongs to a counted lookup / a batch of 50
+        wait = (max(GAP, 3) if free else GAP) - (time.monotonic() - _STATE['last'])
         if wait > 0: time.sleep(wait)
         if not free: _STATE['live'] += 1
         host = url.split('/')[2]
@@ -317,6 +354,7 @@ def _get(url, params, accept, free=False):
         finally: _STATE['last'] = time.monotonic()
         if not why:
             _STATE['fails'] = 0; return out
+        if free: _STATE['free_stop'] = why; logging.info(f"        ℹ️ {host}: no more descriptions in this run ({why})"); return None  # F816: www.wikidata.org limits by itself (429 on 2026-12-22), the year query goes on
         _STATE['fails'] = _STATE.get('fails', 0) + 1
         _STATE.setdefault('errors', []).append(f"{host}: {why}")
         logging.info(f"        ℹ️ Year source {host}: no answer ({why}) - asked again in a later run, nothing changed")
@@ -324,6 +362,21 @@ def _get(url, params, accept, free=False):
             # a rate limit / block, or 3 failures in a row: no more year lookups in this run (nothing is notified - optional source)
             _STATE['stopped'] = why; logging.info(f"        ℹ️ Year sources paused for this run ({why})")
         return None
+
+
+_SIG815 = {}  # book (sig) -> the cache key that holds its answers (under _CLOCK)
+
+
+def shared815(s, key):
+    """F815 (2026-12-22: 572 of 4,520 books held as audiobook AND e-book had two different years - Wikidata's answer lay only at the e-book, the
+    audiobook had never been asked): the same title + author is the same work, one answer serves every copy. Call under _CLOCK."""
+    if not _SIG815 and CACHE:
+        for k, v in CACHE.items():
+            if isinstance(v, dict) and v.get('sig') and 'wd' in v: _SIG815.setdefault(v['sig'], k)
+    k = _SIG815.get(s)
+    if k and (CACHE.get(k) or {}).get('sig') != s: _SIG815.pop(s, None); k = None  # review: that book has another title now - the next answer takes its place
+    v = CACHE.get(k) if k and k != key else None
+    return {f: v[f] for f in ('sig', 'wd', 'wd_ts', 'ol', 'ol_ts') if f in v} if isinstance(v, dict) and v.get('sig') == s and isinstance(v.get('wd'), list) else None
 
 
 def lookup(key, titles, authors, want_ol=False, live=True):
@@ -334,12 +387,15 @@ def lookup(key, titles, authors, want_ol=False, live=True):
         e = dict(CACHE.get(key) or {})
     if e.get('sig') != s: e = {'sig': s}
     got = False
+    if ENABLED and 'wd' not in e and surnames(authors) and any(titles):
+        with _CLOCK:
+            if (o815_ := shared815(s, key)): e = {**e, **json.loads(json.dumps(o815_))}; CACHE[key] = e; _DIRTY[0] = True; e = dict(e)
     if not (ENABLED and live and surnames(authors) and any(titles)): return e, got
     if not _fresh(e, 'wd'):
         d = _get(WD_URL, {'query': wd_query(titles), 'format': 'json'}, 'application/sparql-results+json')
         if d is not None:
             e['wd'], e['wd_ts'], got = wd_parse(d, authors), int(time.time()), True
-            if e['wd'] and not SIMULATED: _facts809(e['wd'], [w['q'] for w in e['wd']][:50])  # F809
+            if e['wd'] and not SIMULATED: _facts809(e['wd'], [w['q'] for w in e['wd']][:50]); mark816(e)  # F809 / F816
     if want_ol and not _fresh(e, 'ol'):
         t0 = next((t for t in titles if t), '')
         d = _get(OL_URL, {'title': t0, 'author': (authors or [''])[0], 'fields': 'title,author_name,first_publish_year,edition_count', 'limit': 5},
@@ -347,7 +403,7 @@ def lookup(key, titles, authors, want_ol=False, live=True):
         if d is not None:
             e['ol'], e['ol_ts'], got = ol_parse(d, t0, authors), int(time.time()), True
     if got:  # only answers are kept - a failed request leaves the cache as it was (asked again later)
-        with _CLOCK: CACHE[key] = e; _DIRTY[0] = True
+        with _CLOCK: CACHE[key] = e; _DIRTY[0] = True; _SIG815.setdefault(s, key)
     return e, got
 
 

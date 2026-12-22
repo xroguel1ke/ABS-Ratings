@@ -14,7 +14,7 @@ Undone entries are recorded in undone.jsonl and skipped next time.
 import os, re, sys, json, time, argparse
 from collections import Counter
 import requests
-from abs_series import append_jsonl  # F543 (round 78): one appender with the F542 fresh-line rule
+from abs_series import append_jsonl, merge_id  # F543 (round 78): one appender with the F542 fresh-line rule
 
 SCRIPT_DIR = os.getenv('DATA_DIR') or os.path.dirname(os.path.abspath(__file__))
 CHANGES_FILE = os.path.join(SCRIPT_DIR, "changes.jsonl")
@@ -41,6 +41,20 @@ def drop_override(key):
     tmp = p + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f: json.dump(o, f, ensure_ascii=False, indent=2)
     os.replace(tmp, p)
+
+
+def keep_name818(e):
+    """F818 review: an undone series rename came back in the next run (the rule finds the shop name again, the alias still led to the new name):
+    the alias goes and the decision is noted like an undone merge."""
+    lib = str(e.get('lib') or '')
+    for name, fn in (('series_aliases.json', lambda d: (d.get(lib) or {}).pop(e['old'], None)),
+                     ('merge_decisions.json', lambda d: d.__setitem__(merge_id('series', lib, e['old'], e['new']), {'action': 'undone', 'ts': time.strftime('%Y-%m-%dT%H:%M:%S')}))):
+        p = os.path.join(os.path.dirname(LAST_WRITTEN_FILE), name)
+        try: d = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+        except (OSError, ValueError): print(f"     ⚠️ {name} not readable - the rename may come back"); continue
+        fn(d)
+        with open(p + '.tmp', 'w', encoding='utf-8') as f: json.dump(d, f, ensure_ascii=False, indent=2)
+        os.replace(p + '.tmp', p)
 
 
 def forget_written(undone):
@@ -184,7 +198,7 @@ def main():
             if r_.status_code == 404: print('     ℹ️ the series is no longer in ABS - nothing to undo'); mark_done(e); continue
             if r_.status_code != 200: print('     ⏭️ the series could not be read - skipped, undo again later'); skipped += 1; continue
             if (r_.json() or {}).get('name') != e['new'] and not a.force: print('     ⏭️ renamed again since - skipped'); skipped += 1; continue
-            if sess.patch(u_, json={'name': e['old']}, timeout=30).status_code == 200: ok += 1; mark_done(e)
+            if sess.patch(u_, json={'name': e['old']}, timeout=30).status_code == 200: ok += 1; mark_done(e); keep_name818(e)
             else: print('     ❌ not renamed'); fail += 1
             continue
         if str(e['field']).startswith('author_'):  # F773: one field of an ABS author object (item 'author:<id>')

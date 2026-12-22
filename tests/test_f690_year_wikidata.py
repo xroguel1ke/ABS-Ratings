@@ -257,3 +257,28 @@ def test_estimate_tool(tmp_path):
     rows, cnt = E.main(['--data', str(tmp_path), '--out', str(tmp_path / 'p.tsv')])
     assert [(r[1], r[3], r[4], r[0]) for r in rows] == [('Fall of Giants', '2005', '2010', 'year_wikidata')]
     assert cnt['already right'] == 1 and cnt['set by hand (kept)'] == 1
+
+
+def test_f815_one_answer_for_audiobook_and_ebook(ys):
+    calls, answers, tmp = ys
+    answers['wd'] = json.loads(json.dumps(answers['wd'])); e, got = Y.lookup('ebook', ['Fall of Giants'], ['Ken Follett']); n = len(calls); assert got and n == 1
+    e2, got2 = Y.lookup('audio', ['Fall of Giants'], ['Ken Follett']); assert not got2 and len(calls) == n and Y.wd_year(e2['wd'])[0] == Y.wd_year(e['wd'])[0]
+    Y.lookup('other', ['Fall of Giants'], ['Someone Else']); assert len(calls) == n + 1  # another author = another book
+
+
+def test_f816_entry_of_another_volume():
+    f = Y.foreign816; gc = {'lb': ['the great cleric', 'seija musou']}
+    assert f('the great cleric volume 3', gc) and not f('the great cleric volume 1', gc) and not f('the great cleric volume 3', {'lb': ['the great cleric volume 3']})
+    assert f('how to betray a dragon s hero', {'lb': ['how to train your dragon']}) and not f('lesser evil', {'lb': ['thrawn ascendancy lesser evil']})
+    assert not f('the force awakens', {'lb': ['star wars the force awakens']}) and not f('the black hole war my battle', {'lb': ['the black hole war']})
+    assert f('artemis fowl the last guardian', {'lb': ['artemis fowl']}, {'artemis fowl', 'artemis fowl the last guardian'}) and not f('any title', {})
+    e = {'sig': 'the great cleric volume 3 | broccoli lion', 'wd': [{'q': 'Q1', 'l': True, 'y': [2016], 's': [], **gc}]}; Y.mark816(e); assert Y.wd_year(e['wd']) == (None, None)
+
+
+def test_f816_limited_descriptions_do_not_stop_the_year_query(monkeypatch):
+    monkeypatch.setitem(Y._STATE, "stopped", None); monkeypatch.setitem(Y._STATE, "live", 0); Y._STATE.pop("free_stop", None)
+    class R: status_code = 429
+    with monkeypatch.context() as m:
+        m.setattr(Y.requests, 'get', lambda *a, **k: R()); m.setattr(Y.time, 'sleep', lambda s: None)
+        assert Y._get('https://www.wikidata.org/w/api.php', {}, 'application/json', free=True) is None
+    assert Y._STATE.get('free_stop') and not Y._STATE['stopped']; Y._STATE.pop('free_stop')

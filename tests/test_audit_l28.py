@@ -1427,12 +1427,12 @@ def test_series_lists_prefetched_in_bulk(monkeypatch):
             return R({'products': [{'asin': a, 'relationships': [{'asin': 'K' + a, 'relationship_to_product': 'child', 'sequence': '1'}]} for a in params['asins'].split(',')]})
         return R({'products': [{'asin': a, 'title': 'T', 'release_date': '2020-01-01', 'language': 'english'} for a in params['asins'].split(',')]})
     monkeypatch.setattr(A.requests, 'get', get); monkeypatch.setattr(A, 'throttle', lambda *a, **k: None)
-    A._SERIES_REL_PREFETCH.clear()
+    A._SERIES_REL_PREFETCH.clear(); A._SERIES_PROD_PREFETCH.clear()
     A.prefetch_series_relationships([('api.audible.com', 'S%d' % i) for i in range(60)], {})
-    assert len(calls) == 2 and len(A._SERIES_REL_PREFETCH) == 60
+    assert len(calls) == 4 and len(A._SERIES_REL_PREFETCH) == 60  # F813: + 60 volumes in 2 requests
     cache = {}
     m = A.series_members_full('api.audible.com', 'S5', cache)
-    assert m and m[0]['asin'] == 'KS5' and len(calls) == 3  # only the members' product request, no single series request
+    assert m and m[0]['asin'] == 'KS5' and len(calls) == 4  # nothing asked singly any more
 
 
 def test_audnexus_list_without_lengths_is_no_list(monkeypatch):

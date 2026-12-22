@@ -2175,7 +2175,8 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
     series: current [{'name','sequence'}]; aud_series: Audible's [{'name','sequence'}] (already same edition). Returns (new list, notes)."""
     from abs_series import series_key as _k, series_variant as _v, author_key
     if not verified: return series, []
-    same = lambda a, b: a.strip().lower() == b.strip().lower() or (_k(a) == _k(b) and _v(a) == _v(b))
+    same0_ = lambda a, b: a.strip().lower() == b.strip().lower() or (_k(a) == _k(b) and _v(a) == _v(b))
+    same = lambda a, b: same0_(a, b) or same0_(lib_series818(a, lib), lib_series818(b, lib))  # F818 review: Audible's old name of a renamed series
     fact = lambda n: SERIES_FACTS.get((lib, n.strip().lower())) or {'n': 1, 'authors': set(), 'folders': set()}
     listed = lambda n: any(same(n, a['name']) for a in aud_series)
     parts = [p.strip().lower() for p in str(item_data.get('relPath') or '').replace('\\', '/').split('/') if p.strip()]
@@ -2445,7 +2446,7 @@ def series_by_membership(lib, asin, host, book_authors, title=None, all_hits=Fal
     hits = []
     for (l_, low), v in list(SERIES_FACTS.items()):
         if l_ != lib or not (v['authors'] & me) or v['n'] < (1 if all_hits else 2) or non_latin_name(v['name']): continue
-        for s_asin in set().union(*[set(a) for t, a in list(SERIES_ASINS.items()) if _k(t) == _k(v['name'])] or [set()]):
+        for s_asin in set().union(*[set(a) for t, a in list(SERIES_ASINS.items()) if _k(v['name']) in (_k(t), _k(lib_series818(t, lib)))] or [set()]):
             for a, q, t in (_series_members(host, s_asin) or []):
                 if a == asin or (nt and normalize_title_text(t or '') == nt): hits.append((v['name'], q))
     hits = list(dict.fromkeys(h for h in hits if h[1]))
@@ -2513,10 +2514,19 @@ def _sibling_series(asin, domain, series_list, title, authors=None):
                     have.add(nm.lower()); extra.append({'name': nm, 'part': aud_part(x.get('sequence')), 'asin': x.get('asin'), 'sibling': p.get('asin')})
     return None if (failed_ and not extra) else extra  # F210: nothing found AND a request failed = unknown (not cached)
 
+def lib_series818(name, lib=None):
+    """F818 review: the library's name of a series Audible still calls by the old shop name ('A Jack Ryan Novel (chronological order)' ->
+    'Jack Ryan', series_aliases.json) - every comparison of an Audible series with the book's series needs it since the series was renamed."""
+    n = str(name or '').strip()
+    for al in ([SERIES_ALIASES.get(lib) or {}] if lib else list(SERIES_ALIASES.values())):
+        if isinstance(al, dict) and al.get(n): return al[n]
+    return n
+
 def canonical_series(lib, name, book_authors, book_variant=None):
     """canonical_series_raw without a format label in the result: an old series index / alias may still hold Audible's
     'The Sword of Shannara (Unabridged)' (lock check 2026-11-15)."""
     out = _canonical_series_raw(lib, name, book_authors, book_variant)
+    if out and out[1] == 'existing' and (t818_ := (SERIES_ALIASES.get(lib) or {}).get(out[0])): out = (t818_, 'alias')  # F818 review: the index still holds the old name
     if out and isinstance(out, tuple) and isinstance(out[0], str):
         from abs_series import strip_series_format as _ssf
         return (_ssf(out[0]),) + tuple(out[1:])
@@ -2647,8 +2657,8 @@ def language_verdict(abs_title, abs_narrators, aud, lang_locked, abs_series_name
     a_narr, b_narr = set(narr_keys(abs_narrators or [])), set(narr_keys(aud.get('narrators_raw') or []))  # F489 (round 44): placeholders prove nothing
     if a_narr and b_narr: return 'abs_wrong' if a_narr & b_narr else 'asin_wrong'
     from abs_series import series_key
-    a_ser = {series_key(x) for x in abs_series_names if x}
-    b_ser = {series_key(x.get('name') or '') for x in ((aud.get('meta_raw') or {}).get('series') or []) if x.get('name')}
+    a_ser = {series_key(lib_series818(x)) for x in abs_series_names if x}
+    b_ser = {series_key(lib_series818(x.get('name'))) for x in ((aud.get('meta_raw') or {}).get('series') or []) if x.get('name')}
     if a_ser and b_ser and not a_ser & b_ser: return 'asin_wrong'
     # F343 (parallel review round 10): a series name is the same in both languages (Dune, Eragon, Witcher) - without a narrator it says the
     # LANGUAGE of ABS is wrong only when the runtime is the same recording (+-2 min); a clearly other length = another language edition
@@ -3094,7 +3104,7 @@ def _series_pairs(series):
     from abs_series import series_key
     out = []
     for s in series or []:
-        k = series_key(s.get("name") or s.get("title") or "")
+        k = series_key(lib_series818(s.get("name") or s.get("title")))  # F818 review: 'A Jack Ryan Novel (chronological order)' #16 = 'Jack Ryan' #16
         if k: out.append((k, _seq_num(s.get("sequence") if s.get("sequence") not in (None, "") else s.get("part"))))
     return out
 
@@ -3122,7 +3132,7 @@ def series_seq_conflict(abs_series, cand_series):
     for s in cand_series or []:
         if r_ := _novella_range(s.get("sequence") if s.get("sequence") not in (None, "") else s.get("part")):
             from abs_series import series_key
-            rng[series_key(s.get("name") or s.get("title") or "")] = r_
+            rng[series_key(lib_series818(s.get("name") or s.get("title")))] = r_
     for ak, an in _series_pairs(abs_series):
         if an is None: continue
         hits = [(ck, cn) for ck, cn in _series_pairs(cand_series) if cn is not None and (ak == ck or difflib.SequenceMatcher(None, ak, ck).ratio() >= 0.9)]
@@ -7978,11 +7988,11 @@ def series_candidates(abs_series, authors_list, duration, domain):
     """ASINs of books in the same Audible series as ABS's series. Audible's catalog search misses some (older) products, a series
     listing does not. Children are prefiltered with ONE bulk request: runtime within 10 min and matching author."""
     from abs_series import series_key
-    keys = [series_key(x.get('name') or '') for x in (abs_series or []) if x.get('name')]
+    keys = [series_key(lib_series818(x.get('name'))) for x in (abs_series or []) if x.get('name')]
     exact, ranked = [], []
     words = lambda s: {w for w in s.split() if len(w) >= 4}
     for title, asins in list(SERIES_ASINS.items()):  # copy: another worker may add a series meanwhile
-        sk = series_key(title)
+        sk = series_key(lib_series818(title))
         if any(k and (sk == k or sk.startswith(k + ' ')) for k in keys): exact.append((sk != (keys[0] if keys else ''), len(sk), sorted(asins))); continue
         # looser: ABS 'Dune Universe' vs Audible 'DUNE: Prelude to Dune' share a significant word (candidates are filtered hard afterwards)
         shared = max((len(words(sk) & words(k)) for k in keys if k), default=0)
@@ -9439,6 +9449,7 @@ def hc_query(query, variables=None):
     throttle('hardcover')
     HC_STATE['requests'] += 1
     simulated = recorder.REPLAY_DIR or recorder.RECORD_DIR
+    hc_usage_today(); day817_ = HC_USAGE['day']
     slot_ = not simulated and hc_slot()  # F798: counted there
     live_before = recorder._LAST_LIVE.get('api.hardcover.app') if simulated else None
     try:
@@ -9457,6 +9468,15 @@ def hc_query(query, variables=None):
     left = r.headers.get('X-Ratelimit-Daily-Remaining') or ''
     if left.isdigit(): HC_STATE['daily_left'] = int(left)
     rst = next((v for k, v in r.headers.items() if 'reset' in k.lower() and 'ratelimit' in k.lower()), None)  # when the daily limit renews (if Hardcover tells)
+    hc_usage_today()
+    # review: around 00:00 UTC the answer can still speak of YESTERDAY's window (asked before / a clock some seconds off) - its 49,000 used became the new
+    # day's count, in hardcover_pace.json for every process, and Hardcover stayed off all day. The renewal time (midnight, epoch) names the window
+    old817_ = HC_USAGE['day'] != day817_ or (str(rst or '').isdigit() and int(rst) % 86400 == 0
+                                             and int(rst) != 86400 * int(datetime.strptime(HC_USAGE['day'], '%Y-%m-%d').replace(tzinfo=timezone.utc).timestamp() // 86400 + 1))
+    if left.isdigit() and not simulated and int(left) <= HC_DAILY_LIMIT and not old817_:
+        # F817 (2026-12-22: Hardcover said 25,670 used, the own count 7,908): the key is shared with other tools and test containers - what
+        # Hardcover itself counts is the truth for the budget (hc_slot hands the higher number to the other processes)
+        with IO_LOCK: hc_usage_today(); HC_USAGE['requests'] = max(HC_USAGE['requests'], HC_DAILY_LIMIT - int(left))
     if rst: HC_STATE['reset'] = rst
     if r.status_code == 429: raise SourceBlockedException('HTTP 429')
     if r.status_code in (401, 403):
@@ -9922,7 +9942,14 @@ def hc_exact_title_kin(targets, authors, docs, skip_ids=()):
 def swapped811(ours, theirs):
     """True: both titles share words, but EACH has key words the other lacks and these are not spellings of each other (Madonna / Mönch)."""
     w_ = lambda x: [y for y in re.findall(r'[^\W_]+', re.sub(r"['’`]", '', re.sub(r'\([^)]*\)', ' ', fold_accents(x or ''))).lower())
-                    if len(y) > 2 and y not in ('the', 'and', 'der', 'die', 'das', 'und', 'den', 'dem', 'des', 'ein', 'eine', 'book', 'band', 'buch', 'vol', 'volume', 'teil', 'part')]
+                    if len(y) > 2 and y not in ('the', 'and', 'der', 'die', 'das', 'und', 'den', 'dem', 'des', 'ein', 'eine', 'book', 'band', 'buch', 'vol', 'volume', 'teil', 'part',
+                                                'novel', 'roman', 'edition', 'unabridged', 'ungekurzt', 'illustrated', 'anniversary', 'audiobook', 'horbuch', 'series', 'reihe', 'saga', 'thriller', 'krimi')]
+    # a translation has other words by nature (all 9167 cached matches checked 2026-12-22, 7 audiobooks would have lost the right one: 'Harry Potter und der Feuerkelch' = Hardcover's 'Harry Potter and the
+    # Goblet of Fire', 'Der Triumph der Zwerge' = 'The Triumph of the Dwarves'): only two titles in the same language are compared
+    def l_(x):
+        ws_ = set(re.findall(r'[a-zäöüß]+', str(x or '').lower()))
+        return bool(ws_ & _DE_TITLE_WORDS680 or re.search(r'[äöüß]', str(x or '').lower())) and not ws_ & {'the', 'of', 'and'}
+    if l_(ours) != l_(theirs): return False
     if w_(str(ours or '').split(':')[0]) == w_(str(theirs or '').split(':')[0]): return False  # only the subtitles differ (UK / US edition)
     a, b = w_(ours), w_(theirs); ka, kb = [x for x in a if x not in b], [x for x in b if x not in a]
     if not ka or not kb or not set(a) & set(b): return False
@@ -9930,7 +9957,7 @@ def swapped811(ours, theirs):
     return not any(difflib.SequenceMatcher(None, x, y).ratio() >= 0.6 for x in ka for y in kb) and difflib.SequenceMatcher(None, ''.join(ka), ''.join(kb)).ratio() < 0.6
 
 
-def hc_veto762(targets, book, abs_series=()):
+def hc_veto762(targets, book, abs_series=(), extra_names=()):
     """F762 (check of all cached audiobook ids 2026-12-21): the Hardcover book is surely ANOTHER volume although a word containment, a
     coincidentally equal number or a mislabelled edition title spoke for it. -> reason or ''. Also asked for a cached id.
     a) our title is only the series name ('Foundation' #3 of 'Foundation', chronological order) and Hardcover's main title is that name
@@ -9950,7 +9977,8 @@ def hc_veto762(targets, book, abs_series=()):
     if (o_ := re.sub(r'\b(?:2nd|3rd|4th|5th|second|third|fourth|fifth)\s+', '', full_(ht_))) != full_(ht_) and o_ in {full_(t) for t in targets or []} and full_(ht_) not in {full_(t) for t in targets or []}:
         return f"'{ht_}' counts another book than our title"
     from abs_series import _NARR_TAIL599 as nt_  # 'Harry Potter - Gesprochen von Rufus Beck' = Hardcover's 'Harry Potter'
-    if hc_series_check(book, [(nt_.sub('', str(n or '')), q) for n, q in abs_series or []]) is False:
+    ser_ok_ = hc_series_check(book, [(nt_.sub('', str(n or '')), q) for n, q in abs_series or []])
+    if ser_ok_ is False:
         whole = lambda q: float(q).is_integer() if re.fullmatch(r'\d+(?:\.\d+)?', str(q if q is not None else '')) else False
         # ('Allies' = 'Fate of the Jedi: Allies' with the placeholder #0, 'Curtain: Poirot's Last Case' = 'Curtain': our own title on another number)
         parts = lambda t: {x for x in (lite(p) for p in [str(t or ''), *re.split(r'\s*:\s*|\s+[-–]\s+', str(t or ''))]) if x and x not in names}
@@ -9958,8 +9986,9 @@ def hc_veto762(targets, book, abs_series=()):
         if not same_ and whole(fs.get('position')) and float(fs['position']) > 0 and any(whole(q) for _, q in abs_series) and hc_title_score(targets, {**book, 'alternative_titles': []}) < 0.7:
             return f"another volume of the series (#{fs.get('position')} vs ABS {[q for _, q in abs_series if q]}), only an edition title fits"
     # F811 (new import 2026-12-22, wrong rating + year): 'Die Henkerstochter und die Schwarze Madonna' took 'Die Henkerstochter und der schwarze
-    # Mönch' (score 0.88) - one title, another distinctive word on each side
-    if hc_title_score(targets, book) < 0.95 and all(swapped811(t, ht_) for t in targets or [] if str(t or '').strip()): return f"'{ht_}' has another key word than our title"
+    # Mönch' (score 0.88) - one title, another distinctive word on each side. The same series + number, or our own edition's title, is the book
+    # ('Harry Potter and the Sorcerer's Stone' = Hardcover's 'Philosopher's Stone' #1)
+    if ser_ok_ is not True and hc_title_score(targets, book, extra_names) < 0.95 and all(swapped811(t, ht_) for t in targets or [] if str(t or '').strip()): return f"'{ht_}' has another key word than our title"
     return ''
 
 def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=(), pure=False):
@@ -9979,7 +10008,7 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
             and not re.search(r'[/;|]', str(book.get('title') or '').split(':', 1)[1]):
         hm_ = normalize_title_text(html_lib.unescape(str(book.get('title') or '').split(':')[0]))
         if len(hm_) >= 8 and any(':' not in str(t or '') and normalize_title_text(t) == hm_ for t in targets): score = max(score, 0.9)
-    if not HC_CTX.get('ebook') and (veto_ := hc_veto762(targets, book, abs_series)): return False, score, veto_  # F762
+    if not HC_CTX.get('ebook') and (veto_ := hc_veto762(targets, book, abs_series, extra_names)): return False, score, veto_  # F762
     # Series numbers often differ between ABS and Hardcover (reading order, part/volume schemes), so a different
     # number only rejects if the title is not clearly the same ('Dragon Heart' vs 'Dragon Heart: Final')
     if series_ok is False and score < 0.95:
@@ -11896,7 +11925,7 @@ def aud_confirms_seq675(md_raw, name, seq):
     """F675: Audible's series of this product holds this series (same series key) with this number."""
     from abs_series import series_key
     q = strip_lead0(str(seq or '').strip())
-    return bool(q) and any(series_key(x['name']) == series_key(name) and strip_lead0(x['sequence']) == q
+    return bool(q) and any(series_key(lib_series818(x['name'])) == series_key(lib_series818(name)) and strip_lead0(x['sequence']) == q
                            for x in _aud_series_list((md_raw or {}).get('series')))
 
 def _aud_series_list(aud_series):
@@ -13065,7 +13094,8 @@ def series_members_full(host, sasin, cache):
     if rel is None: return None
     kids = [(x['asin'], str(x.get('sequence') or '').strip()) for x in rel if x.get('relationship_to_product') == 'child' and x.get('asin')]
     sort692_ = {x['asin']: str(x.get('sort') or '').strip() for x in rel if x.get('relationship_to_product') == 'child' and x.get('asin')}  # F692
-    info = {}
+    info = {a: _SERIES_PROD_PREFETCH[(host, a)] for a, _ in kids if (host, a) in _SERIES_PROD_PREFETCH}  # F813: from the bulk requests
+    kids_, kids = kids, [k_ for k_ in kids if k_[0] not in info]  # only the others are asked here
     for i in range(0, len(kids), 50):
         throttle('audible_api', host)
         try:
@@ -13076,10 +13106,11 @@ def series_members_full(host, sasin, cache):
         if prods is None: return None
         for p in prods: info[p.get('asin')] = p
     members = [{'asin': a, 'num': q, 'title': (info.get(a) or {}).get('title') or '', 'release': (info.get(a) or {}).get('release_date') or '',
-                'language': map_language((info.get(a) or {}).get('language')), 'sort': sort692_.get(a, '')} for a, q in kids]
+                'language': map_language((info.get(a) or {}).get('language')), 'sort': sort692_.get(a, '')} for a, q in kids_]
     cache[ck] = {'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'members': members}
     return members
 
+_SERIES_PROD_PREFETCH = {}  # (api host, asin) -> product of a series volume (F813, filled in bulk per run)
 _SERIES_REL_PREFETCH = {}  # (api host, series asin) -> relationships of the series product (I5, filled in bulk per run)
 
 
@@ -13104,6 +13135,20 @@ def prefetch_series_relationships(pairs, cache):
             except (requests.RequestException, ValueError): prods = []
             for p in prods:
                 if p.get('asin') in lst[i:i + 50] and isinstance(p.get('relationships'), list): _SERIES_REL_PREFETCH[(h, p['asin'])] = p['relationships']
+        # F813 (user 2026-12-22, slow runs: the daily list refresh took 7 min = one request per series, 830 x 0.5 s): the volumes of ALL
+        # stale series in full requests of 50; a volume the bulk answer lacks is asked with its series as before
+        kids_ = sorted({x['asin'] for s_ in lst for x in _SERIES_REL_PREFETCH.get((h, s_)) or [] if x.get('relationship_to_product') == 'child' and x.get('asin')})
+        bad_ = 0
+        for i in range(0, len(kids_), 50):
+            throttle('audible_api', h)
+            try:
+                r = requests.get(f"https://{h}/1.0/catalog/products", params={"asins": ",".join(kids_[i:i + 50]), "response_groups": "product_desc,product_attrs"}, headers=hdr, timeout=30)
+                prods = (r.json().get('products') or []) if r.status_code == 200 else []
+            except (requests.RequestException, ValueError): prods = []
+            for p in prods:
+                if p.get('asin') and p.get('title'): _SERIES_PROD_PREFETCH[(h, p['asin'])] = p
+            bad_ = 0 if prods else bad_ + 1
+            if bad_ >= 3: break  # no answers: the series loop asks and judges as before
 
 
 def missing_in_series_task():
@@ -13133,6 +13178,14 @@ def missing_in_series_task():
         by_key.setdefault(_k(t), set()).update(asins)
         # F692: the library names a franchise sub-series '<Franchise>: <Sub-series>' (Audible: 'Star Wars: The Thrawn Trilogy - Legends')
         if (c692_ := __import__('abs_series').franchise_series692(t)) and c692_[0] == 'sub': by_key.setdefault(_k(c692_[2]), set()).update(asins)
+    def asins818(lib, name):
+        # F818 review: a renamed series keeps the Audible list it had ('Jack Ryan' = the list of 'A Jack Ryan Novel (chronological order)') - by its
+        # new name it had none (Ranger's Apprentice, Last Kingdom, Hornblower left the report) or the list of another reading order
+        clean_ = __import__('ebook_meta').clean_series818
+        old_ = [o for o, t in (SERIES_ALIASES.get(lib) or {}).items() if t == name and _k(o) != _k(name) and str(clean_(o)).lower() == name.lower() and by_key.get(_k(o))]
+        if not old_ and not by_key.get(_k(name)):  # F821: without the alias table (Shelfhound runs this task in its own folder) by the clean name
+            old_ = [t for t in SERIES_ASINS if _k(t) != _k(name) and str(clean_(t)).lower() == name.lower() and by_key.get(_k(t))]
+        return set().union(*[by_key[_k(o)] for o in old_]) if old_ else by_key.get(_k(name)) or set()
     hosts = {'German': ['api.audible.de'], 'English': ['api.audible.com', 'api.audible.co.uk']}
     out, asked, checked, kept_ = [], 0, [], 0
     NEW_ASINS_ = set()
@@ -13149,7 +13202,7 @@ def missing_in_series_task():
     for (lib_p, _), books_p in todo_:
         langs_p = [b['lang'] for b in books_p if b.get('lang')]
         lang_p = max(set(langs_p), key=langs_p.count) if langs_p else None  # as in the loop below
-        sas_p = by_key.get(_k(books_p[0]['name'])) or set()
+        sas_p = asins818(lib_p, books_p[0]['name'])
         if not sas_p or lang_p not in hosts: continue
         c_p = [(h, sa) for h in hosts[lang_p] for sa in sorted(sas_p)]
         c_p.sort(key=lambda c: not (cache.get(f"v2|{c[0]}|{c[1]}") or {}).get('members'))
@@ -13162,7 +13215,7 @@ def missing_in_series_task():
             continue  # F659: a publisher's numbered collection (Very Short Introductions) has no 'missing volumes'
         langs = [b['lang'] for b in books if b.get('lang')]
         lang = max(set(langs), key=langs.count) if langs else None
-        sasins = by_key.get(_k(name)) or set()
+        sasins = asins818(lib, name)
         if not sasins or lang not in hosts or (BOOK_LANGUAGES and lang not in BOOK_LANGUAGES): continue
         members = None
         # user 2026-11-24 (library tasks slow): a series often has several ASINs and some are dead on Audible (an answer without a
@@ -16629,6 +16682,13 @@ def process_queue(work_queue, history, failed, recheck):
                             abs_updates['series'] = k636_
                             log_updates.append("Series: " + (", ".join(f"'{x['name']}'" + (f" #{x['sequence']}" if x.get('sequence') else '') for x in k636_) or '(none)'))
                     meta_ok_ = True
+                    # F810 review: the same form as the step after this one (own_title810) - Audible's 'Die Phileasson-Saga - Nordwärts' (F466: the other volumes
+                    # carry the prefix too) was written for a new book and cut again right after, in every run
+                    if 'title' in abs_updates and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := __import__('abs_series').own_title810(
+                            abs_updates['title'], abs_updates.get('series') or meta.get('series'), map_language(abs_updates.get('language') or meta.get('language') or ''), aud_data.get('title_raw'))):
+                        log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]
+                        if ot810_ == title: abs_updates.pop('title')
+                        else: abs_updates['title'] = ot810_; log_updates.append(f"Title: '{title}' -> '{ot810_}' (Audible's title without the own series name)")
                     if abs_updates:
                         logging.info(f"        🛠️ Meta Updates{' (DRY_RUN, not saved)' if DRY_RUN else ''}:")
                         for upd in log_updates: logging.info(f"          -> {upd}")
@@ -17668,11 +17728,11 @@ def process_queue(work_queue, history, failed, recheck):
                 cln810_ = not ov.get('ignore') and not ({'lock_title', 'lock_subtitle', 'lock_all'} & set(tags))
                 fr810_ = __import__('abs_series')
                 if cln810_ and not str(meta.get('asin') or '').strip() and not asin and recent_ and abs_dur and 'title' not in (MANUAL_FIELDS.get(key) or {}) \
-                        and (fn810_ := fr810_.folder_name810(meta.get('title'), meta.get('subtitle'), item.get('path'))) \
+                        and (fn810_ := fr810_.folder_name810(meta.get('title'), meta.get('subtitle'), item.get('path'), meta.get('series'))) \
                         and abs_update(iid, key, title, {'title': fn810_[0], **({'subtitle': fn810_[1]} if fn810_[1] else {})}, meta, 'folder_name810'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{fn810_[0]}'{' + subtitle ' + repr(fn810_[1]) if fn810_[1] else ''} (no Audible number: the folder's title){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['title'] = fn810_[0]; meta['subtitle'] = fn810_[1] or meta.get('subtitle')
-                if cln810_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := fr810_.own_title810(meta.get('title'), meta.get('series'), map_language(meta.get('language')) if meta.get('language') else None)) \
+                if cln810_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := fr810_.own_title810(meta.get('title'), meta.get('series'), map_language(meta.get('language')) if meta.get('language') else None, (aud_data or {}).get('title_raw'))) \
                         and abs_update(iid, key, title, {'title': ot810_}, meta, 'own_title810'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{ot810_}' (own series name){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['title'] = ot810_
@@ -17863,6 +17923,14 @@ def backup_progress804(stop, size, rate):
         el = time.time() - t0
         logging.info(f"💾 ABS backup running: {ms(el)}" + (f", about {min(99, int(100 * el / total))} %" + (f", {ms(total - el)} left" if el < total else ', taking longer than last time') if total else ''))
 
+def backup_due814(age_h, hour):
+    """F814 (user 2026-12-22: 5 min of backup in front of waiting audiobooks at 08:26): the daily backup belongs to the night. 00-07 h: due from
+    ABS_BACKUP_HOURS - 12 h on, by day only when the night brought none (+ 12 h, so never older than 36 h with the default). Review: under 24 h
+    the setting is taken as it is (1.5 x made 9 h of 6 h by day, 0.5 x a backup every 30 min at night of 1 h); 48 = every second night, not each."""
+    if ABS_BACKUP_HOURS < 24: return age_h >= ABS_BACKUP_HOURS
+    return age_h >= ABS_BACKUP_HOURS + (-12 if 0 <= hour < 7 else 12)
+
+
 def create_abs_backup():
     """Ask ABS to create a backup before a real run (ABS: Settings -> Backups). Returns True on success. A failed backup STOPS the
     real run (it was requested, so nothing is written without it); set ABS_BACKUP=false to run consciously without one."""
@@ -17873,8 +17941,8 @@ def create_abs_backup():
         try:
             bl = abs_session.get(f"{ABS_URL}/api/backups", timeout=30).json().get('backups') or []
             newest = max((float(b_.get('createdAt') or 0) for b_ in bl), default=0) / 1000
-            if newest and time.time() - newest < ABS_BACKUP_HOURS * 3600:
-                logging.info(f"💾 ABS backup skipped: the newest is {(time.time() - newest) / 3600:.1f} h old (one per {ABS_BACKUP_HOURS:g} h).")
+            if newest and not backup_due814((time.time() - newest) / 3600, datetime.now().hour):
+                logging.info(f"💾 ABS backup skipped: the newest is {(time.time() - newest) / 3600:.1f} h old (made at night, one per {ABS_BACKUP_HOURS:g} h).")
                 return True
             size804_ = float((max(bl, key=lambda b_: float(b_.get('createdAt') or 0)) if bl else {}).get('fileSize') or 0)
         except Exception as e: logging.debug(f"backup list not read ({e}): creating one")
