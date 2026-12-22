@@ -2521,15 +2521,34 @@ def lib_series818(name, lib=None):
     """F818 review: the library's name of a series Audible still calls by the old shop name ('A Jack Ryan Novel (chronological order)' ->
     'Jack Ryan', series_aliases.json) - every comparison of an Audible series with the book's series needs it since the series was renamed."""
     n = str(name or '').strip()
-    for al in ([SERIES_ALIASES.get(lib) or {}] if lib else list(SERIES_ALIASES.values())):
-        if isinstance(al, dict) and al.get(n): return al[n]
+    for l_ in ([lib] if lib else list(SERIES_ALIASES)):
+        if t_ := alias862(l_, n): return t_
     return n
+
+def alias862(lib, name):
+    """F862: the alias target of a series name, None without one. An old merge's 'Emily Wilde' -> 'Emily Wilde Series' is void: the shop word went (F818) and
+    the library holds the name itself - the alias would put 'Series' back on every new volume."""
+    n = str(name or '').strip(); al = SERIES_ALIASES.get(lib); t = (al.get(name) or al.get(n)) if isinstance(al, dict) else None  # ('The Titan ' -> 'The Titan')
+    if not t: return None
+    if n.lower() in (re.sub(r'(?i)\s+series$', '', t).lower(), str(__import__('ebook_meta').clean_series818(t)).lower()) and t.strip().lower() != n.lower(): return None
+    return t
+
+def audible_series862(aud_ser, lib, key, title):
+    """F862 ('The Book of Lost Things' -> 'The Book of Lost Things Series', 'Holes' -> 'Holes Series', live 2026-12-22): Audible's series of a book under the
+    names this library uses - the alias of a renamed series, else without the shop wording (clean_series818), as series_spelling788 renames it at the end of
+    the run anyway. A name other volumes here still carry stays as it is."""
+    out = []
+    for a_ in aud_ser or []:
+        n_ = str(a_.get('name') or '').strip(); t_ = lib_series818(n_, lib)
+        if t_ == n_ and not any(b_.get('key') != key for b_ in SERIES_BOOKS.get((lib, n_.lower())) or []): t_ = __import__('ebook_meta').clean_series818(n_, [title])
+        out.append(dict(a_, name=t_))
+    return out
 
 def canonical_series(lib, name, book_authors, book_variant=None):
     """canonical_series_raw without a format label in the result: an old series index / alias may still hold Audible's
     'The Sword of Shannara (Unabridged)' (lock check 2026-11-15)."""
     out = _canonical_series_raw(lib, name, book_authors, book_variant)
-    if out and out[1] == 'existing' and (t818_ := (SERIES_ALIASES.get(lib) or {}).get(out[0])): out = (t818_, 'alias')  # F818 review: the index still holds the old name
+    if out and out[1] == 'existing' and (t818_ := alias862(lib, out[0])): out = (t818_, 'alias')  # F818 review: the index still holds the old name
     if out and isinstance(out, tuple) and isinstance(out[0], str):
         from abs_series import strip_series_format as _ssf
         return (_ssf(out[0]),) + tuple(out[1:])
@@ -2540,7 +2559,7 @@ def _canonical_series_raw(lib, name, book_authors, book_variant=None):
     1. series_aliases.json (merges done earlier), 2. an existing ABS series with the same normalized
     name, same edition and a shared author. Prevents Audible from splitting series again."""
     from abs_series import series_key, series_variant, author_key
-    if target := SERIES_ALIASES.get(lib, {}).get(name): return target, 'alias'
+    if target := alias862(lib, name): return target, 'alias'
     idx_key = f"{','.join(sorted(series_variant(name)))}|{series_key(name)}"
     ent = SERIES_INDEX.get(lib, {}).get(idx_key)
     # Only map if exactly one ABS series has this normalized name and the Audible name itself doesn't exist
@@ -16206,27 +16225,28 @@ def process_queue(work_queue, history, failed, recheck):
                             for n_ in cl_notes:
                                 if n_.endswith("the author's original language is unknown (F723)"):
                                     add_review(key, title, 'series', n_.split("'")[1], "the series holds English and German books and the author's original language is unknown - which language keeps the name? (F723)")
+                            aud_l862_ = audible_series862(aud_ser, lib_id, key, abs_updates.get('title', title))  # Audible's series under the library's names
                             if recent_ and same_book and 'lock_series' not in tags and aud_ser:
                                 # F679 (messy corpus b33: 'Rachael O'Brien (English)' #7, '... [publication order]', 'X Series' kept next to Audible's
                                 # 'Rachael O'Brien' #7 - 11 of 20 odd names): on a new book with a verified edition, an import series whose name is
                                 # Audible's plus an odd tail (language / format / edition in brackets, '[... order]', ' Series' / ' Reihe' / ' Saga')
                                 # and the same (or no) number is Audible's series - Audible's name wins (Audible authority on new imports)
                                 for i679_, x in enumerate(list(new_list)):
-                                    if any(x['name'].strip().lower() == a_['name'].strip().lower() for a_ in aud_ser): continue
+                                    if any(x['name'].strip().lower() == a_['name'].strip().lower() for a_ in aud_l862_): continue
                                     # F723: a '(Deutsch)' / '(English)' tag the language split gave is no odd tail
                                     if RE_LANG_TAG723.search(x['name']) and lang_split_name723(lib_id, x['name'], abs_updates.get('language') or lang, authors) == x['name']: continue
                                     core679_ = odd_series_core679(x['name'])
-                                    a_ = next((a_ for a_ in aud_ser if core679_ and same(core679_, a_['name'])
+                                    a_ = next((a_ for a_ in aud_l862_ if core679_ and same(core679_, a_['name'])
                                                and (not x.get('sequence') or not a_.get('sequence') or strip_lead0(str(x['sequence'])) == strip_lead0(str(a_['sequence'])))), None)
                                     tail720_ = "the import's had an odd tail"
-                                    if not a_ and (a_ := audible_series_name720(x, aud_ser, same, any(b_.get('key') != key for b_ in SERIES_BOOKS.get((lib_id, str(x['name']).strip().lower())) or []))):
+                                    if not a_ and (a_ := audible_series_name720(x, aud_l862_, same, any(b_.get('key') != key for b_ in SERIES_BOOKS.get((lib_id, str(x['name']).strip().lower())) or []))):
                                         tail720_ = "the import's name is another spelling of it and no other volume here carries that (F720)"
                                     if not a_: continue
                                     y679_ = {'name': a_['name'], 'sequence': x.get('sequence') or a_.get('sequence')}
                                     new_list = [y for y in new_list if y is not x and not same(y['name'], a_['name'])]
                                     new_list.insert(min(i679_, len(new_list)), y679_)
                                     logging.info(f"        🧹 Series '{x['name']}' -> '{a_['name']}' #{y679_['sequence'] or '-'} (Audible's name of this series, {tail720_})")
-                            if recent_ and 'lock_series' not in tags and (ux665_ := unverified_series665(new_list, aud_ser, abs_updates.get('title', title), lib_id, key, same)):
+                            if recent_ and 'lock_series' not in tags and (ux665_ := unverified_series665(new_list, aud_ser + aud_l862_, abs_updates.get('title', title), lib_id, key, same)):
                                 # F665 (live imports 2026-12-12: 'Drama-Poirot 01' next to 'A Hercule Poirot Mystery' #20, 'Genghis' next to 'Conqueror'
                                 # #5): an unnumbered series from the import that Audible does not list, beside a numbered one Audible does
                                 new_list = [x for x in new_list if x not in ux665_]

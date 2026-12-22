@@ -27,7 +27,7 @@ def test_folder_series(monkeypatch):
     it = lambda p: {'id': 'i', 'path': '/data/media/books/ebooks/' + p}; em = {'title': 'T', 'authors': [{'name': 'Pirateaba'}]}
     monkeypatch.setattr(A, 'journal_last', lambda k, f: None)
     k = E.series_key732; c = {'idx': {}, 'eb_counts': {k('The Wandering Inn'): 4, k('Marvel Classics Comics'): 9}, 'names858': {(k('The Wandering Inn'), 'pirateaba'): {'The Wandering Inn': {'english': 4}}, (k('Marvel Classics Comics'), 'pirateaba'): {'Marvel Classics Comics': {'english': 9}}}}
-    assert E.folder_series858('L', it('Pirateaba/The Wandering Inn (Web)/05 - T'), em, c, False, {}) and w == [{'series': [{'name': 'The Wandering Inn', 'sequence': '5'}]}]
+    assert E.folder_series858('L', it('Pirateaba/The Wandering Inn (Serial)/05 - T'), em, c, False, {}) and w == [{'series': [{'name': 'The Wandering Inn', 'sequence': '5'}]}]
     for p in ('Pirateaba/Marvel Classics Comics/06 - T', 'Pirateaba/Lone Name/01 - T', 'Other Man/The Wandering Inn/05 - T', 'Pirateaba/05 - T', 'Pirateaba/The Wandering Inn/T'): assert not E.folder_series858('L', it(p), em, c, False, {}), p
 
 
@@ -116,8 +116,8 @@ def test_names_of_now_not_of_the_start_of_the_run(stock):
 
 def test_a_volume_is_not_the_audiobook_of_the_series_name(stock):
     stock.add('A', 'Brent Weeks/The Harbour Inn/The Harbour Inn', 'The Harbour Inn', title='The Harbour Inn')
-    for n in (1, 2): stock.add('E', f'Brent Weeks/The Harbour Inn (Web)/{n} - The Harbour Inn Volume {n}', f'The Harbour Inn #{n}', title=f'The Harbour Inn: Volume {n}')
-    stock.add('E', 'Brent Weeks/The Harbour Inn (Web)/5 - The Harbour Inn Volume 5', '', title='The Harbour Inn: Volume 5'); assert stock.run() == ['The Harbour Inn #5'] and stock.run() == []
+    for n in (1, 2): stock.add('E', f'Brent Weeks/The Harbour Inn (Serial)/{n} - The Harbour Inn Volume {n}', f'The Harbour Inn #{n}', title=f'The Harbour Inn: Volume {n}')
+    stock.add('E', 'Brent Weeks/The Harbour Inn (Serial)/5 - The Harbour Inn Volume 5', '', title='The Harbour Inn: Volume 5'); assert stock.run() == ['The Harbour Inn #5'] and stock.run() == []
 
 
 def test_spelling_of_another_author_is_not_taken(monkeypatch):

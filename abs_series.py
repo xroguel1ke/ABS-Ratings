@@ -1664,6 +1664,8 @@ def merge_check(group, cand, decisions=None):
     if dec == 'merge' or any((decisions or {}).get(merge_id('series', lib_, x, y), {}).get('action') == 'merge'
                              for g in group for x, y in ((cand.name, g.name), (g.name, cand.name))):
         return True, 'your decision', 'ok'
+    web_ = lambda s_: bool(re.search(r'(?i)\(web(?: ?novel| version| serial)?\)\s*$', str(s_.name or '')))
+    if any(web_(g) != web_(cand) for g in group): return False, None, 'the web version of the story is a series of its own'  # F861: 1-2, 5 and (Web) 3-4 would interleave
     loose = False
     if not rel:
         loose = loosely_similar(target, cand)

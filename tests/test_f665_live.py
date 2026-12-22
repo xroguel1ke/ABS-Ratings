@@ -109,7 +109,7 @@ def test_unverified_series():
         assert A.hc_series_verified665('Wingfeather Saga', 'The Wingfeather Saga Book', ['A'], 'L', 'w')
     finally:
         A.SERIES_BOOKS.clear(); A.SERIES_AUTHORS.pop(('L', 'the expanse'), None)
-    assert 'unverified_series665(new_list, aud_ser,' in SRC and 'hc_series_verified665(hs_name,' in SRC
+    assert 'unverified_series665(new_list, aud_ser + aud_l862_,' in SRC and 'hc_series_verified665(hs_name,' in SRC
     blk = SRC[SRC.index("lads665_ = "):][:700]
     assert 'new_book and hs_name' in blk and 'fiction_ladder646' in blk
 
