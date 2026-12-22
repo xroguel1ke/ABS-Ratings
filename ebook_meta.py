@@ -3962,7 +3962,7 @@ def ebook_numbers863(ebooks, audio, dry, st):
         if any(same_book(em, am)[0] for a in author_list732(m.get('authorName')) for am in by_t.get((core_title(m.get('title')), surname(a))) or ()): continue
         alone[f"{l_}_{it['id']}"] = int(h_)
     if not alone: return
-    hc_, all_ = hc_series863(alone.values()); hc = {k: hc_[h] for k, h in alone.items() if h in hc_}; todo, done = [], umbrella_pass884(ebooks, audio, dry, st) | missing_series865({**audio_series883(audio), **hc}, ebooks, audio, dry, st)
+    hc_, all_ = hc_series863(alone.values()); hc = {k: hc_[h] for k, h in alone.items() if h in hc_}; todo, done = [], twin_series887(ebooks, audio, dry, st) | umbrella_pass884(ebooks, audio, dry, st) | missing_series865({**audio_series883(audio), **hc}, ebooks, audio, dry, st)
     for l_ in dict.fromkeys(l for l, _ in ebooks): done |= {f'{l_}_{i_}' for i_ in number_pass859(l_, [it for l, it in ebooks if l == l_], dry, st, hc, audio) or ()}
     for l_, it in ebooks:
         key = f"{l_}_{it['id']}"; t_, src = hc.get(key) or ('', ''); m = (it.get('media') or {}).get('metadata') or {}; ours = A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_))
@@ -4041,18 +4041,57 @@ def twins883(ebooks, audio):
     return out
 
 
-def give_series883(k, it, ser, source, dry, st, why):
+def give_series883(k, it, ser, source, dry, st, why, glued=''):
     """Writes ser [(name, number or None)] to a book WITHOUT any series; not over a lock, a value you set, a series you removed or an ignored book. -> True when written."""
     Q = __import__('abs_series'); m = it['media']['metadata']
     locked_ = lambda tags: {'lock_all', 'lock_series', 'lock_metadata'} & Q.expand_locks({x.strip() for x in tags or [] if isinstance(x, str)})
     new = [{'name': n, 'sequence': q or None} for n, q in ser]
     if 'series' in (A.MANUAL_FIELDS.get(k) or {}) or (A.OVERRIDES.get(k) or {}).get('ignore') or A.without_user_dropped_series(k, new, []) != new or locked_(it['media'].get('tags')): return False
     f_ = full(it['id']); em = f_['media']['metadata']
-    if locked_(f_['media'].get('tags')) or em.get('series'): return False
+    if locked_(f_['media'].get('tags')) or em.get('series') and not (glued and any(str(s.get('name')).lower() == glued for s in em['series'])): return False
     if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': new}, em, source)): return False
     m['seriesName'] = ', '.join(f'{n} #{q}' if q else n for n, q in ser)  # number_pass859 right after this sees the number as taken
     st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {m['seriesName']} ({why})")
     return True
+
+
+def twin_series887(ebooks, audio, dry, st):
+    """F887: the e-book takes its audiobook's series when it has none ('The Time Traveler's Guide to Elizabethan England': the audiobook got its series after the
+    e-book's last turn) or when two unnumbered series stand glued in one name ('Sanderson Curiosities, The Cosmere' beside the audiobook's 'Sanderson
+    Curiosities' and 'The Cosmere'). Under twin_step's conditions and names ('Harry Potter (Narrated by Stephen Fry)' -> 'Harry Potter'). -> keys written; no
+    request to a provider."""
+    done, by, eb = set(), {f"{l_}_{it['id']}": it for l_, it in audio}, {f"{l_}_{it['id']}": it for l_, it in ebooks}
+    twin_ = lambda it: _same_twin(it['media']['metadata'], _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, it.get('path'))
+    for e, a in twins883(ebooks, audio).items(): done.add((e, a, ''))
+    names = {l_: lib_series_names732(l_) or () for l_ in dict.fromkeys(l for l, _ in [*ebooks, *audio])}
+    known = {n for l_ in dict.fromkeys(l for l, _ in audio) for n in names[l_]}
+    glued = sorted((n for n in {n for l_ in dict.fromkeys(l for l, _ in ebooks) for n in names[l_]} if n not in known and ', ' in n and any(n[:i] in known and n[i + 2:] in known for i in range(len(n)) if n.startswith(', ', i))), key=lambda n: (-len(n), n))
+    for l_, it in ebooks if glued else ():
+        m = (it.get('media') or {}).get('metadata') or {}; g = next((n for n in glued if n in str(m.get('seriesName') or '').lower()), '')
+        if g and not it.get('isMissing') and (tw := twin_(it)[0]): done.add((f"{l_}_{it['id']}", f"{tw[0]}_{tw[1].get('id')}", g))
+    out = set()
+    for e, a, g in sorted(done):
+        try:
+            if a not in by or by[a].get('isMissing') or not (by[a]['media']['metadata']).get('seriesName') or not may_series887(e, eb[e], by[a]['media']['metadata']['seriesName']): continue
+            tw, how = twin_(eb[e]); how = how if tw and f"{tw[0]}_{tw[1].get('id')}" == a else 'hardcover'
+            am = full(a.split('_', 1)[1])['media']['metadata']; raw = [(s['name'], str(s.get('sequence') or '')) for s in am.get('series') or [] if s.get('name')]
+            if not raw: continue
+            em = full(eb[e]['id'])['media']['metadata']; own = [s for s in em.get('series') or [] if s.get('name')]
+            if g and (not any(s['name'].lower() == g for s in own) or not {x.lower() for x in g.split(', ')} <= {n.lower() for n, _ in raw}): continue
+            if bool(RE_OMNI759.search(str(em.get('title') or ''))) != bool(RE_OMNI759.search(str(am.get('title') or ''))): continue  # a collection beside a single volume
+            if not twin_fits886({**em, 'series': []} if g else em, am, how, a, (folder_ref733(eb[e]) or ('',))[0]) and not (how == 'hardcover' and (A.RESULTS.get(a) or {}).get('status') in ('ok', 'other_edition')): continue
+            l_ = e.split('_', 1)[0]; ser = own_names869(l_, [(ebook_series_name748(n), q) for n, q in raw])
+            if give_series883(e, eb[e], ser, 'twin_series887', dry, st, "its audiobook's", glued=g):
+                out.add(e)
+                if g: A.LIB_SERIES_NAMES.pop(l_, None)  # the glued name may be gone from the library
+        except Exception as x: logging.warning(f"   📚 '{eb[e]['media']['metadata'].get('title')}': the audiobook's series failed ({type(x).__name__}: {x})")
+    return out
+
+
+def may_series887(k, it, theirs):
+    """False for a book whose series is locked, set by you or (one of theirs, the audiobook's) removed by you - known from the listing, no request for it in every run."""
+    tags = __import__('abs_series').expand_locks({x.strip() for x in it['media'].get('tags') or [] if isinstance(x, str)})
+    return not ({'lock_all', 'lock_series', 'lock_metadata'} & tags or 'series' in (A.MANUAL_FIELDS.get(k) or {}) or (A.OVERRIDES.get(k) or {}).get('ignore') or any(n in str(theirs).lower() for n in A.user_dropped(k, 'series')))
 
 
 def umbrella_pass884(ebooks, audio, dry, st):
@@ -4847,6 +4886,33 @@ def _fields_all733(title, authors, year, series, it, language=False, genres=None
     return up, why + why2
 
 
+def twin_md886(tw):
+    """The audiobook's metadata from its listing entry in the form of a full item (authors and series as lists)."""
+    m = (tw[1].get('media') or {}).get('metadata') or {}
+    return {**m, 'authors': [{'name': a} for a in str(m.get('authorName') or '').split(', ') if a], 'series': [{'name': n, 'sequence': q or None} for n, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(tw[0]))]}
+
+
+def twin_fits886(em, am, how, akey, folder=''):
+    """twin_step's own conditions, without a file read: the audiobook's state allows it and it is the same book. how: _same_twin's."""
+    if (A.RESULTS.get(akey) or {}).get('status') not in ('ok', 'other_edition') and not (how == 'folder' and (A.RESULTS.get(akey) or {}).get('status') in ('not_found', 'no_ratings_yet')): return False
+    return same_book(em, am)[0] or how == 'folder' and (folder_twin_ok739(em, am)[0] or folder_twin761(em, am, folder)[0])
+
+
+def twin_back886(lid, it, em, up):
+    """F886 ('The Goblin Emperor': the folder's #1 against the audiobook's series without a number; 'Berserk of Gluttony': the authors in another order): the
+    fields among series / authors of the folder repair up that the twin step would turn back to what stands there now - written and taken back in every run.
+    A repair the audiobook does not undo stays: with a wrong author on both it is no longer the same book for twin_step, the folder's author lasts."""
+    tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
+    if not tw or not {'series', 'authors'} & set(up): return []
+    am = twin_md886(tw); akey = f"{tw[0]}_{tw[1].get('id')}"
+    fixed = {**em, **{k: v for k, v in up.items() if k == 'title'}, **({'authors': [{'name': a} for a in up['authors']]} if 'authors' in up else {}),
+             **({'series': [{'name': n, 'sequence': q or None} for n, q in up['series']]} if 'series' in up else {})}
+    if not twin_fits886(fixed, am, 'folder', akey, (folder_ref733(it) or ('',))[0]): return []
+    back = ebook_updates(fixed, am, akey, {}, lid)[0]
+    val = lambda k, v: [str((x.get('name') if isinstance(x, dict) else x) or '') for x in v or []] if k == 'authors' else sorted((str(x.get('name')), str(x.get('sequence') or '')) for x in v or [])
+    return [k for k in ('series', 'authors') if k in up and k in back and val(k, back[k]) == val(k, em.get(k))]
+
+
 def fields_step733(lid, it, dry, st):
     """Stage 0 for one e-book: F733 title / author repair from the folder + F736 polish (year, series label, folder number). Updates the
     listing item. -> True when written."""
@@ -4866,6 +4932,7 @@ def fields_step733(lid, it, dry, st):
     tw_ = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
     if 'title' in up and tw_ and em.get('title') == ((tw_[1].get('media') or {}).get('metadata') or {}).get('title') and not RE_BAD_TITLE733.search(em.get('title') or ''):
         up = {k: v for k, v in up.items() if k not in ('title', 'subtitle')}
+    for k_ in twin_back886(lid, it, em, up): up.pop(k_)  # F886
     up = {k: v for k, v in up.items() if f"lock_{k}" not in locks and not (k == 'publishedYear' and 'lock_year' in locks)}
     if not up: return False
     logging.info(f"   📕 '{em.get('title')}': {'; '.join(why)}")
