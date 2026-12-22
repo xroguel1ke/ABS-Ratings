@@ -171,7 +171,7 @@ def ebook_updates(eb, ab, akey, journal):
 
 
 HC_SOURCE2 = 'ebook_hc725'
-HC_VERSION740 = 759  # state 'hv': the Hardcover step ran with these match rules (F740; F759: every book without a match once more)
+HC_VERSION740 = 762  # state 'hv': the Hardcover step ran with these match rules (F740; F759 / F762: every book without a match once more)
 RE_JUNK_GENRE = re.compile(r'(?i)^(kindle|unread|to-read|ebook|e-book|general|fiction|nonfiction|non-fiction|adult|audiobooks?|\w+_\w+.*|.*;.*)$')
 
 
@@ -223,7 +223,11 @@ RE_ORDINAL764 = re.compile(r'(?i)\b(\d+(?:st|nd|rd|th)|first|second|third|fourth
 def ordinal_differs764(eb, hc):
     o_ = lambda t: {fold(x) for x in RE_ORDINAL764.findall(str(t or ''))}
     own = o_(eb.get('title')) | o_(eb.get('subtitle')) | {w for s_ in eb.get('series') or [] for w in o_(s_.get('name'))}
-    return lang_of(eb.get('language')) != 'german' and bool(o_(hc.get('title')) - own)
+    ht_ = str(hc.get('title') or '')
+    # F762 (all 4,454 matched e-books checked): under exactly our title the ordinal of Hardcover's SUBTITLE counts nothing ('Extraterrestrial:
+    # The First Sign of Intelligent Life', 'A Distant Mirror: The Calamitous 14th Century') - unless the title is only the series name
+    if fold(ht_.split(':')[0]) == fold(eb.get('title')) and not any(fold(s_.get('name')) == fold(eb.get('title')) for s_ in eb.get('series') or []): ht_ = ht_.split(':')[0]
+    return lang_of(eb.get('language')) != 'german' and bool(o_(ht_) - own)
 
 
 def _hc_checks759(eb, hc, series_ok=False):
@@ -273,6 +277,21 @@ def hc_ask760(query, variables=None, wait=60):
             logging.info(f"   ⏸️ Hardcover per-minute limit ({e}): waiting {wait} s ({_HCF760['row']}/8)"); time.sleep(wait)
 
 
+_YIELD799 = {'t': 0.0, 'hit': False}
+
+
+def audio_waiting799():
+    """F799 (2026-12-22: 47 new audiobooks waited up to 3 h without cover / text / rating behind 300 e-books): an audiobook that came after
+    this process started is waiting for the next run. Asked at most once a minute (the 3 newest items per library)."""
+    if _YIELD799['hit'] or time.time() - _YIELD799['t'] < 60: return _YIELD799['hit']
+    _YIELD799['t'] = time.time()
+    for l_ in A.LIBRARY_IDS:
+        try: new_ = (A.abs_session.get(f"{A.ABS_URL}/api/libraries/{l_}/items", params={'sort': 'addedAt', 'desc': 1, 'limit': 3, 'minified': 1}, timeout=20).json() or {}).get('results') or []
+        except Exception: continue
+        if any(float(i_.get('addedAt') or 0) / 1000 > A.PROC_START for i_ in new_ if isinstance(i_, dict)): _YIELD799['hit'] = True
+    return _YIELD799['hit']
+
+
 def save_hc760():
     """The Hardcover cache with this run's entries (merged into the file: other processes may have added theirs)."""
     m_ = {**(A.rw_json(A.HC_CACHE_FILE) or {}), **A.HC_CACHE}
@@ -299,7 +318,7 @@ RE_OMNI759 = re.compile(r'(?i)\b(?:complete|collection|collected|omnibus|box(?:e
 
 def _n759(x):
     """fold() with leading zeros off numbers ('Vol. 02' = 'Vol. 2') and 'vol.' = 'volume'."""
-    x = re.sub(r'(?i)\bvol(?:ume)?\b\.?', ' volume ', str(x or ''))
+    x = re.sub(r'(?i)\bvol(?:ume)?\b\.?', ' volume ', str(x or '').replace('&', ' and ').replace('’', "'"))
     return re.sub(r'\b0+(?=\d)', '', fold(x))
 
 
@@ -343,8 +362,12 @@ def series_head771(eb, hc):
 def title_form759(eb, hc):
     """b) the e-book's title is one of Hardcover's title forms (whole, light-novel label off, part before ':' / ', or')."""
     if series_head771(eb, hc): return True
-    ef = _eb_forms759(eb)
-    return bool(ef & _hc_forms759(hc.get('title'))) and any(len(x) >= 4 for x in ef & _hc_forms759(hc.get('title')))
+    hit = {x for x in _eb_forms759(eb) & _hc_forms759(hc.get('title')) if len(x) >= 4}
+    # F762: the bare series name in front of ':' is no title ('Space Team' / 'Space Team: The Search for Splurt') unless the number agrees
+    if hit and _n759(hc.get('title')) not in hit and ':' in str(hc.get('title') or ''):
+        keys = _keys762(series_names762(eb, hc)); es_ = {num(s.get('sequence')) for s in eb.get('series') or [] if s.get('sequence')}
+        if not es_ & _positions762(hc) and not tagline762(str(hc['title']).split(':', 1)[1], keys): hit = {x for x in hit if re.search(r'\d', x) or not _series_word762(x, keys)}
+    return bool(hit)
 
 
 def edition_fits759(ed_title, eb):
@@ -356,15 +379,33 @@ def edition_fits759(ed_title, eb):
     if _n759(e_) == _n759(t_) and len(_n759(t_)) >= 3: return True
     nums_ = lambda x: {int(n) for n in re.findall(r'\d+', str(x))}
     ct_ = core_title(t_)
-    return len(ct_) >= 4 and core_title(e_) == ct_ and nums_(e_) == nums_(t_) and ':' not in t_
+    # F762: '... : Der dreizehnte Paladin 9' - the e-book's own series number in the edition's tail is no other volume
+    own_ = {int(float(s_['sequence'])) for s_ in eb.get('series') or [] if re.fullmatch(r'\d+(?:\.0)?', str(s_.get('sequence') or ''))}
+    return len(ct_) >= 4 and core_title(e_) == ct_ and (nums_(e_) == nums_(t_) or nums_(e_) - nums_(t_) <= own_ and nums_(t_) <= nums_(e_)) and ':' not in t_
 
 
 def omnibus759(eb, hc):
     """An omnibus / collection / book range on one side only ('Galaxy Outlaws: The Complete Black Ocean Mobius Missions 1-16' for
     'Galaxy Outlaws', 'Blackwater: The Complete Saga')."""
-    a_ = RE_OMNI759.search(' '.join([str(eb.get('title') or ''), str(eb.get('subtitle') or '')]))
-    b_ = RE_OMNI759.search(' '.join([str(hc.get('title') or ''), str(hc.get('subtitle') or '')]))
-    return bool(a_) != bool(b_)
+    names = series_names762(eb, hc)
+    # F762: the e-book itself is '#1-16.5'; Hardcover's series place '1-6' - both ranges must be the same one
+    ra_ = next((r for s in eb.get('series') or [] if (r := _range762(s.get('sequence')))), ''); rb_ = _range762(hc.get('range'))
+    if ra_ and rb_ and ra_ != rb_: return True
+    a_ = _omni762(eb.get('title'), eb.get('subtitle'), names, bool(ra_)) or _omni762(eb.get('folder_title'), '', names) \
+        or ('range' if len([x for x in re.split(r'\s+/\s+', str(eb.get('title') or '')) if len(fold(x)) >= 4]) >= 3 else '')  # 'Dämonenblut / Nachtfeuer / Perlmond'
+    b_ = _omni762(hc.get('title'), hc.get('subtitle'), names, bool(rb_))
+    # Hardcover's subtitle is any edition's ('Dissolution' / 'The War of the Spider-Queen Omnibus', 'The Adventures of Tom Sawyer' / 'Collection
+    # of the 2 Novels'): alone it makes no omnibus of a book with ONE place in its series
+    if b_ and not rb_ and not a_ and re.fullmatch(r'\s*\d+(?:\.\d+)?\s*', str(hc.get('range') or '')) and not _omni762(hc.get('title'), '', names): b_ = ''
+    if b_ == 'range' and not a_:  # 'The Many Lives of Stephen Leeds' (#4 in the library) = 'Legion: The Many Lives of Stephen Leeds' (#1-3): the collection's own title, our number is none of its volumes
+        q_ = [float(num(s.get('sequence'))) for s in eb.get('series') or [] if re.fullmatch(r'\d+(?:\.\d+)?', num(s.get('sequence')))]; lo_, hi_ = map(float, rb_.split('-'))
+        if q_ and all(not lo_ <= x <= hi_ for x in q_) and len(_words(eb.get('title'))) >= 3 and _n759(eb.get('title')) in {_n759(x) for x in (hc.get('title'), *re.split(r'\s*:\s*', str(hc.get('title') or '')))}: b_ = ''
+    if bool(a_) == bool(b_): return False
+    # F762 ('Memory's Legion: The Complete Expanse Story Collection'): a story collection under the same main title is the same book
+    m_ = lambda x: fold(str(x.get('title') or '').split(':')[0])
+    # ('Arcanum Unbounded: The Cosmere Collection': a collection named after a wider world; the main title is no series name)
+    own_ = m_(eb) and len(m_(eb).split()) >= 2 and m_(eb) not in {fold(n) for n in series_names762(eb)} and re.search(r'(?i)\bcollection\b', a_ or b_)
+    return not (m_(eb) and m_(eb) == m_(hc) and (RE_STORIES762.search(a_ or b_) or own_) and not RE_SET762.search(a_ or b_))
 
 
 def _hc_editions759(hc_id, title, lang=''):
@@ -390,13 +431,35 @@ def edition_tie759(eb, hc):
     if not hit: return ''
     # a split translation ('Die Nornenkönigin' + 'Der Engelsturm' = 'To Green Angel Tower'): another edition in the e-book's language
     # with another title (neither title's words inside the other) - the e-book may be one part only, no proof
+    # F762: no other work's title are the original title filed under German ('The Way of Shadows'), the series name ('Das Geheimnis der Großen
+    # Schwerter', 'Der Herr der Ringe, Band 1'), another spelling ('... des Phoenix'); a single stray title ('Sterne der Sehnsucht' beside 14
+    # x 'Harry Potter und der Feuerkelch') is a filing mistake unless a book of that title by the author is in the library
     ow_ = _words(core_title(eb.get('title'))) or _words(eb.get('title'))
+    tl_ = lambda x: fold(re.sub('[äöüßÄÖÜ]', lambda m: {'ä': 'ae', 'ö': 'oe', 'ü': 'ue', 'ß': 'ss'}[m.group(0).lower()], unicodedata.normalize('NFC', str(x or ''))))
+    known_ = _words(f"{hc.get('title') or ''} {hc.get('subtitle') or ''}") | _words(' '.join(series_names762(eb, hc))) | {'band', 'buch', 'teil', 'roman'}
+    own_, other_ = 0, {}
     for t_, l_ in eds or []:
         if not (le and l_ and lang_of(l_) == le): continue
         tw_ = _words(t_)
-        if tw_ and ow_ and not ow_ <= tw_ and not tw_ <= _words(eb.get('title')):
-            logging.info(f"      ✖ Hardcover {hc.get('id')}: also the {le} edition '{t_[:60]}' - a split translation?"); return ''
+        dg_ = lambda x: {int(n) for n in re.findall(r'(?<!\d)\d{1,2}(?!\d)', str(x or ''))}
+        if dg_(eb.get('title')) and dg_(t_) and not dg_(eb.get('title')) & dg_(t_): other_[tl_(t_)] = (other_.get(tl_(t_), (0, ''))[0] + 1, t_); continue  # '... 1' / '... 2'
+        if re.search(r'(?i)\b(?:schuber|gesamtausgabe|sammelband|bänden?|boxed set|box set)\b', str(t_)): continue  # a set filed under the first volume
+        if not tw_ or not ow_ or ow_ <= tw_ or tw_ <= _words(eb.get('title')): own_ += 1; continue
+        if tw_ <= known_ or difflib.SequenceMatcher(None, tl_(eb.get('title')), tl_(t_)).ratio() >= 0.85: continue
+        st_ = lambda ws: {re.sub(r's$', '', tl_(w))[:5] for w in ws}
+        if len(sh_ := st_(ow_) & st_(tw_)) >= 2 and 2 * len(sh_) > len(st_(ow_)): own_ += 1; continue  # 'Tom Sawyers Abenteuer' = 'Die Abenteuer des Tom Sawyer'
+        other_[tl_(t_)] = (other_.get(tl_(t_), (0, ''))[0] + 1, t_)
+    n_ = sum(c for c, _ in other_.values())
+    if n_ and not (own_ >= 8 * n_ or (n_ == 1 and own_ >= 4 and not next(iter(other_)) in _own_titles762(eb))):
+        logging.info(f"      ✖ Hardcover {hc.get('id')}: also the {le} edition '{next(iter(other_.values()))[1][:60]}' - a split translation?"); return ''
     return hit
+
+
+def _own_titles762(eb):
+    """Folded titles of the author's audiobooks (the other half of a split translation is usually there too)."""
+    surs = {surname(x.get('name')) for x in eb.get('authors') or []}
+    return {fold(it['media']['metadata'].get('title')) for _, it in (_CTX759.get('audio') or {}).values()
+            if surs & {surname(a) for a in author_list732(it['media']['metadata'].get('authorName'))}}
 
 
 def hc_extra759(eb, hc, why, twin=None):
@@ -869,7 +932,7 @@ def hc_step(lid, iid, st):
     clean_ = clean_search_title(title)
     targets = list(dict.fromkeys(t for t in (title, re.sub(r'\s*\([^)]*\)\s*$', '', title), clean_, title.split(':')[0].strip()) if t))
     _HCF760['failed'] = False
-    hc, ok, why = hc_match759(key, em, f_.get('path'), targets, clean_)
+    hc, ok, why = hc_match762(key, em, f_.get('path'), targets, clean_)
     if not ok and not _HCF760['failed']:  # F758: no silent miss
         review758(key, 'hardcover', f"no sure Hardcover match ({('candidate ' + repr(str(hc.get('title'))[:60]) + ': ') if hc else ''}{why})", title)
     elif ok: review758(key, 'hardcover', None)
@@ -879,7 +942,7 @@ def hc_step(lid, iid, st):
         if (A.HC_CACHE.get(key) or {}).get('id') == hc.get('id'): A.HC_CACHE.pop(key, None); _HC_POP760.add(key)
         st['hc_rejected'] = st.get('hc_rejected', 0) + 1; return no_hc734(key, iid, em, tags, title, authors, st)
     st['hc_found'] = st.get('hc_found', 0) + 1
-    if why.startswith('F759'): st['hc759'] = st.get('hc759', 0) + 1; logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}' taken ({why})")
+    if why.startswith(('F759', 'F762')): st['hc759'] = st.get('hc759', 0) + 1; logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}' taken ({why})")
     if hc.get('id'): A.HC_CACHE[key] = A.hc_cache_entry(key, hc)
     if len(authors) > 1 and roles_step783(iid, key, title, authors, tags, hc.get('contributions'), st):  # F783
         authors = real_authors783(authors, hc.get('contributions')) or authors; em['authors'] = [{'name': a} for a in authors]
@@ -941,6 +1004,463 @@ def hc_match759(key, em, path, targets, clean_):
         if ok2: return hc, True, f"F759: {w2}"
         why = w2
     return hc, False, why
+
+
+# F762 (2026-12-21, the e-books F759 left without a match): Hardcover's own SHELVES instead of the word search - the series of a sibling volume
+# that already has its Hardcover book, and the author's book list (one request each, kept for the run). Every book on them passes fit762:
+#  - the author matches (a junk e-book author 'Dads' / 'Scourged (Retail)': the author folder's name; an entry with the author in another
+#    script only counts on a sibling's series), no comic / summary / web serial, no foreign-language entry, no omnibus on one side only;
+#  - 'Volume N' titles: the same series and exactly the same numbers ('Part 5 - ... Volume 12' = 'Ascendance of a Bookworm: Part 5 Volume 12');
+#  - named titles: the same title (also behind the series name: 'Beastborne: Dunes of Midnight') and the same number; another number only
+#    counts as another numbering scheme when no other book of the shelf has that title and the title is not the series name;
+#  - translations: a book with the same number whose editions carry the e-book's title (edition_tie759).
+RE_FORMAT762 = re.compile(r'(?i)\b(manga|comics?|graphic novel|coloring|colouring|summary|study guide|workbook|sparknotes|cliffsnotes|sampler|excerpt|web\s*(?:serial|novel)|'
+                          r'dramatized|dramatised|screenplay|calendar|art of|artbook|companion|unofficial|box(?:ed)?\s*set|bundle)\b')
+RE_LNLABEL762 = re.compile(r'(?i)\blight\s+novels?\b')
+RE_VOLWORD762 = re.compile(r'(?i)\b(?:volume|vol|book|part|band|teil|buch|no|nr|light novel|novel|complete)\b\.?')
+RE_SETTAIL762 = re.compile(r'(?i)\b(?:book|novel|volume|part|instal?lment|conclusion|novella|band|teil|roman|#)\b[^:]{0,60}?\b(?:trilogy|quartet)\b|'
+                           r'\b(?:trilogy|quartet)\b\W{0,3}(?:book|volume|vol\.?|part|band|teil|#)?\s*(?:\d+|one|two|three|four)\b')
+RE_STORIES762 = re.compile(r'(?i)\b(?:stor(?:y|ies)|tales|novellas?|essays|poems|erzählungen|geschichten)\b')
+RE_SET762 = re.compile(r'(?i)\b(?:omnibus|box(?:ed)?\s*set|trilogy|quartet|saga|series|sammelband|gesamtausgabe|books|volumes|novels)\b|\d\s*(?:[-–&]|to|bis)\s*\d')
+_SHELF762 = {}  # this run: ('s', series key) / ('a', author) -> [hc_result]
+SHELF_FIELDS762 = "id title subtitle slug rating ratings_count compilation cached_featured_series contributions{ contribution author{ name } }"
+
+
+def _omni762(title, subtitle, names, rng=False):
+    """The omnibus text of one side, or '': '[Parts 1 to 10]' of ONE volume and 'Book 2 of the X Trilogy' / the series' own name are none."""
+    t = str(title or '')
+    if re.search(r'(?i)\bvol(?:ume)?\b\.?\s*\d', t): t = re.sub(r'(?i)[\[(]\s*(?:parts?|chapters?)\s*\d+\s*(?:to|[-–])\s*\d+\s*[\])]', ' ', t)
+    if re.search(r'(?i)\bvol(?:ume)?\b\.?\s*\d+\s*\[complete\]', t): t = re.sub(r'(?i)\[complete\]', ' ', t)
+    head, _, tail = t.partition(':')
+    tail = f"{tail} {subtitle or ''}"
+    for n in names:
+        if n: tail = re.sub(re.escape(str(n)), ' ', tail, flags=re.I)
+    tail = RE_SETTAIL762.sub(' ', tail)
+    m = RE_OMNI759.search(f"{RE_SETTAIL762.sub(' ', head)} : {tail}")
+    return (f"{head} : {tail}" if m else '') or ('range' if rng else '')
+
+
+def _range762(x):
+    m = re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*', str(x or ''))
+    return f"{num(m.group(1))}-{num(m.group(2))}" if m and float(m.group(1)) < float(m.group(2)) else ''
+
+
+def series_names762(eb, hc=None):
+    return [str(s.get('name')) for s in eb.get('series') or [] if s.get('name')] + [str(n) for n, _ in (hc or {}).get('series') or [] if n]
+
+
+def _keys762(names): return {k for n in names for k in series_keys732(n) if len(k) >= 4}
+
+
+def split_head762(t, keys):
+    """'Beastborne: Dunes of Midnight' / 'Spice and Wolf, Vol. 17: Epilogue' -> ('Dunes of Midnight' / 'Epilogue', head) behind the series
+    name; ('', '') when the title does not start with one."""
+    t = RE_LN759.sub('', str(t or ''))
+    for m in re.finditer(r'\s*:\s*|\s+[-–—]\s+|\s*--\s*|\.\s+(?=[A-ZÄÖÜ])', t):
+        h, r = t[:m.start()], t[m.end():].strip()
+        k = series_key732(re.sub(r'\d+', ' ', RE_VOLWORD762.sub(' ', h)))
+        if r and len(k) >= 4 and k in keys: return r, h
+    return '', ''
+
+
+RE_TAIL762 = re.compile(r'(?i)\b(?:introduction|guide|history|biography|autobiography|life|stories|tales|essays|collection|(?:dark|epic|urban) fantasy)\b')
+
+
+def _series_word762(x, keys): return series_key732(re.sub(r'\d+', ' ', RE_VOLWORD762.sub(' ', x))) in keys | {''}
+
+
+def title_forms762(t, keys):
+    """-> (forms of the whole title, {form of the part before ':' / ', or': the rest behind it}, forms behind / before the series name)."""
+    t = RE_LN759.sub('', str(t or ''))
+    t = re.sub(r'(?i)\s*\([^()]*\b(?:book|vol(?:ume)?|band|litrpg)\b[^()]*\).*$', '', t)
+    t = re.sub(r'(?i)[,:]?\s*\(?\b(?:(?:fully |newly )?(?:revised|updated|expanded)(?: and (?:updated|expanded|revised))?|\d+(?:st|nd|rd|th) edition)\b.*$', '', t) or t  # 'Origins, Revised and Updated'
+    full, heads, part = {_n759(t), _n759(clean_search_title(t))}, {}, set()
+    for sep in (r'\s*:\s*', r',\s+or\s+'):
+        p_ = re.split(sep, t, maxsplit=1)
+        if len(p_) == 2 and p_[0].strip(): heads[_n759(p_[0])] = p_[1].strip()
+    rest, h = split_head762(t, keys)
+    for _ in range(3):
+        if not rest: break
+        part |= {_n759(rest), _n759(clean_search_title(rest))}
+        r_ = re.split(r'\s*:\s*', rest, maxsplit=1)
+        if len(r_) == 2 and tagline762(r_[1], keys): part.add(_n759(r_[0]))
+        rest, h = split_head762(rest, keys)
+    for m in re.finditer(r'\s+[-–—]\s+|\s*:\s*|\s*,\s*', t):  # 'Duchess of Terra - The Duchy of Terra, Book 2'
+        r = t[m.end():]
+        if _series_word762(r, keys) and re.search(r'\d', r): part.add(_n759(t[:m.start()])); break
+    bad = lambda x: len(x) < 4 or x.isdigit() or _series_word762(x, keys)
+    full = {x for x in full if len(x) >= 3}
+    return full, {k: v for k, v in heads.items() if len(k) >= 3 and k not in full}, {x for x in part if not bad(x)} - full
+
+
+def tagline762(tail, keys):
+    """The text behind ':' is a shop tagline / genre line / the series' own label, no other book's title."""
+    return bool(RE_TAGLINE.search(str(tail or '')) or RE_TAIL762.search(str(tail or '')) or _series_word762(tail, keys))
+
+
+def whole762(eb_title, eb_sub, hc_title, keys, hc_series=()):
+    """Titles that are the same book's: full = full; full = the other's part before ':' when what follows there is no other volume's title
+    ('Space Team' / 'Space Team: The Search for Splurt' and 'The Lost Fleet: Beyond the Frontier: Steadfast' / 'The Lost Fleet: Courageous'
+    are different books: a series name in front of ':' proves nothing). -> the common forms."""
+    ef, eh, _ = title_forms762(eb_title, keys); hf, hh, _ = title_forms762(hc_title, keys)
+    for n in [str(n) for n in hc_series if n]:  # 'The Lost Fleet: Beyond the Frontier: Guardian' = Hardcover's series + title
+        hf |= {_n759(f"{n}: {hc_title}"), _n759(f"{n.rsplit(':', 1)[-1]}: {hc_title}")}
+    if eb_sub: ef = ef | {_n759(f"{eb_title}: {eb_sub}")}
+    if len(_words(eb_title)) >= 2: ef = ef | {_n759(f"{n} and {eb_title}") for n in hc_series if n}  # 'The Cursed Child' = 'Harry Potter and the Cursed Child'
+    out = ef & hf
+    near = lambda a, b: bool(_words(a) and _words(b)) and (_words(a) <= _words(b) or _words(b) <= _words(a))
+    for f in ef & set(hh):
+        if not _series_word762(f, keys) or tagline762(hh[f], keys) or (eb_sub and near(eb_sub, hh[f])): out.add(f)
+    for f in set(eh) & hf:
+        if not _series_word762(f, keys) and tagline762(eh[f], keys): out.add(f)
+    for f in set(eh) & set(hh):
+        if near(eh[f], hh[f]) or (not _series_word762(f, keys) and tagline762(eh[f], keys) and tagline762(hh[f], keys)): out.add(f)
+    return out
+
+
+def vol_sig762(t, keys):
+    """The numbers of a 'series + Volume N' title as a tuple, None when it has none ('Part 5 - Avatar of a Goddess Volume 12' -> (5, 12))."""
+    t = re.sub(r'\[[^\]]*\]', ' ', RE_LN759.sub('', str(t or '')))
+    f = fold(t)
+    for n in sorted(keys, key=len, reverse=True):  # digits of the series name itself ('12 Miles Below')
+        if re.search(r'\d', n): f = re.sub(r'\s*'.join(map(re.escape, n)), ' ', f)
+    return tuple(int(x) for x in re.findall(r'\b\d{1,3}\b', f)) or None
+
+
+def _positions762(hc): return {num(p) for _, p in hc.get('series') or [] if p is not None and re.fullmatch(r'\d+(?:\.\d+)?', str(p))}
+
+
+def author_ok762(authors, hc, title):
+    """The e-book's author is Hardcover's: match_author; an entry without authors takes its editions'; a short / long first name or one typo
+    ('Steve' / 'Stephen Brusatte', 'Yameshita' / 'Yamashita') only under exactly the same title of two words or more."""
+    ha = [a for a in hc.get('authors') or [] if a]
+    ha += [n for c in hc.get('contributions') or [] if re.search(r'(?i)^\s*(?:editor|edited by|author|contributor)', str(c.get('contribution') or '')) and (n := (c.get('author') or {}).get('name')) and n not in ha]  # 'Heroic Hearts': Jim Butcher edits
+    if not ha: ha = list(dict.fromkeys(hc.get('ed_authors') or []))
+    if not ha and authors:  # an entry without any author in a Hardcover series the library has from this author ('Shadowed Souls' in 'The Dresden Files')
+        surs = {surname(a) for a in authors}
+        if any(u in surs for n, p in hc.get('series') or [] if n and p is not None for u, *_ in (_CTX759.get('sib') or {}).get(series_key732(n)) or ()): return True, []
+    if not authors or not ha: return False, ha
+    if A.match_author(authors, ', '.join(ha)): return True, ha
+    if len(_words(title)) >= 2 and _n759(title) in _hc_forms759(hc.get('title')):
+        for a in authors:
+            for h in ha:
+                fa, fh = fold(a).split(), fold(h).split()
+                if len(fa) < 2 or len(fh) < 2: continue
+                if fa[-1] == fh[-1] and fa[0][:3] == fh[0][:3] and len(fa[0]) > 2: return True, ha
+                if fa[0] == fh[0] and difflib.SequenceMatcher(None, ' '.join(fa), ' '.join(fh)).ratio() >= 0.92: return True, ha
+    return False, ha
+
+
+RE_VOLTAIL762 = re.compile(r'(?i)^\s*(?:volume|vol\.?|book|part|band|teil|buch|no\.?|#)\s*(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eins|zwei|drei|vier|fünf|[ivx]{1,4})\b')
+
+
+def vol_tail762(eb, hc):
+    """Hardcover's 'Dark Screams: Volume Two' for the e-book 'Dark Screams': the volume must be the e-book's number (without one: volume 1)."""
+    N_ = {w: i + 1 for ws in ('one two three four five six seven eight nine ten', 'i ii iii iv v vi vii viii ix x', 'eins zwei drei vier fünf') for i, w in enumerate(ws.split())}
+    ht, title = str(hc.get('title') or ''), str(eb.get('title') or '')
+    tail = next((m for t in (*re.split(r'\s*[:,]\s*|\s+[-–]\s+', ht)[1:], hc.get('subtitle')) if (m := RE_VOLTAIL762.match(str(t or '')))), None)
+    if not tail or any(RE_VOLTAIL762.match(t) for t in re.split(r'\s*[:,]\s*|\s+[-–]\s+', title)[1:]) or re.search(r'\d|\b[IVX]{1,4}$', title): return True
+    w = tail.group(1).lower(); n = num(w) if w.isdigit() else str(N_.get(w, ''))
+    es = {num(s.get('sequence')) for s in eb.get('series') or [] if s.get('sequence')}
+    return n in (es or {'1'})
+
+
+def fit762(eb, hc, authors, shelf=(), sibling=False, twin=None):
+    """Is this Hardcover book the e-book? -> (ok, why). sibling: the book is on the Hardcover series of a matched sibling volume. twin:
+    the sure audiobook twin holds this very Hardcover book (twin_hc759's dict)."""
+    title = str(eb.get('title') or ''); ht = str(hc.get('title') or '')
+    au_ok, ha = author_ok762(authors, hc, title)
+    if not title or not ht: return False, 'no title'
+    # an entry without author on the Hardcover series of a matched sibling ('Unfettered' beside 'Unfettered II'), the title exactly ours
+    # - or the sure audiobook twin holds it ('Die Henkerstochter'), or a long title that names the e-book's series ('Die Henkerstochter und der Fluch der Pest')
+    if not au_ok and not ha and _n759(title) in _hc_forms759(ht) and (sibling or twin or len(_words(title)) >= 3
+            and any(_words(title) & {w for w in _words(str(s.get('name') or '').replace('-', ' ')) if len(w) >= 6} for s in eb.get('series') or [])): au_ok = True
+    if not au_ok and not (sibling and ha and not any(re.search(r'[A-Za-z]', a) for a in ha)):
+        # the e-book's own ISBN under the same title: Hardcover credits a pen name ('JKSManga' = 'Jack Sherwin')
+        # - or title AND subtitle word for word, in the same series at the same number / by the author of a matched volume of the e-book's series
+        ns_ = {num(p) for n, p in hc.get('series') or [] if n and p is not None and series_key732(n) in {series_key732(s.get('name')) for s in eb.get('series') or []}}
+        # - or an entry credited to nobody (40 authors on its editions) with the same title, series and number: 'From a Certain Point of View' #1
+        own_no_ = not hc.get('authors') and len(_words(title)) >= 2 and _n759(title) in _hc_forms759(ht) and any(s.get('sequence') and num(s['sequence']) in
+            {num(p) for n, p in hc.get('series') or [] if n and p is not None and series_key732(n) == series_key732(s.get('name'))} for s in eb.get('series') or [])
+        pen_ = ha and eb.get('subtitle') and _n759(f"{title}: {eb['subtitle']}") in (_n759(ht), _n759(f"{ht}: {hc.get('subtitle') or ''}")) and len(_words(title)) >= 2 \
+            and (ns_ & {num(s.get('sequence')) for s in eb.get('series') or [] if s.get('sequence')} or {fold(h) for h in ha} & set(eb.get('pen762') or ()))
+        if not pen_ and not own_no_ and not (hc.get('isbn_hit') and _n759(title) in _hc_forms759(ht) and len(_words(title)) >= 2): return False, 'author differs' if ha else 'the Hardcover entry has no author'
+    names = series_names762(eb, hc); keys = _keys762(names)
+    text = ' '.join([ht, str(hc.get('subtitle') or ''), *[str(n) for n, _ in hc.get('series') or [] if n]])
+    if (m := RE_FORMAT762.search(text)) and not RE_FORMAT762.search(title) and not (RE_LNLABEL762.search(ht) and not RE_FORMAT762.search(ht)): return False, f"other format ('{m.group(0)}')"
+    if omnibus759(eb, hc): return False, 'omnibus / collection on one side only'
+    if ordinal_differs764(eb, hc): return False, "Hardcover's title counts another book (2nd / second ...)"
+    if not twin and not hc.get('isbn_hit') and not vol_tail762(eb, hc): return False, "Hardcover's title names another volume"
+    # (Hardcover's main entry under a foreign title - 'Løjtnant Hornblower', 71 ratings, #2: an edition with the e-book's title at the same
+    # number goes on to the edition check)
+    ed_same_ = any(_n759(t_) == _n759(title) for t_ in hc.get('eds') or []) and {num(s.get('sequence')) for s in eb.get('series') or [] if s.get('sequence')} & _positions762(hc)
+    if not ed_same_ and A.hc_foreign697(ht, eb.get('language')) and lang_of(eb.get('language')) == 'english': return False, 'Hardcover entry is a foreign-language edition'
+    es = {num(s.get('sequence')) for s in eb.get('series') or [] if re.fullmatch(r'\d+(?:\.\d+)?', str(s.get('sequence') or ''))}
+    hp = _positions762(hc); same_no = bool(es & hp); clash = bool(es and hp and not es & hp)
+    sg, hs = vol_sig762(title, keys), vol_sig762(ht, keys)
+    ew, eh_, ep = title_forms762(title, keys); hw, hh_, hpt = title_forms762(ht, keys)
+    if hc.get('subtitle') and series_key732(re.sub(r'\d+', ' ', RE_VOLWORD762.sub(' ', ht))) in keys:  # 'Mountain Man 4' + subtitle 'Well Fed'
+        hpt |= {x for x in {_n759(hc['subtitle'])} if len(x) >= 4 and series_key732(x) not in keys}
+    is_series = series_key732(re.sub(r'\d+', ' ', RE_VOLWORD762.sub(' ', title))) in keys
+    # 'Volume N' titles
+    words = lambda t: {w for w in fold(re.sub(r'\d+', ' ', RE_VOLWORD762.sub(' ', RE_LN759.sub('', t)))).split() if len(w) > 2}
+    sw = set().union(*[words(n) for n in names]) if names else set()
+    if sg and (is_series or re.search(r'(?i)\bvol(?:ume)?\b', title)):
+        if clash and not (len(sg) > 1): return False, f"series number {sorted(es)} vs Hardcover {sorted(hp)}"
+        in_ser = bool(sw and sw <= words(ht)) or bool(sibling and hp)
+        rest_e, rest_h = words(title) - sw, words(ht) - sw
+        if in_ser and hs == sg and (not rest_e or not rest_h or rest_e <= rest_h or rest_h <= rest_e): return True, f"the same series and volume {'.'.join(map(str, sg))}"
+        if in_ser and not hs and same_no and len(sg) == 1 and num(sg[0]) in hp and not rest_e and not rest_h: return True, f"the same series, Hardcover position {num(sg[0])}"
+        if hs != sg: return False, f"volume {sg} vs Hardcover {hs or sorted(hp)}"
+    if hc.get('isbn_hit') and is_series and same_no and not sg: return True, "the e-book's ISBN and number, titled like its series"  # "The Dragon's Blade" #3 = 'The Last Guardian'
+    whole_ = whole762(title, eb.get('subtitle'), ht, keys, [n for n, _ in hc.get('series') or []]); part_ = (ew & hpt) | (ep & hw) | (ep & hpt)
+    if hc.get('isbn_hit') and not clash and not sg and len(_words(title)) >= 3 and _words(title) <= _words(ht): return True, "the e-book's ISBN, all words of the title"
+    tn_ = {num(s.get('sequence')) for s in (twin or {}).get('series') or [] if s.get('sequence')}
+    if twin and not part_ and ':' in title and len((tail_ := _n759(title.split(':', 1)[1])).split()) >= 2 and tail_ in hw: part_ = {tail_}  # 'Battlefront II: Inferno Squad'
+    if twin and not part_ and ':' in ht and len((tail_ := _n759(ht.split(':', 1)[1])).split()) >= 2 and tail_ in ew: part_ = {tail_}  # 'Thrawn Ascendancy: Chaos Rising'
+    if not whole_ and not part_ and same_no and not sg and not is_series:
+        # exactly our title between Hardcover's colons or behind the series name, at our number of the SAME series ('Life Reset: Conquest' =
+        # 'New Era Online' #5, 'Darkblade Savior' = 'Darkblade' #4, 'Guild Mage: Eld')
+        sk_ = {series_key732(s.get('name')): num(s.get('sequence')) for s in eb.get('series') or [] if s.get('name') and s.get('sequence')}
+        if any(n and p is not None and sk_.get(series_key732(n)) == num(p) for n, p in hc.get('series') or []):
+            g_ = [x for x in re.split(r'\s*:\s*', ht) if x.strip()]
+            for t_ in dict.fromkeys((title, re.sub(r'\s*:\s*\([^()]*\)\s*$', '', title))):  # 'EvP: (Environment vs. Player)'
+                if len(_n759(t_)) >= 3 and (_n759(t_) in {_n759(' '.join(g_[i:j])) for i in range(1, len(g_)) for j in range(i + 1, len(g_) + 1)}
+                                            or _n759(ht) in {_n759(f"{n} {t_}") for n in names}): part_ = {_n759(t_)}
+    if not whole_ and not part_: return False, 'another title'
+    if clash and _n759(title) in _hc_forms759(ht) and lang_of(eb.get('language')) == 'english' and not any(_keys762([n]) & _keys762(series_names762(eb)) for n, p in hc.get('series') or [] if n and p is not None):
+        clash = False  # numbered in other series only ('Unfettered' #1 / 'The Riyria Chronicles' #2.4)
+    if twin and not sg and not is_series and (not es or es <= tn_): return True, "the audiobook twin's book with the same title"
+    if sg and hs and sg != hs and not same_no: return False, f"volume {sg} vs Hardcover {hs}"
+    if is_series and es - {'1'} and not same_no: return False, 'the title is the series name, the number is not proved'
+    if not clash:
+        if whole_ and not (sg and not hs and not same_no and not any(any(c.isdigit() for c in x) for x in whole_)): return True, 'the same title and author'
+        return (True, 'the same title behind the series name, the same number') if part_ and same_no else (False, 'the title fits only behind the series name, no number')
+    hit = max(whole_ | part_, key=len)
+    if is_series or sg or hs or (part_ and not whole_ and len(hit.split()) < 3): return False, f"series number {sorted(es)} vs Hardcover {sorted(hp)}"
+    twins_ = [b for b in shelf if b.get('id') != hc.get('id') and author_ok762(authors, b, title)[0] and hit in set().union(*map(set, title_forms762(b.get('title'), keys))) and _positions762(b) - hp]
+    if not shelf or twins_: return False, f"series number {sorted(es)} vs Hardcover {sorted(hp)}"
+    return True, f"the only book of this title and author on Hardcover, numbered {sorted(hp)} there"
+
+
+def shelf762(kind, value):
+    """Hardcover's books of the series that hold the given sibling books / of the author -> [hc_result] (cached for the run; [] on failure)."""
+    k_ = (kind, tuple(sorted(value)))
+    if k_ in _SHELF762: return _SHELF762[k_]
+    out = {}
+    if kind == 't':  # value: titles and ISBNs of the e-book - every book with an edition of that title / ISBN
+        isbns = [v for v in value if re.fullmatch(r'\d{12}[\dX]|\d{9}[\dX]', v)]; ti_ = [v for v in value if v not in isbns]
+        w_ = [{'title': {'_in': ti_}}] + ([{'isbn_13': {'_in': isbns}}, {'isbn_10': {'_in': isbns}}] if isbns else [])
+        d_ = hc_ask760(f"query($w:editions_bool_exp!){{ editions(where:$w, limit:100, order_by:{{users_count:desc}}){{ title isbn_13 isbn_10 contributions{{ contribution author{{ name }} }} book{{ {SHELF_FIELDS762} }} }} }}", {'w': {'_or': w_}})
+        for e in (d_ or {}).get('editions') or []:
+            b = e.get('book') or {}
+            if not b.get('id'): continue
+            r = out.setdefault(b['id'], dict(A.hc_result(b, 'title shelf'), eds=[], isbn_hit=False, ed_authors=[]))
+            r['eds'].append(e.get('title') or '')
+            r['isbn_hit'] = r['isbn_hit'] or bool({e.get('isbn_13'), e.get('isbn_10')} & set(isbns))
+            r['ed_authors'] += [n for c in e.get('contributions') or [] if (n := (c.get('author') or {}).get('name')) and not re.search(r'(?i)illustr|translat|narrat|übersetz', str(c.get('contribution') or ''))]
+    elif kind == 's':
+        d_ = hc_ask760("query($i:[Int!]){ series(where:{book_series:{book_id:{_in:$i}}}, order_by:{books_count:asc}, limit:6){ id name book_series(limit:200, order_by:{position:asc}){ "
+                       f"position book{{ {SHELF_FIELDS762} }} }} }} }}", {'i': sorted(value)})
+        for s in (d_ or {}).get('series') or []:
+            for bs in s.get('book_series') or []:
+                b = bs.get('book') or {}
+                if not b.get('id'): continue
+                r = out.setdefault(b['id'], A.hc_result(b, 'series shelf'))
+                pair = (re.sub(r'\s*\([^)]*\)\s*$', '', str(s.get('name') or '')), bs.get('position'))
+                if bs.get('position') is not None and pair not in r['series']: r['series'].append(pair)
+    else:
+        d_ = hc_ask760(f"query($n:[String!]){{ books(where:{{contributions:{{author:{{name:{{_in:$n}}}}}}}}, order_by:{{ratings_count:desc}}, limit:500){{ {SHELF_FIELDS762} }} }}", {'n': sorted(value)})
+        for b in (d_ or {}).get('books') or []:
+            if b.get('id'): out[b['id']] = A.hc_result(b, 'author shelf')
+    if d_ is None: return []  # no answer: asked again for the next book
+    _SHELF762[k_] = list(out.values())
+    return _SHELF762[k_]
+
+
+def sib_index762(items_):
+    """[(library id, item)] -> {series key: {(author surname, Hardcover id, number, language)}} of the books that have their Hardcover book."""
+    out = {}
+    for l_, it_ in items_:
+        hid = (A.HC_CACHE.get(f"{l_}_{it_['id']}") or {}).get('id')
+        m_ = (it_.get('media') or {}).get('metadata') or {}
+        if not hid or not m_.get('seriesName'): continue
+        surs = {surname(a) for a in author_list732(m_.get('authorName'))}
+        for n_, q_ in A.split_series_name(m_.get('seriesName'), lib_series_names732(l_)):
+            if n_ and q_: out.setdefault(series_key732(n_), set()).update((s_, hid, num(q_), lang_of(m_.get('language'))) for s_ in surs if s_)
+    return out
+
+
+def neighbours762(em, hc, surs, shelf):
+    """A translation numbered differently ('Lichtbringer' #7 = 'The Burning White, Part 2' #5.2) is no half of a split book when the volume
+    before it has ANOTHER Hardcover book with a lower place in the same Hardcover series, and the one after it (if any) one with a higher."""
+    le, pos = lang_of(em.get('language')), {b['id']: {n: float(p) for n, p in b.get('series') or [] if p is not None and n} for b in shelf}
+    here = {n: float(p) for n, p in hc.get('series') or [] if p is not None and n}
+    for s in em.get('series') or []:
+        q = num(s.get('sequence'))
+        if not re.fullmatch(r'\d+', q): continue
+        rows = [(int(n), h) for u, h, n, l in (_CTX759.get('sib') or {}).get(series_key732(s.get('name'))) or () if u in surs and l == le and re.fullmatch(r'\d+', n)]
+        side = lambda k: [h for n, h in rows if n == int(q) + k]
+        rel = lambda h, up: h != hc['id'] and any(n in here and (p > here[n] if up else p < here[n]) for n, p in pos.get(h, {}).items())
+        later = [n for n, _ in rows if n > int(q)] or (_CTX759.get('last') or {}).get((series_key732(s.get('name')), le), 0) > int(q)
+        if side(-1) and all(rel(h, False) for h in side(-1)) and (all(rel(h, True) for h in side(1)) if side(1) else not later): return True
+    return False
+
+
+def between762(em, shelf, sibs, surs):
+    """A translation whose German title Hardcover does not know ('Die Henkerstochter und der Teufel von Bamberg' #5 = 'The Werewolf of Bamberg'):
+    a volume BEFORE and one AFTER it in the library hold the Hardcover books of exactly their numbers in one Hardcover series and no volume
+    of the series contradicts - then the numbering runs in step and the author's book at this number is the volume. -> book or None."""
+    le, by = lang_of(em.get('language')), {b['id']: b for b in shelf}
+    if le in ('', 'english') or re.search(r'\d', str(em.get('title') or '')): return None
+    for s in em.get('series') or []:
+        q = num(s.get('sequence'))
+        if not re.fullmatch(r'\d+', q): continue
+        rows = {(n, h) for u, h, n, l in (_CTX759.get('sib') or {}).get(series_key732(s.get('name'))) or () if u in surs and l == le and re.fullmatch(r'\d+(?:\.\d+)?', n)}
+        for name in {n for _, h in rows for n, p in (by.get(h) or {}).get('series') or [] if n and p is not None}:
+            at = lambda b: {num(p) for n, p in b.get('series') or [] if n == name and p is not None}
+            known = [(n, at(by[h])) for n, h in rows if h in by and at(by[h])]
+            if len(known) < 2 or any(n not in p for n, p in known) or not (any(float(n) < int(q) for n, _ in known) and any(float(n) > int(q) for n, _ in known)): continue
+            c = [b for b in shelf if b['id'] in sibs and q in at(b) and not _range762(b.get('range')) and not omnibus759(em, b) and not RE_FORMAT762.search(f"{b.get('title')} {b.get('subtitle') or ''}")
+                 and author_ok762([a.get('name') for a in em.get('authors') or []], b, '')[0] and not re.search(r'(?i)\bpart\s*\d|\bbook\s*\d', str(b.get('title')))]
+            c.sort(key=lambda b: -(b.get('count') or 0))
+            if c and (c[0].get('count') or 0) >= 3: return c[0]
+    return None
+
+
+def in_step762(em, shelf, sibs, surs):
+    """The volume titled like its series under another count ('Black Rust' #2 after the prequel 'Black Virus' #1 = Hardcover's #1 after #0.5):
+    Hardcover's series has ONE book of exactly this title, every other place of the series is held by a matched volume of the library, a
+    volume before ours stands before it there and none contradicts the order. -> book or None."""
+    by = {b['id']: b for b in shelf}; authors = [a.get('name') for a in em.get('authors') or []]
+    for s in em.get('series') or []:
+        q = num(s.get('sequence'))
+        if not re.fullmatch(r'\d+', q) or series_key732(em.get('title')) != series_key732(s.get('name')): continue
+        rows = {(float(n), h) for u, h, n, _ in (_CTX759.get('sib') or {}).get(series_key732(s.get('name'))) or () if u in surs and re.fullmatch(r'\d+(?:\.\d+)?', n)}
+        if any(n == int(q) for n, _ in rows): continue
+        for name in {n for _, h in rows for n, p in (by.get(h) or {}).get('series') or [] if n and p is not None}:
+            at = lambda b: next((float(p) for n, p in b.get('series') or [] if n == name and p is not None), None)
+            vols = [b for b in shelf if b['id'] in sibs and at(b) is not None]
+            mine = [b for b in vols if _n759(b.get('title')) == _n759(em.get('title')) and author_ok762(authors, b, '')[0] and not omnibus759(em, b)]
+            held = [(n, at(by[h])) for n, h in rows if h in by and at(by[h]) is not None]
+            if not mine or len({at(b) for b in mine}) != 1 or any(h == b['id'] for b in mine for _, h in rows): continue
+            pos = at(mine[0])
+            if {at(b) for b in vols} - {pos} - {p for _, p in held}: continue  # a place nobody holds: it could be ours
+            if any(n < int(q) for n, _ in held) and all((n < int(q)) == (p < pos) and p != pos for n, p in held): return max(mine, key=lambda b: b.get('count') or 0)
+    return None
+
+
+def last_index762(items_):
+    """{(series key, language): highest whole number in the library}."""
+    out = {}
+    for l_, it_ in items_:
+        m_ = (it_.get('media') or {}).get('metadata') or {}
+        for n_, q_ in A.split_series_name(m_.get('seriesName'), lib_series_names732(l_)) if m_.get('seriesName') else []:
+            if re.fullmatch(r'\d+(?:\.0)?', str(q_ or '')): k_ = (series_key732(n_), lang_of(m_.get('language'))); out[k_] = max(out.get(k_, 0), int(float(q_)))
+    return out
+
+
+def people762(em, path):
+    """The e-book's authors, plus the author folder's name when none of them fits it ('Dads', 'Scourged (Retail)', 'jonas': file junk)."""
+    au = [x.get('name') for x in em.get('authors') or [] if x.get('name')]
+    ref = folder_ref733({'path': path})
+    if ref and not re.search(r'(?i)^(?:various|unknown|anthology|diverse)', ref[0]) and not (au and A.match_author(au, ref[0])): au = au + [ref[0]]
+    return au
+
+
+def hc_match762(key, em, path, targets, clean_):
+    """hc_match759, then the F762 shelves -> (hc or None, ok, why). A cached book that hc_same_book does not see (an F759 / F762 match) is
+    looked up again like a book without one instead of being thrown away."""
+    hc, ok, why = hc_match759(key, em, path, targets, clean_)
+    if ok or _HCF760['failed']: return hc, ok, why
+    old = A.HC_CACHE.get(key)
+    if (old or {}).get('id'):
+        A.HC_CACHE.pop(key, None)
+        try:
+            hc2, ok, why2 = hc_match759(key, em, path, targets, clean_)
+            if ok:  # (a rated cached entry that fits stays: 'Fate of the Jedi: Vortex' beside the twin's unrated 'Vortex')
+                if hc and hc.get('id') == old['id'] != hc2.get('id') and (hc.get('count') or 0) > (hc2.get('count') or 0) and fit762(em, hc, people762(em, path))[0]: return hc, True, 'F762: the cached book fits'
+                return hc2, ok, why2
+        finally: A.HC_CACHE[key] = old
+        if _HCF760['failed']: return hc, False, why
+        hc, why = hc2 or hc, why2
+    authors = people762(em, path)
+    if not authors: return hc, False, why
+    if lang_of(em.get('language')) == 'english' and A.hc_foreign697(em.get('title'), 'English') and re.search(r'(?i)\b(?:der|die|das|und|des|dem)\b', str(em.get('title'))): em = dict(em, language='German')  # 'Eragon II - Der Auftrag des Ältesten'
+    twin = twin_hc759(em, path)
+    pool, sibs = {}, set()
+    if hc and hc.get('id'): pool[hc['id']] = hc
+    if twin and twin['id'] not in pool and (th_ := hc_book759(twin['id'])): pool[twin['id']] = th_
+    if twin and twin['id'] in pool and ordinal_differs764(em, pool[twin['id']]): twin = None  # 'Mountain Man: 2nd Prequel' says nothing about 'Mountain Man Prequel'
+    surs = {surname(a) for a in authors}
+    ids = {h for s in em.get('series') or [] if s.get('name') and s.get('sequence') for u, h, _, _ in (_CTX759.get('sib') or {}).get(series_key732(s['name'])) or () if u in surs}
+    for b in shelf762('s', sorted(ids)[:12]) if ids else []: sibs.add(b['id']); pool.setdefault(b['id'], b)
+    by_ = shelf762('a', [v for a in authors[:3] + authors[3:][-1:] for v in name_forms762(a)])
+    for b in by_: pool.setdefault(b['id'], b)
+    ts_ = {v for t in dict.fromkeys([*targets, em.get('title'), (folder_ref733({'path': path}) or ('', ''))[1]]) if t and len(fold(t)) >= 3
+           for v in (t, *([f"{t}: {em['subtitle']}"] if em.get('subtitle') and t == em.get('title') else []), t.replace("'", '’'), t.replace('’', "'"), t.replace(' - ', ': '), t.replace(' & ', ' and '), t.replace(' and ', ' & '), re.sub(r'\b0+(?=\d)', '', t))}
+    for b in shelf762('t', [*ts_, *([i_] if (i_ := re.sub(r'[^0-9X]', '', str(em.get('isbn') or '').upper())) and len(i_) in (10, 13) else [])]):
+        pool[b['id']] = dict(b, series=(pool.get(b['id']) or b)['series'])  # with its edition titles
+    if _HCF760['failed']: return hc, False, why
+    shelf = list(pool.values())
+    em = dict(em, pen762={fold(h) for i_ in ids if i_ in pool for h in pool[i_].get('authors') or []})  # the names Hardcover credits the matched volumes to
+    hits, whys = [], {}
+    # the folder's title when the e-book's carries more ('Forgotten Realms #12: Legacy of the Drow 1 - The Legacy' in '07 - The Legacy')
+    ref_ = folder_ref733({'path': path}); ft_ = clean_title733(ref_[1]) if ref_ else ''
+    em = dict(em, folder_title=(ref_[1] if ref_ else '').replace(' - ', ': ', 1)); ems = [em]
+    PART_ = r'(?i)[,\s]*\b\d\s*(?:of|von)\s*\d\b\s*$'  # 'Stranger in a Strange Land, 1 of 2' (a tape edition's title on the whole novel, folder without it)
+    if ft_ and _n759(ft_) != _n759(em.get('title')) and _words(ft_) and _words(ft_) <= _words(em.get('title')) and (not re.search(PART_, str(em.get('title'))) or _n759(re.sub(PART_, '', str(em['title']))) == _n759(ft_)): ems.append(dict(em, title=ft_))
+    for em_ in ems:
+        for b in shelf:
+            ok_, w_ = fit762(em_, b, authors, shelf, b['id'] in sibs, twin if twin and b['id'] == twin['id'] else None)
+            if ok_ or em_ is em: whys[b['id']] = w_
+            if ok_ and not any(b is h_ for h_, _ in hits): hits.append((b, w_))
+        # (an entry with neither author nor rating, titled like somebody's file, waits for the folder title: 'Forgotten Realms:Legend of Drizzt 26:...')
+        if any(b.get('authors') or b.get('count') for b, _ in hits): break
+    es = {num(s.get('sequence')) for s in em.get('series') or [] if re.fullmatch(r'\d+(?:\.\d+)?', str(s.get('sequence') or ''))}
+    if not hits or twin and not any(b['id'] == twin['id'] for b, _ in hits):  # a translation: the same number (the twin's book also without one), an edition with the e-book's title
+        near = [b for b in shelf if whys[b['id']] == 'another title' and ((es & _positions762(b)) or (twin and b['id'] == twin['id'] and not re.search(r'\d', str(em.get('title')))))]
+        # (the twin's book may be numbered differently: 'Der Hobbit' #0.5 / #1 - edition_tie759 still refuses one half of a split translation)
+        near += [b for b in shelf if b not in near and whys[b['id']] == 'another title' and any(edition_fits759(t_, em) for t_ in b.get('eds') or []) and not (es and _positions762(b))]
+        near.sort(key=lambda b: (not (twin and b['id'] == twin['id']), b['id'] not in sibs, -(b.get('count') or 0)))
+        for b in near[:3] if not hits else [b for b in near if b['id'] == twin['id']]:
+            if (ed_ := edition_tie759(em, b)): hits.append((b, f"Hardcover edition '{ed_[:60]}'")); break
+    if not hits and lang_of(em.get('language')) == 'german' and hc and hc.get('id') and es and _positions762(hc) and not es & _positions762(hc) and not (twin and twin['id'] != hc['id']) \
+            and A.match_author(authors, ', '.join(hc.get('authors') or [])) and not omnibus759(em, hc) and not re.search(r'\d', str(em.get('title'))) and neighbours762(em, hc, surs, shelf) and (ed_ := edition_tie759(em, hc)):
+        hits.append((hc, f"Hardcover edition '{ed_[:60]}', the volumes before and after are other books"))
+    if not hits and not twin and (bt_ := between762(em, shelf, sibs, surs)): hits.append((bt_, 'the volumes before and after hold the same numbers of this Hardcover series'))
+    if not hits and not twin and (st_ := in_step762(em, shelf, sibs, surs)): hits.append((st_, 'titled like the series, every other volume there is another book of the library'))
+    if twin and hits and not any(b['id'] == twin['id'] for b, _ in hits):
+        tb_ = pool.get(twin['id'])
+        # (an entry of exactly this title and author stands: 'Die Nornenkönigin' beside the twin's whole 'To Green Angel Tower')
+        # ('the only book ... numbered differently' against the twin: only for a translation - 'Mountain Man Prequel' #0 is not Hardcover's #0.4)
+        if tb_: hits = [(b, w_) for b, w_ in hits if w_.startswith(('the same title and author', 'the same series', *(['the only book'] if lang_of(em.get('language')) == 'german' else []))) or _n759(tb_.get('title')) == _n759(b.get('title'))]
+        if not hits: return tb_, False, 'the audiobook twin has another Hardcover book'
+    for b, w_ in sorted(hits, key=lambda x: (not (twin and x[0]['id'] == twin['id']), not (x[0].get('authors') or x[0].get('count')), not es & _positions762(x[0]), -(x[0].get('count') or 0))):
+        if (sp_ := split_twin759(b['id'], em)) and not (w_.startswith(('the same title and author', "the audiobook twin's book with the same title")) and _n759(sp_) not in _hc_forms759(b.get('title'))) \
+                and not (_words(sp_) <= _words(b.get('title')) == _words(em.get('title')) and not re.search(r'\d', f"{b.get('title')} {sp_}")):  # two copies of one book: 'Prequel: Mountain Man, #5' + 'Mountain Man Prequel'
+            why = f"another e-book '{sp_}' holds this Hardcover book (split edition)"; continue
+        full_ = b if b.get('source') not in ('series shelf', 'author shelf', 'title shelf') else hc_book759(b['id'])
+        if full_:
+            for s in em.get('series') or []:
+                if s.get('name') and s.get('sequence'):
+                    k_ = series_key732(s['name']); _CTX759.setdefault('gained', set()).add(k_)
+                    _CTX759.setdefault('sib', {}).setdefault(k_, set()).update((u, b['id'], num(s['sequence']), lang_of(em.get('language'))) for u in surs if u)
+            return full_, True, f"F762: {w_}"
+    if not hits and shelf:
+        best = max(shelf, key=lambda b: (bool(es & _positions762(b)) and b['id'] in sibs, difflib.SequenceMatcher(None, _n759(em.get('title')), _n759(b.get('title'))).ratio()))
+        ev_ = lambda k: sum(1 for b in shelf if b.get('source') == f"{k} shelf")
+        proof_ = f"Hardcover's lists read: title{' + ISBN' if em.get('isbn') else ''} {ev_('title')}, series {len(sibs)}, author {len(by_)} books"
+        if not hc and difflib.SequenceMatcher(None, _n759(em.get('title')), _n759(best.get('title'))).ratio() < 0.6: return None, False, f"not on Hardcover ({proof_}: none fits)"
+        hc = hc or best; why = whys.get(hc['id'], why) if whys.get(hc['id']) != 'another title' else 'another title'
+        why = f"{why} ({proof_})"
+    return hc, False, why
+
+
+def name_forms762(a):
+    """Spellings Hardcover uses for initials: 'J.R.R. Tolkien' / 'J. R. R. Tolkien' / 'JRR Tolkien'."""
+    a = re.sub(r'\s+', ' ', str(a or '')).strip()
+    return sorted({x for x in (a, re.sub(r'\.(?=[A-Z]\b)', '. ', a), re.sub(r'(?<=\b[A-Z])\.\s+(?=[A-Z]\.)', '.', a), a.replace('.', '')) if x})
 
 
 def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False, force_all=False, new_only=False):
@@ -1020,6 +1540,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if hid_ := (A.HC_CACHE.get(f"{l_}_{it_['id']}") or {}).get('id'):
             m_ = (it_.get('media') or {}).get('metadata') or {}
             _CTX759['idx'].setdefault(hid_, set()).add((lang_of(m_.get('language')), core_title(m_.get('title'))))
+    _CTX759['sib'] = sib_index762([*audio.values(), *all_]); _CTX759['last'] = last_index762([*audio.values(), *all_]); _SHELF762.clear()  # F762
     _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F750: the audiobook artwork fallback
     from abs_series import genre_key as _gk752
     _AUDIO_GENRES752.clear(); _AUDIO_GENRES752.update(_gk752(g) for _, a_ in audio.values() for g in ((a_.get('media') or {}).get('metadata') or {}).get('genres') or [] if isinstance(g, str))
@@ -1045,7 +1566,12 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     for l_, it_ in all_:
         for sn, _ in A.split_series_name(((it_.get('media') or {}).get('metadata') or {}).get('seriesName'), lib_series_names732(l_)):
             _EB_NAMES741.setdefault(series_key732(sn), Counter())[sn] += 1
+    stop799 = False; _YIELD799.update(t=0.0, hit=False)
     for n, (lid, it) in enumerate(due, 1):
+        if not new_only and n > 10 and audio_waiting799():
+            logging.info(f"📕 E-books: new audiobooks are waiting - the other {len(due) - n + 1} e-books follow next run"); stop799 = True; break
+        if A.HARDCOVER_ENABLED and (state.get(it['id']) or {}).get('t') and A.hc_backlog_used():
+            logging.info(f"📕 E-books: {A.hc_usage_today()} of {A.HC_DAILY_LIMIT} Hardcover requests used today, the rest is for new books - the other {len(due) - n + 1} follow tomorrow"); break
         if A.HARDCOVER_ENABLED and A.HC_STATE.get('disabled'):
             logging.info(f"📕 E-books: Hardcover stopped ({A.HC_STATE['disabled']}) - the other {len(due) - n + 1} books follow next run"); break
         try: fields_step733(lid, it, dry, st)  # F733 first: the folder's title / author for file junk (then the twin is found)
@@ -1092,8 +1618,14 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             if (hid_ := (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id')):
                 _CTX759.setdefault('idx', {}).setdefault(hid_, set()).add((lang_of(it['media']['metadata'].get('language')), core_title(it['media']['metadata'].get('title'))))
     done_ = {it['id'] for _, it in due}
+    if not dry and _CTX759.get('gained'):  # F762: a sibling volume found its Hardcover book in this run - the unmatched volumes of that series once more
+        for lid, it in due:
+            m_ = it['media']['metadata']
+            if (state.get(it['id']) or {}).get('hv') == HC_VERSION740 and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') and m_.get('seriesName') \
+                    and {series_key732(n_) for n_, _ in A.split_series_name(m_['seriesName'], lib_series_names732(lid))} & _CTX759['gained']: state[it['id']]['hv'] = 0
     sw_n_ = 0
     for lid, it in sweep_:
+        if stop799 or (not new_only and sw_n_ > 10 and audio_waiting799()): break  # F799
         if it['id'] in done_: continue
         try: fields_step733(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': field repair failed ({type(e).__name__}: {e}) - again next run"); continue

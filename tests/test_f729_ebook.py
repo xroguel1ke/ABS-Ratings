@@ -1082,7 +1082,7 @@ def test_f763_cover_check(monkeypatch):
     assert E.cover_check763('l', it, False, {}) is True and done[-1] == b'apple' and E._COVERLIST763 == {'d': {}, 'changed': True} and not E._REVIEW755
 
 
-def test_f764_ordinal():
+def test_f764_ordinal_main():
     f = lambda a, b, ser=(), l='English': E.ordinal_differs764({'title': a, 'language': l, 'series': [{'name': n} for n in ser]}, {'title': b})
     assert f('Mountain Man Prequel', 'Mountain Man: 2nd Prequel') and f('Foundation', 'Second Foundation')
     assert not f('Second Foundation', 'Second Foundation') and not f('Lies Weeping', 'Lies Weeping: The First Book of a Pitiless Rain') and not f('The City', 'The City: The 13th Paladin', ['The 13th Paladin'])
@@ -1313,3 +1313,242 @@ def test_f788_rename_and_merge(monkeypatch):
     assert E.series_spelling788(stock, {}) == 2
     assert ('e1', 'Artemis Fowl') in calls and ('J', 'Artemis fowl', 'Artemis Fowl') in calls and ('e2', 'ERAGON' + E.TEMP788) in calls and not any(c[0] in ('a1', 'e3') for c in calls)
     assert up == [('3', [{'name': 'Eragon', 'sequence': '2'}, {'name': 'Other', 'sequence': '1'}], 'ERAGON')]
+
+
+# ---- F762: vetoes for audiobook Hardcover hits (two wrong matches found among 4,379 cached audiobook ids) ----
+def _bk762(t, series=None, pos=None, a='Isaac Asimov', **k):
+    return dict({'id': 1, 'title': t, 'contributions': [{'author': {'name': a}}], 'ratings_count': 1000,
+                 'cached_featured_series': {'series': {'name': series}, 'position': pos} if series else {}}, **k)
+
+
+def test_f762_audio_series_name_title(monkeypatch):
+    monkeypatch.setattr(A, 'HC_CTX', {'lang': 'English', 'title': 'Foundation'})
+    s, au = [('Foundation', '3')], ['Isaac Asimov']
+    ok, _, why = A.hc_acceptable(['Foundation'], au, _bk762('Second Foundation', 'Foundation', 3), 0.85, s, pure=True)
+    assert not ok and 'series name' in why                                                          # equal number by coincidence
+    assert not A.hc_veto762(['Foundation'], _bk762('Foundation', 'Foundation', 1), s)                 # the book itself
+    assert not A.hc_veto762(['Foundation'], _bk762('The Foundation', 'Foundation', 3), s)             # an article is no other book
+    assert not A.hc_veto762(['Second Foundation'], _bk762('Second Foundation', 'Foundation', 3), s)
+    assert A.hc_acceptable(['Second Foundation'], au, _bk762('Second Foundation', 'Foundation', 3), 0.85, s, pure=True)[0]
+    assert not A.hc_veto762(['Conquest'], _bk762('Life Reset: Conquest', 'Life Reset', 3), [('Life Reset', '3')])
+
+
+def test_f762_audio_other_volume_by_edition_title(monkeypatch):
+    t, s, au = ['Harry Potter und der Gefangene von Askaban'], [('Harry Potter', '3')], ['J.K. Rowling']
+    monkeypatch.setattr(A, 'HC_CTX', {'lang': 'German', 'title': t[0]})
+    stone = _bk762("Harry Potter and the Philosopher's Stone", 'Harry Potter', 1.0, 'J.K. Rowling')
+    assert A.hc_veto762(t, stone, [('Harry Potter - Gesprochen von Rufus Beck', '3')])                  # the recording's series name in the library
+    assert not A.hc_veto762(['Harry Potter und der Stein der Weisen'], stone, [('Harry Potter - Gesprochen von Rufus Beck', '1')])
+    azk = _bk762('Harry Potter and the Prisoner of Azkaban', 'Harry Potter', 3.0, 'J.K. Rowling')
+    ok, _, why = A.hc_acceptable(t, au, stone, 0.85, s, [t[0]], pure=True)                             # a mislabelled German edition
+    assert not ok and 'another volume' in why
+    assert A.hc_acceptable(t, au, azk, 0.85, s, [t[0]], pure=True)[0]
+    assert not A.hc_veto762(['Die Zwerge'], _bk762('The Dwarves', 'The Dwarves', 1), [('Die Zwerge', '2')])     # differently named series: no statement
+    assert not A.hc_veto762(['Allies'], _bk762('Fate of the Jedi: Allies', 'Star Wars Legends: Fate of the Jedi', 0.0), [('Star Wars Legends: Fate of the Jedi', '5')])
+    assert not A.hc_veto762(["Curtain: Poirot's Last Case"], _bk762('Curtain', 'A Hercule Poirot Mystery', 40), [('A Hercule Poirot Mystery', '39')])
+    assert not A.hc_veto762(['The Last Wish'], _bk762('The Last Wish', 'The Witcher', 1), [('The Witcher', '2')])  # our title: only the scheme differs
+
+
+def test_f762_audio_ordinal():
+    s = [('Mountain Man', '0')]
+    assert 'counts another' in A.hc_veto762(['Mountain Man Prequel'], _bk762('Mountain Man: 2nd Prequel', 'Mountain Man', 0.6), s)
+    assert not A.hc_veto762(['Mountain Man Prequel'], _bk762('Mountain Man: Prequel', 'Mountain Man', 0.4), s) and not A.hc_veto762(['Mountain Man: 2nd Prequel'], _bk762('Mountain Man: 2nd Prequel', 'Mountain Man', 0.6), s)
+    assert not A.hc_veto762(['The Second Sleep'], _bk762('The Second Sleep', 'X', 1), [])
+
+
+def test_f762_audio_cached_id_is_checked(monkeypatch):
+    stone = _bk762("Harry Potter and the Philosopher's Stone", 'Harry Potter', 1.0, 'J.K. Rowling', id=328491)
+    for n in ('HARDCOVER_ENABLED',): monkeypatch.setattr(A, n, True)
+    monkeypatch.setattr(A, 'DRY_RUN', False)
+    monkeypatch.setattr(A, 'HC_STATE', {'disabled': None, 'requests': 0, 'daily_left': None, 'cooldowns': 0})
+    monkeypatch.setattr(A, 'hc_query', lambda *a, **k: {})
+    monkeypatch.setattr(A, 'HC_PREFETCH', {328491: stone})
+    monkeypatch.setattr(A, 'HC_CACHE', {'k': {'id': 328491}})
+    d, st = A.get_hardcover_data('k', ['Harry Potter und der Gefangene von Askaban'], ['J.K. Rowling'], None, None, abs_series=[('Harry Potter', '3')], lang='German')
+    assert d is None and 'k' not in A.HC_CACHE and 328491 in A.HC_CTX['kin']                          # dropped, the caller removes the old line
+    A.HC_CACHE['k'] = {'id': 328491}
+    d, st = A.get_hardcover_data('k', ['Harry Potter und der Stein der Weisen'], ['J.K. Rowling'], None, None, abs_series=[('Harry Potter', '1')], lang='German')
+    assert d and d['source'] == 'cache' and 'k' in A.HC_CACHE
+
+
+def test_f764_ordinal():
+    f = lambda a, b, ser=(), l='English': E.ordinal_differs764({'title': a, 'language': l, 'series': [{'name': n} for n in ser]}, {'title': b})
+    assert f('Mountain Man Prequel', 'Mountain Man: 2nd Prequel') and f('Foundation', 'Second Foundation')
+    assert not f('Second Foundation', 'Second Foundation') and not f('Lies Weeping', 'Lies Weeping: The First Book of a Pitiless Rain') and not f('The City', 'The City: The 13th Paladin', ['The 13th Paladin'])
+    assert not f('Der Krieg der Zwerge', 'The Second War', l='German')
+
+
+# ---- F762: e-books through Hardcover's own shelves (series of a matched sibling, author list, titles / ISBN) ----
+def _h762(t, a='X Y', s=(), i=1, sub='', n=10, **k):
+    return dict({'id': i, 'title': t, 'subtitle': sub, 'authors': [a] if a else [], 'series': list(s), 'count': n, 'source': 'series shelf', 'contributions': []}, **k)
+
+
+def _fit762(eb_, hc, **k): return E.fit762(eb_, hc, [x['name'] for x in eb_['authors']], **k)[0]
+
+
+def test_f762_volume_titles():
+    bw = _eb759('Part 5 - Avatar of a Goddess Volume 12', a='Miya Kazuki', lang='English', s=[('Ascendance of a Bookworm', '33')])
+    f = lambda t, p, **k: _fit762(bw, _h762(t, 'Miya Kazuki', [('Ascendance of a Bookworm (Light Novel)', p)], **k))
+    assert f('Ascendance of a Bookworm (Light Novel), Part 5 Volume 12', 33) and f('Ascendance of a Bookworm (Light Novel), Part 5 Volume 12', 5.12)
+    assert not f('Ascendance of a Bookworm (Light Novel), Part 5 Volume 2', 23) and not f('Ascendance of a Bookworm (Light Novel), Part 4 Volume 12', 33)
+    assert not f('Ascendance of a Bookworm (Manga), Part 5 Volume 12', 33)
+    g = _eb759('By the Grace of the Gods: Volume 13 [Complete]', a='Roy', lang='English', s=[('By the Grace of the Gods', '13')])
+    assert _fit762(g, _h762('By the Grace of the Gods: Volume 13', 'Roy', [('By the Grace of the Gods', 13)]))
+    assert not _fit762(g, _h762('By the Grace of the Gods: Volume 3', 'Roy', [('By the Grace of the Gods', 3)]))
+    assert not _fit762(g, _h762('By the Grace of the Gods 1-13', 'Roy', [('By the Grace of the Gods', 13)], range='1-13'))
+
+
+def test_f762_series_name_in_front_is_no_title():
+    sf = _eb759('The Lost Fleet: Beyond the Frontier: Steadfast', a='Jack Campbell', lang='English', s=[('Lost Fleet', '10')])
+    assert not _fit762(sf, _h762('The Lost Fleet: Courageous', 'Jack Campbell'))                       # measured wrong match: only the series name is shared
+    ok = _h762('Steadfast', 'Jack Campbell', [('The Lost Fleet: Beyond the Frontier', 4)])
+    assert _fit762(sf, ok, shelf=[ok])
+    assert not E.title_form759(_eb759('Space Team', s=[('Space Team', '1')], lang='English'), {'title': 'Space Team: The Search for Splurt', 'series': []})
+    dm = _eb759('Dunes of Midnight', a='James T. Callum', lang='English', s=[('Beastborne', '7')])
+    assert _fit762(dm, _h762('Beastborne: Dunes of Midnight: A LitRPG Adventure', 'James T. Callum', [('Beastborne', 7)]))
+    assert not _fit762(dm, _h762('Beastborne: Dunes of Midnight', 'James T. Callum'))                  # behind the series name: the number must agree
+
+
+def test_f762_other_numbering():
+    e_ = _eb759('Five Ways to Forgiveness', a='Ursula K. Le Guin', lang='English', s=[('The Hainish Cycle', '9')])
+    a_ = _h762('Five Ways to Forgiveness', 'Ursula K. Le Guin', [('Hainish Cycle', 7)], 1)
+    assert _fit762(e_, a_, shelf=[a_]) and not _fit762(e_, a_, shelf=[a_, _h762('Five Ways to Forgiveness', 'Ursula K. Le Guin', [('Hainish Cycle', 8)], 2)])
+    assert not _fit762(e_, _h762('Four Ways to Forgiveness', 'Ursula K. Le Guin', [('Hainish Cycle', 7)]), shelf=[a_])
+    br = _eb759('Black Rust', a='Bobby Adair', lang='English', s=[('Black Rust', '2')])
+    b1 = _h762('Black Rust', 'Bobby Adair', [('Black Rust', 1)])
+    assert not _fit762(br, b1, shelf=[b1])
+
+
+def test_f762_author_rules(monkeypatch):
+    monkeypatch.setattr(E, '_CTX759', {'sib': {E.series_key732('The Dresden Files'): {('butcher', 5, '1', 'english')}}})
+    ss = _eb759('Shadowed Souls', a='Jim Butcher', lang='English')
+    assert _fit762(ss, _h762('Shadowed Souls', '', [('The Dresden Files', 14.5)])) and not _fit762(ss, _h762('Shadowed Souls', ''))
+    assert not _fit762(ss, _h762('Shadowed Souls', 'Someone Else', [('The Dresden Files', 14.5)]))
+    dn = _eb759('The Rise and Fall of the Dinosaurs', a='Steve Brusatte', lang='English')
+    assert _fit762(dn, _h762('The Rise and Fall of the Dinosaurs: A New History of a Lost World', 'Stephen Brusatte'))
+    assert not _fit762(dn, _h762('The Rise and Fall of the Dinosaurs', 'Susan Brusatte'))
+    assert E.people762(_eb759('Road of the Patriarch', a='Dads'), '/x/ebooks/R.A. Salvatore/Legend of Drizzt/16 - Road of the Patriarch') == ['Dads', 'R.A. Salvatore']
+    assert E.people762(_eb759('T', a='R. A. Salvatore'), '/x/ebooks/R.A. Salvatore/Legend of Drizzt/16 - T') == ['R. A. Salvatore']
+
+
+def test_f762_omnibus():
+    o = lambda e_, h: E.omnibus759(e_, h)
+    dis = _eb759('Dissolution', lang='English', s=[('War of the Spider Queen', '1')])
+    assert not o(dis, {'title': 'Dissolution', 'subtitle': 'The War of the Spider-Queen Omnibus', 'range': '1', 'series': [('The War of the Spider Queen', 1)]})
+    assert o(dis, {'title': 'Dissolution', 'subtitle': 'The War of the Spider-Queen Omnibus', 'range': '1-3', 'series': [('The War of the Spider Queen', 1)]})
+    assert not o(_eb759('The Books of Earthsea', s=[('Earthsea Cycle', '1-6')]), {'title': 'The Books of Earthsea', 'range': '1-6'})
+    assert o(_eb759('The Books of Earthsea', s=[('Earthsea Cycle', '1-6')]), {'title': 'The Books of Earthsea', 'range': '1-4'})
+    assert not o(_eb759("Memory's Legion"), {'title': "Memory's Legion: The Complete Expanse Story Collection"})
+    assert not o(_eb759('How a Realist Hero Rebuilt the Kingdom: Volume 4 [Parts 1 to 10]'), {'title': 'How a Realist Hero Rebuilt the Kingdom (Light Novel), Vol. 4'})
+
+
+def test_f762_omnibus_own_title():
+    o = lambda q: E.omnibus759(_eb759('The Many Lives of Stephen Leeds', s=[('Legion', q)]), {'title': 'Legion: The Many Lives of Stephen Leeds', 'range': '1-3', 'series': [('Legion', 1)]})
+    assert not o('4') and o('2')
+
+
+def test_f762_split_guard(monkeypatch):
+    _f759_env(monkeypatch); monkeypatch.setattr(E, '_CTX759', {})
+    eds = lambda *x: monkeypatch.setattr(E, '_hc_editions759', lambda i, t, l='': [(t_, 'German') for t_ in x])
+    hp4 = _eb759('Harry Potter und der Feuerkelch', a='J.K. Rowling', s=[('Harry Potter', '4')]); h = {'id': 1, 'title': 'Harry Potter and the Goblet of Fire', 'series': [('Harry Potter', 4)]}
+    eds(*['Harry Potter und der Feuerkelch'] * 14, 'Sterne der Sehnsucht', 'Harry Potter: 7 Bände im Schuber'); assert E.edition_tie759(hp4, h)   # a stray title, a set
+    eds('Sphären der Macht', 'Sphären der Macht', 'Schattenblender', 'Schattenblender'); assert not E.edition_tie759(_eb759('Schattenblender'), {'id': 2, 'title': 'The Broken Eye'})
+    eds('Die Furcht des Weisen 1', 'Die Furcht des Weisen 2'); assert not E.edition_tie759(_eb759('Die Furcht des Weisen 1'), {'id': 3, 'title': "The Wise Man's Fear"})
+    eds('Der Weg in die Schatten', 'The Way of Shadows'); assert E.edition_tie759(_eb759('Der Weg in die Schatten'), {'id': 4, 'title': 'The Way of Shadows'})
+    assert E.edition_fits759('Im Herzen des Wutwaldes: Der dreizehnte Paladin 9', _eb759('Im Herzen des Wutwaldes', s=[('Der dreizehnte Paladin', '9')]))
+    assert not E.edition_fits759('Im Herzen des Wutwaldes: Der dreizehnte Paladin 8', _eb759('Im Herzen des Wutwaldes', s=[('Der dreizehnte Paladin', '9')]))
+
+
+def test_f762_between_siblings(monkeypatch):
+    k = E.series_key732('Die Henkerstochter-Saga'); hs = "The Hangman's Daughter"
+    e5 = _eb759('Die Henkerstochter und der Teufel von Bamberg', a='Oliver Pötzsch', s=[('Die Henkerstochter-Saga', '5')])
+    shelf = [_h762('B2', 'Oliver Pötzsch', [(hs, 2)], 2), _h762('The Werewolf of Bamberg', 'Oliver Pötzsch', [(hs, 5)], 5), _h762('B7', 'Oliver Pötzsch', [(hs, 7)], 7)]
+    f = lambda sib: monkeypatch.setattr(E, '_CTX759', {'sib': {k: sib}}) or E.between762(e5, shelf, {2, 5, 7}, {'potzsch'})
+    assert f({('potzsch', 2, '2', 'german'), ('potzsch', 7, '7', 'german')})['id'] == 5
+    assert not f({('potzsch', 2, '2', 'german')})                                                      # nothing after it: no proof
+    assert not f({('potzsch', 2, '3', 'german'), ('potzsch', 7, '7', 'german')})                       # the numbering does not run in step
+
+
+def test_f762_neighbours(monkeypatch):
+    k = E.series_key732('Licht-Saga'); L = 'Lightbringer'
+    e7 = _eb759('Lichtbringer', a='Brent Weeks', s=[('Licht-Saga', '7')]); h = _h762('The Burning White, Part 2', 'Brent Weeks', [(L, 5.2)], 9)
+    shelf = [h, _h762('The Burning White, Part 1', 'Brent Weeks', [(L, 5.1)], 8)]
+    f = lambda sib, last=7: monkeypatch.setattr(E, '_CTX759', {'sib': {k: sib}, 'last': {(k, 'german'): last}}) or E.neighbours762(e7, h, {'weeks'}, shelf)
+    assert f({('weeks', 8, '6', 'german')}) and not f({('weeks', 9, '6', 'german')}) and not f({('weeks', 8, '6', 'german')}, 8) and not f(set())
+
+
+def test_f762_pen_names_and_entries_without_author(monkeypatch):
+    monkeypatch.setattr(E, '_CTX759', {})
+    w, sub = 'My Werewolf System', 'A LitRPG Progression Fantasy'
+    e6 = dict(_eb759('Werewolf Standoff!', a='JKSManga', lang='English', s=[(w, '6')]), subtitle=sub)
+    assert _fit762(e6, _h762(f'Werewolf Standoff!: {sub}', 'Jack Sherwin', [(w, 6)]))           # title + subtitle, series and number
+    assert not _fit762(e6, _h762(f'Werewolf Standoff!: {sub}', 'Jack Sherwin', [(w, 5)])) and not _fit762(e6, _h762('Werewolf Standoff!', 'Jack Sherwin', [(w, 6)]))
+    e4 = dict(_eb759('The Howlers Rise', a='JKSManga', lang='English', s=[(w, '4')]), subtitle=sub); h4 = _h762(f'The Howlers Rise: {sub}', 'Jack Sherwin')
+    assert not _fit762(e4, h4) and _fit762(dict(e4, pen762={'jack sherwin'}), h4)                 # the name of a matched volume of the series
+    s = [('Die Henkerstochter-Saga', '8')]
+    assert _fit762(_eb759('Die Henkerstochter und der Fluch der Pest', a='Oliver Pötzsch', s=s), _h762('Die Henkerstochter und der Fluch der Pest', ''))
+    assert not _fit762(_eb759('Growth', a='Oliver Pötzsch', s=s), _h762('Growth', '')) and not _fit762(_eb759('Der Fluch der alten Pest', a='Oliver Pötzsch', s=s), _h762('Der Fluch der alten Pest', ''))
+
+
+def test_f762_titles_in_another_dress(monkeypatch):
+    monkeypatch.setattr(E, '_CTX759', {})
+    cc = _eb759('The Cursed Child', a='J. K. Rowling', lang='English', s=[('Harry Potter', '7.5')])
+    assert _fit762(cc, _h762('Harry Potter and the Cursed Child', 'J.K. Rowling', [('Harry Potter', None)])) and not _fit762(cc, _h762('Harry Potter and the Goblet of Fire', 'J.K. Rowling', [('Harry Potter', None)]))
+    db = _eb759("The Dragon's Blade", a='Michael R. Miller', lang='English', s=[("Dragon's Blade", '3')]); h = _h762('The Last Guardian', 'Michael R. Miller', [("The Dragon's Blade", 3)])
+    assert not _fit762(db, h) and _fit762(db, dict(h, isbn_hit=True)) and not _fit762(db, dict(h, isbn_hit=True, series=[("The Dragon's Blade", 2)]))
+    au = _eb759('Arcanum Unbounded', a='Brandon Sanderson', lang='English', s=[('The Cosmere', None)])
+    assert not E.omnibus759(au, {'title': 'Arcanum Unbounded: The Cosmere Collection', 'series': [('Arcanum Unbounded', 1)]})
+    assert E.omnibus759(_eb759('Blessed Time', s=[('Blessed Time', '1')]), {'title': 'Blessed Time: The Collection'})
+    _f759_env(monkeypatch); monkeypatch.setattr(E, '_CTX759', {})
+    monkeypatch.setattr(E, '_hc_editions759', lambda i, t, l='': [('Huckleberry Finn', 'German'), ('Huckleberry Finns Abenteuer', 'German')])
+    assert E.edition_tie759(_eb759('Huckleberry Finn', a='Mark Twain'), {'id': 1, 'title': 'The Adventures of Huckleberry Finn'})
+
+
+def test_f762_volume_word_in_hardcovers_title(monkeypatch):
+    monkeypatch.setattr(E, '_CTX759', {})
+    ds = _eb759('Dark Screams', a='Kelley Armstrong', lang='English'); h = lambda t, sub='': _h762(t, 'Kelley Armstrong', sub=sub)
+    assert _fit762(ds, h('Dark Screams: Volume One'))
+    for x in (h('Dark Screams: Volume Two'), h('Dark Screams: Volume 2'), h('Dark Screams: Part II'), h('Dark Screams', 'Book Three')): assert not _fit762(ds, x)
+    d3 = _eb759('Dark Screams', a='Kelley Armstrong', lang='English', s=[('Screams', '3')])
+    assert _fit762(d3, h('Dark Screams: Volume Three')) and not _fit762(d3, h('Dark Screams: Volume One'))
+
+
+def test_f762_main_entry_under_a_foreign_title(monkeypatch):
+    monkeypatch.setattr(E, '_CTX759', {})
+    lh = _eb759('Lieutenant Hornblower', a='C. S. Forester', lang='English', s=[('Horatio Hornblower (chronological order)', '2')])
+    h = _h762('Løjtnant Hornblower', 'C.S. Forester', [('Hornblower Saga: Chronological Order', 2)])
+    assert E.fit762(lh, h, ['C. S. Forester']) == (False, 'Hardcover entry is a foreign-language edition')
+    assert E.fit762(lh, dict(h, eds=['Lieutenant Hornblower']), ['C. S. Forester']) == (False, 'another title')   # goes on to edition_tie759
+
+
+def test_f762_ordinal_in_a_subtitle():
+    o = lambda t, h, s=(): E.ordinal_differs764(_eb759(t, lang='English', s=s), {'title': h})
+    assert not o('Extraterrestrial', 'Extraterrestrial: The First Sign of Intelligent Life Beyond Earth') and not o('A Distant Mirror', 'A Distant Mirror: The Calamitous 14th Century')
+    assert o('Mountain Man', 'Mountain Man: 2nd Prequel', [('Mountain Man', '1')]) and o('Mountain Man Prequel', 'Mountain Man: 2nd Prequel') and o('Foundation', 'Second Foundation')
+
+
+def test_f762_entry_without_own_author(monkeypatch):
+    monkeypatch.setattr(E, '_CTX759', {})
+    n = 'Star Wars: From a Certain Point of View'; e1 = _eb759('From a Certain Point of View', a='Renée Ahdieh', lang='English', s=[(n, '1')])
+    h = lambda t, p, a='': dict(_h762(t, a, [(n, p)]), ed_authors=['Gary Whitta'])
+    assert _fit762(e1, h('From a Certain Point of View', 1)) and not _fit762(e1, h('From a Certain Point of View', 2)) and not _fit762(e1, h('From a Certain Point of View', 1, 'Gary Whitta'))
+
+
+def test_f762_volume_titled_like_the_series(monkeypatch):
+    n = 'Black Rust'; k = E.series_key732(n); e2 = _eb759(n, a='Bobby Adair', lang='English', s=[(n, '2')])
+    shelf = [_h762(n, 'Bobby Adair', [(n, 1.0)], 1), _h762('Black Virus', 'Bobby Adair', [(n, 0.5)], 5), _h762('Black Virus: An Apocalyptic Thriller', 'Bobby Adair', [(n, 0.5)], 6)]
+    f = lambda sib, sh=shelf: monkeypatch.setattr(E, '_CTX759', {'sib': {k: sib}}) or E.in_step762(e2, sh, {b['id'] for b in sh}, {'adair'})
+    assert f({('adair', 5, '1', 'english')})['id'] == 1
+    assert not f(set()) and not f({('adair', 5, '3', 'english')}) and not f({('adair', 1, '1', 'english')})       # nothing before it / the book is volume 1's
+    assert not f({('adair', 5, '1', 'english')}, shelf + [_h762('Black Dawn', 'Bobby Adair', [(n, 2.0)], 7)])      # a place nobody holds
+
+
+def test_f762_title_between_colons(monkeypatch):
+    monkeypatch.setattr(E, '_CTX759', {})
+    e = lambda t, n, q: _eb759(t, a='X Y', lang='English', s=[(n, q)]); N = 'New Era Online'
+    assert _fit762(e('Conquest', N, '5'), _h762('Life Reset: Conquest', s=[(N, 5)])) and not _fit762(e('Conquest', N, '5'), _h762('Life Reset: Conquest', s=[(N, 4)]))
+    assert not _fit762(e('Conquest', N, '5'), _h762('Life Reset: Conquest', s=[('Other', 5)]))
+    assert _fit762(e('EvP: (Environment vs. Player)', N, '2'), _h762('Life Reset: EvP: (Environment vs. Player): New Era Online: Life Reset, Book 2', s=[(N, 2)]))
+    assert _fit762(e('EvP: (Environment vs. Player)', N, '2'), _h762('Life Reset: EvP', s=[(N, 2)]))
+    assert _fit762(e('Savior', 'Darkblade', '4'), _h762('Darkblade Savior', s=[('Darkblade', 4)])) and _fit762(e('Eld', 'Guild Mage', '2'), _h762('Guild Mage: Eld', s=[('Guild Mage', 2)]))
+    assert not _fit762(e('Savior', 'Darkblade', '4'), _h762('Darkblade Slayer', s=[('Darkblade', 4)]))

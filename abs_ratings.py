@@ -9355,6 +9355,7 @@ def _search_goodreads(isbn, title, authors, prim_auth, known_ids=None, list_only
 # GraphQL API (https://api.hardcover.app/v1/graphql). Only ratings are taken, never metadata.
 # Lookup order: manual link -> cached book id -> ASIN/ISBN edition -> title+author search (strict match).
 HC_URL = 'https://api.hardcover.app/v1/graphql'
+PROC_START = time.time()  # F799: audiobooks added after this moment wait for the next run
 HC_STATE = {'disabled': None, 'requests': 0, 'daily_left': None, 'cooldowns': 0}
 HC_USAGE = {'day': '', 'requests': 0}
 
@@ -9385,6 +9386,34 @@ RE_HC_SEARCH_EDITION = re.compile(r'(?i)\s*(?:\(\s*|[:\-–]\s*)(?:booktrack|una
 RE_HC_SET_TITLE = re.compile(r'(?i)\b(trilogy|duology|quartet|quintet|series|saga|set|bundle|collection|books?\s*\d+\s*[-–]\s*\d+)\s*$')
 RE_HC_SLUG = re.compile(r'hardcover\.app/books/([\w-]+)')
 
+def hc_slot():
+    """F798 (2026-12-22: the e-book pass and the normal run each kept 1.1-1.3 s, together ~95 requests / min - over 100 waits of 60 s in one
+    night, and each process overwrote the other's daily count): ONE pace and ONE daily count for all processes on this config folder, in
+    hardcover_pace.json under a file lock. The wait happens inside the lock: the next process queues behind it. -> False when the file cannot
+    be used (the per-process pace and count still hold then)."""
+    try:
+        import fcntl
+        with open(os.path.join(SCRIPT_DIR, 'hardcover_pace.json'), 'a+', encoding='utf-8') as f:
+            fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
+            try: d = json.loads(f.read() or '{}')
+            except ValueError: d = {}
+            if not isinstance(d, dict): d = {}
+            wait = MIN_INTERVAL.get('hardcover', 0) - (time.time() - float(d.get('t') or 0))
+            if 0 < wait <= MIN_INTERVAL.get('hardcover', 0): time.sleep(wait)
+            with IO_LOCK:
+                hc_usage_today(); n = max(HC_USAGE['requests'], int(d.get('requests') or 0) if d.get('day') == HC_USAGE['day'] else 0) + 1
+                HC_USAGE['requests'] = n
+            f.seek(0); f.truncate(); f.write(json.dumps({'t': time.time(), 'day': HC_USAGE['day'], 'requests': n})); f.flush()
+        return True
+    except (OSError, ImportError) as e:
+        logging.debug(f"Hardcover pace file not usable: {e}"); return False
+
+HC_BACKLOG_SHARE = 0.6
+def hc_backlog_used():
+    """F798 (user 2026-12-22: 50,000 a day must be enough now, 5,000 later): repeated checks of known e-books stop at 60 % of the day's budget -
+    the rest stays for new books."""
+    return hc_usage_today() >= HC_DAILY_LIMIT * HC_BACKLOG_SHARE
+
 def hc_query(query, variables=None):
     """One GraphQL request. Returns the data dict or None. Raises SourceBlockedException on HTTP 429."""
     if HC_STATE['disabled']: return None
@@ -9395,6 +9424,7 @@ def hc_query(query, variables=None):
     throttle('hardcover')
     HC_STATE['requests'] += 1
     simulated = recorder.REPLAY_DIR or recorder.RECORD_DIR
+    slot_ = not simulated and hc_slot()  # F798: counted there
     live_before = recorder._LAST_LIVE.get('api.hardcover.app') if simulated else None
     try:
         r = requests.post(HC_URL, json={'query': query, 'variables': variables or {}}, timeout=20,
@@ -9405,7 +9435,7 @@ def hc_query(query, variables=None):
         return None
     if not simulated or recorder._LAST_LIVE.get('api.hardcover.app') != live_before:  # only real (live) requests use the budget
         with IO_LOCK:
-            hc_usage_today(); HC_USAGE['requests'] += 1
+            hc_usage_today(); HC_USAGE['requests'] += 0 if slot_ else 1
             if HC_USAGE['requests'] % 50 == 0: rw_json(HC_USAGE_FILE, HC_USAGE)
     burst = r.headers.get('X-Ratelimit-Remaining') or ''
     if burst.isdigit() and int(burst) <= 3: time.sleep(3)  # minute budget nearly used (e.g. another tool on the same token): let it refill
@@ -9761,6 +9791,7 @@ def hc_result(book, source):
             'subtitle': str(book.get('subtitle') or '').strip(),  # F666: a cross-checked Hardcover subtitle backs / fills a new book's subtitle
             'edition_years': sorted(int(e['release_date'][:4]) for e in (book.get('editions') or []) if re.match(r'\d{4}', str((e or {}).get('release_date') or ''))),
             'alts': [t for t in (book.get('alternative_titles') or []) if t],
+            'range': str((book.get('featured_series') or book.get('cached_featured_series') or {}).get('details') or ''),  # F762: '1-6' for an omnibus
             'description': str(book.get('description') or '').strip(),
             'genre_votes': [(str(t.get('tag') or '').strip(), int(t.get('count') or 0)) for t in ((book.get('cached_tags') or {}).get('Genre') or [])[:15] if isinstance(t, dict)],
             'series': [(re.sub(r'\s*\([^)]*\)\s*$', '', ((book.get('featured_series') or book.get('cached_featured_series') or {}).get('series') or {}).get('name') or ''),
@@ -9873,6 +9904,35 @@ def hc_exact_title_kin(targets, authors, docs, skip_ids=()):
         if ours & {fam(a) for a in da} and not match_author(authors, ', '.join(da)): return d.get('title')
     return None
 
+def hc_veto762(targets, book, abs_series=()):
+    """F762 (check of all cached audiobook ids 2026-12-21): the Hardcover book is surely ANOTHER volume although a word containment, a
+    coincidentally equal number or a mislabelled edition title spoke for it. -> reason or ''. Also asked for a cached id.
+    a) our title is only the series name ('Foundation' #3 of 'Foundation', chronological order) and Hardcover's main title is that name
+       behind another word ('Second Foundation', #3 in publication order): 'all words contained' + the equal number prove nothing;
+    b) the same series with another whole number and a main title that is not ours ('Harry Potter und der Gefangene von Askaban' #3 vs
+       'Harry Potter and the Philosopher's Stone' #1, which lists two mislabelled German editions of that name);
+    c) Hardcover's title is ours plus an ordinal ('Mountain Man Prequel' vs 'Mountain Man: 2nd Prequel')."""
+    ht_ = html_lib.unescape(str((book or {}).get('title') or ''))
+    lite = lambda x: re.sub(r'^(?:the|a|an|der|die|das)\s+', '', re.sub(r'\s+', ' ', re.sub(r'[^\w]+', ' ', fold_accents(x or '').lower())).strip())
+    ours = {lite(str(t or '').split(':')[0]) for t in targets or []} - {''}
+    names = {lite(re.sub(r'\s*\([^)]*\)\s*$', '', str(n or ''))) for n, _ in abs_series or []} - {''}
+    hm = lite(ht_.split(':')[0])
+    if len(ours) == 1 and ours <= names and hm.endswith(' ' + next(iter(ours))) and not extract_volume(hm):
+        return f"our title is the series name, '{ht_}' is another book of it"
+    fs = (book or {}).get('featured_series') or (book or {}).get('cached_featured_series') or {}
+    full_ = lambda t: lite(str(t or '').replace(':', ' '))
+    if (o_ := re.sub(r'\b(?:2nd|3rd|4th|5th|second|third|fourth|fifth)\s+', '', full_(ht_))) != full_(ht_) and o_ in {full_(t) for t in targets or []} and full_(ht_) not in {full_(t) for t in targets or []}:
+        return f"'{ht_}' counts another book than our title"
+    from abs_series import _NARR_TAIL599 as nt_  # 'Harry Potter - Gesprochen von Rufus Beck' = Hardcover's 'Harry Potter'
+    if hc_series_check(book, [(nt_.sub('', str(n or '')), q) for n, q in abs_series or []]) is False:
+        whole = lambda q: float(q).is_integer() if re.fullmatch(r'\d+(?:\.\d+)?', str(q if q is not None else '')) else False
+        # ('Allies' = 'Fate of the Jedi: Allies' with the placeholder #0, 'Curtain: Poirot's Last Case' = 'Curtain': our own title on another number)
+        parts = lambda t: {x for x in (lite(p) for p in [str(t or ''), *re.split(r'\s*:\s*|\s+[-–]\s+', str(t or ''))]) if x and x not in names}
+        same_ = parts(ht_) & set().union(*[parts(t) for t in targets or []])
+        if not same_ and whole(fs.get('position')) and float(fs['position']) > 0 and any(whole(q) for _, q in abs_series) and hc_title_score(targets, {**book, 'alternative_titles': []}) < 0.7:
+            return f"another volume of the series (#{fs.get('position')} vs ABS {[q for _, q in abs_series if q]}), only an edition title fits"
+    return ''
+
 def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=(), pure=False):
     """Same strict rules as the other sources. Returns (ok, score, reason).
     pure=True is the title search: stricter, because the hit is not tied to our ASIN/ISBN."""
@@ -9890,6 +9950,7 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
             and not re.search(r'[/;|]', str(book.get('title') or '').split(':', 1)[1]):
         hm_ = normalize_title_text(html_lib.unescape(str(book.get('title') or '').split(':')[0]))
         if len(hm_) >= 8 and any(':' not in str(t or '') and normalize_title_text(t) == hm_ for t in targets): score = max(score, 0.9)
+    if not HC_CTX.get('ebook') and (veto_ := hc_veto762(targets, book, abs_series)): return False, score, veto_  # F762
     # Series numbers often differ between ABS and Hardcover (reading order, part/volume schemes), so a different
     # number only rejects if the title is not clearly the same ('Dragon Heart' vs 'Dragon Heart: Final')
     if series_ok is False and score < 0.95:
@@ -10063,6 +10124,12 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
             # F697: a cached foreign-language edition ('Il Sentiero della Distruzione' for the English Path of Destruction) - searched again
             # by title + author; it stays only when nothing in the book's language is found
             logging.info(f"        ↪️ Cached Hardcover '{book.get('title')}' is a foreign-language edition: searching again..."); foreign697_fb_ = hc_result(book, 'cache'); book = None
+        elif book and not HC_CTX.get('ebook') and (veto_ := hc_veto762(targets, book, abs_series)):
+            # F762: the cached id came from an older, wrong match and was never checked again - dropped, searched again (kin: the caller
+            # removes its old rating line when nothing else is found)
+            logging.info(f"        ♻️ Cached Hardcover '{book.get('title')}' dropped ({veto_}): searching again...")
+            HC_CTX['kin'] = set(HC_CTX.get('kin') or ()) | {book.get('id')}; book = None
+            if not DRY_RUN: HC_CACHE.pop(key, None)
         elif book: return hc_result(book, 'cache')
         else: logging.info("        ↪️ Cached Hardcover book not found anymore, searching again...")
 
