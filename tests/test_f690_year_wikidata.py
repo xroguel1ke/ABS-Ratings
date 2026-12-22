@@ -96,7 +96,8 @@ def ys(monkeypatch, tmp_path):
     monkeypatch.setitem(Y._STATE, 'live', 0); monkeypatch.setitem(Y._STATE, 'stopped', None)
     answers = {'wd': {'results': {'bindings': [_b('Q1', 'l', '2010-01-01T00:00:00Z', ans='Ken Follett')]}}}
 
-    def get(url, params, accept):
+    def get(url, params, accept, free=False):
+        if free: return None  # F809: the entry descriptions, not a counted lookup
         calls.append(url)
         if Y._STATE['live'] >= Y.LOOKUPS_PER_RUN: return None
         Y._STATE['live'] += 1

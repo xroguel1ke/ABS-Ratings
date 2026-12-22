@@ -17,7 +17,7 @@ PROBE_SECONDS = float(os.getenv('NET_PROBE_SECONDS', '15') or 15)
 MAX_RETRIES = 3
 KNOWN = ('audible.', 'hardcover.app', 'goodreads.com')  # sources the script always needs
 # F690: the first-publication year sources (year_source.py) - no answer there is simply no answer (asked again next run), never a wait
-OPTIONAL = ('query.wikidata.org', 'openlibrary.org')
+OPTIONAL = ('query.wikidata.org', 'www.wikidata.org', 'openlibrary.org')
 GAVE_UP = {}             # host -> (reason, when): unreachable for the whole wait; expires after another WAIT_MINUTES (long-lived Goodreads mode)
 _SEEN_OK = set()         # hosts that answered in this run
 _LOCKS = {}

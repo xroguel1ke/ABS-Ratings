@@ -45,6 +45,7 @@ NOT_BOOK = {
     'Q11424', 'Q5398426', 'Q21191270', 'Q106833', 'Q7889', 'Q3331189', 'Q482994', 'Q134556', 'Q7366', 'Q2188189', 'Q25379', 'Q1259759',
     'Q24856', 'Q24862', 'Q506240', 'Q105543609', 'Q3305213', 'Q277759', 'Q1667921', 'Q7725310', 'Q117467246', 'Q63952888', 'Q202866',
     'Q581714', 'Q15416', 'Q1366112', 'Q196600', 'Q169672',
+    'Q104213567', 'Q21198342',  # F809: light novel series, manga series ('The Great Cleric 6' got the series' 2016)
 }
 
 _STATE = {'live': 0, 'last': 0.0, 'stopped': None}
@@ -135,6 +136,42 @@ def wd_query(titles):
             '} GROUP BY ?w ?how ?d ?prec ?rk ?pin ?fmt ?ed LIMIT 400')
 
 
+# F809 (new imports 2026-12-22): Wikidata's own short description corrects its date ('1965 spy novel by John le Carré' with the date 1969) and
+# names what is no single book ('Japanese light novel series')
+RE_DESC_YEAR809 = re.compile(r"^(\d{4})\b[^.]{0,60}\b(?:novel|novella|book|story|play|collection|memoir|work|roman|biography)\b", re.I)
+RE_DESC_SERIES809 = re.compile(r"^(?!.*\b(?:in|of|from)\s+(?:the|a|an|his|her)\b.*\bseries\b)[\w\s'-]{0,50}\b(?:novel|book|manga|fantasy|fiction)s?\s+series\b", re.I)
+
+
+def desc_facts809(de):
+    """English description -> (year or 0, True for a series entry)."""
+    m = RE_DESC_YEAR809.match(str(de or '').strip())
+    return (int(m.group(1)) if m else 0), bool(RE_DESC_SERIES809.match(str(de or '').strip()))
+
+
+def _facts809(works, ids):
+    """Asks the descriptions + types of these entries (one request, at most 50) and notes them in the candidate dicts. -> False = no answer."""
+    d = _get('https://www.wikidata.org/w/api.php', {'action': 'wbgetentities', 'ids': '|'.join(ids), 'props': 'descriptions|claims', 'languages': 'en', 'format': 'json'}, 'application/json', free=True)
+    if not d: return False
+    val = lambda c: ((c.get('mainsnak') or {}).get('datavalue') or {}).get('value')
+    for w in works:
+        if w.get('q') not in ids or 'dy' in w: continue
+        x = (d.get('entities') or {}).get(w['q']) or {}
+        w['dy'], ser = desc_facts809(((x.get('descriptions') or {}).get('en') or {}).get('value'))
+        if ser or {val(c).get('id') for c in (x.get('claims') or {}).get('P31') or [] if isinstance(val(c), dict)} & NOT_BOOK: w['x'] = 1
+    return True
+
+
+def wd_backfill809(max_calls=6):
+    """Descriptions for the cached candidates from before F809 (50 entries per request, a few requests per run)."""
+    if not ENABLED or SIMULATED: return 0
+    with _CLOCK: works = [w for e in CACHE.values() if isinstance(e, dict) and isinstance(e.get('wd'), list) for w in e['wd'] if isinstance(w, dict) and w.get('q') and 'dy' not in w]
+    todo = sorted({w['q'] for w in works}); n = 0
+    for i in range(0, min(len(todo), 50 * max_calls), 50):
+        if not _facts809(works, todo[i:i + 50]): break
+        n += len(todo[i:i + 50]); _DIRTY[0] = True
+    return n
+
+
 def wd_parse(data, authors):
     """SPARQL JSON -> candidate works [{'q', 'l' (label match), 'y': [book-form years], 's': [serialisation years]}], sorted."""
     works = {}
@@ -165,8 +202,9 @@ def wd_year(cands, max_year=None):
     for lab in (True, False):
         best = None
         for w in cands or []:
-            if bool(w.get('l')) != lab: continue
+            if bool(w.get('l')) != lab or w.get('x'): continue
             ys = [y for y in (w.get('y') or []) if MIN_YEAR <= y <= hi] or [y for y in (w.get('s') or []) if MIN_YEAR <= y <= hi]
+            if ys and MIN_YEAR <= (w.get('dy') or 0) < min(ys): ys = [w['dy']]  # F809
             if ys and (best is None or min(ys) < best[0]): best = (min(ys), w.get('q'))
         if best: return best
     return None, None
@@ -259,13 +297,13 @@ def budget_left():
     return max(0, LOOKUPS_PER_RUN - _STATE['live'])
 
 
-def _get(url, params, accept):
+def _get(url, params, accept, free=False):
     """One live request (recorder / replay included). None = no answer (network, HTTP error, budget, stopped)."""
     with _LOCK:
-        if _STATE['stopped'] or _STATE['live'] >= LOOKUPS_PER_RUN: return None
+        if _STATE['stopped'] or not free and _STATE['live'] >= LOOKUPS_PER_RUN: return None  # free (F809): belongs to a counted lookup / a batch of 50
         wait = GAP - (time.monotonic() - _STATE['last'])
         if wait > 0: time.sleep(wait)
-        _STATE['live'] += 1
+        if not free: _STATE['live'] += 1
         host = url.split('/')[2]
         try:
             r = requests.get(url, params=params, headers={'User-Agent': UA, 'Accept': accept}, timeout=40)
@@ -301,6 +339,7 @@ def lookup(key, titles, authors, want_ol=False, live=True):
         d = _get(WD_URL, {'query': wd_query(titles), 'format': 'json'}, 'application/sparql-results+json')
         if d is not None:
             e['wd'], e['wd_ts'], got = wd_parse(d, authors), int(time.time()), True
+            if e['wd'] and not SIMULATED: _facts809(e['wd'], [w['q'] for w in e['wd']][:50])  # F809
     if want_ol and not _fresh(e, 'ol'):
         t0 = next((t for t in titles if t), '')
         d = _get(OL_URL, {'title': t0, 'author': (authors or [''])[0], 'fields': 'title,author_name,first_publish_year,edition_count', 'limit': 5},

@@ -12,7 +12,8 @@ one book's chapters against another book's pauses.
 
 The audio is only READ (read-only mount, same paths as audiobookshelf: /data/media/books/...). Pauses are cached per file
 (size + mtime), a file is decoded once."""
-import bisect, hashlib, json, logging, math, os, re, shutil, subprocess
+import bisect, hashlib, json, logging, math, os, re, shutil, subprocess, threading
+from concurrent.futures import ThreadPoolExecutor
 
 FFMPEG = shutil.which('ffmpeg')
 SILENCE_ARGS = 'aresample=8000,silencedetect=noise=-40dB:d=0.6'  # 8 kHz mono is enough for pauses and halves the work
@@ -171,6 +172,36 @@ def file_silences(path):
     return out
 
 
+# F807 (user 2026-12-22 'why does this run take so long': 800 of 950 s were spent waiting for this): one mp4 file is measured in SPLIT807 parts
+# at once - 4x faster, the same chapter starts to 0.00 s on 7 books. mp4 only: other formats have no exact seek. Parts overlap by 30 s and
+# a pause belongs to the part in which it ends; anything odd (a part fails, a pause runs over the overlap) = the whole file as before.
+SPLIT807 = int(os.getenv('CHAPTER_SPLIT', '6') or 1)
+_SEM807 = threading.BoundedSemaphore(int(os.getenv('CHAPTER_PROCS', '9') or 9))
+
+
+def split_silences807(path, dur, n=None):
+    """The pauses of one long mp4 file measured in n parts, or None (not suitable / a part failed)."""
+    n = n or SPLIT807
+    if n < 2 or not FFMPEG or not dur or dur < 3600 or not str(path).lower().endswith(('.m4b', '.m4a', '.mp4')): return None
+    try:
+        if os.path.getsize(path) < 5_000_000: return None
+    except OSError: return None
+    edge = [float(math.floor(dur * i / n)) for i in range(n)] + [dur + 60.0]
+
+    def part(i):
+        a = max(0.0, edge[i] - 30.0)
+        cmd = [FFMPEG, '-nostdin', '-hide_banner', '-nostats', '-vn', '-sn', '-dn', '-ss', f'{a:.3f}', '-t', f'{edge[i + 1] + 30.0 - a:.3f}', '-i', path, '-af', SILENCE_ARGS, '-f', 'null', '-']
+        with _SEM807: p = subprocess.run((['nice', '-n', '15'] if shutil.which('nice') else []) + cmd, capture_output=True, timeout=FILE_TIMEOUT)
+        if p.returncode != 0: raise OSError(f'part {i + 1}: ffmpeg exit {p.returncode}')
+        got = parse_silences(p.stderr.decode('utf-8', errors='replace').splitlines())
+        if a and got and got[0][0] < 0.05 and got[0][1] > 30.0: raise OSError(f'part {i + 1}: a pause over the overlap')
+        return [(x + a, y + a) for x, y in got if edge[i] <= y + a < edge[i + 1]]
+    try:
+        with ThreadPoolExecutor(n) as ex: return sorted(x for p in ex.map(part, range(n)) for x in p)
+    except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+        logging.info(f"        ℹ️ Pause analysis in parts not possible for {os.path.basename(str(path))} ({e}) - the whole file is read"); return None
+
+
 def book_silences(item_data, cache_dir):
     """Pauses of the whole book on its play timeline (several files: offset by the earlier files' durations). Cached per file."""
     files = audio_files(item_data)
@@ -190,7 +221,8 @@ def book_silences(item_data, cache_dir):
         except (OSError, ValueError): pass
         if sil is None and cache_only() and not rp: return None  # (daytime checks: no audio is read, only the pauses measured before)
         if sil is None:
-            sil = file_silences(rp or path)
+            sil = split_silences807(rp or path, dur)
+            if sil is None: sil = file_silences(rp or path)
             if sil is None: return None
             if len(sil) < 3 and dur > 1800:
                 # audit 2026-11-28 ('White Wolf': 17 h, 0 pauses cached): no measurable pauses in a long file (noise floor above the

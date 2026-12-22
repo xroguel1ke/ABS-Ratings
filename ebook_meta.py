@@ -1504,6 +1504,51 @@ def snapshot803(lid, its, state, dry, st, restore=True):
     if not dry and not A.DRY_RUN: A.rw_json(f_, snap)
 
 
+def fill_audio812(audio, ebooks, faulty=(), dry=False, st=None, limit=200):
+    """F812 (user 2026-12-22, new audiobooks without text / genres): a recording Audible does not sell has no text, genres or language there -
+    the same book lies in the e-book library with all of it. Fills ONLY empty fields of processed audiobooks from their sure e-book
+    twin (same_book: title, author, language, volume); the text must be in the book's language; year only when both have none else."""
+    idx, st = {}, st if st is not None else {}
+    for l_, i_ in ebooks:
+        if f"{l_}_{i_['id']}" in faulty: continue
+        m_ = (i_.get('media') or {}).get('metadata') or {}
+        idx.setdefault((core_title(m_.get('title')), surname((m_.get('authorName') or '').split(',')[0])), []).append((l_, i_))
+        if fk_ := folder_key739(i_.get('path')): idx.setdefault(('__folder__', fk_), []).append((l_, i_))
+    real = lambda gs: [g for g in gs or [] if isinstance(g, str) and re.sub(r'[\W_]+', '', g.lower()) not in JUNK_GENRES812]
+    plain = lambda d: A._plain_text(A.strip_rating_block(d or '')).strip()
+    n = 0
+    for al_, a_ in audio.values():
+        key = f"{al_}_{a_['id']}"; m = (a_.get('media') or {}).get('metadata') or {}
+        if n >= limit: break
+        if not (A.RESULTS.get(key) or {}).get('status'): continue  # never processed yet
+        miss = [f for f, e in (('description', len(plain(m.get('description'))) < 100), ('genres', not real(m.get('genres'))), ('language', not str(m.get('language') or '').strip()),
+                               ('publishedYear', not str(m.get('publishedYear') or '').strip())) if e]
+        if not miss: continue
+        c_ = idx.get(('__folder__', folder_key739(a_.get('path')))) or idx.get((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0]))) or []
+        if len({i_['id'] for _, i_ in c_}) != 1: continue
+        em_ = (c_[0][1].get('media') or {}).get('metadata') or {}
+        if not any((plain(em_.get('description')), real(em_.get('genres')), em_.get('language'), em_.get('publishedYear'))): continue
+        ab, eb = full(a_['id']), full(c_[0][1]['id']); am, em = ab['media']['metadata'], eb['media']['metadata']
+        ok, why = same_book(em, am)
+        if not ok: logging.info(f"   📖 '{am.get('title')}': the e-book '{em.get('title')}' is not surely the same book ({why}) - nothing taken"); continue
+        locks = __import__('abs_series').expand_locks({t.strip() for t in ab['media'].get('tags') or [] if isinstance(t, str)}); up = {}
+        txt = plain(em.get('description')); tl = lang_of(A.text_language(txt) or ''); el = lang_of(em.get('language')); al = lang_of(am.get('language'))
+        lang = al or (el if el and (not tl or tl == el) else '')
+        if not al and lang in ('english', 'german'): up['language'] = lang.capitalize()
+        if len(plain(am.get('description'))) < 100 and len(txt) >= 100 and tl and tl == lang:
+            up['description'] = A.build_description(A.strip_rating_block(em.get('description')), {}, A.parse_rating_block(am.get('description') or ''))
+        if not real(am.get('genres')) and real(em.get('genres')): up['genres'] = real(em.get('genres'))
+        if not str(am.get('publishedYear') or '').strip() and str(em.get('publishedYear') or '').strip(): up['publishedYear'] = str(em['publishedYear'])
+        for f in [f for f in up if f"lock_{f}" in locks or 'lock_all' in locks]: up.pop(f)
+        if not up: continue
+        n += 1; logging.info(f"   📖 '{am.get('title')}': from your e-book: {', '.join(sorted(up))}")
+        A.abs_update(a_['id'], key, am.get('title'), up, am, 'ebook_fill812')
+    if n: st['audio_filled'] = n; logging.info(f"📖 {n} audiobook(s) without Audible data got their gaps filled from the e-book")
+
+
+JUNK_GENRES812 = {'audiobook', 'audiobooks', 'hörbuch', 'hörbücher', 'horbuch', 'horbucher', 'general', 'unknown', 'other', 'speech', 'spokenword', 'nonfiction', 'fiction', 'books', 'ebook'}
+
+
 def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False, force_all=False, new_only=False):
     """F729: the e-book libraries after the normal run. State {item id: {'t': ms, 'yp': year pending}}: a book is due when it is new,
     changed in ABS since (updatedAt), its year waits, or it is older than refresh_days. -> stats dict."""
@@ -1568,6 +1613,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     sweep_ = [] if new_only else [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and ((state.get(i_['id']) or {}).get('sv') != SERIES_VERSION732
               or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755 or f"{l_}_{i_['id']}" in _COVERLIST763['d'] or cover_due765(state.get(i_['id'])))
               and f"{l_}_{i_['id']}" not in faulty_]
+    try: fill_audio812(audio, all_, faulty_, dry, st)
+    except Exception as e: logging.warning(f"   📖 Audiobook gaps from the e-books: failed ({type(e).__name__}: {e})")
     if not due and not sweep_: logging.info("📕 E-books: nothing due"); return st
     # new books first, then the ones still without a Hardcover match under the current match rules (F761), then the oldest
     due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('hv') == HC_VERSION740

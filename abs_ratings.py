@@ -9919,6 +9919,17 @@ def hc_exact_title_kin(targets, authors, docs, skip_ids=()):
         if ours & {fam(a) for a in da} and not match_author(authors, ', '.join(da)): return d.get('title')
     return None
 
+def swapped811(ours, theirs):
+    """True: both titles share words, but EACH has key words the other lacks and these are not spellings of each other (Madonna / Mönch)."""
+    w_ = lambda x: [y for y in re.findall(r'[^\W_]+', re.sub(r"['’`]", '', re.sub(r'\([^)]*\)', ' ', fold_accents(x or ''))).lower())
+                    if len(y) > 2 and y not in ('the', 'and', 'der', 'die', 'das', 'und', 'den', 'dem', 'des', 'ein', 'eine', 'book', 'band', 'buch', 'vol', 'volume', 'teil', 'part')]
+    if w_(str(ours or '').split(':')[0]) == w_(str(theirs or '').split(':')[0]): return False  # only the subtitles differ (UK / US edition)
+    a, b = w_(ours), w_(theirs); ka, kb = [x for x in a if x not in b], [x for x in b if x not in a]
+    if not ka or not kb or not set(a) & set(b): return False
+    if any(x.isdigit() for x in ka + kb): return False
+    return not any(difflib.SequenceMatcher(None, x, y).ratio() >= 0.6 for x in ka for y in kb) and difflib.SequenceMatcher(None, ''.join(ka), ''.join(kb)).ratio() < 0.6
+
+
 def hc_veto762(targets, book, abs_series=()):
     """F762 (check of all cached audiobook ids 2026-12-21): the Hardcover book is surely ANOTHER volume although a word containment, a
     coincidentally equal number or a mislabelled edition title spoke for it. -> reason or ''. Also asked for a cached id.
@@ -9946,6 +9957,9 @@ def hc_veto762(targets, book, abs_series=()):
         same_ = parts(ht_) & set().union(*[parts(t) for t in targets or []])
         if not same_ and whole(fs.get('position')) and float(fs['position']) > 0 and any(whole(q) for _, q in abs_series) and hc_title_score(targets, {**book, 'alternative_titles': []}) < 0.7:
             return f"another volume of the series (#{fs.get('position')} vs ABS {[q for _, q in abs_series if q]}), only an edition title fits"
+    # F811 (new import 2026-12-22, wrong rating + year): 'Die Henkerstochter und die Schwarze Madonna' took 'Die Henkerstochter und der schwarze
+    # Mönch' (score 0.88) - one title, another distinctive word on each side
+    if hc_title_score(targets, book) < 0.95 and all(swapped811(t, ht_) for t in targets or [] if str(t or '').strip()): return f"'{ht_}' has another key word than our title"
     return ''
 
 def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=(), pure=False):
@@ -10362,6 +10376,7 @@ def year_backfill690(update):
     the last NEW_BOOK_DAYS always); every change it would make goes to reports/year_plan690.tsv."""
     if not YS.ENABLED or not LISTING690 or ONLY_ITEMS: return
     from abs_series import expand_locks as _xl
+    if n809_ := YS.wd_backfill809(): logging.info(f"   📅 Years: Wikidata's descriptions read for {n809_} cached entries (F809)")
     keys_ = [k for k in LISTING690 if k not in DONE690]
     random.shuffle(keys_)
     keys_.sort(key=lambda k: 'wd_ts' not in YS.cached(k))  # cached answers first (no budget), the rest in random order
@@ -12011,11 +12026,18 @@ RE_SERNUM724 = re.compile(r"(?i)^(?:the\s+)?[^\W\d_][\w'’&.-]*(?:\s+[^\W\d_][\
                           r"(?:(?:book|bk\.?|volume|vol\.?|band|teil|part)\s*#?|#)\s*\d+(?:\.\d+)?$")
 
 
+# F811 (new import 2026-12-22, Dr Jekyll and Mr Hyde: 'A Kaplan SAT Score-Raising Classic')
+RE_STUDY811 = re.compile(r"(?i:\bkaplan\b|score[- ]raising|study guide|student edition|school edition|classroom edition|enriched classics|vocabulary builder)|\b(?:SAT|GRE|GMAT|TOEFL)\b")
+
+
 def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
     """F697 (user 2026-12-15, Pines: Audible's 'Wayward Pines: 1' was refused as a series label, then Hardcover's 'Wayward Pines: 2' was
     filled): Hardcover's subtitle for a new book passes the same new-book subtitle check as Audible's (series label, shop / ad / edition /
     publisher line; the book's series + Audible's series of the product) - a line that check drops or cuts is not taken (None)."""
     if not hs: return hs
+    if RE_STUDY811.search(str(hs)):
+        logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: a school / exam edition's line (F811)")
+        return None
     if RE_SERNUM724.match(str(hs).strip()):
         logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: a series label with a volume number (F724)")
         return None
@@ -17643,6 +17665,21 @@ def process_queue(work_queue, history, failed, recheck):
                         and abs_update(iid, key, title, {'language': sl801_}, meta, 'narrator_language'):
                     meta['language'] = sl801_
                     logging.info(f"        🛠️ Language: -> '{sl801_}' (narrator's other books / title and text){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                cln810_ = not ov.get('ignore') and not ({'lock_title', 'lock_subtitle', 'lock_all'} & set(tags))
+                fr810_ = __import__('abs_series')
+                if cln810_ and not str(meta.get('asin') or '').strip() and not asin and recent_ and abs_dur and 'title' not in (MANUAL_FIELDS.get(key) or {}) \
+                        and (fn810_ := fr810_.folder_name810(meta.get('title'), meta.get('subtitle'), item.get('path'))) \
+                        and abs_update(iid, key, title, {'title': fn810_[0], **({'subtitle': fn810_[1]} if fn810_[1] else {})}, meta, 'folder_name810'):
+                    logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{fn810_[0]}'{' + subtitle ' + repr(fn810_[1]) if fn810_[1] else ''} (no Audible number: the folder's title){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                    meta['title'] = fn810_[0]; meta['subtitle'] = fn810_[1] or meta.get('subtitle')
+                if cln810_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := fr810_.own_title810(meta.get('title'), meta.get('series'), map_language(meta.get('language')) if meta.get('language') else None)) \
+                        and abs_update(iid, key, title, {'title': ot810_}, meta, 'own_title810'):
+                    logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{ot810_}' (own series name){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                    meta['title'] = ot810_
+                if cln810_ and recent_ and 'subtitle' not in (MANUAL_FIELDS.get(key) or {}) and fr810_.label_sub810(meta.get('subtitle'), meta.get('series')) \
+                        and (not file_tag_subtitle(item_data) or embed_clears_subtitle(key, item_data, asin)) and abs_update(iid, key, title, {'subtitle': ''}, meta, 'label_sub810'):
+                    logging.info(f"        🛠️ Subtitle '{meta.get('subtitle')}' removed (only the own series label){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                    meta['subtitle'] = ''
                 if 'lock_title' not in tags and not ov.get('ignore') and 'title' not in (MANUAL_FIELDS.get(key) or {}) \
                         and (ft800_ := __import__('abs_series').folder_title800(meta.get('title'), item.get('path'), authors, meta.get('series'), meta.get('language'))) \
                         and abs_update(iid, key, title, {'title': ft800_}, meta, 'folder_title800'):

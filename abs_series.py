@@ -7201,6 +7201,51 @@ def apply_spellings790(updates, m):
     return updates
 
 
+_KIND810 = {'the', 'a', 'an', 'der', 'die', 'das', 'series', 'serie', 'saga', 'reihe', 'zyklus', 'cycle', 'trilogy', 'trilogie'}
+
+
+def _ser_key810(s):
+    return ' '.join(w for w in re.findall(r"[^\W_]+", re.sub(r"['’`]", '', str(s or '')).lower()) if w not in _KIND810)
+
+
+def label_sub810(sub, series):
+    """F810: a subtitle that is only the OWN series' label ('The Ten Realms, Book 4' on The Ten Realms #4). The label of a sub-series the book does not
+    carry ('Legend of Drizzt: Dark Elf Trilogy, Book 3', 'Light of Terra, Book 4') stays (F373 / F611)."""
+    m = re.fullmatch(r'(?i)([^;!?]{3,80}?),?\s+(?:book|band|buch|teil|volume|vol\.?)\s+#?\d+(?:\.\d+)?', re.sub(r'\s+', ' ', str(sub or '')).strip())
+    return bool(m) and _ser_key810(m.group(1)) in {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict)} - {''}
+
+
+def own_title810(title, series, lang=None):
+    """F810 (new imports 2026-12-22, user: 'bad titles'): the own series name in front of or behind the title goes - 'Die Phileasson-Saga - Nordwärts'
+    (series Phileasson), 'Invincible: The Lost Fleet', 'The Fourth Realm: The Ten Realms, Book 4'; a small article at the start is written
+    large ('the Bacta War'). -> the new title or None."""
+    t0 = t = re.sub(r'\s+', ' ', str(title or '')).strip()
+    names = {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict)} - {''}
+    nums = {str(s_.get('sequence') or '').strip() for s_ in series or [] if isinstance(s_, dict)} - {''}
+    if names and (m := re.match(r'^(.{3,60}?)\s+[-–—]\s+(\S.*)$', t)) and _ser_key810(m.group(1)) in names:
+        r_ = m.group(2).strip()
+        if len(re.findall(r'[^\W\d_]', r_)) >= 3 and _ser_key810(r_) not in names and not re.match(r'(?i)^(?:book|band|buch|teil|volume|vol|part|folge|episode|staffel)\b', r_): t = r_
+    if names and ':' in t:
+        h_, _, r_ = t.partition(':'); h_, r_ = h_.strip(), r_.strip(); m = re.fullmatch(r'(?i)(.+?),?\s+(?:book|band|buch|teil|volume|vol\.?)\s+#?(\d+(?:\.\d+)?)', r_)
+        ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names
+        if ok_ and len(re.findall(r'[^\W\d_]', h_)) >= 3 and _ser_key810(h_) not in names: t = h_
+    if lang == 'English' and re.match(r'(?:the|a|an) [A-Z]', t): t = t[0].upper() + t[1:]
+    return t if t != t0 else None
+
+
+def folder_name810(title, subtitle, path):
+    """F810 (rule of the import chain): a recording without an Audible number has the folder's title - the file tag names the subtitle ('The First
+    and Last Days of the War on Drugs' for 'Chasing the Scream') or a shelf mark ('X-Wing 09: Starfighters Of Adumar'). -> (title, subtitle
+    or None = unchanged) or None. A folder name with '_' (a character the file system lacks) is never copied."""
+    f = re.sub(r'\s*\{[^{}]*\}\s*$', '', str(path or '').rstrip('/').split('/')[-1]); f = re.sub(r'^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?\s+-\s+', '', f).strip()
+    n_ = lambda x: re.sub(r'[\W_]+', '', re.sub(r'^(?:the|a|an|der|die|das)\s+', '', str(x or '').lower()))
+    t = re.sub(r'\s+', ' ', str(title or '')).strip()
+    if len(f) < 2 or '_' in f or ' - ' in f or not n_(f) or n_(f) == n_(t): return None
+    if ':' in t and n_(t.partition(':')[0]) == n_(f): return t.partition(':')[0].strip(), (t.partition(':')[2].strip() if not str(subtitle or '').strip() else None)
+    if n_(f).startswith(n_(t)) and len(n_(t)) >= 4: return None
+    return f, None
+
+
 SMALL795 = {w.capitalize(): w for w in 'of the and to in a an for on at by or'.split()}
 
 

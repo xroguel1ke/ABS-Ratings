@@ -243,19 +243,31 @@ def embed_book(session, abs_url, iid, sleep=None, monotonic=None, wait_sec=None)
             return tuple(sorted((str((f.get('metadata') or {}).get('path') or f.get('ino')), (f.get('metadata') or {}).get('mtimeMs'),
                                  (f.get('metadata') or {}).get('size')) for f in af)) or None
         except Exception: return None
+    def _disk():  # F808 (user 2026-12-22, slow runs: every embed took exactly 61 s): ABS drops a finished task from its list - one that ended
+        # between two looks was never seen and the full first minute was waited. A changed file on the disk is the same proof.
+        out_ = {}
+        try:
+            for f in ((session.get(f"{abs_url}/api/items/{iid}", timeout=30).json().get('media') or {}).get('audioFiles') or []):
+                p_ = str((f.get('metadata') or {}).get('path') or ''); s_ = os.stat(p_); out_[p_] = (s_.st_mtime_ns, s_.st_size, s_.st_ino)
+        except Exception: return None
+        return out_ or None
+    def _changed(old):
+        try: return all((lambda s_: (s_.st_mtime_ns, s_.st_size, s_.st_ino))(os.stat(p_)) != v_ for p_, v_ in old.items())
+        except OSError: return False
+    disk_ = _disk()
     before_ = _stamps()
     r = session.post(f"{abs_url}/api/tools/item/{iid}/embed-metadata", params={'forceEmbedChapters': '1', 'backup': '0'}, timeout=60)  # F634: no backup copy (main cache)
     if r.status_code != 200: return False, f"embed request refused (HTTP {r.status_code}: {str(getattr(r, 'text', ''))[:120]})"
     t0, mine = monotonic(), None
     while True:
-        sleep(TASK_POLL_SEC)
+        sleep(min(TASK_POLL_SEC, 2) if monotonic() - t0 < 60 else TASK_POLL_SEC)
         try: tasks = get_tasks(session, abs_url)
         except Exception as e: tasks = None; err = f"{type(e).__name__}: {e}"
         if tasks is not None:
             for t in tasks.get('tasks') or []:
                 if isinstance(t, dict) and 'embed' in str(t.get('action') or '') and ((t.get('data') or {}).get('libraryItemId') == iid): mine = t
             # done: nothing unfinished / queued - and our task was seen (a task not listed yet within the first minute is still starting)
-            if not busy_tasks(tasks) and (mine is not None or monotonic() - t0 >= 60): break
+            if not busy_tasks(tasks) and (mine is not None or disk_ and _changed(disk_) or monotonic() - t0 >= 60): break
         if monotonic() - t0 > wait_sec:
             return True, (f"ABS task not finished after {wait_sec // 60} min" if tasks is not None else f"ABS tasks not readable ({err})") \
                 + " - counted as embedded (no second embed), not rescanned"
