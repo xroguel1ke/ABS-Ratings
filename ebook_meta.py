@@ -809,6 +809,64 @@ def repair_from_opf731(lid, it, dry):
     return True
 
 
+def series_authors826(all_):
+    """F826 (2026-12-22: 20 'Very Short Introductions' imported with the same 18 authors - the author list of the whole SERIES): items whose author
+    list has 6+ names and stands word for word on 3+ e-books with different titles. An anthology has its own list, volumes of one series never
+    share such a long one; the parts of ONE split anthology ('Dangerous Women Part 1' .. 3) are one title. -> [(library, item)]"""
+    part_ = lambda t: re.sub(r'(?:\s+(?:part|volume|vol|book|band|teil|buch|no|\d+|[ivx]+|one|two|three|four|five|six|eins|zwei|drei|vier))+$', '', core_title(t))
+    g = {}
+    for l_, i_ in all_:
+        m = (i_.get('media') or {}).get('metadata') or {}; a = tuple(fold(x) for x in author_list732(m.get('authorName')))
+        if len(a) >= 6: g.setdefault((l_, a), []).append((l_, i_))
+    return [x for v in g.values() if len({part_(i_['media']['metadata'].get('title')) for _, i_ in v}) >= 3 for x in v]
+
+
+RE_NOPERSON826 = re.compile(r'(?i)\b(?:and|und|with|by|press|publish\w*|verlag|university|universität|unknown|unbekannt|various|anonymous|authors?|autor(?:en)?|editors?|'
+                            r'inc|ltd|llc|gmbh|society|institute|association|foundation|calibre)\b')
+
+
+def person826(n):
+    """'Critchley, Simon; ' -> 'Simon Critchley'; '' when the field is no single clean name ('Christopher;taylor, C. C. W. Taylor'), two people, a
+    publisher / placeholder or written in capitals / small letters only. 'King, Martin Luther, Jr.' -> 'Martin Luther King Jr.', a degree goes."""
+    n = re.sub(r'[\s;,]+$', '', re.sub(r'\s+', ' ', str(n or ''))).strip(); suf_ = ''
+    if m := re.fullmatch(r'(.+?),? (jr|sr)\.?', n, re.I): n, suf_ = m.group(1), f" {m.group(2).capitalize()}."
+    else: n = re.sub(r'(?i)(?:, ?(?:ph\.? ?d|m\.? ?d|d\.? ?phil|m\.? ?a|esq|obe|cbe|mbe|frs)\.?)+$', '', n)
+    if m := re.fullmatch(r'([^,;]+), ([^,;]+)', n): n = re.sub(r'(?<=[^\W\d_]{3})\.$', '', m.group(2)) + ' ' + m.group(1)
+    if RE_NOPERSON826.search(n) or n.lower() != n.upper() and n in (n.lower(), n.upper()) or len(n.split()) < 2: return ''
+    n += suf_
+    return n if re.fullmatch(r"[^\W\d_][^,;:/&\d_()\[\]]+", n) and len(n.split()) >= 2 else ''
+
+
+def own_authors826(all_, dry, st, state=None, faulty=()):
+    """The authors the e-book file itself names (OPF) instead of the series' list; no clean name there -> review list, nothing guessed. Not for a
+    wrong file (its author is another book's) or a locked book. A file that gave no name is read again after 30 days (state 'oa'), its review
+    entry stays. -> [(library, item)] written."""
+    done, now, state = [], int(time.time() * 1000), state if state is not None else {}
+    list_ = lambda m: tuple(fold(x) for x in author_list732(m.get('authorName')))
+    audio_ = {list_((a_.get('media') or {}).get('metadata') or {}) for v_ in _AUDIO_BY750.values() for _, a_ in (v_ if isinstance(v_, list) else [v_])}
+    for lid, it in series_authors826(all_):
+        key, m, s_ = f"{lid}_{it['id']}", it['media']['metadata'], state.get(it['id']) or {}
+        if key in faulty or folder_mismatch(it) or 'authors' in (A.MANUAL_FIELDS.get(key) or {}) or now - s_.get('oa', 0) < 30 * 86400000 \
+                or {'lock_all', 'lock_authors'} & __import__('abs_series').expand_locks({t.strip() for t in it['media'].get('tags') or [] if isinstance(t, str)}): continue
+        try:
+            if list_(m) in audio_:  # the twin step would write the audiobook's list back in every run
+                review758(key, 'authors', f"the author list is the whole series' ({m.get('authorName')[:60]} ...), an audiobook has it too - correct that one first", m.get('title')); continue
+            o_ = parse_opf731(read_opf731(it['id'])); raw = o_['authors']; tw_ = _words(f"{m.get('title')} {m.get('seriesName') or ''}")
+            au = list(dict.fromkeys(person826(p) for x in raw for p in re.split(r'\s+(?:and|&|und)\s+', x)))
+            wrong_ = bool(o_.get('title') and folder_mismatch({**it, 'media': {'metadata': {**m, 'title': o_['title']}}}))  # the file is another book
+            if not au or '' in au or len(au) > 5 or wrong_ or any(_words(a) <= tw_ for a in au):
+                if s_.get('t') and not dry: s_['oa'] = now
+                review758(key, 'authors', f"the author list is the whole series' ({m.get('authorName')[:60]} ...), the file names {raw[:3] or 'nobody'}", m.get('title')); continue
+            f_ = full(it['id']); em = f_['media']['metadata']
+            if {'lock_all', 'lock_authors'} & __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)}): continue
+            if dry and not A.DRY_RUN or not A.abs_update(it['id'], key, em.get('title'), {'authors': [{'name': a} for a in au]}, em, 'ebook_authors826'): continue
+            logging.info(f"   📕 '{em.get('title')}': authors of the whole series ({len(em.get('authors') or [])} names) -> {au} (the e-book file)")
+            st['authors826'] = st.get('authors826', 0) + 1; review758(key, 'authors', None)
+            if not A.DRY_RUN: m['authorName'] = ', '.join(au); done.append((lid, it))
+        except Exception as e: logging.warning(f"   📕 '{m.get('title')}': authors not checked ({type(e).__name__}: {e})")
+    return done
+
+
 def folder_key739(path):
     """F739: 'Author/Series/NN - Title' below the library folder, narrator braces / copy marks off - the same for an audiobook and the
     e-book the chain put beside it. -> tuple or None."""
@@ -893,8 +951,21 @@ def twin_year766(em, path):
     if not (same_book(em, ab)[0] or folder_twin761(em, ab, (folder_ref733({'path': path}) or ('',))[0])[0]): return None, None, ''
     cmp_ = ((A.RESULTS.get(akey) or {}).get('compare') or {}).get('Jahr') or []
     ay_ = int(cmp_[1]) if len(cmp_) > 1 and str(cmp_[1] or '').isdigit() else None
-    y_, src_, why_ = A.YS.decide(e_.get('wd'), (A.HC_CACHE.get(akey) or {}).get('y'), e_.get('ol'), ay_)
+    h_ = A.HC_CACHE.get(akey) or {}
+    y_, src_, why_ = A.YS.decide(e_.get('wd'), A.hc_own_year828({'year': h_.get('y'), 'year_raw': h_.get('yr')}, ay_, A.is_light_novel(am.get('genres') or [])), e_.get('ol'), ay_)
     return (str(y_), src_, why_) if y_ and src_ in ('year_wikidata', 'year_hc_ol') else (None, None, '')
+
+
+def first_year828(eys):
+    """F828 (measured 2026-12-22 against Wikidata, 763 books from 2005 on): the EARLIEST edition year of Hardcover is right in 89 % only - one
+    edition with a placeholder date is enough (Empire of the Vampire 2020, Illuminae 2013, City of Miracles 2016). Carried by 3+ editions and
+    30 %+ of them it is right in 97 %. ONE lone edition before such a strong year is a wrong date (92 % right with the strong year). Anything
+    else is unclear -> None. Under 3 editions (self-published books, mostly one edition) nothing can be compared: the earliest."""
+    e = sorted(int(x) for x in eys or [] if str(x).isdigit() and 1400 < int(x) <= time.localtime().tm_year)  # an announced edition says nothing about a book that is here
+    if len(e) < 3: return e[0] if e else None
+    strong = lambda y: e.count(y) >= max(3, 0.3 * len(e))
+    if strong(e[0]) or len(set(e)) == 1: return e[0]
+    return e[1] if strong(e[1]) and e[1] != e[0] else None
 
 
 def hc_year767(hc, em):
@@ -903,17 +974,43 @@ def hc_year767(hc, em):
     2026-12-15). Older books wait for Wikidata: Hardcover often dates them by a reprint. -> 'YYYY' or None."""
     if not hc or not hc.get('year'): return None
     ln = A.is_light_novel(em.get('genres') or [])
+    if not ln:  # F828
+        if any('translat' in str((c or {}).get('contribution') or '').lower() for c in hc.get('contributions') or [] if isinstance(c, dict)): return None  # the original is older
+        if len(hc.get('edition_years') or []) >= 3:
+            if not (f_ := first_year828(hc['edition_years'])): return None
+            e0_ = min(int(x) for x in hc['edition_years'] if int(x) > 1400)
+            hc = dict(hc, year=f_, year_raw=e0_ if e0_ < f_ else None, edition_years=[x for x in hc['edition_years'] if int(x) >= f_])
     y_ = A.hc_fill_year(hc, None, True, ln, A.map_language(em.get('language')) or 'English')
     eys = hc.get('edition_years') or []
     if not y_ or int(y_) < 2005 or not eys or (not ln and min(eys) < int(y_)): return None  # an earlier edition: unclear, Wikidata decides
+    if ln:  # F827 review: the Japanese / Korean original counts - never later than the year it has (F131, as for the audiobooks), an empty one only from an original edition
+        cur_ = str(em.get('publishedYear') or '').strip()
+        if cur_.isdigit() and int(cur_) > 1400:
+            if int(y_) > int(cur_): return None
+        elif not (hc.get('id') and A.hc_year_langs828(hc['id'], y_) or set()) & A.ASIAN_ORIGINAL_LANGS: return None
     return str(y_)
+
+
+def hc_year827(key, em, ask=True):
+    """F827 (count 2026-12-22: 141 of 213 e-books without a year have one in the stored Hardcover entry - Revival, Gravesong): the sweep over the
+    waiting books had no Hardcover answer in hand and never looked at the stored one ('y' + the editions' years 'ey') -> the same strict rule
+    (hc_year767). Broken edition years (8, 18, 1890 in a list of 2015) are left out below 1400 only. English books: the language check of a translation needs the full answer. ask=False: only whether there is a candidate (no request)."""
+    h = A.HC_CACHE.get(key) or {}; eys = sorted(int(e) for e in h.get('ey') or [] if str(e).isdigit() and int(e) > 1400)
+    if not h.get('id') or not eys or lang_of(em.get('language')) != 'english': return None
+    y = int(h['y']) if str(h.get('y') or '').isdigit() else 0
+    f_ = first_year828(eys); ln = A.is_light_novel(em.get('genres') or [])
+    if ln: y = min(y if y > 1400 else 9999, eys[0])
+    if not ask: return str(f_) if f_ and f_ >= 2005 and (y in (eys[0], f_) or y < 1400) else None
+    if (b_ := A.HC_PREFETCH.get(h['id'])) is None: A.HC_STATE['no_answer828'] = A.HC_STATE.get('no_answer828', 0) + 1; return None  # who translated it is not known
+    return hc_year767({'id': h['id'], 'contributions': b_.get('contributions') or [], 'year': y if y > 1400 else eys[0], 'edition_years': eys}, em)
 
 
 def year_step766(iid, key, em, tags, path, hc=None):
     """-> True when the twin's proven first publication decided the year (written or already right)."""
-    if 'lock_year' in tags or 'lock_publishedYear' in tags: return False
+    if 'lock_year' in tags or 'lock_publishedYear' in tags or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}): return False
     y_, src_, why_ = twin_year766(em, path)
     if not y_ and (y_ := hc_year767(hc, em)): src_, why_ = 'year_hc767', f"Hardcover's first year {y_}, no earlier edition"
+    if not y_ and not hc and not str(em.get('publishedYear') or '').strip() and (y_ := hc_year827(key, em)): src_, why_ = 'year_hc767', f"Hardcover's first year {y_}, no earlier edition"
     if not y_: return False
     cur_ = str(em.get('publishedYear') or '').strip()
     if cur_ != y_:
@@ -1590,6 +1687,13 @@ def fill_audio812(audio, ebooks, faulty=(), dry=False, st=None, limit=200, state
     if n: st['audio_filled'] = n; logging.info(f"📖 {n} audiobook(s) without Audible data got their gaps filled from the e-book")
 
 
+def save_review755(all_, complete):
+    """F755: the review list - entries of the books judged in this run are replaced, all others stay; books gone from the library go."""
+    rf_ = os.path.join(A.SCRIPT_DIR, 'ebook_review.json'); live_ = {f"{l_}_{i_['id']}" for l_, i_ in all_}
+    old_r = {k_: v_ for k_, v_ in (A.rw_json(rf_) or {}).items() if '|' in k_ and k_ not in _CHECKED755 and (k_.split('|')[0] in live_ or not complete)}
+    A.rw_json(rf_, {**old_r, **_REVIEW755})
+
+
 JUNK_GENRES812 = {'audiobook', 'audiobooks', 'hörbuch', 'hörbücher', 'horbuch', 'horbucher', 'general', 'unknown', 'other', 'speech', 'spokenword', 'nonfiction', 'fiction', 'books', 'ebook'}
 
 
@@ -1664,6 +1768,21 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if not s8_.get('t') or f"{l_}_{i_['id']}" in faulty_ or not p8_ or s8_.get('pb') == p8_ or publisher_clean755(p8_)[1] != 'unknown' and not foreign_pub824(p8_, m8_.get('isbn')): continue
         if not dry: s8_['iv'] = 0; s8_['pb'] = p8_
         if i_['id'] not in in_: sweep_.append((l_, i_))
+    in_ = {i_['id'] for _, i_ in sweep_}  # F827: no year, but the stored Hardcover entry has a sure one
+    sweep_ += [(l_, i_) for l_, i_ in ([] if new_only else all_) if i_['id'] not in in_ and (state.get(i_['id']) or {}).get('t') and f"{l_}_{i_['id']}" not in faulty_
+               and not str(i_['media']['metadata'].get('publishedYear') or '').strip() and hc_year827(f"{l_}_{i_['id']}", i_['media']['metadata'], ask=False)
+               and now - (state.get(i_['id']) or {}).get('ya', 0) > 30 * 86400000]
+    try:
+        if (ny_ := [k_ for l_, i_ in sweep_ if not str(i_['media']['metadata'].get('publishedYear') or '').strip() and hc_year827(k_ := f"{l_}_{i_['id']}", i_['media']['metadata'], ask=False)]) and A.HARDCOVER_ENABLED: A.hc_prefetch(ny_)  # who translated it (100 books per request)
+    except Exception as e: logging.info(f"   📕 Hardcover bulk data failed ({type(e).__name__})")
+    # F823: a 'Tie-In' tag on LitRPG goes in the next run, not when the book is due again (up to 90 days)
+    from abs_series import tiein_litrpg823; in_ = {i_['id'] for _, i_ in sweep_}
+    sweep_ += [(l_, i_) for l_, i_ in ([] if new_only else all_) if i_['id'] not in in_ and (state.get(i_['id']) or {}).get('t') and f"{l_}_{i_['id']}" not in faulty_ and tiein823(i_, tiein_litrpg823)]
+    try:  # F826: before anything is searched by author; a corrected book is searched again with its real author in this run
+        for l_, i_ in own_authors826(all_, dry, st, state, faulty_):
+            open803.add(i_['id'])
+            if not new_only and i_['id'] not in {x['id'] for _, x in due}: due.append((l_, i_)); st['due'] += 1
+    except Exception as e: logging.warning(f"   📕 Author lists: check failed ({type(e).__name__}: {e})")
     try: fill_audio812(audio, all_, faulty_, dry, st, state=state)
     except Exception as e: logging.warning(f"   📖 Audiobook gaps from the e-books: failed ({type(e).__name__}: {e})")
     from collections import Counter
@@ -1676,7 +1795,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if not new_only: genre_audible825(all_, state, faulty_, dry, st)  # F825
     except Exception as e: logging.warning(f"   📕 Genres from Audible: failed ({type(e).__name__}: {e})")
     if not due and not sweep_ and not st.get('genres825'):  # genres written: the rest runs, its end keeps the state (else these books were due again, with Hardcover requests)
-        if not dry: A.rw_json(state_file, state)  # F825: when Audible was asked
+        if not dry: A.rw_json(state_file, state); save_review755(all_, listed == set(lib_ids))  # F825: when Audible was asked; F826: its review entries
         logging.info("📕 E-books: nothing due"); return st
     # new books first, then the ones still without a Hardcover match under the current match rules (F761), then the oldest
     due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('hv') == HC_VERSION740
@@ -1762,7 +1881,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1; closed803.add(it['id'])
         if not dry:
-            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'ag', 'pb') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
+            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'ag', 'pb', 'ya', 'oa') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
             if n % 25 == 0:
                 # F759 (2026-12-21: 160 e-books matched in runs that were stopped by a deploy lost their cache entry - the state said 'done'
@@ -1819,12 +1938,15 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             if not dry:
                 if iv_ok: state.setdefault(it['id'], {})['iv'] = ISBN_VERSION755
                 else: state.setdefault(it['id'], {})['ivf'] = ivf_ + 1
-        if (state.get(it['id']) or {}).get('yp'):
+        if (state.get(it['id']) or {}).get('yp') or not str(it['media']['metadata'].get('publishedYear') or '').strip():  # F827: every book without a year
             try:
-                f7_ = full(it['id']); t7_ = __import__('abs_series').expand_locks({t.strip() for t in f7_['media'].get('tags') or [] if isinstance(t, str)})
+                na_ = A.HC_STATE.get('no_answer828', 0); f7_ = full(it['id']); t7_ = __import__('abs_series').expand_locks({t.strip() for t in f7_['media'].get('tags') or [] if isinstance(t, str)})
                 if 'lock_all' in t7_ or year_step766(it['id'], f"{lid}_{it['id']}", f7_['media']['metadata'], t7_, it.get('path')):
                     st['year_twin'] = st.get('year_twin', 0) + 1
-                    if not dry: state[it['id']].pop('yp', None)
+                    if not dry:
+                        state[it['id']].pop('yp', None)
+                        if 'lock_all' in t7_: state[it['id']]['ya'] = now
+                elif not dry and not A.HC_STATE.get('disabled'): state[it['id']]['ya'] = now - (29 * 86400000 if A.HC_STATE.get('no_answer828', 0) > na_ else 0)  # F827: refused - not in every run; no answer: tomorrow
             except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': year step failed ({type(e).__name__}: {e})")
         if not dry: state.setdefault(it['id'], {})['sv'] = SERIES_VERSION732
         if (sw_n_ := sw_n_ + 1) % 50 == 0:
@@ -1833,10 +1955,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     if not dry:
         A.rw_json(state_file, state)
         if _COVERLIST763['changed']: A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763), _COVERLIST763['d'])
-        # F755: the review list - entries of the books judged in this run are replaced, all others stay; books gone from the library go
-        rf_ = os.path.join(A.SCRIPT_DIR, 'ebook_review.json'); live_ = {f"{l_}_{i_['id']}" for l_, i_ in all_}
-        old_r = {k_: v_ for k_, v_ in (A.rw_json(rf_) or {}).items() if '|' in k_ and k_ not in _CHECKED755 and (k_.split('|')[0] in live_ or listed != set(lib_ids))}
-        A.rw_json(rf_, {**old_r, **_REVIEW755})
+        save_review755(all_, listed == set(lib_ids))
     if not new_only:
         try: series_spelling788([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 Series spelling failed ({type(e).__name__}: {e})")
@@ -4198,6 +4317,11 @@ def genre_audible825(all_, state, faulty, dry, st, limit=60, days=60):
             if g: st['genres825'] = st.get('genres825', 0) + 1; logging.info(f"   📕 '{m.get('title')}': genres from Audible's categories: {g}")
         except Exception as e: logging.warning(f"   📕 '{m.get('title')}': genres not written ({type(e).__name__}: {e})"); continue
         if not dry: s_['ag'] = now
+
+
+def tiein823(it, rule):
+    md = it.get('media') or {}; t = [x for x in md.get('tags') or [] if isinstance(x, str)]
+    return not {'lock_all', 'lock_tags'} & set(t) and any(rule(x, (md.get('metadata') or {}).get('genres')) for x in t)
 
 
 def tags_step752(lid, it, dry, st):

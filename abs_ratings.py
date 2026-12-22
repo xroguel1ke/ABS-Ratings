@@ -9692,26 +9692,39 @@ def is_light_novel(genres, hc=None, titles=(), summary=None, publisher=None):
     return 'Light Novel' in _gh(titles, summary, publisher, _hv(v_) if isinstance(v_, list) else v_ if isinstance(v_, dict) else None)
 
 
+def hc_year_langs828(hc_id, year):
+    """The languages (lower case, '' = not named) of the book's Hardcover editions dated in this year, or None = no answer (counted in
+    HC_STATE['no_answer828']: the caller asks again soon instead of waiting as after a refusal)."""
+    y_ = int(year)
+    d = hc_query("query($id:Int!){ editions(where:{book_id:{_eq:$id}, release_date:{_gte:\"%d-01-01\", _lte:\"%d-12-31\"}}, limit:60){ release_date language{ language } } }" % (y_, y_),
+                 {'id': int(hc_id)})
+    if not d or d.get('editions') is None: HC_STATE['no_answer828'] = HC_STATE.get('no_answer828', 0) + 1; return None
+    return {str(((e or {}).get('language') or {}).get('language') or '').strip().lower() for e in d['editions'] if str((e or {}).get('release_date') or '')[:4] == str(year)}
+
+
 def hc_year_language_ok(hc_data, year, book_lang, light_novel=False):
     """An English book's first-release year must come from an edition that is not only a translation (audit 2026-11-28, 'The Crown
     Tower': Hardcover's 2011 = one Polish paperback dated 2011-01-01, every English edition 2013). Asked only when ONE edition carries
     that year (one extra Hardcover request); no answer = no change (F68). F131: for a light novel the Japanese / Korean / Chinese
     original edition IS the first release."""
     if book_lang != 'English' or not hc_data or not hc_data.get('id') or not str(year).isdigit(): return True
+    if not light_novel and (raw_ := hc_data.get('year_raw')) and int(raw_) < int(year):
+        # F828 review ('How Do You Live?': 1937 once, 2021 four times): the lone early edition left out by F828 may be the ORIGINAL of a translation
+        # nobody is credited for - only an English (or unnamed) lone edition is a wrong date
+        l0_ = hc_year_langs828(hc_data['id'], raw_)
+        if l0_ is None: logging.info(f"        ⏭️ Year {year} not taken now: Hardcover's editions could not be asked (next run)"); return False
+        if l0_ and not l0_ & {'', 'english'}:
+            logging.info(f"        ⏭️ Year {year} not taken: Hardcover's edition of {raw_} is {', '.join(sorted(l0_))} - maybe the original"); return False
     n_y, n_all = sum(1 for y in hc_data.get('edition_years') or [] if y == int(year)), len(hc_data.get('edition_years') or [])
     if not n_y or (n_y > 2 and n_y >= 0.3 * n_all): return True  # F357: also 2 editions of that year (Polish paperback + ebook)
     # F447 (shadow test 2026-12-03, 95 books: Small Gods 1992 'only from an estonian, polish ... edition'): 60 editions in Hardcover's own
     # order missed the English ones of that year - only the editions of the year itself are asked
-    y_ = int(year)
-    d = hc_query("query($id:Int!){ editions(where:{book_id:{_eq:$id}, release_date:{_gte:\"%d-01-01\", _lte:\"%d-12-31\"}}, limit:60){ release_date language{ language } } }" % (y_, y_),
-                 {'id': int(hc_data['id'])})
-    if not d or d.get('editions') is None:
+    langs = hc_year_langs828(hc_data['id'], year)
+    if langs is None:
         # loop 2026-11-29 (The Crown Tower 2013 -> 2011 planned again in a full dry run: the edition request got no answer and the year
         # of the ONE Polish edition was taken): no answer = no change - the next run asks again
         logging.info(f"        ⏭️ Year {year} not taken now: Hardcover's editions could not be asked (next run)"); return False
-    eds = [e for e in ((d or {}).get('editions') or []) if str((e or {}).get('release_date') or '')[:4] == str(year)]
-    langs = {str(((e or {}).get('language') or {}).get('language') or '').strip().lower() for e in eds}
-    if not eds or '' in langs or 'english' in langs: return True
+    if not langs or '' in langs or 'english' in langs: return True
     if light_novel and langs & ASIAN_ORIGINAL_LANGS: return True  # F131: the original edition of a translated light novel
     logging.info(f"        ⏭️ Year {year} not taken: Hardcover has it only from a {', '.join(sorted(langs))} edition")
     return False
@@ -9806,7 +9819,7 @@ def hc_fill_year(hc, aud_year, lib_ok, light_novel, book_lang, recent=False):
     of a SURE Hardcover match (hc_sure_match) for a book whose year is EMPTY, when the Audible cross-check did not run - the checks of the
     cross-check path (first-edition / majority repair, plausible, never after Audible's release of an edition, not only a translation's
     year). Returns the year (int) or None."""
-    hy = (hc or {}).get('year'); eys = (hc or {}).get('edition_years')
+    hy = hc_own_year828(hc, aud_year, light_novel); eys = (hc or {}).get('edition_years')
     if not str(hy or '').isdigit(): return None
     if lib_ok and (e_ := hc_editions_first_year(hy, eys)): hy = e_
     elif lib_ok and not light_novel and (m_ := hc_majority_year(hy, eys, aud_year)): hy = m_
@@ -9819,16 +9832,39 @@ def hc_fill_year(hc, aud_year, lib_ok, light_novel, book_lang, recent=False):
         hy = r665_[0]
     return hy if hc_year_language_ok(hc, hy, book_lang, light_novel) else None
 
+def hc_lone_year828(year, editions, contributions=()):
+    """F828 (measured 2026-12-22 against Wikidata: 'Queen's Hope' 2021, 'A Test of Courage' 2020, 'Greater Good' 2020): Hardcover's release_year is the
+    earliest edition date - ONE edition dated a year early (placeholder date) is enough. Exactly one edition carries the year and the NEXT year has 3+
+    editions and 30 %+ of all -> that next year, else the year as it is. Not with a translator (the lone edition may be the original), not when
+    the next year has not begun (a book on the shelf is out)."""
+    ys = [int(y) for y in editions or [] if int(y) > 1400]
+    if not str(year or '').isdigit() or not ys or int(year) != min(ys) or ys.count(int(year)) != 1: return year
+    if any('translat' in str((c or {}).get('contribution') or '').lower() for c in contributions or [] if isinstance(c, dict)): return year
+    return int(year) + 1 if int(year) < datetime.now().year and ys.count(int(year) + 1) >= max(3, 0.3 * len(ys)) else year
+
+
+def hc_own_year828(hc, aud_year=None, light_novel=False):
+    """F828 review: the year of a Hardcover result without the lone-edition correction where that edition is real: a light novel (the lone early
+    edition is the Japanese / Korean original: Spice and Wolf 19, 2017 before three English ones of 2018) or Audible's recording is that old itself."""
+    raw_ = (hc or {}).get('year_raw')
+    if raw_ and (light_novel or str(aud_year or '').isdigit() and int(aud_year) <= int(raw_)): return raw_
+    return (hc or {}).get('year')
+
+
 def hc_result(book, source):
+    eys_ = sorted(int(e['release_date'][:4]) for e in (book.get('editions') or []) if re.match(r'\d{4}', str((e or {}).get('release_date') or '')))
+    votes_ = [(str(t.get('tag') or '').strip(), int(t.get('count') or 0)) for t in ((book.get('cached_tags') or {}).get('Genre') or [])[:15] if isinstance(t, dict)]
+    y0_ = book.get('release_year'); y_ = hc_lone_year828(y0_, eys_, book.get('contributions'))
+    if y_ != y0_ and is_light_novel(None, votes_, titles=(book.get('title'), book.get('subtitle'))): y_ = y0_  # its lone early edition is the original
     return {'gr_ids': hc_goodreads_ids(book), 'id': book.get('id'), 'slug': book.get('slug'), 'url': f"https://hardcover.app/books/{book.get('slug')}",
             'val': book.get('rating'), 'count': int(book.get('ratings_count') or 0), 'source': source, 'title': book.get('title'),
-            'authors': [a for a in hc_authors(book) if a], 'contributions': book.get('contributions') or [], 'year': book.get('release_year'),
+            'authors': [a for a in hc_authors(book) if a], 'contributions': book.get('contributions') or [], 'year': y_, **({'year_raw': y0_} if y_ != y0_ else {}),
             'subtitle': str(book.get('subtitle') or '').strip(),  # F666: a cross-checked Hardcover subtitle backs / fills a new book's subtitle
-            'edition_years': sorted(int(e['release_date'][:4]) for e in (book.get('editions') or []) if re.match(r'\d{4}', str((e or {}).get('release_date') or ''))),
+            'edition_years': eys_,
             'alts': [t for t in (book.get('alternative_titles') or []) if t],
             'range': str((book.get('featured_series') or book.get('cached_featured_series') or {}).get('details') or ''),  # F762: '1-6' for an omnibus
             'description': str(book.get('description') or '').strip(),
-            'genre_votes': [(str(t.get('tag') or '').strip(), int(t.get('count') or 0)) for t in ((book.get('cached_tags') or {}).get('Genre') or [])[:15] if isinstance(t, dict)],
+            'genre_votes': votes_,
             'series': [(re.sub(r'\s*\([^)]*\)\s*$', '', ((book.get('featured_series') or book.get('cached_featured_series') or {}).get('series') or {}).get('name') or ''),
                         (book.get('featured_series') or book.get('cached_featured_series') or {}).get('position'))]}
 
@@ -10426,6 +10462,8 @@ def year_backfill690(update):
             e_, _ = YS.lookup(k_, [f_['title']], f_['authors'], want_ol=True, live=YS.budget_left() > 0)
         y_, src_, why_ = YS.decide(e_.get('wd'), hy_, e_.get('ol'), ay_)
         if not y_ or str(y_) == cur_: continue
+        # F828 review: the book's own step keeps a REAL lone early edition (light novel, a recording of that year) - no moving back and forth
+        if src_ == 'year_hc_ol' and cur_ and cur_ == str((HC_CACHE.get(k_) or {}).get('yr') or ''): continue
         plan_.append((f_['title'], f_['authors'][0], cur_, str(y_), src_, why_, k_))
         recent_ = bool(f_['added']) and time.time() - f_['added'] <= NEW_BOOK_DAYS * 86400
         if YS.LIBRARY_WRITES or recent_:
@@ -13369,6 +13407,7 @@ def hc_cache_entry(key, hc_data):
     # full fetch, so the year rule can be measured offline over the library (nothing reads them in a run)
     if str(hc_data.get('year') or '').isdigit(): e['y'] = int(hc_data['year'])
     elif old.get('y') and old.get('id') == hc_data['id']: e['y'] = old['y']
+    if hc_data.get('year_raw'): e['yr'] = int(hc_data['year_raw'])  # F828 review: the lone early edition 'y' was corrected from
     if hc_data.get('edition_years'): e['ey'] = [int(y) for y in hc_data['edition_years'][:60]]
     elif old.get('ey') and old.get('id') == hc_data['id']: e['ey'] = old['ey']
     return e
@@ -16989,7 +17028,8 @@ def process_queue(work_queue, history, failed, recheck):
                         hc_learn_roles(hc_data)
                         # user 2026-11-15: publishedYear = the book's first release (Hardcover, cross-checked against Audible), not the audiobook's;
                         # never later than Audible's release of this recording
-                        hy_ = hc_data.get('year'); ay_ = parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate'))
+                        ay_ = parse_release_year(((aud_data or {}).get('meta_raw') or {}).get('releaseDate'))
+                        hy_ = hc_own_year828(hc_data, ay_, is_light_novel(meta.get('genres'), hc_data, titles=(title, (aud_data or {}).get('title_raw')), publisher=meta.get('publisher')))
                         if hy_ and YS.other_work700(meta.get('title') or title, hc_data.get('title')):
                             # F700 (Heir to the Empire: Behind the Scenes): the Hardcover entry lacks the companion words of the own title -
                             # it is the work the companion is about, its year is not this book's
