@@ -2494,6 +2494,11 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📕 Years against the series failed ({type(e).__name__}: {e})")
         try: own_titles852([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   ⚠️ own series name in titles: {type(e).__name__}: {e}")
+        try: fixed_series_pass860([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], dry, st)
+        except Exception as e: logging.warning(f"   📚 Fixed series list: failed ({type(e).__name__}: {e})")
+        for l859_ in A.LIBRARY_IDS:
+            try: number_pass859(l859_, items(l859_), dry, st)  # the audiobooks first: the e-books take their numbers
+            except Exception as e: logging.warning(f"   📚 Series numbers: failed ({type(e).__name__}: {e})")
         try: series_pass858([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], ctx732, dry, st)  # fresh lists: series_spelling788 has just renamed series
         except Exception as e: logging.warning(f"   📕 Series check: failed ({type(e).__name__}: {e})")
         try: author_pass856([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)  # F856
@@ -3677,6 +3682,29 @@ def folder_series858(lid, it, em, ctx, dry, st):
     return bool(A.abs_update(it['id'], key, em.get('title'), {'series': [{'name': best, 'sequence': fnum}]}, em, SERIES_SOURCE732)) and not dry
 
 
+def fixed_series_pass860(books, dry, st):
+    """F860 (user 2026-12-22): the fixed list of The High Republic / Padmé for the whole stock at once, e-books without an audiobook included. books
+    [(library id, item)]; only a book that already stands under Star Wars and names its author, from the listing alone."""
+    Q = __import__('abs_series'); ent = lambda L: sorted((x['name'], num(x.get('sequence'))) for x in L)
+    for lib, it in books:
+        m = (it.get('media') or {}).get('metadata') or {}; key = f"{lib}_{it['id']}"; au = author_list732(m.get('authorName'))
+        if 'Star Wars' not in str(m.get('seriesName') or '') or not au: continue
+        try:
+            fx = Q.franchise_fixed693(m.get('title'), au, m.get('publishedYear'))
+            if not fx or 'series' in (A.MANUAL_FIELDS.get(key) or {}): continue
+            # review: the whole entries, not 'Phase I #2' inside 'Phase I #2.3'
+            cur = [{'name': n, 'sequence': q or None} for n, q in A.split_series_name(m['seriesName'], lib_series_names732(lib))]
+            if ent(Q.franchise_fixed_series693(m.get('title'), au, m.get('publishedYear'), cur, [])) == ent(cur): continue
+            f_ = full(it['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+            if {'lock_all', 'lock_series', 'lock_metadata'} & tags or not em.get('authors'): continue
+            cur = [{'name': x.get('name'), 'sequence': x.get('sequence') or None} for x in em.get('series') or [] if x.get('name')]
+            new = Q.franchise_fixed_series693(em.get('title'), em['authors'], em.get('publishedYear'), cur, [])
+            if ent(new) == ent(cur): continue  # another order alone is no change (F842)
+            if dry and not A.DRY_RUN or A.abs_update(it['id'], key, em.get('title'), {'series': new}, em, 'series_fixed860'):
+                st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series -> {fx[0]} #{fx[1]} (fixed list)")
+        except Exception as e: logging.warning(f"   📚 '{m.get('title')}': fixed series list failed ({type(e).__name__}: {e})")  # one book, not all
+
+
 def series_pass858(all_, audio, ctx, dry, st):
     """F858: every run, from the listings alone: the e-books whose series is missing or numbered otherwise than on their audiobook go through the series
     step at once (the step itself judges; it otherwise sees a book only every few weeks)."""
@@ -3697,6 +3725,78 @@ def series_pass858(all_, audio, ctx, dry, st):
         try: n += bool(series_step732(l_, it, ctx, dry, st))
         except Exception as e: logging.warning(f"   📕 '{m.get('title')}': series check failed ({type(e).__name__}: {e})")
     return n
+
+
+def source_series859(text):
+    """'Great Lives; The Romanovs #3' (the comparison of results.json) -> [(name, number)]. A comma belongs to the name ('Have Sword, Will Travel #2'); a
+    range stays one ('#5-6'): it is no number of a volume, but it contradicts a '#5'."""
+    return [(m.group(1), num(re.sub(r'\s*[-–]\s*', '-', m.group(2) or '').strip())) for x in str(text or '').split('; ') if (m := re.match(r'\s*(.*?)(?:\s+#(\d[\d.,\s–-]*))?\s*$', x)) and m.group(1)]
+
+
+def same_series859(a, b):
+    """The source's series a is the library's b - stricter than series_key732, whose generic words hide real differences: 'Riyria Universe' is not 'The
+    Riyria Chronicles', 'Pern Novels' not '[publication order]', 'Discworld' not 'Discworld (Witches)'. A bare name matches ('Threshold' = 'Threshold Universe')."""
+    a, b = (A.RE_LANG_TAG723.sub('', str(x or '')).strip() for x in (a, b))
+    if not series_key732(a) or series_key732(a) != series_key732(b): return False
+    if fold(a) == fold(b): return True
+    if any(RE_ORDER818.search(x) or re.search(r'[(\[]', x) for x in (a, b)): return False
+    return any(not RE_SERIES_WORDS732.search(re.sub(r'\b(?:of|and)\b', ' ', fold(x))) for x in (a, b))
+
+
+def number_plan859(rows):
+    """F859 (user 2026-12-22 'series are very important to me', audiobooks too): a book stands in its series without a number and a source knows it ('The
+    Goblin Emperor' = The Chronicles of Osreth #1). rows [(id, [(series, number)], Audible's series, Hardcover's series, (folder number, folder series) or None)] of one library
+    -> {id: new series list}. The source must name the SAME series (same_series859; or the series AND number of the chain's folder: 'The Midnight World/02 - ...'),
+    Audible and Hardcover must not contradict each other, no other book may hold the number, and where the series' other books are numbered in both places
+    the source must count like the library does. Umbrella series and collections most of whose books have no number stay unnumbered; 0 and ranges are no proof."""
+    Q = __import__('abs_series'); used, clash, out = {}, set(), {}
+    for i_, ser, au, hc, fo in rows:
+        for n, q in ser:
+            k_ = series_key732(n)
+            if num(q): used.setdefault(k_, {}).setdefault(num(q), set()).add(i_)
+            for src in (au, hc):
+                if num(q) and any(series_key732(a) == k_ and b and b != num(q) for a, b in src) and not any(series_key732(a) == k_ and b == num(q) for a, b in src): clash.add(k_)
+    for i_, ser, au, hc, fo in rows:
+        new = list(ser)
+        for x, (n, q) in enumerate(ser):
+            k_ = series_key732(n)
+            if num(q) or not k_ or k_ in clash or Q.umbrella_series692(n): continue
+            oth_ = [bool(num(b)) for j_, s2_, *_ in rows if j_ != i_ for a, b in s2_ if series_key732(a) == k_]
+            if len(oth_) >= 2 and 2 * sum(oth_) < len(oth_): continue  # a collection without an order ('The Cosmere'): its few numbers mean nothing
+            c_ = {b for a, b in [*au, *hc] if b and same_series859(a, n)}
+            if not c_ and fo and fo[0] and len(ser) == 1 and any(b == fo[0] and same_series859(a, fo[1]) for a, b in [*au, *hc]) and not used.get(series_key732(fo[1]), {}).get(fo[0]): c_ = {fo[0]}
+            if len(c_) != 1: continue
+            b = c_.pop()
+            if re.fullmatch(r'\d+(?:\.\d+)?', b) and float(b) > 0 and not used.get(k_, {}).get(b): new[x] = (n, b); used.setdefault(k_, {}).setdefault(b, set()).add(i_)
+        if new != list(ser): out[i_] = new
+    return out
+
+
+def number_pass859(lib, books, dry, st):
+    Q = __import__('abs_series'); rows, by = [], {}
+    for it in books:
+        m = (it.get('media') or {}).get('metadata') or {}; key = f"{lib}_{it['id']}"; t_ = str(m.get('title') or '')
+        if not m.get('seriesName'): continue
+        cmp_ = (A.RESULTS.get(key) or {}).get('compare') or {}; v, tt = ([*(cmp_.get(k) or ()), '', '', ''][:3] for k in ('Reihe', 'Titel'))
+        # review: a source found for another book proves nothing; several volumes in one recording ('Dämonenblut / Nachtfeuer / Perlmond', 'Books 1-3') get no
+        # number, as in the book step - but they stay in the rows: the numbers they hold are taken
+        bt_ = re.sub(r'\((?![^)]*\d\s*[-–&]\s*\d)[^)]*\)', '', t_)  # 'Threshing Day (Wing and Claw Collection)' is one story
+        box = ' / ' in t_ or A.is_boxset_title(bt_) or RE_OMNI759.search(bt_) or A.is_boxset_subtitle(m.get('subtitle'))
+        src = [[] if box or tt[k] and core_title(tt[k]) != core_title(t_) and A.title_similarity(t_, tt[k]) < 0.6 else source_series859(v[k]) for k in (1, 2)]
+        fp = str(it.get('path') or it.get('relPath') or '').rstrip('/').split('/')
+        rows.append((it['id'], [(n, num(q)) for n, q in A.split_series_name(m['seriesName'], lib_series_names732(lib))], *src, (folder_number858(it), fp[-2].replace('_ ', ': ') if len(fp) > 1 else ''))); by[it['id']] = it
+    for i_, new in number_plan859(rows).items():
+        key = f"{lib}_{i_}"; want = dict(new)
+        if 'series' in (A.MANUAL_FIELDS.get(key) or {}) or len(want) != len(new): continue  # (one series twice on the book: not judged here)
+        try:
+            f_ = full(i_); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+            cur = [(x.get('name'), num(x.get('sequence'))) for x in em.get('series') or []]
+            if {'lock_all', 'lock_series', 'lock_metadata'} & tags or sorted(n for n, _ in cur) != sorted(want): continue
+            up = [(n, q or want[n]) for n, q in cur]
+            if up == cur: continue
+            if dry and not A.DRY_RUN or A.abs_update(i_, key, em.get('title'), {'series': [{'name': n, 'sequence': q or None} for n, q in up]}, em, 'series_number859'):
+                st['numbers859'] = st.get('numbers859', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series number {[n + ' #' + q for (n, q), o in zip(up, cur) if q != o[1]]} (Audible / Hardcover, no other book has it)")
+        except Exception as e: logging.warning(f"   📚 '{by[i_]['media']['metadata'].get('title')}': series number failed ({type(e).__name__}: {e})")  # one book, not all
 
 
 def series_step732(lid, it, ctx, dry, st):

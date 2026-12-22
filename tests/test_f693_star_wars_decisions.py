@@ -1,5 +1,5 @@
 """F693 (user decisions 2026-12-15, Star Wars import review part 2): sub-series names 'Star Wars: <Series>' with exactly ONE colon; The
-High Republic = a fixed list of the nine adult novels per phase, every other High Republic book only the umbrella; Padmé fixed; 'From a
+High Republic = a fixed list per phase (F860: the other books between the nine main ones); Padmé fixed; 'From a
 Certain Point of View: ...' keeps its full title; 'Journey to Star Wars: <Film>' is a label and its film tie-in series go; 'Western' next to
 'Westerns' goes; inner double spaces in names collapse; YEAR_WD_LIBRARY defaults to true; the franchise title cleaning also on reruns.
 Fixtures = real import rows of 2026-12-15."""
@@ -45,7 +45,7 @@ def test_real_rows():
         == ('Phasma', '', [UMB])
     assert fix('Thrawn: Alliances', None, [('Star Wars - Thrawn', '2')], year='2018') == ('Thrawn: Alliances', None, [{'name': 'Star Wars: Thrawn', 'sequence': '2'}, UMB])
     assert fix('Star Wars: The High Republic: Path of Vengeance', None, [('Star Wars: The High Republic (Young Adult)', None)], year='2022') \
-        == ('Path of Vengeance', None, [UMB])
+        == ('Path of Vengeance', None, [{'name': 'Star Wars: The High Republic Phase II', 'sequence': '3.2'}, UMB])  # F860
     assert fix('Canto Bight', 'Journey to Star Wars: The Last Jedi', [('Star Wars: The Last Jedi', None), ('Star Wars', '53')], year='2017') \
         == ('Canto Bight', '', [UMB])
     assert fix('Star Wars: Bloodline - New Republic', None, [('Star Wars', '30')], year='2016')[0] == 'Bloodline'
@@ -81,16 +81,17 @@ def test_high_republic_fixed(title, author, series, num):
     assert ser == [{'name': series, 'sequence': num}, UMB] and ':' not in t
 
 
-def test_high_republic_others_umbrella_only():
-    for t_, a_ in (('Into the Dark', 'Claudia Gray'), ('Path of Deceit', 'Tessa Gratton'), ('Defy the Storm', 'Justina Ireland')):
+def test_high_republic_others_in_between():
+    for t_, a_, p_, q_ in (('Into the Dark', 'Claudia Gray', 'I', '1.2'), ('Path of Deceit', 'Tessa Gratton', 'II', '0.1'), ('Beware the Nameless', 'Zoraida Córdova', 'III', '2.1'), ('Tales of Light and Life', 'George Mann', '', '')):
         assert fix(t_, None, [('Star Wars: The High Republic (Young Adult)', None), ('Star Wars: The High Republic', '0')], year='2021',
-                   authors=[a_])[2] == [UMB]
+                   authors=[a_])[2] == ([{'name': f'Star Wars: The High Republic Phase {p_}', 'sequence': q_}] if p_ else []) + [UMB]
     # the right title by another author (a namesake): no fixed number
     assert fix('Convergence', None, [('Star Wars: The High Republic', None)], year='2022', authors=['Someone Else'])[2] == [UMB]
     # a book first published before 2020 is never High Republic, even with a fixed title
     assert fix('Light of the Jedi', None, [('Star Wars', None)], year='2015', authors=['Charles Soule'])[2] == [UMB]
     # Audible's High Republic series added on the book step: dropped as well
-    assert fix('Into the Dark', None, [], aud=[('Star Wars: The High Republic (Young Adult)', None)], year='2021', authors=['Claudia Gray'])[2] == [UMB]
+    assert fix('Into the Dark', None, [], aud=[('Star Wars: The High Republic (Young Adult)', None)], year='2021', authors=['Claudia Gray'])[2] == [{'name': 'Star Wars: The High Republic Phase I', 'sequence': '1.2'}, UMB]
+    assert fix('Into the Dark', None, [('Star Wars', None)], year='2021', authors=['Someone Else'])[2] == [UMB]
 
 
 def test_padme_and_facpov():
@@ -189,3 +190,10 @@ def test_legends_sub_series_name():
     assert s1 == [{'name': 'Star Wars Legends: Darth Bane', 'sequence': '1'}, {'name': 'Star Wars Legends', 'sequence': None}]
     assert fix('Darth Bane: Path of Destruction', None, [(x['name'], x['sequence']) for x in s1], year='2006')[2] == s1
     assert fix('Thrawn: Alliances', None, [('Star Wars - Thrawn', '2')], year='2018')[2][0]['name'] == 'Star Wars: Thrawn'
+
+
+def test_padme_one_series_only():
+    """Queen's Hope stood in 'Star Wars: Padmé' #3 and 'Star Wars: The Padmé Trilogy' #3."""
+    import abs_series as Q
+    new = Q.franchise_fixed_series693("Queen's Hope", ['E.K. Johnston'], '2022', [{'name': n, 'sequence': q} for n, q in (('Star Wars: Padmé', '3'), ('Star Wars: The Padmé Trilogy', '3'), ('Star Wars', None))], [])
+    assert [(x['name'], x['sequence']) for x in new] == [('Star Wars: Padmé', '3'), ('Star Wars', None)]

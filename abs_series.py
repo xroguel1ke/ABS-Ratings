@@ -6373,8 +6373,9 @@ _UMB_WORDS692 = r"(?:(?:legends|(?:disney\s+)?canon|expanded\s+universe|universe
 RE_EDITION_SUB692 = re.compile(r"(?i)^\(?\s*(?:\d{1,3}(?:st|nd|rd|th)\s+anniversary|anniversary|special|collector'?s|deluxe|expanded|revised|"
                                r"remastered|movie\s+tie-in)\s+edition\s*\)?$")
 _FICTION692 = {'sciencefiction', 'fantasy', 'spaceopera', 'militarysciencefiction', 'adventure', 'epicfantasy', 'youngadult'}
-# F693 (user decisions 2026-12-15, Star Wars import review part 2). The High Republic = ONLY the nine adult novels, numbered per phase
-# (every other High Republic book - YA, middle grade, audio dramas - gets only the umbrella); Padmé = E. K. Johnston's trilogy. Key:
+# F693 (user decisions 2026-12-15, Star Wars import review part 2). The High Republic: the nine main books numbered 1-3 per phase; F860 (user
+# 2026-12-22): the YA / middle grade books and audio dramas stand in between ('Tempest Runner' = Phase I #2.3), in the order of publication
+# (Wikipedia + the publisher; 'Mission to Disaster' plays before 'The Fallen Star'); 'Tales of Light and Life' spans the phases -> umbrella only; Padmé = E. K. Johnston's trilogy. Key:
 # normalised title (_fkey693) -> (series, number, author surname).
 FIXED_SERIES693 = {re.sub(r'[^a-z0-9]', '', _t.lower()): (_s, str(_i), _a) for _s, _l in (
     ('Star Wars: The High Republic Phase I', (('Light of the Jedi', 'soule'), ('The Rising Storm', 'scott'), ('The Fallen Star', 'gray'))),
@@ -6382,6 +6383,12 @@ FIXED_SERIES693 = {re.sub(r'[^a-z0-9]', '', _t.lower()): (_s, str(_i), _a) for _
     ('Star Wars: The High Republic Phase III', (('The Eye of Darkness', 'mann'), ('Temptation of the Force', 'gratton'), ('Trials of the Jedi', 'soule'))),
     ('Star Wars: Padmé', (("Queen's Shadow", 'johnston'), ("Queen's Peril", 'johnston'), ("Queen's Hope", 'johnston'))))
     for _i, (_t, _a) in enumerate(_l, 1)}
+FIXED_SERIES693.update({re.sub(r'[^a-z0-9]', '', _t.lower()): (f'Star Wars: The High Republic Phase {_p}', _q, _a) for _p, _q, _t, _a in (
+    ('I', '1.1', 'A Test of Courage', 'ireland'), ('I', '1.2', 'Into the Dark', 'gray'), ('I', '2.1', 'Race to Crashpoint Tower', 'older'),
+    ('I', '2.2', 'Out of the Shadows', 'ireland'), ('I', '2.3', 'Tempest Runner', 'scott'), ('I', '2.4', 'Mission to Disaster', 'ireland'), ('I', '3.1', 'Midnight Horizon', 'older'),
+    ('II', '0.1', 'Path of Deceit', 'gratton'), ('II', '0.2', 'Quest for the Hidden City', 'mann'), ('II', '3.1', 'Quest for Planet X', 'gratton'), ('II', '3.2', 'Path of Vengeance', 'scott'),
+    ('III', '1.1', 'Escape from Valo', 'older'), ('III', '1.2', 'Defy the Storm', 'gratton'), ('III', '2.1', 'Beware the Nameless', 'cordova'), ('III', '2.2', 'Tears of the Nameless', 'mann'),
+    ('III', '2.3', 'Tempest Breaker', 'scott'), ('III', '2.4', 'Into the Light', 'gray'), ('III', '2.5', 'A Valiant Vow', 'ireland'))})  # F860
 # Audible's film tie-in lines ('Star Wars: The Last Jedi', 'Journey to Star Wars: The Force Awakens') and the film names of the label
 _FILM693 = (r"(?:the\s+phantom\s+menace|attack\s+of\s+the\s+clones|revenge\s+of\s+the\s+sith|a\s+new\s+hope|the\s+empire\s+strikes\s+back|"
             r"return\s+of\s+the\s+jedi|the\s+force\s+awakens|the\s+last\s+jedi|the\s+rise\s+of\s+skywalker|rogue\s+one|solo)")
@@ -6696,17 +6703,17 @@ def franchise_fixed693(title, authors, year):
 
 def franchise_fixed_series693(title, authors, year, series, notes):
     """F693 (user decisions 2026-12-15) on the F692 series list: a book of a fixed list gets exactly that sub-series + number FIRST (its
-    other High Republic / Padmé names go); every other High Republic sub-series goes (YA, middle grade, audio dramas, 'Prequel Era', '#0';
+    other High Republic / Padmé names go); every other High Republic sub-series goes ('(Young Adult)', 'Prequel Era', '#0';
     Lost Stars 2015 landed in 'The High Republic (Young Adult)'); Audible's unnumbered film tie-in lines ('Star Wars: The Last Jedi',
     'Journey to Star Wars: ...') go. The umbrella stays last."""
     fx = franchise_fixed693(title, authors, year)
-    fam_ = r'(?:the\s+)?high\s+republic|padm[eé]'
+    fam_ = r'(?:the\s+)?(?:high\s+republic|padm[eé])'  # review: also 'The Padmé Trilogy' beside 'Padmé' (Queen's Hope)
     out = []
     for x in series or []:
         nm_ = _f692_clean(x.get('name'))
         c = franchise_series692(nm_)
         rest = c[2].split(': ', 1)[1] if c and c[0] == 'sub' else ''
-        why_ = ('High Republic: only the main novels of each phase' if rest and re.match(r'(?i)(?:the\s+)?high\s+republic\b', rest) else
+        why_ = ('High Republic: only the fixed list per phase' if rest and re.match(r'(?i)(?:the\s+)?high\s+republic\b', rest) else
                 'fixed list' if fx and rest and re.match(rf'(?i)(?:{fam_})\b', rest) else
                 'film tie-in line' if (rest and re.fullmatch(rf'(?i){_FILM693}', rest) and not _seq692(x.get('sequence'))) or RE_JOURNEY693.match(nm_) else None)
         if why_:
