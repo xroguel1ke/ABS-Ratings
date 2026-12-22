@@ -2008,6 +2008,9 @@ GR_CACHE = {}  # Filled in main()  # Set once Goodreads blocks us; GR is then sk
 reports = {"audible": {}, "goodreads": {}, "isbn": {}}
 AUTHOR_NOTES = []  # Author spelling differences between ABS and Audible (report only)
 SERIES_ALIASES, SERIES_INDEX = {}, {}  # Loaded in main()
+NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the number it replaced}}
+CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
+YEAR_PAIR877 = {}  # F877: {library_item: {'y': year, 'bad': the year it replaced}}
 SAME_TITLE867, SIDE_CREDIT868 = {}, {}  # F867 / F868: {library_item: ...}, filled by the last run's passes (ebook_meta)
 AUD_GENRES = set()  # genres mapped from Audible categories (all runs, AUD_GENRES_FILE)
 GENRE_DROPS_FILE = os.path.join(SCRIPT_DIR, 'genre_drops.json')  # key -> genre keys Audible shows as off-genre for this book (2026-11-16)
@@ -2529,6 +2532,16 @@ def lib_series818(name, lib=None):
 USER_ALIAS870 = {'midnight library': 'The Midnight World'}  # F870: series the user joined (2026-12-22), in every library
 
 def alias_key870(name): return re.sub(r'(?i)^the\s+|\s+series$', '', str(name or '').strip()).lower()
+
+def own_number876(aud_series, lib, existing):
+    """F876 ('Evil Under the Sun' went from #23 to #22, 2026-12-22): this recording's own Audible series ('A Hercule Poirot Mystery' #23, here 'Hercule
+    Poirot') carries the number the book has - another recording's count (#22) proves nothing against it."""
+    k = lambda x: str(x or '').strip().lower()
+    for a_ in aud_series or []:
+        if not isinstance(a_, dict): continue
+        q_ = re.search(r'\d+(?:\.\d+)?', str(a_.get('part') or a_.get('sequence') or ''))
+        if q_ and strip_lead0(q_[0]) == strip_lead0(str(existing.get('sequence') or '')) and k(existing.get('name')) in (k(a_.get('name')), k(lib_series818(a_.get('name'), lib))): return True
+    return False
 
 def alias862(lib, name):
     """F862: the alias target of a series name, None without one. An old merge's 'Emily Wilde' -> 'Emily Wilde Series' is void: the shop word went (F818) and
@@ -3581,10 +3594,20 @@ def guard867(key, updates, old_meta, title=None):
     a second author. title: the caller's, for an old_meta without one ({'subtitle': ...}). -> updates without it."""
     from ebook_meta import fold
     up = dict(updates); e_ = SAME_TITLE867.get(key)
+    if 'publishedYear' in up and (y_ := YEAR_PAIR877.get(key)) and str(old_meta.get('publishedYear')) == y_['y'] and str(up['publishedYear']) == y_['bad']: up.pop('publishedYear')
     if isinstance(e_, dict) and fold(old_meta.get('title') or title) == fold(e_.get('t')):
         if 'title' in up and fold(up['title']) in (fold(e_.get('b')), fold(e_.get('t'))): up.pop('title')
         # also 'Birth of an Empire (Conqueror, Book 1)'; an empty one (the cleanup) is written
         if 'title' not in up and (su_ := fold(up.get('subtitle'))) and (f" {fold(e_.get('s'))} " in f' {su_} ' or f' {su_} ' in f" {fold(e_.get('t'))} "): up.pop('subtitle')
+    if 'title' in up and (c_ := CLEAN_TITLE879.get(key)) and fold(old_meta.get('title') or title) == fold(c_['t']):
+        # also a form in between ('Arcane Kingdom Online: The Fallen City'); only the spelling was wrong ('the Bacta War'): exactly that one
+        u_, t_, b_ = fold(up['title']), fold(c_['t']), fold(c_['b'])
+        if str(up['title']) == c_['b'] or u_ != t_ and f' {t_} ' in f' {u_} ' and set(u_.split()) <= set(b_.split()): up.pop('title')
+    if (q_ := NUMBER880.get(key)) and isinstance(up.get('series'), list):
+        n_ = lambda v: re.sub(r'\.0$', '', str(v or '')); se_ = lambda L: [(str(x.get('name') or ''), n_(x.get('sequence'))) for x in L or [] if isinstance(x, dict)]
+        if any(a.lower() == q_['n'].lower() and b == n_(q_['q']) for a, b in se_(old_meta.get('series'))):
+            up['series'] = [{**x, 'sequence': q_['q']} if isinstance(x, dict) and str(x.get('name') or '').lower() == q_['n'].lower() and n_(x.get('sequence')) == n_(q_['bad']) else x for x in up['series']]
+            if se_(up['series']) == se_(old_meta.get('series')): up.pop('series')
     if (low_ := SIDE_CREDIT868.get(key)) and isinstance(up.get('authors'), list):
         nm_ = lambda a_: str((a_.get('name') if isinstance(a_, dict) else a_) or '')
         au_ = [a_ for a_ in up['authors'] if name_key(nm_(a_)) not in low_]
@@ -3614,7 +3637,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         else: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'narrators'}
         if 'narrators' in updates and updates['narrators'] == list((old_meta or {}).get('narrators') or []): updates.pop('narrators')
         if not updates and tags is None: return True
-    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page')) and (key in SAME_TITLE867 or key in SIDE_CREDIT868):
+    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877')) and (key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880):
         updates = guard867(key, updates, old_meta or {}, title)
         if not updates and tags is None: return True
     if isinstance(updates.get('genres'), list) and updates['genres'] and key and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):
@@ -16138,7 +16161,7 @@ def process_queue(work_queue, history, failed, recheck):
                                             # 'Fitz and the Fool' #16 = the book's 'Realm of the Elderlings' number, Audible (same recording): Fitz #3, Realm #16
                                             logging.info(f"        🔢 Series '{canon}': ABS #{existing['sequence']} is the number of another series of this book -> Audible #{s_seq}")
                                             existing['sequence'] = s_seq
-                                        elif ver and hc_agrees_number(key, existing['name'], s_seq) \
+                                        elif ver and hc_agrees_number(key, existing['name'], s_seq) and not own_number876(md_raw.get('series'), lib_id, existing) \
                                                 and not {t_.split('|')[0] for t_ in SEQ_TITLES.get((lib_id, str(existing['name']).strip().lower(), str(s_seq).strip()), ())} - {normalize_title_text(title)}:
                                             # user 2026-11-17 ('Fractal Noise' stayed #0.5 although Audible says #2): Audible AND Hardcover name the same
                                             # number and no other library book of this series holds it -> the ABS number is no own numbering, it is wrong.
@@ -18514,6 +18537,9 @@ def main():
     YS.load(SCRIPT_DIR)  # F690: cached first-publication answers (year_cache.json)
     YO.load(SCRIPT_DIR)  # F851: the originals' years (origin_years.json)
     SERIES_ALIASES.update(rw_json(SERIES_ALIASES_FILE))
+    NUMBER880.update(rw_json(os.path.join(SCRIPT_DIR, 'number880.json'), track=False) or {})
+    CLEAN_TITLE879.update(rw_json(os.path.join(SCRIPT_DIR, 'clean_title879.json'), track=False) or {})
+    YEAR_PAIR877.update(rw_json(os.path.join(SCRIPT_DIR, 'year_pair877.json'), track=False) or {})
     SAME_TITLE867.update(rw_json(os.path.join(SCRIPT_DIR, 'same_title867.json'), track=False) or {}); SIDE_CREDIT868.update(rw_json(os.path.join(SCRIPT_DIR, 'side_credit868.json'), track=False) or {})
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))
     AUD_GENRES.update((rw_json(AUD_GENRES_FILE) or {}).get('genres') or [])
