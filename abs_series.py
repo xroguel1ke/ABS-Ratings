@@ -4073,6 +4073,12 @@ def cozy_classic706(year, hc_year=None):
     return bool(ys_) and min(ys_) < 1980
 
 
+def tiein_litrpg823(tag, *genre_lists):
+    """F823 (check 2026-12-22: 36 audiobooks / 30 e-books, 'Defiance of the Fall', 'The Primal Hunter', 'Dungeon Crafting'): Audible's 'Movie, TV &
+    Video Game Tie-Ins' is used for LitRPG because the story has game rules - it belongs to no film or game. True = this tag goes."""
+    return tag == 'Tie-In' and any(isinstance(g, str) and genre_key(g) in ('litrpg', 'gamelit') for gs in genre_lists for g in gs or [])
+
+
 def classics_modern646(year, release=None, hc_year=None):
     """F646 (corpus review 2026-12-11, user decision: Tolstoy's Resurrection 'Thriller; Psychological', Chekhov's Ivanov, Verne lost Classics
     for the year of their NEW recording): F87 judged by the FIRST-PUBLICATION year only. year = the book's year, release = Audible's release
@@ -4775,6 +4781,7 @@ def manage_tags(ctx, records):
         marker = unicodedata.normalize('NFC', marker)  # F530 (round 69): a decomposed 'Hörspiel' (Mac folder / file tag)
         fc = bool(FULL_CAST_RE.search(marker)) or bool(RE_DESC_FULL_CAST703.search(r.get('description') or '')) or len({unicodedata.normalize('NFC', n).strip().lower() for n in r['narrators'] if n and n.strip()}) >= 5
         if 'Cozy' in new and cozy_classic706(r.get('year')): new.remove('Cozy')  # F706
+        new = [t for t in new if not tiein_litrpg823(t, r['genres'])]
         if fc and 'Full Cast' not in new: new.append('Full Cast')
         elif not fc and 'Full Cast' in new: new.remove('Full Cast')
         if new != cur and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {}, {}, 'tag_cleanup', tags=new, old_tags=cur):

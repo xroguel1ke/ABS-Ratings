@@ -20,3 +20,4 @@ def test_f819_bulk_then_single(monkeypatch):
     assert E.editions766(7)['books_by_pk']['description'] == 'single' and len(calls) == 5
     E.prefetch819(keys); assert len(calls) == 5                                          # nothing asked twice
     monkeypatch.setitem(A.HC_STATE, 'disabled', 'x'); assert E.prefetch819(['L_1']) == 0
+    monkeypatch.setitem(A.HC_STATE, 'disabled', None); A.HC_PREFETCH.clear(); E._EDS766.clear(); calls.clear(); E.prefetch819(keys, books=False); assert len(calls) == 3 and not A.HC_PREFETCH  # F822: only the editions
