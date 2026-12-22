@@ -230,7 +230,7 @@ def test_dry_run_writes_nothing(world, monkeypatch):
 
 def test_portions_new_books_first(world, monkeypatch):
     W = world; monkeypatch.setattr(E, 'LOOK853', 2); monkeypatch.setattr(E, 'SEARCH853', 1); now = time.time()
-    for i in range(4): W['add'](f'i{i}', 'Stalingrad', jpg(art(400, 600, i)), added=now - 9 * 86400 + i)
+    for i in range(4): W['add'](f'i{i}', 'Stalingrad', jpg(art(600, 600, i)), added=now - 9 * 86400 + i)
     W['run'](); assert set(W['state']()) == {'i2', 'i3'}
     W['run'](); assert len(W['state']()) == 4
     W['add']('n1', 'Stalingrad', None); W['add']('n2', 'Stalingrad', None); assert W['run']() == {'later': 1, 'not found': 1}
@@ -297,18 +297,18 @@ def test_list_entry_is_about_one_picture(world):
     json.dump({f'{LIB}_k': {'code': 'WRONG', 'why': 'a magazine page'}}, open(W['tmp'] / E.COVER_CHECK763, 'w'))
     assert W['run']() == {'not found': 1}
     W['cov']['k'] = jpg(art(600, 900, 3)); W['items'][0]['updatedAt'] = 2; W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 1)); W['age']('k', 8)
-    assert W['run']() == {} and not W['posts'] and json.load(open(W['tmp'] / E.COVER_CHECK763)) == {}
+    assert W['run']() == {'by hand': 1} and not W['posts'] and json.load(open(W['tmp'] / E.COVER_CHECK763)) == {}
 
 
 def test_changed_while_we_searched(world):
     W = world; W['add']('x', 'Stalingrad', jpg(art(320, 240))); assert W['run']() == {'not found': 1}
     W['cov']['x'] = jpg(art(600, 900, 3)); W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 1)); W['age']('x', 8)   # same updatedAt
-    assert W['run']() == {} and W['run']() == {} and not W['posts'] and W['state']()['x']['v'] == ''
+    assert W['run']() == {} and W['run']() == {'by hand': 1} and W['run']() == {} and not W['posts'] and W['state']()['x']['v'] == 'portrait'
 
 
 def test_white_borders_not_for_a_much_smaller_one(world):
     W = world; im = Image.new('RGB', (1500, 1500), 'white'); im.paste(art(900, 1440), (300, 30)); W['add']('t', 'Stalingrad', jpg(im)); W['shop']('ebook', 'Stalingrad', art(333, 510, 2))
-    assert W['run']() == {'not found': 1}
+    W['run'](); sz = Image.open(io.BytesIO(W['cov']['t'])).size; assert sz[0] == sz[1] >= 1400   # F896: its own picture with dark bars, not the small one
 
 
 @pytest.mark.parametrize('text', ['[1, 2]', '{"m": 5, "x": null}', '{"m": {"v"'])

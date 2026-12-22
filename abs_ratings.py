@@ -11788,6 +11788,11 @@ def load_series_names(lib_id):
         r = abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}/series", params={'limit': 5000, 'minified': 1}, timeout=60)
         LIB_SERIES_NAMES[lib_id] = {(x.get('name') or '').strip().lower() for x in r.json().get('results') or [] if x.get('name')}
     except Exception as e: logging.debug(f"series names of {lib_id} not loaded: {e}")
+    try:  # F894 ('Sanderson Curiosities, The Cosmere' stayed one name): with 'hide series with one book' ABS leaves those out of the list above (142 names) - the filter data has all
+        r = abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}", params={'include': 'filterdata'}, timeout=60)
+        more_ = {(x.get('name') or '').strip().lower() for x in ((r.json() or {}).get('filterdata') or {}).get('series') or [] if isinstance(x, dict) and x.get('name')}
+        if more_: LIB_SERIES_NAMES[lib_id] = LIB_SERIES_NAMES.get(lib_id, set()) | more_
+    except Exception as e: logging.debug(f"series names of {lib_id} not completed: {e}")
 
 def split_series_name(s, known=None):
     """ABS listing 'seriesName' -> [(name, number)]. The listing joins all series with ', ' - and names may contain commas themselves
