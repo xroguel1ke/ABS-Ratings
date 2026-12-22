@@ -763,6 +763,18 @@ def split_twin759(hc_id, em):
 def _words(t): return {w for w in fold(t).split() if len(w) > 2 and not w.isdigit()}
 
 
+def series_folder885(it):
+    """F879 / F885: the folder names only the series ('03 - Arcane Kingdom Online') or the series and its volume ('06 - Chrysalis 6', '05 - 12 Miles Below V',
+    'Elydes, Book Two'), and series, number and author of the item are the folder's -> True. Two different numbers in one folder name prove nothing."""
+    md_ = (it.get('media') or {}).get('metadata') or {}; parts = str(it.get('path') or '').rstrip('/').split('/')
+    if not any(surname(a) and surname(a) in fold(' '.join(parts[:-1])).split() for a in author_list732(md_.get('authorName'))): return False
+    fo_ = re.match(r'0*(\d+(?:\.\d+)?)\s+-\s+', parts[-1]); ft_ = folder_title854(it); names_ = [(series_key732(ft_), num(fo_[1]) if fo_ else '')]
+    if m_ := re.fullmatch(r'(.*\S)[\s,:#–-]+(\d+(?:\.\d+)?|[^\W\d_]+)', ft_):
+        w_ = m_[2].lower(); n_ = num(m_[2].lstrip('0') or '0') if m_[2][0].isdigit() else dict(A._NUMW675).get(w_) or str(A.roman_int(m_[2]) or '')
+        if n_ and (not fo_ or num(fo_[1]) == n_): names_.append((series_key732(re.sub(r'(?i)[\s,:–-]+(?:book|vol(?:ume|\.)?|part|band|teil|buch|no\.?)$', '', m_[1])), n_))
+    return any(k and q and series_key732(n) == k and num(s_) == q for k, q in names_ for n, s_ in A.split_series_name(md_.get('seriesName') or '', None))
+
+
 def folder_mismatch(it):
     """Review 2026-12-20 (user: Faraway Paladin twice, 1% Lifesteal 5 holds book 1): ABS can show ANOTHER book's metadata on an item
     ('1 - The Hobbit/The Hobbit.epub' titled 'Season of Storms'). The e-book's title must share a word with its folder, its series folder
@@ -786,9 +798,7 @@ def folder_mismatch(it):
         if same_author_ and tw <= aw_: return ''
     # F879 review ('The Fallen City' in '03 - Arcane Kingdom Online', series Arcane Kingdom Online #3): a cleaned title in a folder that only names the series -
     # the OPF repair took it for another book's and wiped year, genres and text. Series, number and author all fit the folder: it is this book
-    md_ = (it.get('media') or {}).get('metadata') or {}; fo_ = re.match(r'0*(\d+(?:\.\d+)?)\s+-\s+', parts[-1]); k_ = series_key732(folder_title854(it))
-    if fo_ and k_ and any(series_key732(n) == k_ and num(q) == num(fo_[1]) for n, q in A.split_series_name(md_.get('seriesName') or '', None)) \
-            and any(surname(a) and surname(a) in fold(' '.join(parts[:-1])).split() for a in author_list732(md_.get('authorName'))): return ''
+    if series_folder885(it): return ''
     return f"title '{t[:60]}' does not fit its folder '{parts[-1][:60]}'"
 
 
@@ -821,6 +831,12 @@ def file_faults(lib_items, now_iso=''):
 
 OPF_SOURCE731 = 'ebook_opf731'
 MM_VERSION = 757  # F757: re-check with the twin-aware folder test; state 'mm': the folder check version that skipped the book
+
+
+def folder_sig885(it):
+    """F885: what folder_mismatch judged - another title, author, series or folder is another question and is checked again (state 'fm')."""
+    m = (it.get('media') or {}).get('metadata') or {}
+    return hashlib.md5('|'.join(str(x or '') for x in (MM_VERSION, it.get('path'), m.get('title'), m.get('authorName'), m.get('seriesName'))).encode()).hexdigest()[:12]
 
 
 def parse_opf731(xml):
@@ -2208,6 +2224,15 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     st, now = {'due': 0, 'done': 0}, int(time.time() * 1000)
     state = A.rw_json(state_file) or {}
     due, all_, listed = [], [], set()
+    audio, by_title = {}, {}
+    for alid in A.LIBRARY_IDS:
+        try:
+            for it in items(alid): audio[it['path']] = (alid, it)
+        except Exception as e: logging.warning(f"Audiobook library {alid}: listing failed ({type(e).__name__}) - no twins from it")
+    for alid, it in audio.values():
+        m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
+        if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
+    _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F758: before the fault check; F885: before the due list too - without its twin a right book was reported and due in every run (10 books, 12 Hardcover requests each)
     for lid in lib_ids:
         try: its = items(lid)
         except Exception as e: logging.warning(f"E-book library {lid}: listing failed ({type(e).__name__}) - skipped"); continue
@@ -2218,7 +2243,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             s_ = state.get(it['id']) or {}
             # skipped by an older check, or processed BEFORE the folder check existed (2026-12-20: The Hobbit 'Season of Storms' stayed
             # 'done' from the bulk pass): the OPF repair (F731) tries once
-            mm_old_ = s_.get('mm') != MM_VERSION and (s_.get('mm') or folder_mismatch(it))
+            mm_old_ = s_.get('mm') != MM_VERSION and (s_.get('mm') or folder_mismatch(it) and s_.get('fm') != folder_sig885(it))
             y840_ = not s_.get('y840') and veto_due840(lid, it)
             hc_old_ = s_.get('hv') != HC_VERSION740 and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id')  # F740: no Hardcover match yet - once more
             if new_only:  # F744 quick mode: only books never processed
@@ -2231,15 +2256,6 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         try: repair837(all_, dry, st)
         except Exception as e: logging.warning(f"   📕 Repair F837 failed ({type(e).__name__}: {e})")
     open803 = {it['id'] for _, it in due}
-    audio, by_title = {}, {}
-    for alid in A.LIBRARY_IDS:
-        try:
-            for it in items(alid): audio[it['path']] = (alid, it)
-        except Exception as e: logging.warning(f"Audiobook library {alid}: listing failed ({type(e).__name__}) - no twins from it")
-    for alid, it in audio.values():
-        m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
-        if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
-    _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F758: before the fault check (twin-aware folder test)
     index_hc833(audio.values())  # F833 / F834
     _EB_ISBN755.clear(); _REVIEW755.clear(); _CHECKED755.clear(); _EB_INFO792.clear(); _EB_TEXT792.clear()
     global _CVSTATE765
@@ -2403,10 +2419,11 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             except Exception as e: logging.info(f"   📕 Hardcover bulk data failed ({type(e).__name__}) - asked book by book")
         if A.HARDCOVER_ENABLED and A.HC_STATE.get('disabled'):
             logging.info(f"📕 E-books: Hardcover stopped ({A.HC_STATE['disabled']}) - the other {len(due) - n + 1} books follow next run"); break
+        sig885_ = folder_sig885(it) if folder_mismatch(it) else ''; old885_ = state.get(it['id']) or {}; fixed885_ = False
         try: fields_step733(lid, it, dry, st)  # F733 first: the folder's title / author for file junk (then the twin is found)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': field repair failed ({type(e).__name__}: {e})")
         if (mm_ := folder_mismatch(it)) and repair_from_opf731(lid, it, dry):
-            st['opf_repaired'] = st.get('opf_repaired', 0) + 1; mm_ = ''
+            st['opf_repaired'] = st.get('opf_repaired', 0) + 1; mm_ = ''; fixed885_ = True
         if mm_:
             logging.warning(f"   📕 skipped: {mm_} - ABS shows another book's metadata (rescan the item in ABS)")
             review758(f"{lid}_{it['id']}", 'folder', f"{mm_} - nothing taken until it fits", it['media']['metadata'].get('title'))
@@ -2441,6 +2458,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if not dry:
             state[it['id']] = {**{k_: v_ for k_ in ('cv', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'y840': 1, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
+            if sig885_: state[it['id']]['fm' if not fixed885_ or old885_.get('fr') == sig885_ else 'fr'] = sig885_  # F885: checked, nothing wrong; a repair that did not stick gets one more try
             if n % 25 == 0:
                 # F759 (2026-12-21: 160 e-books matched in runs that were stopped by a deploy lost their cache entry - the state said 'done'
                 # with the new 'hv', the cache was only saved at the end of the run): the Hardcover cache is saved with the state
@@ -3944,7 +3962,7 @@ def ebook_numbers863(ebooks, audio, dry, st):
         if any(same_book(em, am)[0] for a in author_list732(m.get('authorName')) for am in by_t.get((core_title(m.get('title')), surname(a))) or ()): continue
         alone[f"{l_}_{it['id']}"] = int(h_)
     if not alone: return
-    hc_, all_ = hc_series863(alone.values()); hc = {k: hc_[h] for k, h in alone.items() if h in hc_}; todo, done = [], missing_series865(hc, ebooks, audio, dry, st)
+    hc_, all_ = hc_series863(alone.values()); hc = {k: hc_[h] for k, h in alone.items() if h in hc_}; todo, done = [], umbrella_pass884(ebooks, audio, dry, st) | missing_series865({**audio_series883(audio), **hc}, ebooks, audio, dry, st)
     for l_ in dict.fromkeys(l for l, _ in ebooks): done |= {f'{l_}_{i_}' for i_ in number_pass859(l_, [it for l, it in ebooks if l == l_], dry, st, hc, audio) or ()}
     for l_, it in ebooks:
         key = f"{l_}_{it['id']}"; t_, src = hc.get(key) or ('', ''); m = (it.get('media') or {}).get('metadata') or {}; ours = A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_))
@@ -3961,39 +3979,123 @@ def missing_plan865(hc, books):
     of the same author ('The Treason of Isengard' -> The History of Middle-Earth #7). A single novel stays without (user 2026-12-21). books [(key, title,
     authors, [(series, number)])] of all books; hc {key: (Hardcover's title, 'Name #number')}. The name must be the same (same_series859: 'Riyria Universe' is not
     'The Riyria Chronicles'), a recording label of an audiobook series goes; a number another BOOK holds is not given."""
-    held, out = {}, {}
+    held, out, world = {}, {}, {}
     for k, t, au, ser in books:
         for n, q in ser:
             for a in au: held.setdefault((series_key732(n), surname(a)), []).append((ebook_series_name748(n), num(q), core_title(t)))
+            if au: world.setdefault(fold(n), {}).setdefault(surname(au[0]), []).append((ebook_series_name748(n), num(q), core_title(t)))
     for k, t, au, ser in books:
         t_, src = hc.get(k) or ('', '')
         if ser or not src or not au or core_title(t_) != core_title(t) and A.title_similarity(t, t_) < 0.8 or A.is_boxset_title(t) or RE_OMNI759.search(t): continue
         if '#' not in src or re.search(r'#\d+(?:\.\d+)?\s*[-–]', src): continue  # no volume of it / an omnibus
         for n, q in source_series859(src)[:1]:
-            rows = [x for x in held.get((series_key732(n), surname(au[0]))) or [] if same_series859(n, x[0])]; names = [x[0] for x in rows]
+            rows = [x for x in held.get((series_key732(n), surname(au[0]))) or [] if same_series859(n, x[0])]
+            # F883 ('From a Certain Point of View: The Empire Strikes Back'): a shared series - the same full name of four words and more, held with two other authors
+            if not rows and len(fold(n).split()) >= 4 and len(world.get(fold(n)) or {}) >= 2: rows = [x for v in world[fold(n)].values() for x in v]
+            names = [x[0] for x in rows]
             if not rows or len(series_key732(n)) < 4: continue
             q = num(q); out[k] = (max(set(names), key=lambda x: (names.count(x), x)), None if q in ('', '0') or any(x[1] == q and x[2] != core_title(t) for x in rows) else q)
-            held[(series_key732(n), surname(au[0]))].append((out[k][0], out[k][1] or '', core_title(t)))  # the next book of this run does not get the same number
+            held.setdefault((series_key732(n), surname(au[0])), []).append((out[k][0], out[k][1] or '', core_title(t)))  # the next book of this run does not get the same number
     return out
+
+
+def audio_series883(audio):
+    """F883 ('Rubicon', audiobook and e-book: Hardcover's 'History of Rome' #1, #2 and #3 stand in the library): the audiobooks without any series with the one
+    their stored Hardcover match names -> {key: (Hardcover's title, 'name #number')} for missing_plan865. No request."""
+    out = {}
+    for l_, it in audio:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; h = A.HC_CACHE.get(k) or {}; sp = h.get('sp')
+        if m.get('seriesName') or it.get('isMissing') or not isinstance(sp, (list, tuple)) or len(sp) < 2 or not sp[0] or sp[1] is None: continue
+        out[k] = (str(h.get('t') or m.get('title') or ''), f'{sp[0]} #{num(sp[1])}')
+    return out
+
+
+def umbrella_plan884(books):
+    """F884 ('The Last Jedi: Expanded Edition', 'Battlefront: Twilight Company' stood without any series): a Star Wars novel without a series gets the unnumbered
+    umbrella (user decision 2026-12-14). books [(key, title, series text, year, description)]. Proof is the franchise's name in the title ('Star Wars: X',
+    'X (Star Wars)') or directly before this book's title in its description; 'Star Wars Legends' when that is written there, 'Star Wars' only for a book
+    first published 2015 or later (the new canon) - an older one without the word stays without. The name follows FRANCHISE_UMBRELLA_MODE like the
+    audiobook run's (franchise_umbrella692) - another one would be taken back there. -> {key: name}"""
+    out, Q = {}, __import__('abs_series')
+    for k, t, ser, y, desc in books:
+        if ser or not t: continue
+        text = Q._f692_clean(re.sub(r'<[^>]+>', ' ', __import__('html').unescape(str(desc or '')))); t = Q._f692_clean(t); c = re.sub(r'(?i)[:(,]?\s*(?:the )?(?:expanded|special|illustrated) edition\)?$', '', t).strip()
+        own = re.search(r'(?i)^star wars\b\s*(?:legends)?\s*[:\-–—]|\(star wars(?: legends)?\)|:\s*star wars legends$', t)
+        said = len(fold(c).split()) >= 2 and re.search(r'(?i)\bstar wars(?: legends)?\s*[:\-–—]*\s*' + re.escape(c) + r'(?!\w)', text)
+        if not own and not said: continue
+        kind = 'legends' if re.search(r'(?i)star wars[:\s]*legends', f"{t} {said.group(0) if said else ''}") else 'canon' if str(y or '').isdigit() and int(y) >= 2015 else None
+        if kind and (n := Q.franchise_umbrella692('Star Wars', kind)): out[k] = n
+    return out
+
+
+def twins883(ebooks, audio):
+    """{e-book key: audiobook key} of the e-books without a series - the audiobook twin_step finds. A series for only one of the two does not last: twin_step
+    takes it off an e-book whose audiobook has none, and an e-book that is not due would not get its audiobook's for months."""
+    out = {}
+    for l_, it in ebooks:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"
+        if m.get('seriesName') or it.get('isMissing'): continue
+        if tw := _same_twin(m, _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, it.get('path'))[0] or hc_twin834(k, m):
+            a, b = lang_of(m.get('language')), lang_of(((tw[1].get('media') or {}).get('metadata') or {}).get('language'))
+            if not a or not b or a == b: out[k] = f"{tw[0]}_{tw[1].get('id')}"
+    return out
+
+
+def give_series883(k, it, ser, source, dry, st, why):
+    """Writes ser [(name, number or None)] to a book WITHOUT any series; not over a lock, a value you set, a series you removed or an ignored book. -> True when written."""
+    Q = __import__('abs_series'); m = it['media']['metadata']
+    locked_ = lambda tags: {'lock_all', 'lock_series', 'lock_metadata'} & Q.expand_locks({x.strip() for x in tags or [] if isinstance(x, str)})
+    new = [{'name': n, 'sequence': q or None} for n, q in ser]
+    if 'series' in (A.MANUAL_FIELDS.get(k) or {}) or (A.OVERRIDES.get(k) or {}).get('ignore') or A.without_user_dropped_series(k, new, []) != new or locked_(it['media'].get('tags')): return False
+    f_ = full(it['id']); em = f_['media']['metadata']
+    if locked_(f_['media'].get('tags')) or em.get('series'): return False
+    if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': new}, em, source)): return False
+    m['seriesName'] = ', '.join(f'{n} #{q}' if q else n for n, q in ser)  # number_pass859 right after this sees the number as taken
+    st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {m['seriesName']} ({why})")
+    return True
+
+
+def umbrella_pass884(ebooks, audio, dry, st):
+    """-> keys written (umbrella_plan884); no request. Fiction only: 'Star Wars: The Essential Guide' is no novel (franchise_book692)."""
+    Q, by, books, done = __import__('abs_series'), {}, [], set()
+    for l_, it in [*audio, *ebooks]:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it; g_ = [Q.genre_key(g) for g in m.get('genres') or [] if isinstance(g, str)]
+        if it.get('isMissing') or m.get('seriesName') or '/non_fiction' in str(it.get('path')) or g_ and not Q._FICTION692 & set(g_) or not re.search('(?i)star wars', f"{m.get('title')} {m.get('description')}"): continue
+        books.append((k, m.get('title'), m.get('seriesName'), m.get('publishedYear'), m.get('description')))
+    plan = umbrella_plan884(books); pairs = twins883(ebooks, audio) if plan else {}; has_ = lambda k: (by[k]['media']['metadata']).get('seriesName')
+    for e, a in pairs.items():  # what proves one edition proves the other; an audiobook with a series of its own decides (twin_step)
+        if a not in by or by[a].get('isMissing') or not (n := plan.get(a) or plan.get(e)): continue
+        if has_(a): plan.pop(e, None)
+        else: plan[a] = plan[e] = n
+    for k in sorted(plan, key=lambda k: k in pairs):  # the audiobooks first
+        try:
+            if k in pairs and pairs[k] in by and not has_(pairs[k]): continue  # its audiobook did not take it
+            if give_series883(k, by[k], [(plan[k], None)], 'umbrella884', dry, st, 'the book names it'): done.add(k)
+        except Exception as e: logging.warning(f"   📚 '{by[k]['media']['metadata'].get('title')}': umbrella series failed ({type(e).__name__}: {e})")
+    return done
 
 
 def missing_series865(hc, ebooks, audio, dry, st):
     """-> keys written (missing_plan865)."""
-    Q, by, books, done = __import__('abs_series'), {}, [], set()
+    Q, by, books, done, sound = __import__('abs_series'), {}, [], set(), {f"{l_}_{it['id']}" for l_, it in audio}
     for l_, it in [*ebooks, *audio]:
+        if it.get('isMissing'): continue  # F883: the entry of a deleted copy held Rubicon's number
         m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it
         books.append((k, str(m.get('title') or ''), author_list732(m.get('authorName')), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_))))
-    for k, (n, q) in missing_plan865(hc, books).items():
+    plan = missing_plan865(hc, books); pairs = twins883(ebooks, audio) if plan else {}
+    for e, a in pairs.items():  # F883: the e-book in its audiobook's folder has no comparison of its own - it goes with the audiobook
+        if a in plan and e in by: plan[e] = plan[a]
+    for k in sorted(plan, key=lambda k: k not in sound):
         try:
-            l_, m = k.split('_', 1)[0], by[k]['media']['metadata']; n = own_names869(l_, [(n, q)])[0][0]
-            if 'series' in (A.MANUAL_FIELDS.get(k) or {}) or not A.without_user_dropped_series(k, [{'name': n}], []): continue
-            # its audiobook under another title / in another folder has no series: twin_step would take this one off again
-            if hc_twin834(k, m) or (_CTX759.get('audio') or {}).get((_CTX759.get('links') or {}).get(by[k].get('path'), '')): continue
-            f_ = full(by[k]['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
-            if {'lock_all', 'lock_series', 'lock_metadata'} & tags or em.get('series'): continue
-            if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'series': [{'name': n, 'sequence': q}]}, em, 'series_missing865'):
-                m['seriesName'] = f'{n} #{q}' if q else n  # number_pass859 right after this sees the number as taken
-                done.add(k); st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {n}{' #' + q if q else ''} (Hardcover; the library holds it with this author)")
+            (n, q), l_, m = plan[k], k.split('_', 1)[0], by[k]['media']['metadata']
+            # its audiobook has no series: twin_step would take this one off again
+            if k in pairs and pairs[k] not in done and (not ((by.get(pairs[k]) or {}).get('media') or {}).get('metadata', {}).get('seriesName') or hc_twin834(k, m) or (_CTX759.get('links') or {}).get(by[k].get('path'))): continue
+            # the audiobook run removes a series named like the book when no other audiobook holds it (series_cleanup F315)
+            if k in sound and A.normalize_title_text(n) == A.normalize_title_text(m.get('title') or '') and not any(b[0] in sound and b[0] != k and any(same_series859(n, x) for x, _ in b[3]) for b in books): continue
+            ser = [(own_names869(l_, [(n, q)])[0][0], q)]
+            # 'Star Wars: From a Certain Point of View' stands beside the unnumbered 'Star Wars' on its other volumes (F692: the umbrella last)
+            if (c_ := Q.franchise_series692(ser[0][0])) and c_[0] == 'sub' and (u_ := Q.franchise_umbrella692(c_[1], 'legends' if Q.legends_banner694(ser[0][0].split(': ')[0]) else 'canon')): ser.append((u_, None))
+            if give_series883(k, by[k], ser, 'series_missing865', dry, st, 'Hardcover; the library holds it with this author'): done.add(k)
         except Exception as e: logging.warning(f"   📚 '{by[k]['media']['metadata'].get('title')}': missing series failed ({type(e).__name__}: {e})")
     return done
 
@@ -4943,7 +5045,7 @@ def same_title837(t, ot, series=()):
 
 def hidden738(it):
     m = (it.get('media') or {}).get('metadata') or {}; t = m.get('title') or ''; ref = folder_ref733(it)
-    if not ref or not t or folder_mismatch(it): return False
+    if not ref or not t or folder_mismatch(it) or series_folder885(it): return False  # F885: a folder that names only the series says nothing about the title ('Chrysalis 6' in the file wiped the cleaned book)
     ft, at = fold(ref[1]), fold(t)
     if core_title(t) == core_title(ref[1]) or at.startswith(ft) or at.endswith(ft): return False
     return not (_words(t) <= _words(ref[1]) or _words(ref[1]) <= _words(core_title(t)))

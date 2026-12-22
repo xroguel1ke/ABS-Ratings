@@ -4582,6 +4582,21 @@ def abs_set_chapters(iid, key, title, new, old, source):
                    [{k: c.get(k) for k in ('start', 'end', 'title')} for c in new], source)
     return True
 
+def foreign_recording882(abs_sec, narrators, aud, authors=()):
+    """F882: the product is another recording of the book: readers named on both sides, none in common, and another length. The same reader under a small
+    respelling, with a degree ('Mark Williams DPhil'), a middle name or in the other name order is in common; a company as narrator names nobody. authors = the
+    book's own: a narrator field that holds the PRODUCT's author while the author field does not (author and narrator swapped, damage test 2026-12-22) proves
+    nothing - this very product repairs the swap; an author who reads the own book stays a reader."""
+    au_ = narr_keys((aud or {}).get('authors_raw'))
+    if au_ and narr_keys(narrators) & au_ and not narr_keys(authors) & au_: return False
+    b = [n for n in (aud or {}).get('narrators_raw') or [] if narr_keys([n])]; pub_ = ((aud or {}).get('meta_raw') or {}).get('publisher')
+    pubs_ = [pub_.get('name') if isinstance(pub_, dict) else pub_]; a = [n for n in narrators or [] if narr_keys([n]) and not names_no_person691([], [n], pubs_)]
+    w_ = lambda n: re.sub(r"[^a-z ]", ' ', fold_accents(narr_degree665(n)).lower()).split()
+    def mid_(x, y):  # 'Dylan Fitzpatrick' = 'Dylan Reilly Fitzpatrick'
+        x, y = w_(x), w_(y); return len(x) >= 2 and len(y) >= 2 and x[0] == y[0] and x[-1] == y[-1] and (set(x) <= set(y) or set(y) <= set(x))
+    if not a or not b or narr_keys(a) & narr_keys(b) or any(narr_same691(n, b) or any(same_person_name(n, m) or mid_(n, m) for m in b) for n in a): return False
+    s_ = aud.get('runtime_sec'); return bool(abs_sec and s_ and abs(float(abs_sec) - float(s_)) > 300)
+
 def runtime_mismatch(abs_sec, aud_sec):
     """True if ABS file duration and Audible runtime differ by more than both tolerances (other edition)."""
     if not abs_sec or not aud_sec: return False
@@ -8366,6 +8381,10 @@ def review_sweep(key, kinds, chapters_written=False):
             rw_json(REVIEW_FILE, q)
             logging.info(f"      -> 🧹 {n} review entr{'y' if n == 1 else 'ies'} of this book no longer apply (removed from the review list)")
 
+# F882: an entry of this kind names the WRONG ASIN of the book, no proposal - it was closed in the next run ('ABS has the proposed ASIN now') and
+# opened again by the next check of the book
+RE_WRONG_ASIN882 = re.compile(r'^ASIN belongs to another .*no safe replacement was found')
+
 def review_drop_applied(lib_id, items):
     """Open review entries whose proposal ABS already has (audit 2026-11-28: 9 'authors' entries - War of the Spider Queen, Celeste Academy -
     stayed open for weeks after the authors were set, the books were not re-checked since): obsolete. Compared with the library listing
@@ -8383,6 +8402,7 @@ def review_drop_applied(lib_id, items):
         for x in q if isinstance(q, list) else []:
             md = cur.get(x.get('key'))
             if md is None or x.get('status', 'open') != 'open' or x.get('kind') not in same or not x.get('candidate'): continue
+            if x['kind'] == 'asin' and RE_WRONG_ASIN882.search(str(x.get('reason') or '')): continue  # the candidate IS the wrong ASIN (_revalidate_entry698)
             if same[x['kind']](x['candidate'], md):
                 x['status'], x['obsolete_run'], x['obsolete_reason'] = 'obsolete', RUN_ID, 'the proposal is in ABS already'; n += 1
         if n: rw_json(REVIEW_FILE, q)
@@ -8524,6 +8544,8 @@ def _revalidate_entry698(x, it, rd_, now_):
         if fq_ is None: return 'resolved', 'the book folder has no number any more', None
         if fq_ in {strip_lead0(n_.strip()) for n_ in m_.group(2).split(', #')}: return 'resolved', "the folder number agrees with Audible's now", None
         return None
+    if kind == 'asin' and cand and RE_WRONG_ASIN882.search(str(x.get('reason') or '')):
+        return None if cand.strip().upper() == str(md.get('asin') or '').strip().upper() else ('resolved', 'ABS has another ASIN now', None)
     if kind == 'asin' and cand and cand.strip().upper() == str(md.get('asin') or '').strip().upper():
         return 'resolved', 'ABS has the proposed ASIN now', None
     if kind == 'authors' and cand:
@@ -14214,6 +14236,7 @@ def process_queue(work_queue, history, failed, recheck):
                 narr_override = None  # narrators from the book folder when ABS narrator + ASIN belong to another recording
                 swap_guard_ = False  # F665b: the audio file was replaced in place (length changed) and the ASIN no longer fits it
                 SEARCH_CTX['no_related'] = False  # F665b: per book
+                found = None  # F882: per book (the last searched book's result stood here for every later book of the worker)
                 skip_meta = False
                 rt_only_skip_ = False  # F625: metadata skipped ONLY because the runtime differs (same title / author / narrator)
                 abs_dur = (item_data.get('media') or {}).get('duration') or (item.get('media') or {}).get('duration')
@@ -14622,10 +14645,16 @@ def process_queue(work_queue, history, failed, recheck):
                                      f"(runtime {format_time(rel.get('runtime_sec') or 0)} vs ABS {format_time(abs_dur or 0)}). ASIN and metadata are not changed.")
                         stats['other_edition'] += 1
 
+                # F882 ('Dune' read by George Guidall + Davina Porter, 2026-12-22): the ASIN's product has other readers AND another length, the search found
+                # no replacement - its ratings stood in the book as 'fallback data' (user rule: never the ratings of another narrator's recording).
+                # The folder's narrator first, like the search; after a file swap both names belong to the old file
+                foreign_ = bool(aud_data and not asin_from_search and found != asin and not aud_data.get('related_edition') and not (ov.get('identity') and ov.get('asin') == asin)
+                                and 'lock_asin' not in tags and not ov.get('asin')
+                                and foreign_recording882(abs_dur, narr_override or ([] if swap_guard_ else meta.get('narrators') or folder_narrators(item_data)), aud_data, [a_.get('name') if isinstance(a_, dict) else a_ for a_ in (meta.get('authors') or [])] or str(authors or '').split(', ')))
                 if lang_conflict_pre and aud_data and not aud_data.get('related_edition') and not book_lang_allowed((aud_data.get('meta_raw') or {}).get('language')):
                     aud_data, skip_meta = None, True; aud_rejected_ = True  # neither metadata nor ratings of a product in another language
                     logging.info(f"      -> ⏭️ No edition in your book languages found: nothing is taken from the {(asin or '')} product (ASIN stays as it is)")
-                elif lang_conflict and aud_data and map_language((aud_data.get('meta_raw') or {}).get('language')) not in (None, lang_target):
+                elif lang_conflict and aud_data and not foreign_ and map_language((aud_data.get('meta_raw') or {}).get('language')) not in (None, lang_target):
                     skip_meta = True
                     logging.info(f"      -> ⏭️ Metadata sync skipped: no {lang_target} edition found, ASIN stays as it is. Only ratings are used.")
                 elif aud_data and aud_data.get('title_raw') and volume_conflict(title, aud_data.get('title_raw'), aud_data.get('subtitle_raw')) and not same_recording(abs_dur, meta.get('narrators'), aud_data) \
@@ -14644,6 +14673,10 @@ def process_queue(work_queue, history, failed, recheck):
                                  f"runtime {format_time(aud_data['runtime_sec'])} vs ABS {format_time(abs_dur)}. Nothing is taken from it (ASIN stays for a manual look)")
                     add_review(key, title, "asin", asin, "ASIN belongs to another book (other author and runtime) and no safe replacement was found", plaus_why)
                     aud_data, skip_meta = None, True; aud_rejected_ = True; aud_other_book_ = True  # F358
+                elif foreign_:
+                    logging.info(f"      -> ⛔ ASIN {asin} is another recording (narrator {', '.join((aud_data.get('narrators_raw') or [])[:3])}, runtime {format_time(aud_data['runtime_sec'])} vs ABS {format_time(abs_dur)}): its ratings and data are not used")
+                    add_review(key, title, "asin", asin, "ASIN belongs to another recording (other narrator and runtime) and no safe replacement was found")
+                    aud_data, skip_meta = None, True; aud_rejected_ = True
                 elif aud_data and runtime_mismatch(abs_dur, aud_data.get('runtime_sec')):
                     skip_meta = True
                     rt_only_skip_ = True  # F625
