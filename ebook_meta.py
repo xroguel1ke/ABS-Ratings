@@ -121,7 +121,9 @@ def load_year_journal():
 
 
 def items(lib_id):
-    return A.abs_session.get(f"{A.ABS_URL}/api/libraries/{lib_id}/items", params={'limit': 0}, timeout=600).json()['results']
+    its = A.abs_session.get(f"{A.ABS_URL}/api/libraries/{lib_id}/items", params={'limit': 0}, timeout=600).json()['results']
+    __import__('new_books').note(lib_id, its)  # F900
+    return its
 
 
 def full(iid): return A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}", params={'expanded': 1}, timeout=60).json()

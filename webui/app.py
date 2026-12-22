@@ -605,6 +605,9 @@ def explain_entry(x, res_all):
         ev = x.get('evidence') or []
         what = T('ABS gave the newly added folder "%(n)s" the entry of another book ("%(t)s", folder "%(o)s").', n=cand, t=x.get('title') or '?', o=ev[0] if ev else '?')
         why = T('All data shown belongs to the other book; the script leaves it alone. Set the right ASIN as "another book" on the book page.')
+    elif kind == 'missing':  # F900
+        what = T('Still empty one day after the import: %(f)s', f=', '.join(T(f.capitalize()) for f in reason.split(': ')[-1].split(', ')))
+        why = T('No source had it so far. Add it in ABS if you know it; the entry goes by itself as soon as it is filled.')
     elif kind == 'authors':
         what = T('Audible names %(a)s as author(s) of exactly this recording (same runtime and narrator).', a=cand)
         why = reason + ' ' + T('A person is never replaced automatically (pen names, editors, translations).')
@@ -799,6 +802,8 @@ def queue_action(qid, action):
             core.pend_job('apply', job_)
             flash(T('Saved. A scan is running right now: it is written for this book with the next scan.'), 'ok'); return redirect(url_for('review_page') + '#buecher')
         return redirect(url_for('run_view', run_id=new_id))
+    elif action == 'accept' and item.get('kind') == 'missing':  # F900: nothing to apply
+        flash(T('%(n)s entries cannot be applied automatically (fix them in ABS or discard them) - they stay on the list.', n=1), 'error'); return redirect(url_for('review_page') + '#buecher')
     elif action == 'accept':
         flash(T('Proposal confirmed: %(c)s. This kind is not written automatically yet - please change it in ABS.', c=item.get('candidate')), 'ok')
     else:
@@ -1195,7 +1200,7 @@ def status_context():
     rows, generated = core.coverage()
     trend = core.coverage_trend()
     first = {k: v for k, v in (trend[0]['pct'] if len(trend) > 1 else {}).items()}
-    return dict(rows=rows, generated=generated, api=core.api_status(), isbn_bad=core.isbn_report(), locks=core.lock_report(), first=first,
+    return dict(rows=rows, generated=generated, newbooks=core.new_books(), api=core.api_status(), isbn_bad=core.isbn_report(), locks=core.lock_report(), first=first,
                 first_ts=(trend[0]['ts'] if len(trend) > 1 else ''), points=len(trend), health=core.health())
 
 

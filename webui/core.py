@@ -17,6 +17,7 @@ SETTINGS_FILE = os.path.join(CONFIG_DIR, 'settings.json')
 RUNS_FILE = os.path.join(CONFIG_DIR, 'webui_runs.json')
 if APP_DIR not in sys.path: sys.path.insert(0, APP_DIR)
 import embed_new as EN  # noqa: E402  (dependency-free helper of abs_ratings.py: the same embed checks in quick mode)
+import new_books as NB  # noqa: E402  (F900: the self-check of new books, only read here)
 
 # ---------------------------------------------------------------- settings
 # (key, label, type, default, help, group). 'secret' fields are never sent back to the browser.
@@ -653,7 +654,7 @@ def notify_run(s, run):
         lines += [p.strip() for p in summ.split('|') if ' off: ' in p]
     if 'volumes_new' in ev and 'New volumes' in summ: lines += [p.strip() for p in summ.split('|') if 'New volumes' in p]
     if 'review_new' in ev:
-        n = sum(1 for x in review_queue() if x.get('created_run', x.get('run')) == run.get('id') and x.get('status', 'open') == 'open')  # 'run' is refreshed for old ones
+        n = sum(1 for x in review_queue() if x.get('created_run', x.get('run')) == run.get('id') and x.get('status', 'open') == 'open' and x.get('kind') != NB.KIND)  # F900: no message for empty fields; 'run' is refreshed for old ones
         if n: lines.append(f"📝 {n} new entr{'y' if n == 1 else 'ies'} on the review list")
     if 'scan_done' in ev: lines.append(summ or run['status'])
     if lines: notify(s, run.get('subject') or f"ABS Ratings: {run['label']}", '\n'.join(dict.fromkeys(lines)), force=True)
@@ -1454,6 +1455,13 @@ def chain_split(queue):
     gave_up = [e for e in gave_up if e['key'] not in rej_]
     hidden = {e['key'] for e in busy}  # F356: gave-up books stay on the list too - their entries carry the discard button (the card has none)
     return [x for x in queue if not (x.get('kind') in ('chapters', 'incomplete') and x.get('key') in hidden)], busy, gave_up
+
+
+def new_books():
+    """F900: the figures of new_books.json; a missing or damaged file is an empty one."""
+    try: return NB.summary(_load_json(os.path.join(CONFIG_DIR, NB.FILE), {}))
+    except Exception as e:
+        import logging; logging.getLogger('webui').warning(f"{NB.FILE} not readable ({type(e).__name__}: {e})"); return NB.summary({})
 
 
 def isbn_report(): return _load_json(os.path.join(REPORT_DIR, 'missing_isbn.json'), [])

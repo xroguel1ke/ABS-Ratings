@@ -16,6 +16,7 @@ from abs_series import AUTHOR_NO_NAME as AUTHOR_NO_NAME645  # F645: placeholder 
 import missing_series as MS
 import year_source as YS  # F690: first-publication year (Wikidata / Open Library), optional sources
 import year_origin as YO  # F851: the original's year of translated light novels (Wikipedia's volume lists)
+import new_books as NB  # F900: self-check of new books (first result kept, later corrections counted)
 import embed_new as EN  # user decision 2026-12-06: metadata into the audio files of new books (EMBED_NEW_BOOKS)
 import threading, queue as _queue_mod
 from concurrent.futures import ThreadPoolExecutor
@@ -3446,6 +3447,7 @@ def journal_change(iid, key, title, field, old, new, source, extra=None):
     path = PLANNED_FILE if DRY_RUN else CHANGES_FILE
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not DRY_RUN: NB.wrote(key, field, entry['new'])  # F900
         append_jsonl(path, entry, IO_LOCK)  # F542 (round 77) fresh line after a torn one; F543 (round 78): one helper for every appender
     except OSError as e: logging.error(f"Journal write failed: {e}")
 
@@ -3983,6 +3985,7 @@ def refresh_own_fingerprints():
         try: items = abs_session.get(f"{ABS_URL}/api/libraries/{lib}/items", timeout=120).json().get('results') or []
         except Exception as e:
             logging.warning(f"   Fingerprints of {lib} not refreshed: {e}"); continue
+        NB.note(lib, items)  # F900
         for it in items:
             k = f"{lib}_{it['id']}"
             if k in OUR_WRITTEN and k not in keep_: fp[k] = meta_fingerprint(it); n += 1
@@ -4697,7 +4700,7 @@ def export_review():
             except OSError: big_ = False
             if (not v_ and big_) or not isinstance(v_, (dict, list)):
                 logging.warning(f"        ⚠️ review.json not written: {os.path.basename(p_)} could not be read (the chain keeps its orders)"); return
-        q = [x for x in q_raw if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key')]
+        q = [x for x in q_raw if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key') and x.get('kind') != NB.KIND]  # F900: an empty field is nothing for the chain
         res = rw_json(RESULTS_FILE, track=False) or {}
         out = {k: dict(v, fix='download', review=[]) for k, v in rd.items()}
         dlk_, user_ = {}, set()  # F698: per book the repair kind of its first download-able entry / a 'fix: user' you set on an entry
@@ -11737,7 +11740,8 @@ def run_libraries(history, failed, recheck):
         for lib_id in {k.partition('_')[0] for k in only_}:  # duplicate-ASIN guard needs the whole library, also in single-book mode
             try:
                 load_series_names(lib_id)
-                for it in abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}/items").json()['results']:
+                its_ = abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}/items").json()['results']; NB.note(lib_id, its_)  # F900
+                for it in its_:
                     listed[f"{lib_id}_{it['id']}"] = it  # author for the parallel lanes
                     note_listing_item(lib_id, it)
             except Exception as e:
@@ -12121,7 +12125,7 @@ def build_queue(lib_id, history, recheck):
         if getattr(r, 'status_code', 200) == 404:
             # F232 (parallel review round 3): a library deleted in ABS stopped the library tasks in EVERY run (load failure)
             logging.warning(f"Library {lib_id} does not exist in ABS any more - left out (remove it in the settings)"); return []
-        j_ = r.json(); items = j_['results']
+        j_ = r.json(); items = j_['results']; NB.note(lib_id, items)  # F900
         # F110: an EMPTY library ('Non-Fiction Books' after every book moved) only counts as empty when ABS says total 0 - its old results
         # stayed in the web UI for ever; a transiently empty answer without that total removes nothing
         empty_ok_ = not items and getattr(r, 'status_code', 200) == 200 and j_.get('total') == 0
@@ -18312,7 +18316,7 @@ def process_queue(work_queue, history, failed, recheck):
                     redownload_clear(key, None if (rt_ and abs_dur and abs_dur >= rt_ - 300) else {'chapters'})
                 cert, cert_parts = certainty_score(search_title, authors, meta.get('narrators') or [], abs_dur, meta.get('publisher'), meta.get('publishedYear'),
                                                    meta.get('series') or [], aud_data, hc_data, asin_from_search,
-                                                   any(x.get('key') == key and x.get('status', 'open') == 'open' for x in (rw_json(REVIEW_FILE) or []) if isinstance(x, dict)))
+                                                   any(x.get('key') == key and x.get('status', 'open') == 'open' and x.get('kind') != NB.KIND for x in (rw_json(REVIEW_FILE) or []) if isinstance(x, dict)))
                 set_result(key, lib_id, iid, meta.get('title') or title, authors, asin, status, reason,  # F531 (round 70): the title ABS has now
                            {'notes': notes, 'certainty': cert, 'certainty_parts': cert_parts, 'domain': (aud_data or {}).get('domain'), 'goodreads': (gr_data or {}).get('url') or (None if gr_status == 'not_found' else (RESULTS.get(key) or {}).get('goodreads') or GR_CACHE.get(key)),  # scans never ask Goodreads (background mode): keep the known page
                             'hardcover': ((hc_data or {}).get('url') or (RESULTS.get(key) or {}).get('hardcover')) if hc_status == 'fresh' else (hc_data or {}).get('url'), 'compare': compare_view(meta.get('title') or title, authors, meta, abs_dur, aud_data, hc_data),
@@ -18642,13 +18646,16 @@ def main():
                 rw_json(SOURCE_STATE_FILE, SOURCE_STATE); rw_json(GR_CACHE_FILE, GR_CACHE)
             rw_json(RESULTS_FILE, RESULTS)
         return
+    import sys as sys_
+    NB.begin(sys_.modules[__name__])  # F900
     if EBOOK_ONLY:  # F744: quick mode, new e-books (the chain wrote their metadata.json from the audiobook): only the e-book task
         if EBOOK_LIBRARY_IDS:
             try:
-                import ebook_meta, sys as sys_
+                import ebook_meta
                 wait_for_abs_scan('the e-book task')
                 ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), min(EBOOK_PER_RUN, 50), REFRESH_DAYS, DRY_RUN, new_only=True)
                 save_source_caches(force=True); YS.save()
+                NB.finish(sys_.modules[__name__], NB.processed(sys_.modules[__name__], history, failed))  # F900
             except Exception as e: logging.exception(f"E-book task failed: {e}")
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
@@ -18818,6 +18825,7 @@ def main():
                                  **({'status': 'off', 'why': HC_STATE['disabled']} if HARDCOVER_ENABLED and HC_STATE.get('disabled') and 'hardcover' not in SOURCE_DOWN else {})),
                'goodreads': {'status': 'blocked' if GR_STATE['blocked'] else ('ok' if GOODREADS_ENABLED else 'disabled')}}
         rw_json(os.path.join(SCRIPT_DIR, 'source_health.json'), sh_)
+    NB.finish(sys_.modules[__name__], NB.processed(sys_.modules[__name__], history, failed), not series_due_ or series_done_)  # F900: after the last step that writes metadata
     write_env_file(log_file, start_time)
     log_run_summary(start_time, series_result)
     logging.info(f"Debug bundle (send this one for troubleshooting): {os.path.join(LOG_DIR, 'debug_latest.log')}")

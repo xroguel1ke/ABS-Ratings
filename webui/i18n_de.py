@@ -631,3 +631,17 @@ add({'Closed automatically': 'Automatisch erledigt',  # F698
      'the runs re-check every open entry; these no longer applied (last 7 days)':
          'die Läufe prüfen jeden offenen Eintrag erneut; diese trafen nicht mehr zu (letzte 7 Tage)',
      'done': 'erledigt', 'merged': 'zusammengeführt', 'accepted': 'akzeptiert'})
+
+# --- F900: self-check of new books (overview + review list) ---
+add({
+    'New books': 'Neue Bücher', 'Appears after the first new book has been processed.': 'Erscheint, sobald das erste neue Buch bearbeitet ist.',
+    'Last 7 days': 'Letzte 7 Tage', 'Last 100 books': 'Letzte 100 Bücher', 'no new books': 'keine neuen Bücher',
+    '%(x)s of %(y)s right at once (%(z)s %%)': '%(x)s von %(y)s direkt richtig (%(z)s %%)', '%(x)s of %(y)s (%(z)s %%)': '%(x)s von %(y)s (%(z)s %%)',
+    'Right at once = title, author, series and narrator did not have to be corrected later.': 'Direkt richtig = Titel, Autor, Reihe und Sprecher mussten später nicht mehr korrigiert werden.',
+    'Not counted, last 100 books': 'Nicht mitgezählt, letzte 100 Bücher', 'year or publisher corrected': 'Jahr oder Verlag korrigiert',
+    'only the spelling corrected': 'nur die Schreibweise korrigiert', 'changed by you': 'von dir geändert', 'series only renamed, joined or added': 'Reihe nur umbenannt, zusammengelegt oder ergänzt',
+    'file replaced later': 'Datei später ersetzt', 'the missing fields are filled now': 'die fehlenden Angaben sind jetzt da', 'something is still missing': 'es fehlt noch etwas',
+    'Corrected later': 'Später korrigiert', 'Before → after': 'Vorher → nachher', 'By import day': 'Nach Importtag', 'Day': 'Tag', 'Right at once': 'Direkt richtig',
+    'Date': 'Datum', 'empty': 'leer', 'Details missing': 'Angaben fehlen', 'Still empty one day after the import: %(f)s': 'Einen Tag nach dem Import noch leer: %(f)s',
+    'No source had it so far. Add it in ABS if you know it; the entry goes by itself as soon as it is filled.': 'Bisher hatte es keine Quelle. Trag es in ABS ein, wenn du es weißt; der Eintrag verschwindet von selbst, sobald es ausgefüllt ist.',
+})
