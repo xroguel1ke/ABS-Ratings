@@ -6749,7 +6749,7 @@ def franchise_bare_title696(title, series=(), aud_series=(), sub_names=()):
     """F696 (live import B0CF3QR7TC titled 'Star Wars: The High Republic'): the title is ONLY a franchise / umbrella name ('Star Wars',
     'Star Wars Legends'), the franchise name + a sub-series / era label ('Star Wars: The High Republic') or an era label alone ('The High
     Republic') - no own words. A sub-series name WITHOUT the franchise name ('Thrawn', 'Aftermath') is a real book title and never bare."""
-    t = re.sub(r'(?i)(?:\s*\((?:unabridged|ungek(?:ü|ue)rzt)\))+$', '', _f692_clean(title)).strip(' :-–—,')
+    t = re.sub(r'(?i)(?:\s*\((?:unabridged|ungek(?:ü|ue)rzt|phase\s+(?:[ivx]+|\d+|one|two|three))\))+$', '', _f692_clean(title)).strip(' :-–—,')  # F866 '(Phase III)'
     if not t: return False
     keys, heads = umbrella_cfg692()
     if t.lower() in keys or t.lower() in {h.lower() for h in heads} or t.lower() in {x.lower() for x in LABELS693}: return True

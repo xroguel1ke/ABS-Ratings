@@ -140,8 +140,21 @@ def plan_links():
     return out
 
 
-def ebook_updates(eb, ab, akey, journal):
-    """The fields the e-book takes from its twin (only real changes). -> (updates, notes)."""
+def own_names869(lid, series):
+    """F869: series [(name, number)] of an audiobook under the names the e-book library lid gave them (series_aliases.json) - only when it holds the target and
+    not the audiobook's name: an old alias 'The Bound and the Broken' -> 'The Bound and The Broken' (capitals only) and series_step732 wrote 7 e-books to and fro.
+    Two names that become one stand once, with the number."""
+    held, out = lib_series_names732(lid) or (), {}
+    for n, q in series:
+        t = A.USER_ALIAS870.get(A.alias_key870(n)) or A.alias862(lid, n)
+        if t and A.alias_key870(n) not in A.USER_ALIAS870 and (t.strip().lower() not in held or str(n).strip().lower() in held): t = None
+        t = t or n
+        if not out.get(t): out[t] = q
+    return list(out.items())
+
+
+def ebook_updates(eb, ab, akey, journal, lid=None):
+    """The fields the e-book takes from its twin (only real changes). -> (updates, notes). lid: the e-book's library (F869)."""
     up, notes = {}, []
     if ab.get('title') and ab['title'] != eb.get('title'): up['title'] = ab['title']
     if ab.get('subtitle') and ab.get('subtitle') != eb.get('subtitle'):
@@ -151,6 +164,8 @@ def ebook_updates(eb, ab, akey, journal):
     au = [{'name': a['name']} for a in ab.get('authors') or [] if a.get('name')]
     if au and [a['name'] for a in au] != [a.get('name') for a in eb.get('authors') or []]: up['authors'] = au
     se = [{'name': ebook_series_name748(s['name']), 'sequence': s.get('sequence')} for s in ab.get('series') or [] if s.get('name')]
+    # F869 ('Dark Imperium - Warhammer 40,000' / 'Dark Imperium: Warhammer 40,000', written to and fro in every run): the merge's own name for it stays
+    if lid: se = [{'name': n, 'sequence': q} for n, q in own_names869(lid, [(s['name'], s.get('sequence')) for s in se])]
     if se and [(s['name'], str(s['sequence'] or '')) for s in se] != [(s.get('name'), str(s.get('sequence') or '')) for s in eb.get('series') or []] \
             and (s842_ := __import__('abs_series').series_order842(se, eb.get('series') or [])) is not None:  # F842: another order alone is no change
         up['series'] = s842_
@@ -165,6 +180,8 @@ def ebook_updates(eb, ab, akey, journal):
     up.pop('title', None); up.pop('subtitle', None)
     if ct_ and ct_ != eb.get('title'): up['title'] = ct_
     if (sub_set_ or 'subtitle' in tr_) and cs_ != (eb.get('subtitle') or ''): up['subtitle'] = cs_
+    # F867: the audiobook's new title 'Genghis: Birth of an Empire' holds the e-book's old subtitle
+    elif 'title' in up and cs_ and not str(ab.get('subtitle') or '').strip() and A.sub_repeats667(cs_, ct_): up['subtitle'] = ''
     # F755: ISBN and description are decided by isbn_pub_step755 (verified editions; whole clean texts only)
     if ab.get('language') and not lang_of(eb.get('language')) and str(ab['language']).strip().lower() not in ('und', 'unknown'): up['language'] = ab['language']  # review 5: 'und' = empty
     y = ab.get('publishedYear')
@@ -1007,7 +1024,7 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
         logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken")
         review758(f"{lid}_{it['id']}", 'twin', f"the audiobook '{am.get('title')}' (same folder / title) is not the same book: {why}", em.get('title')); return False
     review758(f"{lid}_{it['id']}", 'twin', None)
-    up, notes = ebook_updates(em, am, akey, journal)
+    up, notes = ebook_updates(em, am, akey, journal, lid)
     # F846: the genres as abs_update will write them - a twin without 'LitRPG' (locked) was reported as a change in every run
     if up.get('genres') and A.litrpg846(f"{lid}_{it['id']}", up['genres'], em.get('title'), em.get('subtitle')) == list(em.get('genres') or []): up.pop('genres')
     if lang761_: up['language'] = lang761_
@@ -2508,6 +2525,13 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📕 Series check: failed ({type(e).__name__}: {e})")
         try: web_pass861([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
         except Exception as e: logging.warning(f"   📕 Web versions: failed ({type(e).__name__}: {e})")
+        all867_ = lambda: [(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)]
+        try: user_alias_pass870(all867_(), dry, st)
+        except Exception as e: logging.warning(f"   📚 Joined series: failed ({type(e).__name__}: {e})")
+        try: side_credit_pass868(all867_(), dry, st)
+        except Exception as e: logging.warning(f"   📚 Side credits: failed ({type(e).__name__}: {e})")
+        try: same_title_pass867(all867_(), dry, st)
+        except Exception as e: logging.warning(f"   📚 Same titles: failed ({type(e).__name__}: {e})")
         try: author_pass856([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)  # F856
         except Exception as e: logging.warning(f"   📕 Author order: failed ({type(e).__name__}: {e})")
         try: litrpg_pass846([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
@@ -3693,14 +3717,30 @@ def folder_series858(lid, it, em, ctx, dry, st):
     return bool(A.abs_update(it['id'], key, em.get('title'), {'series': [{'name': best, 'sequence': fnum}]}, em, SERIES_SOURCE732)) and not dry
 
 
+def bare_title866(key, m, lib, twin=None):
+    """F866 ('The High Republic (Phase III)', live 2026-12-22, is 'A Valiant Vow'): Audible's franchise-cleaned title of a verified audiobook whose own title is
+    only the series label; None otherwise. twin: (title, authors) of the audiobook in the e-book's folder - an e-book has no Audible title of its own."""
+    Q = __import__('abs_series'); r = {'status': 'ok', 'compare': {'Titel': ['', twin[0]]}} if twin and lib not in A.LIBRARY_IDS and {surname(a) for a in twin[1]} & {surname(a) for a in author_list732(m.get('authorName'))} else A.RESULTS.get(key) or {}; at_ = ([*((r.get('compare') or {}).get('Titel') or ()), '', ''])[1]
+    if r.get('status') != 'ok' or not at_ or 'title' in (A.MANUAL_FIELDS.get(key) or {}): return None
+    ser = [{'name': n, 'sequence': q} for n, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(lib))]
+    if not Q.franchise_bare_title696(m.get('title'), ser, (), ()): return None
+    t = Q.franchise_title694(at_, ser, (), None, {'Star Wars: The High Republic'})
+    return t if t and t != m.get('title') and not Q.franchise_bare_title696(t, ser, (), ()) else None
+
+
 def fixed_series_pass860(books, dry, st):
     """F860 (user 2026-12-22): the fixed list of The High Republic / Padmé for the whole stock at once, e-books without an audiobook included. books
     [(library id, item)]; only a book that already stands under Star Wars and names its author, from the listing alone."""
-    Q = __import__('abs_series'); ent = lambda L: sorted((x['name'], num(x.get('sequence'))) for x in L)
+    Q = __import__('abs_series'); ent = lambda L: sorted((x['name'], num(x.get('sequence'))) for x in L); tw_ = {}
     for lib, it in books:
-        m = (it.get('media') or {}).get('metadata') or {}; key = f"{lib}_{it['id']}"; au = author_list732(m.get('authorName'))
+        m = (it.get('media') or {}).get('metadata') or {}; key = f"{lib}_{it['id']}"; au = author_list732(m.get('authorName')); fk_ = folder_key739(it.get('path'))
         if 'Star Wars' not in str(m.get('seriesName') or '') or not au: continue
         try:
+            if t866_ := bare_title866(key, m, lib, tw_.get(fk_)):  # F866: the real title first - the fixed list goes by it
+                f_ = full(it['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+                if em.get('title') == m.get('title') and not {'lock_all', 'lock_title', 'lock_metadata'} & tags and (dry and not A.DRY_RUN or A.abs_update(it['id'], key, em.get('title'), {'title': t866_, **({'subtitle': ''} if A.sub_repeats667(em.get('subtitle'), t866_) and 'lock_subtitle' not in tags and 'subtitle' not in (A.MANUAL_FIELDS.get(key) or {}) else {})}, em, 'bare_title866')):
+                    logging.info(f"   📚 '{em.get('title')}' -> '{t866_}' (only the series label; Audible's title of the verified book)"); m = {**m, 'title': t866_}
+            if fk_ and lib in A.LIBRARY_IDS: tw_[fk_] = (m.get('title'), au)  # the audiobooks come first
             fx = Q.franchise_fixed693(m.get('title'), au, m.get('publishedYear'))
             if not fx or 'series' in (A.MANUAL_FIELDS.get(key) or {}): continue
             # review: the whole entries, not 'Phase I #2' inside 'Phase I #2.3'
@@ -3709,7 +3749,7 @@ def fixed_series_pass860(books, dry, st):
             f_ = full(it['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
             if {'lock_all', 'lock_series', 'lock_metadata'} & tags or not em.get('authors'): continue
             cur = [{'name': x.get('name'), 'sequence': x.get('sequence') or None} for x in em.get('series') or [] if x.get('name')]
-            new = Q.franchise_fixed_series693(em.get('title'), em['authors'], em.get('publishedYear'), cur, [])
+            new = Q.franchise_fixed_series693(m.get('title'), em['authors'], em.get('publishedYear'), cur, [])
             if ent(new) == ent(cur): continue  # another order alone is no change (F842)
             if dry and not A.DRY_RUN or A.abs_update(it['id'], key, em.get('title'), {'series': new}, em, 'series_fixed860'):
                 st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series -> {fx[0]} #{fx[1]} (fixed list)")
@@ -3884,7 +3924,7 @@ def ebook_numbers863(ebooks, audio, dry, st):
         if any(same_book(em, am)[0] for a in author_list732(m.get('authorName')) for am in by_t.get((core_title(m.get('title')), surname(a))) or ()): continue
         alone[f"{l_}_{it['id']}"] = int(h_)
     if not alone: return
-    hc_, all_ = hc_series863(alone.values()); hc = {k: hc_[h] for k, h in alone.items() if h in hc_}; todo, done = [], set()
+    hc_, all_ = hc_series863(alone.values()); hc = {k: hc_[h] for k, h in alone.items() if h in hc_}; todo, done = [], missing_series865(hc, ebooks, audio, dry, st)
     for l_ in dict.fromkeys(l for l, _ in ebooks): done |= {f'{l_}_{i_}' for i_ in number_pass859(l_, [it for l, it in ebooks if l == l_], dry, st, hc, audio) or ()}
     for l_, it in ebooks:
         key = f"{l_}_{it['id']}"; t_, src = hc.get(key) or ('', ''); m = (it.get('media') or {}).get('metadata') or {}; ours = A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_))
@@ -3894,6 +3934,165 @@ def ebook_numbers863(ebooks, audio, dry, st):
             if (q and not ours) or (same_ and q and q not in same_) or (ours and not same_): todo.append({'library': l_, 'item': it['id'], 'title': m.get('title'), 'ours': m.get('seriesName') or '', 'hardcover': src, 'hardcover_title': t_, 'path': it.get('relPath')})
     if not dry and all_: A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_series_check863.json'), todo)  # a half answered run keeps the last full list
     logging.info(f"   📕 Series against Hardcover: {len(hc)} of {len(alone)} e-books without an audiobook, {len(todo)} differ (ebook_series_check863.json{'' if all_ else ' kept: Hardcover did not answer everything'})")
+
+
+def missing_plan865(hc, books):
+    """F865: {key: (series, number or None)} - an e-book without any series gets the one Hardcover names when this library already holds it with another book
+    of the same author ('The Treason of Isengard' -> The History of Middle-Earth #7). A single novel stays without (user 2026-12-21). books [(key, title,
+    authors, [(series, number)])] of all books; hc {key: (Hardcover's title, 'Name #number')}. The name must be the same (same_series859: 'Riyria Universe' is not
+    'The Riyria Chronicles'), a recording label of an audiobook series goes; a number another BOOK holds is not given."""
+    held, out = {}, {}
+    for k, t, au, ser in books:
+        for n, q in ser:
+            for a in au: held.setdefault((series_key732(n), surname(a)), []).append((ebook_series_name748(n), num(q), core_title(t)))
+    for k, t, au, ser in books:
+        t_, src = hc.get(k) or ('', '')
+        if ser or not src or not au or core_title(t_) != core_title(t) and A.title_similarity(t, t_) < 0.8 or A.is_boxset_title(t) or RE_OMNI759.search(t): continue
+        if '#' not in src or re.search(r'#\d+(?:\.\d+)?\s*[-–]', src): continue  # no volume of it / an omnibus
+        for n, q in source_series859(src)[:1]:
+            rows = [x for x in held.get((series_key732(n), surname(au[0]))) or [] if same_series859(n, x[0])]; names = [x[0] for x in rows]
+            if not rows or len(series_key732(n)) < 4: continue
+            q = num(q); out[k] = (max(set(names), key=lambda x: (names.count(x), x)), None if q in ('', '0') or any(x[1] == q and x[2] != core_title(t) for x in rows) else q)
+            held[(series_key732(n), surname(au[0]))].append((out[k][0], out[k][1] or '', core_title(t)))  # the next book of this run does not get the same number
+    return out
+
+
+def missing_series865(hc, ebooks, audio, dry, st):
+    """-> keys written (missing_plan865)."""
+    Q, by, books, done = __import__('abs_series'), {}, [], set()
+    for l_, it in [*ebooks, *audio]:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it
+        books.append((k, str(m.get('title') or ''), author_list732(m.get('authorName')), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_))))
+    for k, (n, q) in missing_plan865(hc, books).items():
+        try:
+            l_, m = k.split('_', 1)[0], by[k]['media']['metadata']; n = own_names869(l_, [(n, q)])[0][0]
+            if 'series' in (A.MANUAL_FIELDS.get(k) or {}) or not A.without_user_dropped_series(k, [{'name': n}], []): continue
+            # its audiobook under another title / in another folder has no series: twin_step would take this one off again
+            if hc_twin834(k, m) or (_CTX759.get('audio') or {}).get((_CTX759.get('links') or {}).get(by[k].get('path'), '')): continue
+            f_ = full(by[k]['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+            if {'lock_all', 'lock_series', 'lock_metadata'} & tags or em.get('series'): continue
+            if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'series': [{'name': n, 'sequence': q}]}, em, 'series_missing865'):
+                m['seriesName'] = f'{n} #{q}' if q else n  # number_pass859 right after this sees the number as taken
+                done.add(k); st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {n}{' #' + q if q else ''} (Hardcover; the library holds it with this author)")
+        except Exception as e: logging.warning(f"   📚 '{by[k]['media']['metadata'].get('title')}': missing series failed ({type(e).__name__}: {e})")
+    return done
+
+
+SAME_FILE867, SIDE_FILE868 = 'same_title867.json', 'side_credit868.json'
+RE_SUB867 = re.compile(r'(?i)^(?:an?|the|ein|eine)\s+(?:[\w\'’-]+\s+){0,4}(?:novel|story|roman|thriller|adventure|litrpg|saga|series)\b|\b(?:book|vol(?:ume)?|band|teil|part)\s*\d|\bunabridged\b|\bungek')
+
+
+def same_title_plan867(rows):
+    """F867: {key: (new title, title, subtitle)} - several numbered volumes of one series carry the SAME title and only the subtitle tells them apart
+    ('Genghis' + 'Birth of an Empire' / 'Lords of the Bow' / 'Bones of the Hills'): the title takes the subtitle. rows [(key, library, title, subtitle,
+    [(series, number)])]; a book retitled before comes with its old title + subtitle."""
+    grp, out = {}, {}
+    for k, l_, t, sub, ser in rows:
+        for n, q in ser:
+            if num(q) and fold(t): grp.setdefault((l_, series_key732(n), fold(t)), []).append((k, num(q), t, str(sub or '').strip()))
+    for g in grp.values():
+        subs = [fold(x[3]) for x in g]
+        if len({x[1] for x in g}) < 2 or len(set(subs)) != len(subs) or any(not s_ or RE_SUB867.search(x[3]) for s_, x in zip(subs, g)): continue  # not every volume can be told apart
+        for k, _, t, sub in g: out[k] = (f'{t}: {sub}', t, sub)
+    for k, l_, t, sub, ser in rows:  # 'Mistborn' + 'The Final Empire' in the series Mistborn: the series name in front goes (own_titles852 would cut it in the next run)
+        if k in out and (r_ := A.own_prefix_title574(out[k][0], [{'name': n} for n, _ in ser])): out[k] = (r_, t, out[k][2])
+    return out
+
+
+def same_title_pass867(books, dry, st):
+    A.journal_last('', 'title')  # loads what you undid
+    Q = __import__('abs_series'); path = os.path.join(A.SCRIPT_DIR, SAME_FILE867); kept = A.rw_json(path, track=False) or {}; rows, by = [], {}
+    for l_, it in books:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; o_ = kept.get(k) or {}; by[k] = it
+        t, sub = (o_['b'], o_['s']) if o_ and fold(o_.get('t')) == fold(m.get('title')) else (str(m.get('title') or ''), m.get('subtitle'))
+        rows.append((k, l_, t, sub, A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_))))
+    plan = same_title_plan867(rows); new = {k: {'t': v[0], 'b': v[1], 's': v[2]} for k, v in plan.items()}
+    # a retitled book keeps its entry while it has that title (another volume may be missing for a while)
+    new.update({k: o_ for k, o_ in kept.items() if k not in new and k in by and fold(o_.get('t')) == fold(by[k]['media']['metadata'].get('title'))})
+    if new != kept and not dry and not A.DRY_RUN: A.rw_json(path, new)
+    A.SAME_TITLE867.clear(); A.SAME_TITLE867.update(new)
+    for k, (t_, b_, s_) in plan.items():
+        try:
+            f_ = full(by[k]['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+            if {'lock_all', 'lock_title', 'lock_subtitle', 'lock_metadata'} & tags or {'title', 'subtitle'} & set(A.MANUAL_FIELDS.get(k) or {}): continue
+            has_ = fold(em.get('title')) == fold(t_)  # not ==: abs_update writes small words small ('... of The Bow'), that was a change in every run
+            if not has_ and (fold(em.get('title')) != fold(b_) or A.listing_value('title', t_) in A._UNDONE_VAL.get((k, 'title'), ())): continue  # you undid it: the subtitle stays too
+            up = {} if has_ else {'title': t_}
+            if fold(em.get('subtitle')) == fold(s_) != fold(A.file_tag_subtitle(f_)): up['subtitle'] = ''  # in the audio tags: ABS puts it back at every scan
+            if not up: continue
+            if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), up, em, 'same_title867'):
+                st['same_title'] = st.get('same_title', 0) + 1; logging.info(f"   📚 '{em.get('title')}' -> '{t_}' (several volumes of the series had this title)")
+        except Exception as e: logging.warning(f"   📚 '{b_}': same title failed ({type(e).__name__}: {e})")
+
+
+def side_credit_plan868(rows, known=None):
+    """F868: {key: authors to drop} - the illustrator / translator of a light novel ('Mitz Vah' on 3 of 22 volumes of Slime) counts as an author on a few
+    volumes only: in a series of 5+ volumes whose titles are the series name + a volume number, all by the same author, a further name on less than a third
+    of them goes. A real second author (Brandon Sanderson in The Wheel of Time) writes books with titles of their own, leads another book here, or joined late
+    (Mike Caliban on 'Casual Farming' 12 and 13 of 13: exactly the last volumes). rows [(key, library, title, authors, [(series, number)])]; known {key: name
+    keys} removed before."""
+    grp, out, known = {}, {}, known or {}; lead = {}
+    for k, l_, t, au, ser in rows:
+        if au: lead.setdefault(A.name_key(au[0]), set()).update({(l_, series_key732(n)) for n, _ in ser} or {(l_, k)})
+    for k, l_, t, au, ser in rows:
+        for n, q in ser:
+            if num(q) and au: grp.setdefault((l_, series_key732(n)), []).append((k, au, num(q), bool(fold(n)) and fold(t).startswith(fold(n)) and bool(re.search(r'\d', t[len(n):]))))
+    for g_, g in grp.items():
+        cnt = {}
+        for _, au, *_ in g:
+            for a in {A.name_key(x) for x in au}: cnt[a] = cnt.get(a, 0) + 1
+        main = max(cnt, key=cnt.get)
+        if len(g) < 5 or cnt[main] < 0.9 * len(g) or sum(x[3] for x in g) < 0.8 * len(g): continue
+        by_no = sorted((x for x in g if re.fullmatch(r'\d+(?:\.\d+)?', x[2])), key=lambda x: float(x[2]))
+        def real_(a):
+            if any(s_ != g_[1] for _, s_ in lead.get(a) or ()): return True  # the main author of another series / book
+            on = {x[2] for x in g if a in {A.name_key(b) for b in x[1]} | set(known.get(x[0]) or ())}; nos = list(dict.fromkeys(x[2] for x in by_no))
+            return bool(on) and on == set(nos[-len(on):])
+        for k, au, _, vol in g:
+            low = [a for a in au if A.name_key(a) != main and cnt[A.name_key(a)] * 3 < len(g) and not real_(A.name_key(a))]
+            if low and vol and any(A.name_key(a) == main for a in au): out[k] = low
+    return out
+
+
+def side_credit_pass868(books, dry, st):
+    Q = __import__('abs_series'); rows, by = [], {}
+    for l_, it in books:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it
+        rows.append((k, l_, str(m.get('title') or ''), author_list732(m.get('authorName')), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_))))
+    old_ = dict(A.SIDE_CREDIT868) or A.rw_json(os.path.join(A.SCRIPT_DIR, SIDE_FILE868), track=False) or {}
+    plan = side_credit_plan868(rows, old_); new_ = {k: [A.name_key(a) for a in v] for k, v in plan.items()}
+    new_.update({k: v for k, v in old_.items() if k not in new_ and k in by and not set(v) & {A.name_key(a) for a in author_list732(by[k]['media']['metadata'].get('authorName'))}})  # cleaned before: stays known
+    A.SIDE_CREDIT868.clear(); A.SIDE_CREDIT868.update(new_)
+    if new_ != old_ and not dry and not A.DRY_RUN: A.rw_json(os.path.join(A.SCRIPT_DIR, SIDE_FILE868), new_)
+    for k, low in plan.items():
+        try:
+            f_ = full(by[k]['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+            cur = [{'name': a['name']} for a in em.get('authors') or [] if a.get('name')]; new = [a for a in cur if a['name'] not in low]
+            if not new or new == cur or {'lock_all', 'lock_authors', 'lock_metadata'} & tags or 'authors' in (A.MANUAL_FIELDS.get(k) or {}): continue
+            if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'authors': new}, em, 'side_credit868'):
+                st['side_credit'] = st.get('side_credit', 0) + 1; logging.info(f"   📚 '{em.get('title')}': {', '.join(low)} no author (named on a few volumes of the series only: illustrator / translator)")
+        except Exception as e: logging.warning(f"   📚 '{by[k]['media']['metadata'].get('title')}': side credit failed ({type(e).__name__}: {e})")
+
+
+def user_alias_pass870(books, dry, st):
+    """F870 (user 2026-12-22: 'The Midnight Train' belongs to 'The Midnight World'): the series names the user joined, on every book; a missing number from the
+    book's own folder when that folder is the series."""
+    Q = __import__('abs_series')
+    for l_, it in books:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; low = str(m.get('seriesName') or '').lower()
+        if not any(a.lower() in low for x in A.USER_ALIAS870.items() for a in x) or 'series' in (A.MANUAL_FIELDS.get(k) or {}): continue
+        try:
+            f_ = full(it['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+            if {'lock_all', 'lock_series', 'lock_metadata'} & tags: continue
+            cur = [(x.get('name'), num(x.get('sequence'))) for x in em.get('series') or [] if x.get('name')]; new = {}
+            for n, q in cur:
+                t = A.USER_ALIAS870.get(A.alias_key870(n)) or (n if n in A.USER_ALIAS870.values() else None)  # the twin step brought the new name without the number
+                if t and not q and series_key732(_web_folder861(it.get('path'))) == series_key732(t): q = folder_number858(it) or ''
+                new[t or n] = new.get(t or n) or q
+            if list(new.items()) == cur: continue
+            if dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': [{'name': n, 'sequence': q or None} for n, q in new.items()]}, em, 'user_alias870'):
+                st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {cur} -> {list(new.items())} (joined by the user)")
+        except Exception as e: logging.warning(f"   📚 '{m.get('title')}': joined series failed ({type(e).__name__}: {e})")
 
 
 def _md863(m, lid):
@@ -3956,6 +4155,7 @@ def series_step732(lid, it, ctx, dry, st):
     new, why = series_fix732(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], series, ctx['idx'],
                              ctx['eb_counts'], tws, ctx['only'], unsure_)
     if tws and (n_ := twin_numbers858(new or series, tws, folder_number858(it))): new = n_; why = [*why, "number from the audiobook of the same book"]
+    if new is not None and (n_ := own_names869(lid, new)) != list(new): new = None if n_ == series else n_  # F869: the twin step's names
     if new is None: return False
     logging.info(f"   📕 '{em.get('title')}': series {'; '.join(why)}")
     st['series'] = st.get('series', 0) + 1

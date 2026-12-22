@@ -2008,6 +2008,7 @@ GR_CACHE = {}  # Filled in main()  # Set once Goodreads blocks us; GR is then sk
 reports = {"audible": {}, "goodreads": {}, "isbn": {}}
 AUTHOR_NOTES = []  # Author spelling differences between ABS and Audible (report only)
 SERIES_ALIASES, SERIES_INDEX = {}, {}  # Loaded in main()
+SAME_TITLE867, SIDE_CREDIT868 = {}, {}  # F867 / F868: {library_item: ...}, filled by the last run's passes (ebook_meta)
 AUD_GENRES = set()  # genres mapped from Audible categories (all runs, AUD_GENRES_FILE)
 GENRE_DROPS_FILE = os.path.join(SCRIPT_DIR, 'genre_drops.json')  # key -> genre keys Audible shows as off-genre for this book (2026-11-16)
 GENRE_DROPS = {}  # the series fill never adds them (else 'Cyberpunk' dropped by the book step came back from the other volumes)
@@ -2521,14 +2522,20 @@ def lib_series818(name, lib=None):
     """F818 review: the library's name of a series Audible still calls by the old shop name ('A Jack Ryan Novel (chronological order)' ->
     'Jack Ryan', series_aliases.json) - every comparison of an Audible series with the book's series needs it since the series was renamed."""
     n = str(name or '').strip()
-    for l_ in ([lib] if lib else list(SERIES_ALIASES)):
+    for l_ in ([lib] if lib else list(SERIES_ALIASES) or [None]):  # [None]: USER_ALIAS870 needs no table
         if t_ := alias862(l_, n): return t_
     return n
+
+USER_ALIAS870 = {'midnight library': 'The Midnight World'}  # F870: series the user joined (2026-12-22), in every library
+
+def alias_key870(name): return re.sub(r'(?i)^the\s+|\s+series$', '', str(name or '').strip()).lower()
 
 def alias862(lib, name):
     """F862: the alias target of a series name, None without one. An old merge's 'Emily Wilde' -> 'Emily Wilde Series' is void: the shop word went (F818) and
     the library holds the name itself - the alias would put 'Series' back on every new volume."""
-    n = str(name or '').strip(); al = SERIES_ALIASES.get(lib); t = (al.get(name) or al.get(n)) if isinstance(al, dict) else None  # ('The Titan ' -> 'The Titan')
+    n = str(name or '').strip()
+    if u_ := USER_ALIAS870.get(alias_key870(n)): return u_
+    al = SERIES_ALIASES.get(lib); t = (al.get(name) or al.get(n)) if isinstance(al, dict) else None  # ('The Titan ' -> 'The Titan')
     if not t: return None
     if n.lower() in (re.sub(r'(?i)\s+series$', '', t).lower(), str(__import__('ebook_meta').clean_series818(t)).lower()) and t.strip().lower() != n.lower(): return None
     return t
@@ -3569,6 +3576,25 @@ def spell_map790():
     return _SPELL790['m']
 
 
+def guard867(key, updates, old_meta, title=None):
+    """F867 / F868: what the passes of the last run settled is not turned back by a source - 'Genghis' over 'Genghis: Birth of an Empire', the illustrator as
+    a second author. title: the caller's, for an old_meta without one ({'subtitle': ...}). -> updates without it."""
+    from ebook_meta import fold
+    up = dict(updates); e_ = SAME_TITLE867.get(key)
+    if isinstance(e_, dict) and fold(old_meta.get('title') or title) == fold(e_.get('t')):
+        if 'title' in up and fold(up['title']) in (fold(e_.get('b')), fold(e_.get('t'))): up.pop('title')
+        # also 'Birth of an Empire (Conqueror, Book 1)'; an empty one (the cleanup) is written
+        if 'title' not in up and (su_ := fold(up.get('subtitle'))) and (f" {fold(e_.get('s'))} " in f' {su_} ' or f' {su_} ' in f" {fold(e_.get('t'))} "): up.pop('subtitle')
+    if (low_ := SIDE_CREDIT868.get(key)) and isinstance(up.get('authors'), list):
+        nm_ = lambda a_: str((a_.get('name') if isinstance(a_, dict) else a_) or '')
+        au_ = [a_ for a_ in up['authors'] if name_key(nm_(a_)) not in low_]
+        if not au_ and any(name_key(nm_(a_)) not in low_ for a_ in old_meta.get('authors') or []): up.pop('authors')  # the illustrator alone in place of the author
+        elif au_ and len(au_) != len(up['authors']):
+            up['authors'] = au_
+            if [nm_(a_) for a_ in au_] == [nm_(a_) for a_ in old_meta.get('authors') or []]: up.pop('authors')
+    return up
+
+
 def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=None, extra=None, written=None):
     # written: optional dict - filled with the fields really written (after the undo filters) (F201)
     """The only way this script writes metadata/tags to ABS. Journals every field (old -> new).
@@ -3587,6 +3613,9 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if real_ or cast_: updates = dict(updates, narrators=real_ or ['Full Cast'])
         else: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'narrators'}
         if 'narrators' in updates and updates['narrators'] == list((old_meta or {}).get('narrators') or []): updates.pop('narrators')
+        if not updates and tags is None: return True
+    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page')) and (key in SAME_TITLE867 or key in SIDE_CREDIT868):
+        updates = guard867(key, updates, old_meta or {}, title)
         if not updates and tags is None: return True
     if isinstance(updates.get('genres'), list) and updates['genres'] and key and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):
         # a write that turns the entry into another book (F731 repair of swapped metadata): only the new title counts, not what stood there before
@@ -18485,6 +18514,7 @@ def main():
     YS.load(SCRIPT_DIR)  # F690: cached first-publication answers (year_cache.json)
     YO.load(SCRIPT_DIR)  # F851: the originals' years (origin_years.json)
     SERIES_ALIASES.update(rw_json(SERIES_ALIASES_FILE))
+    SAME_TITLE867.update(rw_json(os.path.join(SCRIPT_DIR, 'same_title867.json'), track=False) or {}); SIDE_CREDIT868.update(rw_json(os.path.join(SCRIPT_DIR, 'side_credit868.json'), track=False) or {})
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))
     AUD_GENRES.update((rw_json(AUD_GENRES_FILE) or {}).get('genres') or [])
     GENRE_DROPS.update(rw_json(GENRE_DROPS_FILE) or {})
