@@ -1,0 +1,744 @@
+"""F1180 - F1183 (user 2026-12-23: the tool has to work alone, nobody looks at the covers any more): what stands on a cover.
+
+Six readers looked at all 10,000 covers. The rules before measured format, sharpness and pages of text; they could not see the cover of another volume ('Half a King' showed
+'Half the World'), a foreign edition, a stage play, 'Read by ...' on an e-book, 'Uncorrected Proof', the mark of a pirate site.
+ - F1180: the lettering is read by two small networks on this machine (no online service) and judged. A verdict needs positive evidence; what cannot be read says nothing.
+ - F1181: a picture that is offered for a book goes through the same judgement before it is taken (gate).
+ - F1182: 'cover_refused.json' = fingerprints of pictures somebody or something found bad. They are replaced and never taken again. DATA_DIR may hold a second one with more.
+ - F1183: the mark of the pirate site is found by its shape.
+What is found goes on ebook_cover_check.json (F763): that search, its waits (F954) and its backup / undo do the rest. Without onnxruntime or numpy the lettering is not read (one line
+in the log), the refused list still works. Each picture is read once: cover_text.json keeps the lettering by the picture's fingerprint."""
+import contextlib, hashlib, io, json, logging, os, re, struct, sys, threading, time
+
+_ENGINE = {'state': None, 'det': None, 'rec': None, 'chars': None}
+_LOCK = threading.Lock()
+SIDE, REC_H = 640, 48
+
+
+def engine():
+    """The two small networks (detection, recognition) of PP-OCRv4, from the package rapidocr-onnxruntime (only its model files are used: its code needs OpenCV). -> True when they run."""
+    with _LOCK:
+        if _ENGINE['state'] is None:
+            try:
+                import importlib.util
+                import numpy, onnxruntime as ort  # noqa: F401
+                d = os.path.join(os.path.dirname(importlib.util.find_spec('rapidocr_onnxruntime').origin), 'models')
+                o = ort.SessionOptions(); o.intra_op_num_threads = int(os.getenv('COVER_TEXT_THREADS') or min(4, os.cpu_count() or 1)); o.inter_op_num_threads = 1; o.log_severity_level = 3
+                det, rec = (ort.InferenceSession(os.path.join(d, n), o, providers=['CPUExecutionProvider']) for n in ('ch_PP-OCRv4_det_infer.onnx', 'ch_PP-OCRv4_rec_infer.onnx'))
+                _ENGINE.update(det=det, rec=rec, chars=['', *rec.get_modelmeta().custom_metadata_map['character'].splitlines(), ' '], state=True)
+            except Exception as e: _ENGINE.update(state=False, why=f'{type(e).__name__}: {e}')
+    return _ENGINE['state']
+
+
+# The networks run in a process of their own (review 2026-12-23): an illegal instruction, a crash of the library or no memory ends that process, never the run. It ends itself
+# after IDLE seconds without a question, so the web UI's process keeps nothing. A picture that ends it twice is kept as 'not readable' for 30 days; after three of them the run stops reading.
+IDLE, WAIT = 60, 60
+_READER = {'proc': None, 'inside': False, 'off': None, 'bad': 0}
+_ASK = threading.RLock()
+
+
+def _recv(fd, n, until):
+    import select
+    out = b''
+    while len(out) < n:
+        if not select.select([fd], [], [], max(0, until - time.monotonic()))[0]: raise TimeoutError(f'no answer in {WAIT} s')
+        d = os.read(fd, min(n - len(out), 1 << 20))
+        if not d: raise EOFError('the reader ended')
+        out += d
+    return out
+
+
+def _answer(p): fd = p.stdout.fileno(); t = time.monotonic() + WAIT; return json.loads(_recv(fd, struct.unpack('>I', _recv(fd, 4, t))[0], t))
+
+
+def stop():
+    p, _READER['proc'] = _READER['proc'], None
+    if p:
+        with contextlib.suppress(OSError): p.kill()
+        with contextlib.suppress(Exception): p.wait(10)
+        for f in (p.stdin, p.stdout):
+            with contextlib.suppress(OSError): f.close()
+
+
+def able():
+    """Can covers be read here? Starts the reader when it is not there. Without the packages nothing is started."""
+    if _READER['inside']: return engine()
+    with _ASK:
+        if _READER['off']: return False
+        if _READER['proc'] and _READER['proc'].poll() is None: return True
+        stop()
+        import importlib.util, subprocess
+        if gone := [m for m in ('numpy', 'onnxruntime', 'rapidocr_onnxruntime') if importlib.util.find_spec(m) is None]: _READER['off'] = f"not installed: {', '.join(gone)}"; return False
+        try:
+            n = os.getenv('COVER_TEXT_THREADS') or str(min(4, os.cpu_count() or 1))
+            p = _READER['proc'] = subprocess.Popen([sys.executable, '-I', '-B', os.path.abspath(__file__), '--reader'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                                   env={**os.environ, 'COVER_TEXT_THREADS': n, 'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': n})
+            h = _answer(p); why = '' if h.get('ok') else str(h.get('why'))
+        except Exception as e: p = _READER['proc']; code = p.poll() if p else None; why = f"{type(e).__name__}: {e}{f' (ended with {code})' if code is not None else ''}"
+        if why: stop(); _READER['off'] = why
+        return not why
+
+
+def examine(data, im=None):
+    """{'x': lettering, 'm': 1 pirate mark, 'p': 1 drawn by a program} of a picture, or None: it cannot be read here."""
+    if _READER['inside']: return _examine(im or E._img750(data)) if engine() else None
+    with _ASK:
+        for _ in (1, 2):
+            if not able(): return None
+            p = _READER['proc']
+            try: p.stdin.write(struct.pack('>I', len(data)) + data); p.stdin.flush(); return _answer(p)
+            except (OSError, EOFError, TimeoutError, ValueError) as e: why = f'{type(e).__name__}: {e}'; stop()
+        _READER['bad'] += 1; logging.warning(f"   🖼️ A cover ended the reader twice ({why}): taken as not readable")
+        if _READER['bad'] >= 3: _READER['off'] = 'it ended with three covers'
+        return {'x': [], 'c': 1}
+
+
+def _examine(im):
+    r = {'x': []}
+    try: r['x'] = read(im)
+    except Exception as e: logging.warning(f"   🖼️ The lettering of a cover could not be read ({type(e).__name__}: {e})"); r['c'] = 1
+    try:
+        if mark(im) >= 0.8: r['m'] = 1
+        if drawn(im): r['p'] = 1
+    except Exception as e: logging.warning(f"   🖼️ The shapes of a cover could not be looked at ({type(e).__name__}: {e})")
+    return r
+
+
+def serve():
+    """The reader's own process: picture in, JSON out. Ends when nobody asks any more."""
+    import select
+    out = os.dup(1); os.dup2(2, 1)  # nothing else may write between the answers
+    def say(d):
+        b = json.dumps(d).encode(); b = struct.pack('>I', len(b)) + b
+        while b: b = b[os.write(out, b):]
+    with contextlib.suppress(OSError): os.nice(5)
+    with contextlib.suppress(OSError), open('/proc/self/oom_score_adj', 'w') as f: f.write('1000')  # no memory left: this one goes, not the run
+    if not engine(): say({'why': _ENGINE.get('why')}); return
+    from PIL import Image, ImageDraw
+    try: im = Image.new('RGB', (320, 480), 'white'); ImageDraw.Draw(im).rectangle((40, 200, 280, 240), fill='black'); read(im)  # both networks once: a machine that cannot run them says so here
+    except Exception as e: say({'why': f'{type(e).__name__}: {e}'}); return
+    say({'ok': 1})
+    while select.select([0], [], [], IDLE)[0]:
+        try: n = struct.unpack('>I', _recv(0, 4, time.monotonic() + WAIT))[0]; data = _recv(0, n, time.monotonic() + WAIT)
+        except (EOFError, TimeoutError): return
+        try: im = Image.open(io.BytesIO(data)).convert('RGB')
+        except Exception: say({'x': []}); continue
+        say(_examine(im))
+
+
+def _blobs(mask):
+    """Connected areas (8 neighbours) of a bool map -> [(ys, xs)] as numpy arrays. Runs of a row joined with the runs of the row above."""
+    import numpy as np
+    H, W = mask.shape; m = np.zeros((H, W + 2), bool); m[:, 1:-1] = mask
+    d = m[:, 1:] != m[:, :-1]; ys, xs = np.nonzero(d); y, a, b = ys[::2], xs[::2], xs[1::2]  # run: a .. b-1
+    n = len(y); par = list(range(n))
+    def root(i):
+        while par[i] != i: par[i] = par[par[i]]; i = par[i]
+        return i
+    first = np.searchsorted(y, np.arange(H + 1)); al, bl = a.tolist(), b.tolist()
+    for r in range(1, H):
+        i, j, ie, je = first[r - 1], first[r], first[r], first[r + 1]
+        while i < ie and j < je:
+            if al[i] <= bl[j] and al[j] <= bl[i]: x, z = root(i), root(j); par[max(x, z)] = min(x, z)
+            if bl[i] < bl[j]: i += 1
+            else: j += 1
+    out = {}
+    for i in range(n): out.setdefault(root(i), []).append(i)
+    return [(np.concatenate([np.full(bl[i] - al[i], y[i]) for i in g]), np.concatenate([np.arange(al[i], bl[i]) for i in g])) for g in out.values()]
+
+
+def read(im):
+    """The lettering of a picture -> [[text, sureness 0 - 100, x, y, height]] from top to bottom (x, y: the middle, all as parts of 1000 of the picture)."""
+    import math
+    import numpy as np
+    im = im.convert('RGB'); w0, h0 = im.size; s = SIDE / max(w0, h0)
+    w, h = (max(32, round(v * s / 32) * 32) for v in (w0, h0))
+    x = (np.asarray(im.resize((w, h), 2), np.float32)[:, :, ::-1] / 127.5 - 1).transpose(2, 0, 1)[None]
+    p = _ENGINE['det'].run(None, {_ENGINE['det'].get_inputs()[0].name: x})[0][0, 0]
+    crops, fx, fy = [], w0 / w, h0 / h
+    big = im if max(w0, h0) <= 1600 else im.resize((round(w0 * 1600 / max(w0, h0)), round(h0 * 1600 / max(w0, h0))), 2); q = big.width / w0
+    for ys, xs in _blobs(p > 0.3):
+        if len(ys) < 12 or p[ys, xs].mean() < 0.5: continue
+        X, Y = (xs + 0.5) * fx * q, (ys + 0.5) * fy * q; cx, cy = X.mean(), Y.mean()  # in pixels of 'big'
+        c = np.cov(np.stack([X, Y])) if len(X) > 2 else np.eye(2); ang = 0.5 * math.atan2(2 * c[0, 1], c[0, 0] - c[1, 1]); ev = np.linalg.eigvalsh(c)
+        ang = ang if ev[1] > 4 * max(ev[0], 1e-6) else 0.0
+        up = abs(ang) > math.pi / 4  # standing lettering
+        if up: ang -= math.copysign(math.pi / 2, ang)
+        if abs(ang) < 0.05 or abs(ang) > 0.8: ang = 0.0
+        ca, sa = math.cos(ang), math.sin(ang); u, v = (X - cx) * ca + (Y - cy) * sa, -(X - cx) * sa + (Y - cy) * ca
+        half = 0.5 * fx * q; u0, u1, v0, v1 = u.min() - half, u.max() + half, v.min() - half, v.max() + half
+        grow = 0.8 * (u1 - u0) * (v1 - v0) / (u1 - u0 + v1 - v0); u0 -= grow; u1 += grow; v0 -= grow; v1 += grow
+        if min(u1 - u0, v1 - v0) < 6: continue
+        size = (max(1, round(u1 - u0)), max(1, round(v1 - v0))); pt = lambda a, b: (cx + a * ca - b * sa, cy + a * sa + b * ca)
+        if ang: t = big.transform(size, 3, (*pt(u0, v0), *pt(u0, v1), *pt(u1, v1), *pt(u1, v0)), 2)  # 3 = QUAD, 2 = bilinear
+        else: t = big.crop((round(cx + u0), round(cy + v0), round(cx + u0) + size[0], round(cy + v0) + size[1]))
+        if t.height >= 1.5 * t.width: t = t.transpose(2)  # by 90 degrees
+        m = pt((u0 + u1) / 2, (v0 + v1) / 2); crops.append((t.width / t.height, t, round(1000 * m[0] / big.width), round(1000 * m[1] / big.height), round(1000 * min(size) / big.height)))
+    crops.sort(key=lambda c: c[0]); out = []
+    for a in range(0, len(crops), 6):
+        part = crops[a:a + 6]; W = min(3200, math.ceil(REC_H * max(320 / 48, part[-1][0]))); x = np.zeros((len(part), 3, REC_H, W), np.float32)
+        for i, (r, t, *_) in enumerate(part):
+            ww = min(W, math.ceil(REC_H * r)); x[i, :, :, :ww] = (np.asarray(t.resize((ww, REC_H), 2), np.float32)[:, :, ::-1] / 127.5 - 1).transpose(2, 0, 1)
+        y = _ENGINE['rec'].run(None, {_ENGINE['rec'].get_inputs()[0].name: x})[0]; k, v = y.argmax(2), y.max(2)
+        for i, (_, _, mx, my, mh) in enumerate(part):
+            keep = [j for j in range(k.shape[1]) if k[i, j] and (j == 0 or k[i, j] != k[i, j - 1])]
+            if keep: out.append([''.join(_ENGINE['chars'][k[i, j]] for j in keep).strip(), int(100 * v[i, keep].mean()), mx, my, mh])
+    return sorted((o for o in out if o[0]), key=lambda o: (o[3], o[2]))
+
+
+# F1183: the mark a pirate site stamps on its covers (24 e-books of 5,200 on 2026-12-23), as a shape of 65 x 43 points in a picture 600 wide.
+MARK = (43, 65, 'c-k$Hv26n}3`M`7LM2Dw8mW#REI3^z$Vg%5(j!>F4G_6wA&8+a79_qx1o=qnh?9-yB00MT*&l8ff5#pacB2E>vX9(?$tNOVL!J1HJjhRkxct<j;DaA6chEtnB?Bq7fjwB7Ku}s~q^zZvmMvZoGg~%l;IEMeDROsA4xL?&DbbytT5H%O?{zF)F<F)<?$;RUP1HB#e*J^bm45@hV$9nIiaF3X<WUb8X_}(25O!{%yTiZ31+0FbrLX$uDjoG-R|^RPZ>zD%Vv6<rFV3<b%cQTh;17X-ia-')
+_MARK = {}
+
+
+def mark(im):
+    """How sure the pirate mark stands on the cover, 0 - 1: somewhere in the picture its shape has ONE colour and its outline another (any colour, any place)."""
+    import base64, zlib
+    import numpy as np
+    w, h = im.size
+    if not 1.3 < h / max(w, 1) < 1.8: return 0.0
+    H = round(600 * h / w); g = np.asarray(im.convert('L').resize((600, H), 2), np.float64); shape = (H, 600)
+    if shape not in _MARK:
+        a, b, t = MARK; m = np.unpackbits(np.frombuffer(zlib.decompress(base64.b85decode(t)), np.uint8))[:a * b].reshape(a, b).astype(bool); m = np.pad(m, 4)
+        def wide(x):
+            y = x.copy()
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1): y |= np.roll(np.roll(x, dy, 0), dx, 1)
+            return y
+        inner = ~wide(~m); w1 = wide(m); ring = wide(wide(w1)) & ~w1
+        _MARK.clear(); _MARK[shape] = [(np.conj(np.fft.rfft2(x.astype(float), shape)), x.sum(), None, x) for x in (inner, ring)]
+    F1, F2 = np.fft.rfft2(g), np.fft.rfft2(g * g); stat = []
+    for M, n, *_ in _MARK[shape]: stat.append([np.fft.irfft2(F * M, shape)[:H - 51, :600 - 73] / n for F in (F1, F2)])
+    (a1, a2), (r1, r2) = stat
+    inside = np.maximum(a2 - a1 * a1, 0); out = r2 - 2 * a1 * r1 + a1 * a1  # scatter within the shape; mean squared distance of the outline from the shape's colour
+    score = out / (out + 12 * inside + 150); best = 0.0; (_, mi), (_, mr) = _MARK[shape][0][2:], _MARK[shape][1][2:]
+    for _ in range(200):  # the best places: now point by point - the shape is even, its outline differs nearly everywhere
+        y, x = np.unravel_index(int(score.argmax()), score.shape)
+        if score[y, x] < 0.85: break
+        d = np.abs(g[y:y + 51, x:x + 73] - a1[y, x]); best = max(best, min(float((d[mi] < 24).mean()), float((d[mr] > 16).mean())))
+        score[max(0, y - 6):y + 7, max(0, x - 6):x + 7] = 0
+    return best
+
+
+def drawn(im):
+    """F1180: calibre's own covers in any of its colours (4 : 3, a plain or shaded ground, lettering, at most a frame): flat rows, or one ink on one ground, the frame the same on both sides and nothing between title and author."""
+    import numpy as np
+    w, h = im.size
+    if not 1.325 < h / max(w, 1) < 1.342: return False
+    a = np.asarray(im.convert('RGB').resize((90, 120), 4), np.int16); d = np.abs(a - np.median(a, 1, keepdims=True)).max(2)
+    ground = np.median(a, 1); bands = np.abs(np.diff(ground, axis=0)).max()  # a publisher's cover made of bands ('A Short History of Nearly Everything') changes its ground at once
+    if (d <= 6).mean() >= 0.8 and bands <= 24: return True
+    ring = np.ones((120, 90), bool); ring[14:106, 12:78] = False; m = np.abs(a - a[:, ::-1]).max(2)
+    void = a[72:92, 18:72]; step = max(np.abs(np.diff(void, axis=0)).max(), np.abs(np.diff(void, axis=1)).max())
+    return bool(np.percentile(m[ring], 90) <= 40 and np.median(m[ring]) <= 8 and step <= 6 and np.median(a) > 40)
+
+
+STOP = frozenset('the a an and of in on to for at by with from der die das ein eine und des den dem im von zu vom zur zum mit auf aus or is it its'.split())
+_SAME = str.maketrans('015|l', 'oisii')  # what the reader mixes up
+
+
+def fold(t):
+    import unicodedata
+    return re.sub(r'[^a-z0-9]+', ' ', unicodedata.normalize('NFKD', str(t or '').replace('ß', 'ss').replace('&', ' and ')).encode('ascii', 'ignore').decode().lower().replace("'", '')).strip()
+
+
+def _k(t): return fold(t).replace(' ', '').translate(_SAME)
+
+
+def _near(a, s):
+    """How well the word stands somewhere in the text s (both as _k), 0 - 1."""
+    import difflib
+    if not a or not s: return 0.0
+    if a in s: return 1.0
+    n = len(a); best = 0.0
+    for m in (n - 1, n, n + 1):
+        for i in range(0, max(1, len(s) - m + 1)):
+            p = s[i:i + m]
+            if len(set(a) & set(p)) * 2 < len(set(a)): continue
+            q = difflib.SequenceMatcher(None, a, p, False)
+            if q.real_quick_ratio() > best and q.quick_ratio() > best: best = max(best, q.ratio())
+    return best
+
+
+class Text:
+    """The lettering of one cover, ready for questions."""
+
+    def __init__(self, x, names=()):
+        self.x = [(t, c, X, Y, h) for t, c, X, Y, h in x or [] if c >= 50 and (_k(t) or CJK.search(t))]
+        names = self.names = [_k(w) for n in names for w in fold(n).split() if len(w) >= 3]
+        self.sure = [r for r in self.x if r[1] >= 80 and len(_k(r[0])) >= 2]
+        rows = sorted(self.x, key=lambda r: (r[3], r[2])); bycol = sorted(self.x, key=lambda r: (r[2] // 200, r[3]))
+        self.plain = '|'.join(_plain(r[0]) for r in rows if r[1] >= 70); self.flat = self.plain.replace('|', '')
+        # 'New York Times bestselling author of HALF A KING': another book's name in a line of praise
+        self.praise = set()
+        for i, r in enumerate(rows):
+            if re.search(r'author|autor|bestsell|winner|preis|netflix|motionpicture|hitseries|inspired|sequelto|prequelto|includes|companion|worldof', _plain(r[0])):
+                self.praise.add(r)
+                for q in rows[i + 1:i + 3]:
+                    if q[4] <= 1.4 * r[4] and q[3] - r[3] <= 2.6 * max(r[4], q[4]): self.praise.add(q)
+        self.all = [''.join(_k(r[0]) for r in o if (r not in self.praise or r[4] >= 40) and not self._name(r, names)) for o in (rows, bycol)]
+        self.tall = max((r[4] for r in self.sure), default=0)
+
+    @staticmethod
+    def _name(r, names):
+        """The line is (a part of) the author's name: 'HEITZ' is no 'Herz'."""
+        rest = _k(r[0])
+        for n in names: rest = rest.replace(n, '', 1)
+        return len(rest) <= max(1, len(_k(r[0])) // 4)
+
+    def like(self, w, q=0.8):
+        """A long word that no English or German one resembles, also misread by a letter or two."""
+        return any(_near(_k(w), _k(r[0])) >= q for r in self.x if r[1] >= 75)
+
+    def near(self, w):
+        """Could the word stand there (outside a line of praise)? -> 0 - 1"""
+        k = _k(w)
+        if any(k in a for a in self.all): return 1.0
+        if len(k) > 4: return max(_near(k, a) for a in self.all)
+        return max((_near(k, t) for r in self.x if r not in self.praise for t in (_k(q) for q in fold(r[0]).split()) if abs(len(t) - len(k)) <= 1), default=0.0)  # a short word: 'herz' is no part of 'ruckkehrderzwerge'
+
+    def murky(self, h):
+        """There is lettering of about this height or more that was not read well: our title may be there."""
+        return any(50 <= c < 85 and hh >= 0.5 * h and len(_k(t)) >= 3 and not self._name((t,), self.names) for t, c, _, _, hh in self.x)
+
+    def stands(self, w, praise=False):
+        """The word surely stands there -> its lines."""
+        k = _k(w); out = []
+        for r in self.sure:
+            if not praise and r in self.praise: continue
+            toks = [q.translate(_SAME) for q in fold(r[0]).split()]
+            if k in toks or len(k) >= 5 and (k in _k(r[0]) or any(abs(len(q) - len(k)) <= 1 and len(k) >= 7 and _near(k, q) >= 0.9 for q in toks)): out.append(r)
+        return out
+
+
+def _plain(t): return re.sub(r'\s+', '', fold(t))
+
+
+def content(t): return [w for w in dict.fromkeys(fold(t).split()) if w not in STOP and (len(w) > 2 or w.isdigit())]
+
+
+RE_READ = re.compile(r'(?<!well)(?<![bdp])(?<!th)read\|?by(?!(?:the|over|more|many|\d|\|)*(?:million|thousand|everyone))')  # with the ends of the lines: 'THE ROAD | READ BY', not 'A TIME OF DREAD | BY'
+RE_AUDIO = re.compile(r'(?:narrated|perf.r..d|perfor.e.)by|(?<!complete)(?<!completeand)unabridged(?!(?:edition|text|classic|original|republication))|audiobook|onlyfromaudible|gelesenvon|ungekurzt|horbuch|audiocassette|livereading')
+RE_PROOF = re.compile(r'uncorrected(?:proof|manuscript|page|text)|advance(?:d)?(?:reading|reader|readers|review|uncorrected)(?:copy|copies|edition|proof)|temporarycover|(?:isnot|not)theactual(?:book)?cover|covernotfinal|finalcovertocome|placeholdercover|covertocome')
+RE_STAGE = re.compile(r'adaptedforthestage|basedon(?:the|a|an)?(?:novel|story|book|shortstory|novella)by|basedona(?:short)?story|methuendrama|criticalscripts|teachingactivities|stageadaptation|playscript|abgcnotes|(?<!with)(?<!witha)(?<!includes)(?<!includesa)(?<!includinga)studyguide|sparknotes|cliffsnotes')
+RE_PROGRAM = re.compile(r'^(?:overdrive)?readerworks$|^booklassic$|^coverdesignedbycalibre|^(?:nocover|coverimage|imagenot|nocoverimage)(?:available)?$')
+CJK = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]')
+# words of a cover that stand in one language only (no English or German one); two of them, or one publisher / one word for 'novel'
+FOREIGN = frozenset('''una uno unos unas los las del por para con sus nueva obra autor autora desde sobre como mas pero ganador novelas historia libro
+il lo gli della dello delle degli dei nel nella che non piu dal sono romanzi storia autore bestseller traduzione
+le les aux est dans pour sur avec une par qui nous vous histoire livre auteur traduit traduction prix
+het een van voor zijn niet naar ook meer boek schrijver
+krotka jutra wydanie przedmowa kratki breve futuro edizione
+jest nie sie oraz przez dla tom autorka powiesci ksiazka dowodcy misji wyprawa
+roky kniha knihy pribeh zgodovina kratka prihodnosti avtor uma dos das nao os seu livro
+och att det som inte ett boken
+'''.split()) - STOP - frozenset('das die der van sur non los las de le per con as os il lo est het tom som ii een par una bestseller sono prix dos les dei'.split())
+FOREIGN_SURE = frozenset('novela romanzo powiesc roman traduit ediciones editorial edizioni edicion wydawnictwo uitgeverij gallimard mondadori einaudi feltrinelli debolsillo planeta minotauro alianza narrativa actessud livredepoche folio tome tomo'.split())
+GERMAN = frozenset('der die das und nicht aus dem eine einer eines ist mit von fur ubersetzt deutsch deutschen spiegel piper'.split()) - {'die'}  # 'A Thriller' / 'an invitation to die for' is English
+
+
+GENERIC = frozenset('book books buch band teil volume vol novel novels roman romane litrpg gamelit progression fantasy adventure adventures story stories tale tales series saga trilogy omnibus collection complete edition isekai cultivation part one two three four five six seven eight nine ten first second third last new light'.split())
+
+
+def other_book(T, b, others):
+    """The title of another work of the author stands on the cover, ours does not. others: [title] -> that title or None."""
+    title = fold(b['t']); mine = {_k(w) for w in content(title)}; series = {fold(n) for n, _ in b.get('s') or []}
+    known = {_k(w) for v in (b.get('sub'), *(n for n, _ in b.get('s') or []), *(b.get('a') or []), *(b.get('n') or [])) for w in content(v)}
+    if not mine or T.tall < 25: return None
+    counted = bool(re.search(r'\d|\b(?:book|volume|vol|band|teil|part)\b', title))  # 'Hell Mode: Volume 3': the number makes the book, not the words
+    first = title in series and not counted  # 'The Remaining', the first book of the series of that name: its title is on every volume
+    for o0 in others:
+        o = o0; head, _, tail = re.sub(r'\s*[(\[][^()\[\]]*[)\]]', '', str(o)).partition(':')
+        if set(fold(tail).split()) & GENERIC: tail = ''  # 'A Crafting LitRPG' is no name
+        o = f'{head}:{tail}' if tail else head; same = fold(head) in (title, *series)
+        if same and counted: continue
+        words = [(o, content(o))] + ([(tail, content(tail))] if tail and same and first and len(content(tail)) <= 3 else [])
+        if same and first: words = words[1:]  # only what stands behind the name of the series counts
+        for _, ow in words:
+            ok = {_k(w) for w in ow}; new = [w for w in ow if _k(w) not in mine and _k(w) not in known and not w.isdigit() and w not in GENERIC]
+            if not new or not any(len(w) >= 4 for w in new): continue
+            got = {w: T.stands(w) for w in new}
+            if not all(got.values()): continue
+            low = min(max(r[4] for r in v) for v in got.values())  # the height of its smallest word
+            if len(new) == 1 and low < 40: continue  # one word in small type: a blurb
+            own = [w for w in content(title) if _k(w) not in ok and _k(w) not in known and not w.isdigit() and w not in GENERIC]
+            if first and (len(new) > 1 or len(new[0]) >= 6) and low >= max(40, 0.33 * T.tall): return o
+            if own:  # 'Half a King' / 'Half the World': nothing of our own words may be there, not even roughly
+                if max(T.near(w) for w in own) >= 0.62 or T.murky(low): continue
+                shared = [w for w in ow if _k(w) in mine and not w.isdigit()]
+                if not all(T.near(w) >= 0.62 for w in shared): continue
+                if len(new) == 1 and not shared and len(_k(new[0])) < 6: continue
+            elif not counted and mine <= ok and o0 in (b.get('sure') or ()):  # the other one is known for certain as a second work (certain()): Hardcover has many a book twice, 'Tom Clancy Power and Empire'; 'The Thief' / 'Return of the Thief': our title is a part of the other one: its other words stand beside ours, about as large
+                if not all(T.stands(w) for w in content(title)): continue
+                m = max(max(r[4] for r in T.stands(w)) for w in content(title))
+                if low < 0.33 * m or low < 45: continue
+            else: continue
+            return o
+    return None
+
+
+def foreign(T, b, titles=()):
+    """The lettering is in another language than the book -> what tells it, or None. titles: [title] of the book's editions in other languages."""
+    lang = b.get('lang'); own = f" {fold(' '.join([str(b['t']), str(b.get('sub') or ''), *(n for n, _ in b.get('s') or []), *(b.get('a') or []), *(b.get('n') or []), str(b.get('pub') or '')]))} "
+    if lang not in ('english', 'german'): return None
+    cjk = [c for t, c_, *_ in T.x if c_ >= 75 for c in CJK.findall(t)]
+    long_ = [w for w in content(b['t']) if len(w) >= 4]
+    if len(set(cjk)) >= 4 and long_ and not any(T.near(w) >= 0.8 for w in long_): return ''.join(cjk[:8])
+    for w in LONG_FOREIGN:
+        if _k(w) not in _k(own) and (T.like(w) if w == 'wydawnictwo' else _k(w) in _k(T.flat)): return w
+    if (m := re.search(r'tom[eo]\d+(?:\||$)', T.plain)) and lang == 'english': return m.group(0)
+    if lang == 'german' and any(r[1] >= 80 and re.match(r'translated', _plain(r[0])) for r in T.x): return 'translated'
+    toks = {w: r for r in T.sure if r[1] >= 85 for w in fold(r[0]).split()}
+    for w in toks:
+        if (w in PUB_FOREIGN or lang == 'english' and w in PUB_GERMAN) and f' {w} ' not in own: return w
+    if lang == 'english':
+        for r in T.sure:
+            if fold(r[0]) in ('roman', 'thriller roman', 'romano') and r[1] >= 85 and ' roman ' not in own: return r[0]
+    hit = [w for w in toks if w in FOREIGN and f' {w} ' not in own]
+    if len(hit) >= 2: return ' '.join(hit)
+    if lang == 'english':
+        hit = [w for w in toks if w in GERMAN and f' {w} ' not in own]
+        if len(hit) >= 2: return ' '.join(hit)
+    if lang == 'german':
+        hit = [w for w in toks if w in ENGLISH and f' {w} ' not in own]
+        if len(hit) >= 3 or re.search(r'translatedby|bestsellingauthor|(?:^|\|)anovel(?:\||$)', T.plain): return ' '.join(hit) or 'English'
+    for t in titles:
+        new = [w for w in content(t) if f' {w} ' not in own and len(w) >= 4]
+        own_ = [w for w in content(b['t']) if w not in fold(t).split()]
+        if new and own_ and all(T.stands(w) for w in new) and max(T.near(w) for w in own_) < 0.62: return t
+    return None
+
+
+ENGLISH = frozenset('the and of by from with author bestselling novel'.split())  # not 'New York Times': it stands on German covers
+PUB_FOREIGN = frozenset('ediciones edizioni wydawnictwo uitgeverij gallimard mondadori einaudi feltrinelli debolsillo planeta minotauro novela romanzo powiesc traduit narrativa bragelonne calmann rowling'.split()) - {'rowling'}
+LONG_FOREIGN = ('przedmowa', 'wydawnictwo', 'dadori', 'feltrinelli', 'debolsillo', 'uitgeverij', 'wyprawa', 'ksiazka', 'powiesc', 'zgodovina', 'dowodcy')
+PUB_GERMAN = frozenset('heyne goldmann knaur blanvalet lubbe rowohlt suhrkamp ullstein droemer klettcotta lyx ubersetzt'.split())  # not alone: Piper (a name), Deutsch (Andre Deutsch, London)
+
+
+def judge(x, b, others=(), titles=()):
+    """-> (code, what tells it) or None. b: {'t', 'sub', 'a', 's': [(name, number)], 'n', 'lang', 'pub', 'audio': bool}"""
+    T = Text(x, b.get('a') or [])
+    if not T.x: return None
+    own = _plain(f"{b['t']} {b.get('sub') or ''}")
+    for r in T.sure:
+        if RE_PROGRAM.search(_plain(r[0])) and not RE_PROGRAM.search(own): return 'program', r[0]
+    if (m := RE_PROOF.search(T.flat)) : return 'proof', m.group(0)
+    if (m := RE_STAGE.search(T.flat)) and not RE_STAGE.search(own):
+        by = T.flat[m.end():]; ours = [w for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]
+        if not m.group(0).startswith('basedon') or any(0 <= by.find(w) <= 2 for w in ours): return 'adaptation', m.group(0)  # 'based on a story by Haden Blackman': a novel to a game
+    if m := re.search(r'animprintof|isbn.*(?:newyork\d{5}|copyright|allrightsreserved)|(?:newyork\d{5}|copyright|allrightsreserved).*isbn', T.flat): return 'page', m.group(0)
+    if w := foreign(T, b, titles): return 'foreign', w
+    if w := other_book(T, b, others): return 'other book', w
+    if not b.get('audio') and (m := RE_READ.search(T.plain) or RE_AUDIO.search(T.flat)) and not RE_READ.search(own) and not RE_AUDIO.search(own): return 'audio', m.group(0)
+    return None
+
+
+def nameless(x, b):
+    """The lettering is read well, but no word of the title is on it, not even roughly ('Drobna Laskavost' for 'Small Favor')."""
+    T = Text(x, b.get('a') or []); own = [w for w in content(b['t']) if len(w) >= 4]
+    big = [r for r in T.sure if r[1] >= 90 and r not in T.praise and not T._name(r, [_k(w) for n in b.get('a') or [] for w in fold(n).split() if len(w) >= 3])]
+    series = [w for n, _ in b.get('s') or [] for w in content(n)]
+    return bool(own) and sum(len(_k(r[0])) for r in big) >= 8 and max(r[4] for r in big) >= 40 and not any(T.near(w) >= 0.7 for w in own) and not any(T.stands(w) for w in series)
+
+
+# ---- F1182: refused pictures
+REFUSED = 'cover_refused.json'
+EVERYWHERE = ''  # an entry without a book: the picture is bad on every book
+LISTED = 'on the list of refused covers (F1182)'
+SAME_DESIGN = ('MARK', 'TECH', 'PROOF', 'PHOTO', 'BARS')  # the right cover, a bad picture of it: the same design in a better picture is welcome
+A = E = None
+
+
+def _bind():
+    """A cover step outside a run that called begin() (one book, a test): the modules are known all the same."""
+    global A, E
+    if E is None: E = __import__('ebook_meta')
+    if A is None: A = getattr(E, 'A', None) or __import__('abs_ratings')
+
+
+def md5(data): return hashlib.md5(data).hexdigest()[:16]
+
+
+def scope(title, authors, lang):
+    """The book an entry is about, as a hash: the picture of 'Half the World' is only wrong on 'Half a King'."""
+    a = next(iter(authors or []), ''); a = ' '.join(reversed(a.split(', ', 1))) if ', ' in a else a
+    return hashlib.sha1(f"{fold(title)}|{(fold(a).split() or [''])[-1]}|{str(lang or '').lower()[:2]}".encode()).hexdigest()[:12]
+
+
+_REFUSED = {'d': None}
+
+
+def refused_list():
+    """[{'f': fingerprint of the file, 'd': fingerprint of the picture, 'n': how near, 'c': code, 'b': book, 'h': height}] of the program's list and yours."""
+    if _REFUSED['d'] is None:
+        out = []
+        for p in (os.path.join(os.path.dirname(os.path.abspath(__file__)), REFUSED), os.path.join(A.SCRIPT_DIR, REFUSED) if A else ''):
+            try:
+                with open(p, encoding='utf-8') as f: d = json.load(f)
+                for e in d.get('refused') or [] if isinstance(d, dict) else []:
+                    if isinstance(e, dict) and e.get('c') and (e.get('f') or e.get('d')): out.append({**e, 'd': int(e['d'], 16) if e.get('d') else None})
+            except FileNotFoundError: pass
+            except (OSError, ValueError, TypeError) as x: logging.warning(f"   🖼️ {p} cannot be read ({type(x).__name__}: {x}) - its refused covers are not known in this run")
+        _REFUSED['d'] = out
+    return _REFUSED['d']
+
+
+def refused(data, books):
+    """The picture is on the list, for one of these books (scopes) or everywhere -> its code or None."""
+    f, h = md5(data), None
+    for e in refused_list():
+        if e.get('b') and e['b'] not in books: continue
+        if e.get('f') == f: return e['c']
+        if e['d'] is None or not e.get('n'): continue
+        h = h or (E.dhash763(data) if E else None, (E.image_size742(data) or (0, 0))[1] if E else 0)
+        if h[0] is None or bin(h[0] ^ e['d']).count('1') > e['n']: continue
+        if e['c'] in SAME_DESIGN and h[1] > 1.15 * (e.get('h') or 0): continue  # a clearly larger picture of the same design
+        return e['c']
+    return None
+
+
+# ---- the works of the authors, the kept letterings
+STORE = 'cover_text.json'
+RULES = 1  # a new number: every kept lettering is judged once more (nothing is read again)
+_S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
+
+
+def _person(n):
+    n = str(n or ''); n = ' '.join(reversed(n.split(', ', 1))) if ', ' in n else n
+    w = fold(re.sub(r'(?<=\w)\.(?=\w)', '. ', n)).split(); return (w[-1], w[0][0]) if w else None
+
+
+def store():
+    if _S['d'] is None:
+        d = A.rw_json(os.path.join(A.SCRIPT_DIR, STORE)) if A else None
+        _S['d'] = d if isinstance(d, dict) and isinstance(d.get('x'), dict) and isinstance(d.get('i'), dict) else {'x': {}, 'i': {}}
+        for h, e in list(_S['d']['x'].items()):  # a lettering is kept as one string: the file has a line per picture, not twenty per word
+            try: e['x'] = json.loads(e['x']) if isinstance(e['x'], str) else e['x']
+            except (TypeError, KeyError, ValueError): _S['d']['x'].pop(h)  # read again
+    return _S['d']
+
+
+def save(dry=False):
+    """What this process has read and judged goes onto the file as it is now: another run or the web UI may have written meanwhile."""
+    if not _S['new'] or dry or not A or A.DRY_RUN: return
+    p = os.path.join(A.SCRIPT_DIR, STORE); d = A.rw_json(p); d = d if isinstance(d, dict) else {}; gone, seen, s = _S['gone'], _S['seen'], store()
+    x = {h: e for h, e in (d.get('x') if isinstance(d.get('x'), dict) else {}).items() if h not in s['x'] and h not in gone}
+    x.update({h: {**e, 'x': json.dumps(e['x'], ensure_ascii=False, separators=(',', ':'))} for h, e in s['x'].items()})
+    i = {k: v for k, v in (d.get('i') if isinstance(d.get('i'), dict) else {}).items() if k not in gone}
+    i = {**s['i'], **i, **{k: s['i'][k] for k in seen if k in s['i']}}
+    A.rw_json(p, {'x': x, 'i': i, **({'n': s['n']} if s.get('n') else {})}); _S['new'] = 0
+
+
+def begin(mod, em, rows=()):
+    """Before a step that looks at covers. rows: [(library, item)] of every library: the authors' works."""
+    global A, E
+    A, E = mod, em
+    if rows:
+        w, mine = {}, {}
+        def add(authors, title, hid, own=False):
+            t = re.sub(r'\s*[(\[].*?[)\]]', '', str(title or '')).strip()
+            if own and t: mine.setdefault(t, set()).add(hid)
+            for a in authors:
+                if t and (p := _person(a)): w.setdefault(p, {}).setdefault(t, set()).add(hid)
+        for l, i in rows:
+            m = (i.get('media') or {}).get('metadata') or {}; add(E.author_list732(m.get('authorName')), m.get('title'), str((A.HC_CACHE.get(f"{l}_{i.get('id')}") or {}).get('id') or ''), own=True)
+        try:  # titles Hardcover has answered for other books of these authors (F871)
+            import zlib
+            if not E._KEEP855['path']: E.open_answers855()
+            for k, (_, v) in (E.answers1044() if E._KEEP855['path'] else {}).items():
+                if k.startswith('aut871:') and (b := json.loads(zlib.decompress(v)).get('b')): add(b[1], b[0], k.rsplit(':', 1)[1])
+        except Exception as e: logging.info(f"   🖼️ Titles of other works: Hardcover's kept answers could not be read ({type(e).__name__}: {e})")
+        _S['works'], _S['own'] = w, mine
+        live = {i.get('id') for _, i in rows}; gone = [k for k in store()['i'] if k not in live]
+        if len(gone) <= max(20, len(store()['i']) // 50):  # books that are gone; many at once = a library did not answer or was not asked: they would all be looked at again
+            for k in gone: store()['i'].pop(k); _S['gone'].add(k)
+
+
+def works(authors, hid, title=''):
+    """The titles of the authors' other works: neither the same Hardcover book nor the same title."""
+    t0 = fold(title); w = [_S['works'].get(p, {}) for p in dict.fromkeys(_person(a) for a in authors or [])]
+    ids = {str(hid or '')} | {x for d in w for t, h in d.items() if fold(t) == t0 for x in h}; ids.discard('')
+    return [t for d in w for t, h in d.items() if fold(t) != t0 and not ids & h]
+
+
+def certain(authors, hid, title):
+    """works(), but only what stands in the library as a book of its own with another Hardcover id. For titles that contain ours: 'Return of the Thief' is a second work,
+    'Tom Clancy Power and Empire' or 'Humble Pi: A Comedy of Maths Errors' only a longer name of the same one."""
+    if not str(hid or '') and not any(fold(t) == fold(title) and h - {''} for a in authors or [] for t, h in _S['works'].get(_person(a), {}).items()): return set()
+    return {t for t in works(authors, hid, title) if _S['own'].get(t, set()) - {''}}
+
+
+def another_work(name, title, authors, hid, series=()):
+    """F1181: a shop's or an edition's title is that of another work: 'Return of the Thief' for 'The Thief', 'The Remaining: Aftermath' for 'The Remaining'."""
+    n = fold(re.sub(r'\s*[(\[].*?[)\]]', '', str(name or ''))); own = fold(title)
+    if not n or n == own: return None
+    tail = fold(str(name).split(':', 1)[1]) if ':' in str(name) else ''; sure = certain(authors, hid, title)
+    for w in works(authors, hid, title):
+        f = fold(w)
+        if f' {own} ' in f' {f} ' and w not in sure: continue  # a longer name of the same work
+        if len(f) >= 4 and f not in own and (f == n or tail and (f == tail or fold(w.split(':', 1)[-1]) == tail)): return w
+    return None
+
+
+# ---- F1180: one picture
+def lettering(data, im=None):
+    """{'x': lettering, 'm': pirate mark, 'p': drawn by a program} of a picture, read once. None when it cannot be read here."""
+    h = md5(data); s = store()['x']; day = int(time.time() // 86400)
+    if h in s and not (s[h].get('c') and day - s[h]['c'] >= 30): s[h]['t'] = day; return s[h]
+    if im is None and E._img750(data) is None: return None
+    r = examine(data, im)
+    if r is None:
+        if not _S['said']: _S['said'] = True; logging.info(f"   🖼️ The lettering of the covers is not read: {_READER['off'] or _ENGINE.get('why')}")
+        return None
+    r['t'] = day
+    if r.get('c'): r['c'] = day
+    s[h] = r; _S['new'] += 1; _S['read'] += 1
+    return r
+
+
+def book_of(m, hid, audio):
+    """The book as the judge wants it, from ABS' metadata (listing or full)."""
+    au = [a.get('name') for a in m['authors'] if a.get('name')] if isinstance(m.get('authors'), list) else E.author_list732(m.get('authorName'))
+    if isinstance(m.get('series'), list): se = [(x.get('name') or '', x.get('sequence')) for x in m['series']]
+    else: se = A.split_series_name(m.get('seriesName') or '', None) if m.get('seriesName') else []
+    na = m['narrators'] if isinstance(m.get('narrators'), list) else [n for n in re.split(r'\s*,\s*', str(m.get('narratorName') or '')) if n]
+    return {'t': str(m.get('title') or ''), 'sub': m.get('subtitle'), 'a': au, 's': [(n, q) for n, q in se], 'n': na, 'lang': E.lang_of(m.get('language')), 'pub': m.get('publisher'), 'hid': str(hid or ''), 'audio': audio}
+
+
+CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK'}
+
+
+def verdict(data, b, im=None):
+    """-> (code of ebook_cover_check.json, what tells it) or None: nothing speaks against the picture on this book."""
+    if (c := refused(data, {own := scope(b['t'], b['a'], b['lang'])})) and not (c == 'AUDIO' and b['audio']):
+        # only alike, and our title stands on it: the right volume in the design of the series, the English edition with the foreign one's picture. The lettering decides below
+        if c not in ('WRONG', 'LANGUAGE') or any(e.get('f') == md5(data) and e.get('b') in (None, own) for e in refused_list()) or not titled(lettering(data, im), b): return c, LISTED
+    r = lettering(data, im)
+    if not r: return None
+    if r.get('p'): return 'DEFAULT', 'drawn by a program'
+    foreign_ = [e.get('title') or '' for e in ((getattr(E, '_EDS766', {}).get(int(b['hid'])) or {}).get('editions') or []) if isinstance(e, dict) and (l := E.lang_of((e.get('language') or {}).get('language'))) and l != b['lang']] if b.get('hid') else []
+    v = judge(r['x'], {**b, 'sure': certain(b['a'], b['hid'], b['t'])}, works(b['a'], b['hid'], b['t']), foreign_)
+    if v and v[0] == 'page' and b['audio']: v = None
+    if v: return CODE[v[0]], f'{v[0]}: {v[1]}'
+    return ('MARK', "a pirate site's mark") if r.get('m') and not b['audio'] else None
+
+
+SURE_BITS = 10
+
+
+def confirmed(data, m):
+    """This very picture (any size) stands on the list of refused covers as another book's, for this book: somebody looked at it. Only then a cover is taken off without a better one; what
+    the lettering tells only starts the search - a right cover judged wrong would leave the book without a picture."""
+    _bind(); b = book_of(m, '', False); own = scope(b['t'], b['a'], b['lang']); f, h = md5(data), None
+    for e in refused_list():
+        if e['c'] != 'WRONG' or e.get('b') != own: continue
+        if e.get('f') == f: return True
+        if e['d'] is not None and (h := h or E.dhash763(data)) is not None and bin(h ^ e['d']).count('1') <= SURE_BITS and not titled(lettering(data), b): return True
+    return False
+
+
+def shows(data, m):
+    """The title of the book can be read on the picture: all its longer words, letter for letter or nearly."""
+    _bind(); return titled(lettering(data), book_of(m, '', False))
+
+
+def titled(r, b):
+    w = [x for x in content(b['t']) if len(x) >= 3 or x.isdigit()]
+    return bool(r and w) and (T := Text(r['x'], b['a'])) is not None and all(T.near(x) >= 0.8 for x in w)
+
+
+def gate(m, hid, bad, audio=False, strict=True):
+    """F1181: bad(picture) of a search, and the picture's lettering must fit the book. strict: lettering that is read well and has nothing of the title is no proof of
+    another book, but such an offer is not taken either."""
+    _bind(); b = book_of(m, hid, audio)
+    def no(data):
+        if bad(data): return True
+        try:
+            v = verdict(data, b)
+            if v: logging.info(f"   🖼️ '{b['t']}': a cover offered is not taken ({v[1]})"); return True
+            r = lettering(data) if strict else None
+            if r and nameless(r['x'], b): logging.info(f"   🖼️ '{b['t']}': a cover offered is not taken (the title is not on it)"); return True
+        except Exception as e: logging.warning(f"   🖼️ '{b['t']}': a cover offered could not be judged ({type(e).__name__}: {e})")
+        return False
+    return no
+
+
+# ---- F1180: the stock and the new books
+SECONDS = 25  # per run and kind of library
+UNREAD = '|unread'
+
+
+def look(rows, listed, state=None, audio=False, dry=False, only=(), skip=lambda k, i: False, seconds=None):
+    """The covers that have not been judged yet (new book, new picture, new rules), the likely ones first. A bad one goes on the list -> {key: entry}. listed: the list (is changed)."""
+    t0, s, out, n, now = time.monotonic(), store(), {}, 0, int(time.time()); limit = SECONDS if seconds is None else seconds; ls_ = _list_sig()
+    sig = lambda i: f"{i.get('updatedAt')}|{(i.get('media') or {}).get('coverPath')}|{RULES}|{ls_}"
+    books = {e['b'] for e in refused_list() if e.get('b')}
+    def first(x):
+        m = (x[1].get('media') or {}).get('metadata') or {}
+        return scope(m.get('title'), E.author_list732(m.get('authorName')), E.lang_of(m.get('language'))) not in books, bool(s['i'].get(x[1]['id'])), -float(x[1].get('addedAt') or 0)
+    todo = [x for x in rows if x[1].get('id') and not x[1].get('isMissing') and E.shown_cover857(x[1].get('media')) and (s['i'].get(x[1]['id']) or [''])[0] != sig(x[1]) and not skip(*x)]
+    if any((s['i'].get(x[1]['id']) or [''])[0] == sig(x[1]) + UNREAD for x in todo) and not able(): todo = [x for x in todo if (s['i'].get(x[1]['id']) or [''])[0] != sig(x[1]) + UNREAD]  # looked at without the reader: again when there is one
+    writes = None
+    for lid, it in sorted(todo, key=first):
+        if time.monotonic() - t0 > limit: break
+        if {'lock_all', 'lock_cover'} & __import__('abs_series').expand_locks(A.item_tags(it)): continue
+        key = f"{lid}_{it['id']}"
+        try: data = E._abs_cover763(it['id'])
+        except Exception: continue
+        if not data: continue
+        n += 1; v = one(key, it, data, listed, audio, state); known = md5(data) in s['x']
+        if v:
+            if writes is None: writes = E.cover_writes853()
+            if it['id'] in writes[1] or it['id'] in writes[2] or A.cover_undone(key): v = None  # you undid it or chose it yourself
+        if v: out[key] = v; listed[key] = v; logging.info(f"   🖼️ '{it['media']['metadata'].get('title')}': cover {v['code']} ({v['why']}) - a better one is searched")
+        s['i'][it['id']] = [sig(it) + ('' if known else UNREAD), md5(data)]; _S['new'] += 1; _S['seen'].add(it['id'])
+    if not only and len(rows) > 50:  # what is gone, and letterings nobody has asked for in 60 days
+        for k in [k for k, e in s['x'].items() if now // 86400 - (e.get('t') or 0) > 60 and k not in {v[1] for v in s['i'].values()}]: s['x'].pop(k); _S['gone'].add(k); _S['new'] += 1
+    if n: logging.info(f"   🖼️ Lettering on the covers: {n} looked at, {_S['read']} read, {len(out)} bad, {len(todo) - n} more wait ({time.monotonic() - t0:.0f} s)")
+    _S['read'] = 0; save(dry)
+    return out
+
+
+def _list_sig(): return hashlib.md5(json.dumps([[e.get('f'), e.get('c'), e.get('b')] for e in refused_list()]).encode()).hexdigest()[:6]
+
+
+def one(key, it, data, listed, audio, state=None):
+    """The entry for the list, or None: nothing wrong, or it stands there already."""
+    ent = listed.get(key)
+    if ent and not ent.get('by'): return None  # somebody's own entry
+    v = verdict(data, book_of(it['media']['metadata'], (A.HC_CACHE.get(key) or {}).get('id'), audio))
+    if not v or v[0] == 'AUDIO' and audio: return None
+    if len(((state or {}).get(it['id']) or {}).get('cv') or ()) > 2 and (v[0] == 'AUDIO' or v[1] != LISTED): return None  # a stopgap of the tool's own, searched again anyway (F765): the audiobook's artwork, the volume a story stands in (F1174: 'Four Past Midnight' on 'The Library Policeman' - judged 'other book', it was taken off and set again)
+    if ent and ent.get('h') == md5(data): return None
+    return {'code': v[0], 'why': v[1], 'by': 'F1180', 'h': md5(data), 'ts': time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime())}
+
+
+def at_book(key, it, m, data, listed, new, state=None):
+    """In the search for one e-book: its entry of the list as it is now (m: the metadata of today). A new book is judged here, an entry about another picture is through."""
+    _bind(); ent = listed.get(key)
+    if answered(ent, data): listed.pop(key); ent = None
+    if data and (new or ent and ent.get('by')) and not ent:
+        try: ent = one(key, {**it, 'media': {**it['media'], 'metadata': m}}, data, listed, False, state)
+        except Exception as e: logging.warning(f"   🖼️ '{m.get('title')}': the cover could not be judged ({type(e).__name__}: {e})")
+        if ent: listed[key] = ent; logging.info(f"   🖼️ '{m.get('title')}': cover {ent['code']} ({ent['why']})")
+    return ent
+
+
+def answered(ent, data):
+    """An entry of this file is about ONE picture: another one stands there now."""
+    return bool(ent and ent.get('by') == 'F1180' and ent.get('h') and data and md5(data) != ent['h'] and not ent.get('was'))
+
+
+# ---- how many of them are searched
+PER_RUN, PER_DAY = 8, 36  # e-books of this list per full run / per day: each may ask Hardcover's editions once, Apple Books once and Amazon's pictures up to four times (~8 s)
+
+
+def portion(due):
+    """due: [key] of e-books whose entry this file made and whose search is due. -> those that wait for a later run."""
+    s = store(); day = time.strftime('%Y-%m-%d'); n = (s.get('n') or [day, 0]); n = n[1] if n[0] == day else 0
+    take = max(0, min(PER_RUN, PER_DAY - n))
+    if due[:take]: s['n'] = [day, n + len(due[:take])]; _S['new'] += 1
+    return set(due[take:])
+
+
+if __name__ == '__main__' and '--reader' in sys.argv: serve()
