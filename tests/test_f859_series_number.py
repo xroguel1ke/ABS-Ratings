@@ -71,10 +71,10 @@ def test_pass(monkeypatch):
     books = {'dead': ('Dead', 'S0', None, []), 'ok': b('Good', 'S1'), 'lock': b('Locked', 'S2', ['lock_series']), 'man': b('Mine', 'S3'), 'box': b('All: Books 1-3', 'S4'),
              'other': b('Emma', 'S5'), 'par': b('Threshing Day (Wing and Claw Collection)', 'S6'), 'held': ('X / Y / Z', 'S7 #1', [('S7', '1')], []), 'late': b('Late', 'S7')}
     res = {'dead': c('Dead', 'S0 #1'), 'ok': c('Good', 'S1 #1'), 'lock': c('Locked', 'S2 #1'), 'man': c('Mine', 'S3 #1'), 'box': c('All', 'S4 #1'), 'other': c('Emma', 'S5 #2', 'Pride and Prejudice'),
-           'par': c('Threshing Day', 'S6 #3.5'), 'late': c('Late', 'S7 #1')}
+           'par': c('Threshing Day', 'S6 #3'), 'late': c('Late', 'S7 #1')}
     its, out = _stock(monkeypatch, books, res, {'L_man': {'series': 1}}); st = {}
     E.number_pass859('L', its, False, st)
-    assert out == [('ok', [('S1', '1')]), ('par', [('S6', '3.5')])] and st == {'numbers859': 2}
+    assert out == [('ok', [('S1', '1')]), ('par', [('S6', '3')])] and st == {'numbers859': 2}
 
 
 def test_fixed_pass860(monkeypatch):

@@ -42,13 +42,13 @@ def _full(monkeypatch, items):
 def test_bulk_and_numbers(monkeypatch, tmp_path):
     T, N, P = {1: 'The Fold', 2: 'Lone', 3: 'Third', 5: 'Six', 6: 'Seven'}, {1: 'Threshold', 2: 'Sun Eater', 3: 'Alpha', 5: 'Beta', 6: 'Gamma'}, {1: 2, 2: 4.5, 3: 9, 5: 3.0, 6: 4}
     x = _setup(monkeypatch, tmp_path, T, N, P, {f'L_{k}': {'id': i} for k, i in (('a', 1), ('b', 2), ('c', 3), ('d', 4), ('e', 4), ('f', 5), ('g', 6), ('h', 7))})
-    eb = [('L', md('a', 'The Fold', 'Threshold Universe')), ('L', md('b', 'Lone', '')), ('L', md('c', 'Third', 'Alpha #3')), ('L', md('d', 'Twin', '')), ('L', md('e', 'Moved', 'S #1', 'Shop Name of Moved')),
+    eb = [('L', md('a', 'The Fold', 'Threshold Series')), ('L', md('b', 'Lone', '')), ('L', md('c', 'Third', 'Alpha #3')), ('L', md('d', 'Twin', '')), ('L', md('e', 'Moved', 'S #1', 'Shop Name of Moved')),
           ('L', md('f', 'Six', 'Beta')), ('L', md('g', 'Seven', 'Gamma', 'Gamma/05 - Seven')), ('L', md('h', 'Unknown', ''))]
     au = [('AU', {**md('z', 'Twin', ''), 'path': '/data/media/books/audiobooks/X/Twin {N}'}), ('AU', {**md('y', 'Moved', 'S #1'), 'path': '/data/media/books/audiobooks/X/S/01 - Moved {N}'}),
           ('AU', {**md('v', 'Another Beta', 'Beta #3'), 'path': '/data/media/books/audiobooks/X/Beta/03 - Another Beta {N}'})]
     _full(monkeypatch, eb); E.ebook_numbers863(eb, au, False, {})
     assert x.asked == [[1, 2, 3, 5, 6, 7]]                       # one request; not the e-books with an audiobook, also in another folder ('Moved')
-    assert x.w == [('a', [{'name': 'Threshold Universe', 'sequence': '2'}])]  # 'Six': an audiobook holds Beta #3; 'Seven': its folder says 5
+    assert x.w == [('a', [{'name': 'Threshold Series', 'sequence': '2'}])]  # 'Six': an audiobook holds Beta #3; 'Seven': its folder says 5
     assert [y['item'] for y in json.load(open(x.file))] == ['b', 'c', 'f', 'g'] and json.load(open(x.file))[0]['hardcover'] == 'Sun Eater #4.5'
     eb.append(('L', md('n', 'New', ''))); A.HC_CACHE['L_n'] = {'id': 9}; x.asked.clear(); E.ebook_numbers863(eb, au, False, {}); assert x.asked == [[9]]  # only the new one
 

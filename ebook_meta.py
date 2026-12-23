@@ -155,7 +155,21 @@ def own_names869(lid, series):
     return list(out.items())
 
 
-def ebook_updates(eb, ab, akey, journal, lid=None):
+def kept_numbers914(se, eb_series, item):
+    """F914 ('Starfighters of Adumar' X-Wing #9, 'The Future of Geography' Politics of Place #5, 2026-12-23): an audiobook that has just arrived often has its series
+    without the number, which the library step adds a run later - the e-book's right number was thrown away meanwhile. For two days after the import the e-book keeps
+    its number in the same series; an umbrella series stays without one, and an older audiobook without a number decides as before.
+    The same name, or same_series859 when only one series on each side can be meant: 'Riyria Universe' never gets the number of 'The Riyria Chronicles'."""
+    if time.time() - float((item or {}).get('addedAt') or 0) / 1000 > 2 * 86400: return se
+    Q = __import__('abs_series'); have = {fold(s['name']): s for s in eb_series or [] if s.get('name') and s.get('sequence')}; taken = {fold(s['name']) for s in se}
+    def number(n):
+        if fold(n) in have: return have[fold(n)]['sequence']
+        c_ = [x for k_, x in have.items() if k_ not in taken and same_series859(x['name'], n)]
+        return c_[0]['sequence'] if len(c_) == 1 and sum(same_series859(c_[0]['name'], s['name']) for s in se) == 1 else None
+    return [dict(s, sequence=number(s['name'])) if not s.get('sequence') and not Q.umbrella_series692(s['name']) else s for s in se]
+
+
+def ebook_updates(eb, ab, akey, journal, lid=None, item=None):
     """The fields the e-book takes from its twin (only real changes). -> (updates, notes). lid: the e-book's library (F869)."""
     up, notes = {}, []
     if ab.get('title') and ab['title'] != eb.get('title'): up['title'] = ab['title']
@@ -168,6 +182,7 @@ def ebook_updates(eb, ab, akey, journal, lid=None):
     se = [{'name': ebook_series_name748(s['name']), 'sequence': s.get('sequence')} for s in ab.get('series') or [] if s.get('name')]
     # F869 ('Dark Imperium - Warhammer 40,000' / 'Dark Imperium: Warhammer 40,000', written to and fro in every run): the merge's own name for it stays
     if lid: se = [{'name': n, 'sequence': q} for n, q in own_names869(lid, [(s['name'], s.get('sequence')) for s in se])]
+    se = kept_numbers914(se, eb.get('series'), item)
     if se and [(s['name'], str(s['sequence'] or '')) for s in se] != [(s.get('name'), str(s.get('sequence') or '')) for s in eb.get('series') or []] \
             and (s842_ := __import__('abs_series').series_order842(se, eb.get('series') or [])) is not None:  # F842: another order alone is no change
         up['series'] = s842_
@@ -1047,7 +1062,7 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
         logging.info(f"   📕 '{em.get('title')}': audiobook '{am.get('title')}' is not the same book ({why}) - nothing taken")
         review758(f"{lid}_{it['id']}", 'twin', f"the audiobook '{am.get('title')}' (same folder / title) is not the same book: {why}", em.get('title')); return False
     review758(f"{lid}_{it['id']}", 'twin', None)
-    up, notes = ebook_updates(em, am, akey, journal, lid)
+    up, notes = ebook_updates(em, am, akey, journal, lid, abf)
     # F846: the genres as abs_update will write them - a twin without 'LitRPG' (locked) was reported as a change in every run
     if up.get('genres') and A.litrpg846(f"{lid}_{it['id']}", up['genres'], em.get('title'), em.get('subtitle')) == list(em.get('genres') or []): up.pop('genres')
     if lang761_: up['language'] = lang761_
@@ -3950,25 +3965,58 @@ def same_series859(a, b):
     """The source's series a is the library's b - stricter than series_key732, whose generic words hide real differences: 'Riyria Universe' is not 'The
     Riyria Chronicles', 'Pern Novels' not '[publication order]', 'Discworld' not 'Discworld (Witches)'. A bare name matches ('Threshold' = 'Threshold Universe')."""
     a, b = (A.RE_LANG_TAG723.sub('', str(x or '')).strip() for x in (a, b))
+    fr = __import__('abs_series').franchise_series692; fa, fb = fr(a), fr(b)
+    if fa and fb and fa[0] == fb[0] == 'sub' and fa[2].lower() == fb[2].lower(): return not any(re.search(r'(?i)\bcanon\b', x) and re.search(r'(?i)\blegends\b', y) for x, y in ((a, b), (b, a)))  # F915: Hardcover's 'Star Wars: X-Wing' = the library's 'Star Wars Legends: X-Wing'
     if not series_key732(a) or series_key732(a) != series_key732(b): return False
     if fold(a) == fold(b): return True
     if any(RE_ORDER818.search(x) or re.search(r'[(\[]', x) for x in (a, b)): return False
     return any(not RE_SERIES_WORDS732.search(re.sub(r'\b(?:of|and)\b', ' ', fold(x))) for x in (a, b))
 
 
-def number_plan859(rows):
+RE_VOL915 = re.compile(r'(?i)(?:\b(?:book|volume|vol|part|episode|band|buch|teil|folge)\b\.?\s*|#\s*)(\d{1,3}(?:\.\d+)?)(?![\d.,]*\d)|(?<=\s)(\d{1,3})\s*$')
+
+
+def same_counting915(a, b):
+    """same_series859 for a NUMBER of Hardcover: 'Universe' in only one of the names is another counting ('Jack Ryan' #20 is 'Jack Ryan Universe' #29)."""
+    u_ = lambda x: bool(re.search(r'(?i)\buniverse\b', str(x)))
+    return u_(a) == u_(b) and same_series859(a, b)
+
+
+def left_alone915(key):
+    """You decided this book's series last (web page, review list, by hand) and left it without a number."""
+    return str((A.journal_last(key, 'series') or {}).get('source') or '').removeprefix('applied:').startswith(('manual', 'review', 'series_page', 'book_page'))
+
+
+def number_doubt915(name, number, title, subtitle, folder, hc_title, hc_series='', audible=(), seen=0):
+    """F915, one judgement for the book step (hc_number915) and number_pass859 - the second set a run later what the first had refused: does something speak
+    against Hardcover's number of this series? Another number in the title, the subtitle or the folder; one between two volumes the folder does not name; another number at
+    Audible; a trilogy's volume 4. And while no other volume shows that Hardcover counts like the library (seen): a part of a split volume ('Die Furcht des
+    Weisen 1'), another order ('Pern (Chronological Order)'), another title (a translation), a book named like its series ('Four Past Midnight' = #1-4)."""
+    nums = lambda t: {num(a or b) for a, b in RE_VOL915.findall(str(t or ''))}; bare = lambda t: fold(re.sub(r'(?i)^the\s+', '', str(t or '')))
+    if (nums(title) | nums(subtitle)) - {number} or folder != number and (folder is not None or '.' in number): return True  # between two volumes every source counts its own way (55 of 63 right)
+    if any(str(q or '').strip() and num(q) != number and (series_key732(a) == series_key732(name) or same_series859(a, name)) for a, q in audible): return True
+    if (z := next((v for w, v in SIZE905.items() if re.search(rf'(?i)\b{w}$', name)), 0)) and float(number) > z: return True
+    split = nums(title) - {num(x) for x in re.findall(r'\d+(?:\.\d+)?', str(hc_title or ''))}
+    return not seen and bool(split or RE_ORDER818.search(str(hc_series or '')) or A.title_similarity(title, str(hc_title or '')) < 0.6 or bare(title) == bare(name))
+
+
+def number_plan859(rows, doubt=None):
     """F859 (user 2026-12-22 'series are very important to me', audiobooks too): a book stands in its series without a number and a source knows it ('The
     Goblin Emperor' = The Chronicles of Osreth #1). rows [(id, [(series, number)], Audible's series, Hardcover's series, (folder number, folder series) or None)] of one library
     -> {id: new series list}. The source must name the SAME series (same_series859; or the series AND number of the chain's folder: 'The Midnight World/02 - ...'),
     Audible and Hardcover must not contradict each other, no other book may hold the number, and where the series' other books are numbered in both places
-    the source must count like the library does. Umbrella series and collections most of whose books have no number stay unnumbered; 0 and ranges are no proof."""
-    Q = __import__('abs_series'); used, clash, out = {}, set(), {}
+    the source must count like the library does. Umbrella series and collections most of whose books have no number stay unnumbered; 0 and ranges are no proof.
+    doubt(id, series, number, folder's number, seen) (F915): asked for a number that only Hardcover names."""
+    Q = __import__('abs_series'); used, clash, out, seen = {}, set(), {}, {}
     for i_, ser, au, hc, fo in rows:
         for n, q in ser:
             k_ = series_key732(n)
             if num(q): used.setdefault(k_, {}).setdefault(num(q), set()).add(i_)
             for src in (au, hc):
-                if num(q) and any(series_key732(a) == k_ and b and b != num(q) for a, b in src) and not any(series_key732(a) == k_ and b == num(q) for a, b in src): clash.add(k_)
+                if not num(q) or not any(b for _, b in src): continue
+                c_ = {b for a, b in src if b and (series_key732(a) == k_ or same_series859(a, n))}  # F915 review: 'Star Wars: X-Wing' counts for 'Star Wars Legends: X-Wing' here too
+                if c_ and num(q) not in c_: clash.add(k_)
+                if c_ and src is hc: seen.setdefault(k_, set()).add(i_)
     for i_, ser, au, hc, fo in rows:
         new = list(ser)
         for x, (n, q) in enumerate(ser):
@@ -3976,10 +4024,12 @@ def number_plan859(rows):
             if num(q) or not k_ or k_ in clash or Q.umbrella_series692(n): continue
             oth_ = [bool(num(b)) for j_, s2_, *_ in rows if j_ != i_ for a, b in s2_ if series_key732(a) == k_]
             if len(oth_) >= 2 and 2 * sum(oth_) < len(oth_): continue  # a collection without an order ('The Cosmere'): its few numbers mean nothing
-            c_ = {b for a, b in [*au, *hc] if b and same_series859(a, n)}
+            c_ = {b for a, b in [*au, *hc] if b and same_series859(a, n)}; by_folder = not c_
             if not c_ and fo and fo[0] and len(ser) == 1 and any(b == fo[0] and same_series859(a, fo[1]) for a, b in [*au, *hc]) and not used.get(series_key732(fo[1]), {}).get(fo[0]): c_ = {fo[0]}
             if len(c_) != 1: continue
             b = c_.pop()
+            if doubt and not any(a_ == b and same_series859(n_, n) for n_, a_ in au) and not by_folder:  # F915: Hardcover alone
+                if not any(b_ == b and same_counting915(a_, n) for a_, b_ in hc) or doubt(i_, n, b, fo[0] if fo and not any(num(q_) == fo[0] for _, q_ in ser) else None, len(seen.get(k_, set()) - {i_})): continue
             if fo and fo[0] and fo[0] != b and fold(fo[1]) == fold(n): continue  # the folder of this series says another number: polish736 / fill_folder_numbers would write that one back
             if re.fullmatch(r'\d+(?:\.\d+)?', b) and float(b) > 0 and not used.get(k_, {}).get(b): new[x] = (n, b); used.setdefault(k_, {}).setdefault(b, set()).add(i_)
         if new != list(ser): out[i_] = new
@@ -4706,7 +4756,7 @@ def year_pair_plan892(rows, ev):
         if hy and c[hy] and (wiki or c[hy] >= 2 and last == ('book_year', hy) and ok(hy, ey)): out[e[0]] = (hy, 'Wikidata' if wiki else 'book search and Hardcover')
         elif hy and not ey and first == hy and ok(hy, ''): out[e[0]] = (hy, "Hardcover's first year")
         elif ey and not hy and first == ey and ok(ey, ''): out[h[0]] = (ey, "Hardcover's first year")
-        elif hy and ey and str(aud) == hy and last[0] not in ('year_wikidata', 'book_year') and hy not in kn[0] and ey < hy and first == ey and ok(ey, hy) and (c[hy] < 2 or int(hy) - int(ey) > 1) and (any(re.fullmatch(r'\d+(?:\.\d+)?', str(q or '')) for _, q in h[5]) or int(hy) - int(ey) >= 10 and c[ey] >= 5): out[h[0]] = (ey, "was Audible's release year")
+        elif hy and ey and str(aud) == hy and last[0] not in ('year_wikidata', 'book_year') and last != ('year_pair877', hy) and hy not in kn[0] and ey < hy and first == ey and ok(ey, hy) and (c[hy] < 2 or int(hy) - int(ey) > 1) and (any(re.fullmatch(r'\d+(?:\.\d+)?', str(q or '')) for _, q in h[5]) or int(hy) - int(ey) >= 10 and c[ey] >= 5): out[h[0]] = (ey, "was Audible's release year")
     return out
 
 
@@ -4740,7 +4790,8 @@ def year_pair_plan912(rows, ev):
             # ('year_pair877', ey): this rule's own year, turned back by a rescan of ABS
             if str(aud) == hy and int(hy) - int(ey) <= 3 and (lh[0] in ('', 'audible_meta') or lh == ('year_pair877', ey)) and not (known | hc | set(c)) - {ey} and (le[0] == '' or le == ('year_hc767', ey)): out[h[0]] = (ey, "the audiobook had the recording's year")
         elif le[0] == '' and not c[ey] and ey not in known | hc and not known - {hy} and not any(n > 2 * c[hy] for y, n in c.items() if y != hy and n > 1):
-            if lh == ('year_wikidata', hy) or lh == ('year_hc_ol', hy) or lh == ('book_year', hy) and c[hy] >= 2 and min(c) == hy or hy in known and c[hy]: out[e[0]] = (hy, "the e-book had its file's year")
+            if lh == ('year_wikidata', hy) or lh == ('year_hc_ol', hy) or lh == ('book_year', hy) and c[hy] >= 2 and min(c) == hy or hy in known and c[hy] or lh == ('year_pair877', hy) and c[hy] >= 5 and c[hy] == max(c.values()):  # F916: 'Käpt'n Blaubär' 1999, the e-book's file 2015
+                out[e[0]] = (hy, "the e-book had its file's year")
     return out
 
 
@@ -4748,17 +4799,43 @@ def early_entry898(rows, ev):
     """F898 (300 books read 2026-12-22): Hardcover's year is its earliest edition, often one advance entry a year too early ('City of Miracles' 2016: 1 edition, 2017: 9;
     'The Winter of the Witch' 2018: 1, 2019: 20). An e-book's year that stands on at most two such entries, with five times as many (five or more) in the very next
     year -> that year. Not when another witness has the present one: the audiobook ('The Lords of the North' 2006, British first), Wikidata, Open Library, or a year not
-    from Hardcover (none of our writes: the file's own, 'The Mad Ship' 1998). -> {key: (year, why)}"""
+    from Hardcover (none of our writes: the file's own, 'The Mad Ship' 1998). -> {key: (year, why)}
+    F916 (measured 2026-12-23 against 208 books Wikidata knows: 196 right with the later year, 6 with the lone early one): audiobooks too, when their year is Hardcover's
+    first one ('book_year': 'War Storm' 2017: 1, 2018: 23; 'The Hod King' 2018: 1, 2019: 9) - one lone entry against eight or more, or against five and Open Library's
+    year, then up to three years later ('Timeless' 2015: 1, 2018: 6).
+    Review: the editions of one book (same title and surname, or same folder: r[6]) are decided together. One that keeps the early year is a witness for all of them ('The Lords
+    of the North' 2006), also an e-book's file or a year of yours; a copy of the audiobook's year goes with it. What Wikidata, Open Library or Audible said about one counts for
+    all: a recording is not older than its book. ev's optional fifth value {'wd': Wikidata was asked, 'trl': has a translator (the lone entry may be the original), 'own': locked,
+    yours or the original's, 'no': years you undid}. A year of this rule that a rescan of ABS turned back is set again."""
     from collections import Counter
-    out, aud = {}, {}
+    grp, evs, cand, copy_ = {}, {}, {}, set(); year = lambda r: str(r[4] or '')
+    ids = lambda r: [(fold(r[2]), surname(r[3]))] * bool(r[3] and fold(r[2])) + [('__folder__', f) for f in r[6:7] if f]
     for r in rows:
-        if r[1] and r[3]: aud.setdefault((fold(r[2]), surname(r[3])), set()).add(str(r[4] or ''))
-    for k, is_audio, t, a, y, _ in rows:
-        y = str(y or '')
-        if is_audio or not a or not re.fullmatch(r'\d{4}', y) or y in aud.get((fold(t), surname(a)), ()): continue
-        eds, kn, _, last = ev(k); c = Counter(str(e) for e in eds or ()); n = str(int(y) + 1)
-        if last != ('year_hc767', y) or int(n) > time.gmtime().tm_year or y in {str(x) for x in kn or () if x} or not 1 <= c[y] <= 2 or c[n] < max(5, 5 * c[y]) or min(c) < y: continue
-        out[k] = (n, f"{c[n]} of Hardcover's editions; {y} is an advance entry")
+        for i in ids(r): grp.setdefault(i, {})[r[0]] = r
+    mates = lambda r: {k: m for i in ids(r) for k, m in grp[i].items() if k != r[0]}
+    def get(k):
+        if k not in evs: e = ev(k); evs[k] = (*e[:4], e[4] if len(e) > 4 else {})
+        return evs[k]
+    for r in rows:
+        k, y = r[0], year(r)
+        if not r[3] or not re.fullmatch(r'\d{4}', y): continue
+        eds, _, _, last, x = get(k)
+        if x.get('own'): continue
+        if not r[1] and last in ((TWIN_SOURCE, y), ('year_pair877', y)): copy_.add(k); continue
+        if last[0] not in ('book_year' if r[1] else 'year_hc767', 'year_pair877') or last[0] != 'year_pair877' and last[1] != y: continue
+        c = Counter(str(e) for e in eds or ())
+        if not 1 <= c[y] <= 2 or min(c) < y: continue
+        ms = mates(r); all_ = [get(k), *(get(m) for m in ms)]; kn = [{str(v) for v in q if v} for q in zip(*((e[1] or ('', '')) for e in all_))]
+        n = str(int(y) + 1); ol = next(iter(kn[1])) if len(kn[1]) == 1 else ''
+        if re.fullmatch(r'\d{4}', ol) and int(y) < int(ol) <= int(y) + 3 and c[ol] == max(c.values()): n = ol
+        if (r[1] or int(n) - int(y) > 1) and (c[y] != 1 or c[n] < (5 if ol == n else 8)) or c[n] < max(5, 5 * c[y]): continue
+        if last[0] == 'year_pair877' and last[1] != n or n in x.get('no', ()) or int(n) > time.gmtime().tm_year or y in kn[0] | kn[1] or any(re.fullmatch(r'\d{4}', str(e[2] or '')) and str(e[2]) < n for e in all_): continue
+        if any(e[4].get('trl') for e in all_) or not (x.get('wd', True) or any(get(m)[4].get('wd', True) for m, q in ms.items() if A.name_key(q[3]) == A.name_key(r[3]))): continue
+        cand[k] = (n, f"{c[n]} of Hardcover's editions; {y} is an advance entry", y, ms)
+    while stay := [k for k, (n, _, y, ms) in cand.items() if any(year(m) == y and q not in copy_ and (q not in cand or cand[q][0] != n) for q, m in ms.items())]:
+        for k in stay: del cand[k]
+    out = {k: v[:2] for k, v in cand.items()}
+    for n, why, y, ms in cand.values(): out.update({q: (n, why) for q, m in ms.items() if q in copy_ and year(m) == y})
     return out
 
 
@@ -4767,18 +4844,22 @@ def year_pair_pass877(books, dry, st):
     for l_, it in books:
         m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it
         if A.is_light_novel(m.get('genres') or [], publisher=m.get('publisher')): continue  # the original's or the translation's year: F851
-        rows.append((k, bool((it.get('media') or {}).get('duration')), m.get('title'), (author_list732(m.get('authorName')) or [''])[0], m.get('publishedYear'), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_))))
+        rows.append((k, bool((it.get('media') or {}).get('duration')), m.get('title'), (author_list732(m.get('authorName')) or [''])[0], m.get('publishedYear'), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)), folder_key739(it.get('path'))))
     new = {k: e for k, e in kept.items() if k in by and str(by[k]['media']['metadata'].get('publishedYear')) == str(e.get('y'))}
     def ev892(k):
         c_, j_ = A.HC_CACHE.get(k) or {}, A.journal_last(k, 'publishedYear') or {}; v_ = [*(((A.RESULTS.get(k) or {}).get('compare') or {}).get('Jahr') or ()), '', ''][1]
         y_ = A.YS.vol840(A.YS.cached(k)); return c_.get('ey') or [], (A.YS.wd_year(y_.get('wd'))[0], (y_.get('ol') or {}).get('y')), v_, (str(j_.get('source') or ''), str(j_.get('new') or ''))
     plan, adv = year_pair_plan877(rows), {}; as_ = lambda p_: [(*r[:4], p_[r[0]][0], *r[5:]) if r[0] in p_ else r for r in rows]  # the rows as a plan leaves them: never both editions at once (they would swap)
+    locked_ = lambda i_: {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'} & Q.expand_locks({x.strip() for x in i_['media'].get('tags') or [] if isinstance(x, str)})
+    def ev898(k):  # the audiobook's own Hardcover answer has no edition years: those of another entry of the same book (eds840)
+        m_ = by[k]['media']['metadata']; _, *rest = ev892(k); y_ = str(m_.get('publishedYear') or ''); s_ = (A.SOURCE_STATE.get(k) or {}).get('aud') or {}
+        x_ = {'wd': A.YS.cached(k).get('wd') is not None, 'trl': any('translat' in str(a_).lower() for a_ in s_.get('authors_raw') or ())}
+        if rest[2][0] not in ('book_year', 'year_hc767', 'year_pair877', TWIN_SOURCE): return [], *rest, x_  # never moved: a witness only
+        e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
+        own_ = locked_(by[k]) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or A.user_year666(k, y_, False) or A.origin_year851(k, m_.get('title'), y_)
+        return e_.get('ey') or [], *rest, {**x_, 'trl': x_['trl'] or bool(e_.get('tr')), 'own': bool(own_), 'no': A._UNDONE_VAL.get((k, 'publishedYear'), ())}
     try:  # F898 before F892: else the audiobook took the advance entry's year in the same run. Only when Wikidata was asked ('The Lords of the North' never was: 2006 is right)
-        fy_ = {}
-        for it in by.values():
-            if (it.get('media') or {}).get('duration') and (f_ := folder_key739(it.get('path'))): fy_.setdefault(f_, set()).add(str(it['media']['metadata'].get('publishedYear') or ''))
-        yr_ = {r[0]: str(r[4] or '') for r in as_(plan)}
-        adv = {k: v for k, v in early_entry898(as_(plan), ev892).items() if k not in plan and A.YS.cached(k).get('wd') is not None and yr_[k] not in fy_.get(folder_key739(by[k].get('path')), ())}
+        adv = {k: v for k, v in early_entry898(as_(plan), ev898).items() if k not in plan}
     except Exception as e: logging.warning(f"   📅 Advance entries not checked ({type(e).__name__}: {e})")
     try: pair_ = year_pair_plan892(as_({**adv, **plan}), ev892)
     except Exception as e: pair_ = {}; logging.warning(f"   📅 Years of audiobook and e-book not compared ({type(e).__name__}: {e})")
@@ -4797,7 +4878,6 @@ def year_pair_pass877(books, dry, st):
     adv = {k: v for k, v in adv.items() if k not in pair_}; plan = {**adv, **pair_, **plan}
     for k, (y_, ne) in plan.items():
         if (dry or A.DRY_RUN) and (A.YEAR_PAIR877.get(k) or {}).get('y') == y_: new[k] = A.YEAR_PAIR877[k]; continue  # planned at the start of this run
-        locked_ = lambda i_: {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'} & Q.expand_locks({x.strip() for x in i_['media'].get('tags') or [] if isinstance(x, str)})
         if locked_(by[k]) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}): continue  # known from the listing: no request in every run
         try:
             f_ = full(by[k]['id']); em = f_['media']['metadata']; old = str(em.get('publishedYear') or '')
@@ -5199,7 +5279,7 @@ def _md863(m, lid):
 def number_pass859(lib, books, dry, st, hc=None, others=()):
     """-> ids written. hc (F863): {key: (Hardcover's title, series)} of e-books; others [(library, item)]: the audiobooks - their numbers are taken and show how
     the series is counted here, nothing is written to them."""
-    Q = __import__('abs_series'); rows, by, done = [], {}, set()
+    Q = __import__('abs_series'); rows, by, done, info = [], {}, set(), {}
     for l_, it in [*((lib, x) for x in books), *others]:
         m = (it.get('media') or {}).get('metadata') or {}; key = f"{l_}_{it['id']}"; t_ = str(m.get('title') or '')
         if not m.get('seriesName'): continue
@@ -5212,8 +5292,12 @@ def number_pass859(lib, books, dry, st, hc=None, others=()):
         src = [[] if box or tt[k] and core_title(tt[k]) != core_title(t_) and A.title_similarity(t_, tt[k]) < 0.6 else source_series859(v[k]) for k in (1, 2)]
         fp = str(it.get('path') or it.get('relPath') or '').rstrip('/').split('/')
         rows.append((it['id'], [(n, num(q)) for n, q in A.split_series_name(m['seriesName'], lib_series_names732(l_))], *src, (folder_number858(it), fp[-2].replace('_ ', ': ') if len(fp) > 1 else '')))
-        if l_ == lib: by[it['id']] = it
-    for i_, new in number_plan859(rows).items():
+        if l_ == lib: by[it['id']] = it; info[it['id']] = (t_, m.get('subtitle'), tt[2], v[2], src[0])
+    def doubt(i_, n, b, fo, seen):
+        if i_ not in info: return False  # a book of another library: nothing is written to it here
+        t_, sub, hct, hcs, au = info[i_]
+        return number_doubt915(n, b, t_, sub, fo, hct, re.sub(r'\s+#\S+$', '', str(hcs or '')), au, seen) or left_alone915(f'{lib}_{i_}')
+    for i_, new in number_plan859(rows, doubt).items():
         if i_ not in by: continue
         key = f"{lib}_{i_}"; want = dict(new)
         if 'series' in (A.MANUAL_FIELDS.get(key) or {}) or len(want) != len(new): continue  # (one series twice on the book: not judged here)
@@ -5478,6 +5562,7 @@ def twin_back886(lid, it, em, up):
     fixed = {**em, **{k: v for k, v in up.items() if k == 'title'}, **({'authors': [{'name': a} for a in up['authors']]} if 'authors' in up else {}),
              **({'series': [{'name': n, 'sequence': q or None} for n, q in up['series']]} if 'series' in up else {})}
     if not twin_fits886(fixed, am, 'folder', akey, (folder_ref733(it) or ('',))[0]): return []
+    # without the audiobook's item (F914): only a number the e-book HAS is kept for a fresh audiobook - the folder's '01 - The Goblin Emperor' would be written now and taken off after two days
     back = ebook_updates(fixed, am, akey, {}, lid)[0]
     val = lambda k, v: [str((x.get('name') if isinstance(x, dict) else x) or '') for x in v or []] if k == 'authors' else sorted((str(x.get('name')), str(x.get('sequence') or '')) for x in v or [])
     return [k for k in ('series', 'authors') if k in up and k in back and val(k, back[k]) == val(k, em.get(k))]

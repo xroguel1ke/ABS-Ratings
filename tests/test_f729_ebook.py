@@ -404,7 +404,7 @@ def test_f739b_opf_title_decides(monkeypatch):
                    'language': 'English', 'description': 'x'}}
     monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': meta[iid], 'tags': []}})
     monkeypatch.setattr(A, 'RESULTS', {'AB_a1': {'status': 'ok'}})
-    monkeypatch.setattr(E, 'ebook_updates', lambda em, am, akey, j, lid=None: ({'title': am['title']}, []))
+    monkeypatch.setattr(E, 'ebook_updates', lambda em, am, akey, j, lid=None, *_: ({'title': am['title']}, []))
     got = []
     monkeypatch.setattr(A, 'abs_update', lambda iid, key, t, up, em, src: got.append(up) or True)
     monkeypatch.setattr(E, 'read_opf731', lambda iid: '')
