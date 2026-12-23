@@ -40,6 +40,7 @@ FIELDS = [
     ('QUICK_MODE_MINUTES', 'Quick mode: look for new books every (minutes)', 'int', 0, 'Looks for new books every N minutes and processes them at once. 0 = off', 'Run'),
     ('EMBED_NEW_BOOKS', 'Quick mode: write metadata into the files of new books', 'bool', True, 'After the check ABS writes the metadata into the audio files (backup kept). Only books added < 24 h ago', 'Run'),
     ('ABS_BACKUP', 'ABS backup before real scans', 'bool', True, 'ABS backup before writing (at most once a day). If it fails, nothing is written', 'Run'),
+    ('BRAKE', 'Mass-change brake', 'bool', True, 'Stops a rule that suddenly overwrites a field of very many older books (within 24 h: title, series, narrators, ASIN from 40 books, other fields from 100, more in big libraries). The rest waits for you on the review list. For big changes you want, untick it when you start that scan', 'Run'),  # F922
     ('SLEEP_TIMER', 'Extra pause between books (s)', 'float', 0, 'Every source has its own minimum interval, so 0 is safe and fastest', 'Run'),
     ('NO_RATINGS_RECHECK_DAYS', 'Re-check books without ratings (days)', 'int', 7, '', 'Run'),
     ('LOG_LEVEL', 'Log level', 'choice:INFO|DEBUG', 'INFO', 'DEBUG only for troubleshooting (much bigger logs)', 'Logs'),
@@ -104,7 +105,7 @@ CHOICE_LABELS = {'en': 'English', 'de': 'Deutsch', 'moons': '🌕🌕🌕🌗�
                  'keep': 'Keep as delivered', 'auto': 'Automatic', 'buildup': 'Build-up (whole library)', 'maintain': 'Maintenance (new and changed books)',
                  'INFO': 'Normal', 'DEBUG': 'Debug (detailed)'}
 # rarely changed: shown folded ("Advanced") inside their card
-ADVANCED = {'ABS_TIMEOUT', 'SLEEP_TIMER', 'NO_RATINGS_RECHECK_DAYS', 'USE_AUDIBLE_API', 'AUDIBLE_API_INTERVAL',
+ADVANCED = {'ABS_TIMEOUT', 'BRAKE', 'SLEEP_TIMER', 'NO_RATINGS_RECHECK_DAYS', 'USE_AUDIBLE_API', 'AUDIBLE_API_INTERVAL',
             'AUDIBLE_WEB_INTERVAL', 'RUNTIME_TOLERANCE_PCT', 'RUNTIME_TOLERANCE_MIN', 'HARDCOVER_INTERVAL', 'GOODREADS_INTERVAL', 'GR_BOOK_PAGES',
             'GR_IMPERSONATE', 'GR_MODE_PAUSE_MIN', 'SERIES_LOCK_AFTER_MERGE',
             # user 2026-11-24 ('expert settings hinter einem schalter wie sonarr'): set once or fine tuning
@@ -645,6 +646,20 @@ def ntfy_check(url, title):
         return None
 
 
+BRAKE_SENT = os.path.join(CONFIG_DIR, 'brake_sent.json')
+
+
+def brake_notify(s):
+    """F922: one message per stopped wave, whoever ran it (scan, quick mode, Goodreads background, a run started by hand) - only the user can release it. After every run;
+    a message that did not get out is sent after the next one."""
+    if not set(notify_events(s)) & {'errors', 'review_new'}: return
+    sent = _load_json(BRAKE_SENT, {}); new = [x for x in open_queue() if x.get('kind') == 'brake' and x['id'] not in sent]
+    c = lambda x, k: (x.get('ctx') or {}).get(k)
+    if new and notify(s, 'ABS Ratings: mass change stopped', '\n'.join(f"🛑 The rule '{c(x, 'source')}' wants to change the field '{c(x, 'field')}' of {c(x, 'n')} more books ({c(x, 'limit')} are changed already). "
+                                                                      "Please decide on the review list." for x in new), force=True):
+        _save_json(BRAKE_SENT, {**sent, **{x['id']: datetime.now().isoformat(timespec='seconds') for x in new}})
+
+
 def notify_run(s, run):
     """After a full / library scan: one message with the lines of every chosen event that happened."""
     ev, summ = notify_events(s), run.get('summary') or ''
@@ -654,7 +669,7 @@ def notify_run(s, run):
         lines += [p.strip() for p in summ.split('|') if ' off: ' in p]
     if 'volumes_new' in ev and 'New volumes' in summ: lines += [p.strip() for p in summ.split('|') if 'New volumes' in p]
     if 'review_new' in ev:
-        n = sum(1 for x in review_queue() if x.get('created_run', x.get('run')) == run.get('id') and x.get('status', 'open') == 'open' and x.get('kind') != NB.KIND)  # F900: no message for empty fields; 'run' is refreshed for old ones
+        n = sum(1 for x in review_queue() if x.get('created_run', x.get('run')) == run.get('id') and x.get('status', 'open') == 'open' and x.get('kind') not in (NB.KIND, 'brake'))  # F900: no message for empty fields; 'run' is refreshed for old ones
         if n: lines.append(f"📝 {n} new entr{'y' if n == 1 else 'ies'} on the review list")
     if 'scan_done' in ev: lines.append(summ or run['status'])
     if lines: notify(s, run.get('subject') or f"ABS Ratings: {run['label']}", '\n'.join(dict.fromkeys(lines)), force=True)
@@ -735,7 +750,7 @@ def parse_env_summary():
     return out
 
 
-RUN_OVERRIDABLE = {'BATCH_SIZE', 'REFRESH_DAYS', 'HARDCOVER_ENABLED', 'SERIES_MERGE', 'AUTHOR_NORMALIZE', 'UPDATE_COVERS', 'REMOVE_ROLE_CREDITS', 'REMOVE_EMPTY_AUTHORS', 'ABS_BACKUP', 'REMOVE_RATINGS'}  # start dialog
+RUN_OVERRIDABLE = {'BATCH_SIZE', 'REFRESH_DAYS', 'HARDCOVER_ENABLED', 'SERIES_MERGE', 'AUTHOR_NORMALIZE', 'UPDATE_COVERS', 'REMOVE_ROLE_CREDITS', 'REMOVE_EMPTY_AUTHORS', 'ABS_BACKUP', 'REMOVE_RATINGS', 'BRAKE'}  # start dialog
 KIND_LABELS = {'full': 'Scan', 'series': 'Series & report only', 'chapters': 'Chapter check', 'item': 'Single book', 'undo': 'Undo', 'apply': 'Apply test run'}
 
 
@@ -916,6 +931,8 @@ class RunManager:
         if run['kind'] in ('full', 'series'):
             notify_run(s, run)
             if s.get('GCAL_ENABLED'): calendar_sync(load_settings())  # never raises: a calendar problem must not touch the run
+        try: brake_notify(s)  # F922
+        except Exception: _loop_error('Mass-change brake (message)')
         if after and run['status'] != 'stopped':
             k_, kw_ = after[0]
             res_ = self.start(k_, after=after[1:], **kw_)

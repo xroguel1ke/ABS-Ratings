@@ -17,6 +17,7 @@ import missing_series as MS
 import year_source as YS  # F690: first-publication year (Wikidata / Open Library), optional sources
 import year_origin as YO  # F851: the original's year of translated light novels (Wikipedia's volume lists)
 import new_books as NB  # F900: self-check of new books (first result kept, later corrections counted)
+import brake as BR  # F922: mass-change brake
 import embed_new as EN  # user decision 2026-12-06: metadata into the audio files of new books (EMBED_NEW_BOOKS)
 import threading, queue as _queue_mod
 from concurrent.futures import ThreadPoolExecutor
@@ -3540,6 +3541,7 @@ def journal_change(iid, key, title, field, old, new, source, extra=None):
     entry = {'run': RUN_ID, 'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'item': iid, 'key': key,
              'title': title, 'field': field, 'old': _plain(old), 'new': _plain(new), 'source': source, 'dry_run': DRY_RUN}
     if extra: entry.update(extra)
+    if BR.counted(key, source, field): entry['counted'] = True  # F922
     path = PLANNED_FILE if DRY_RUN else CHANGES_FILE
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -3728,6 +3730,10 @@ def guard867(key, updates, old_meta, title=None, source=''):
     return up
 
 
+def brake922(key, title, changes, source):
+    """F922: this write {field: (old, new)} waits for the user (brake.py). A test run only counts and reports, its plan stays complete."""
+    return BR.hold(sys.modules[__name__], key, title, changes, source) and not DRY_RUN
+
 def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=None, extra=None, written=None):
     # written: optional dict - filled with the fields really written (after the undo filters) (F201)
     """The only way this script writes metadata/tags to ABS. Journals every field (old -> new).
@@ -3869,6 +3875,8 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             tags = [t for t in tags if t not in drop_]
             if sorted(map(str, tags)) == sorted(map(str, old_tags or [])): tags = None
         if not updates and tags is None: return False
+    # F922: held back = nothing of it is written (never half: a title without its subtitle); brake.reopen brings the book back
+    if brake922(key, title, {**{f_: ((old_meta or {}).get(f_), v_) for f_, v_ in (updates or {}).items()}, **({'tags': (old_tags, tags)} if tags is not None else {})}, source): return False
     if not DRY_RUN:
         payload = {}
         if updates: payload['metadata'] = updates
@@ -4096,7 +4104,7 @@ def refresh_own_fingerprints():
         try: items = abs_session.get(f"{ABS_URL}/api/libraries/{lib}/items", timeout=120).json().get('results') or []
         except Exception as e:
             logging.warning(f"   Fingerprints of {lib} not refreshed: {e}"); continue
-        NB.note(lib, items)  # F900
+        NB.note(lib, items); BR.note(lib, items)  # F900 / F922
         for it in items:
             k = f"{lib}_{it['id']}"
             if k in OUR_WRITTEN and k not in keep_: fp[k] = meta_fingerprint(it); n += 1
@@ -4122,6 +4130,7 @@ def image_ext(data):
 def abs_set_cover(iid, key, title, url, source, replace=False, fallback=False):
     """Set a cover from URL. replace=True: ABS already has a cover -> it is backed up first (cover_backup/<item>_<run>.img) and the
     journal's 'old' holds the backup path, so undo uploads it again. Without a backup nothing is replaced. Undo of a new cover removes it."""
+    if replace and brake922(key, title, {'cover': ('(cover)', url)}, source): return False
     old = None
     if not DRY_RUN:
         if replace:
@@ -4645,7 +4654,7 @@ def abs_author_order(iid, key, title, cur, new, source):
     The main author himself is never unlinked. ABS deletes an author only when he has no books AND no ASIN, description or photo - such an
     empty entry comes back by name with the second write. Journaled as ONE change cur -> new (an undo never leaves only the main author)."""
     if cur == new or (sorted(cur) != sorted(new) and abs_link_order(cur, new) == new): return False  # F400: also a rename / addition up front
-    if listing_value('authors', new) in _UNDONE_VAL.get((key, 'authors'), ()): return False
+    if listing_value('authors', new) in _UNDONE_VAL.get((key, 'authors'), ()) or brake922(key, title, {'authors': (cur, new)}, source): return False
     if not DRY_RUN:
         try: r = abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'authors': [{'name': new[0]}]}}, timeout=30)
         except requests.exceptions.RequestException as e_: r = e_
@@ -4811,7 +4820,7 @@ def export_review():
             except OSError: big_ = False
             if (not v_ and big_) or not isinstance(v_, (dict, list)):
                 logging.warning(f"        ⚠️ review.json not written: {os.path.basename(p_)} could not be read (the chain keeps its orders)"); return
-        q = [x for x in q_raw if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key') and x.get('kind') != NB.KIND]  # F900: an empty field is nothing for the chain
+        q = [x for x in q_raw if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key') and x.get('kind') not in (NB.KIND, BR.KIND)]  # F900: an empty field is nothing for the chain
         res = rw_json(RESULTS_FILE, track=False) or {}
         out = {k: dict(v, fix='download', review=[]) for k, v in rd.items()}
         dlk_, user_ = {}, set()  # F698: per book the repair kind of its first download-able entry / a 'fix: user' you set on an entry
@@ -11859,7 +11868,7 @@ def run_libraries(history, failed, recheck):
         for lib_id in {k.partition('_')[0] for k in only_}:  # duplicate-ASIN guard needs the whole library, also in single-book mode
             try:
                 load_series_names(lib_id)
-                its_ = abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}/items").json()['results']; NB.note(lib_id, its_)  # F900
+                its_ = abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}/items").json()['results']; NB.note(lib_id, its_); BR.note(lib_id, its_)  # F900 / F922
                 for it in its_:
                     listed[f"{lib_id}_{it['id']}"] = it  # author for the parallel lanes
                     note_listing_item(lib_id, it)
@@ -12262,7 +12271,7 @@ def build_queue(lib_id, history, recheck):
         if getattr(r, 'status_code', 200) == 404:
             # F232 (parallel review round 3): a library deleted in ABS stopped the library tasks in EVERY run (load failure)
             logging.warning(f"Library {lib_id} does not exist in ABS any more - left out (remove it in the settings)"); return []
-        j_ = r.json(); items = j_['results']; NB.note(lib_id, items)  # F900
+        j_ = r.json(); items = j_['results']; NB.note(lib_id, items); BR.note(lib_id, items)  # F900 / F922
         # F110: an EMPTY library ('Non-Fiction Books' after every book moved) only counts as empty when ABS says total 0 - its old results
         # stayed in the web UI for ever; a transiently empty answer without that total removes nothing
         empty_ok_ = not items and getattr(r, 'status_code', 200) == 200 and j_.get('total') == 0
@@ -13596,6 +13605,7 @@ def journal_last(key, field):
                     try: e = json.loads(line)
                     except ValueError: continue
                     if not isinstance(e, dict) or e.get('dry_run'): continue  # F543
+                    if e.get('counted') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in _undone_ids(): BR.past(e)  # F922
                     if e.get('ts') and e.get('key') and e['ts'] > _OWN_TS.get(e['key'], ''): _OWN_TS[e['key']] = e['ts']
                     if e.get('field') not in ('description', 'cover', 'tags') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in _undone_ids():
                         _UNDONE_VAL.setdefault((e.get('key'), e['field']), set()).add(listing_value(e['field'], e.get('new')))
@@ -17445,7 +17455,7 @@ def process_queue(work_queue, history, failed, recheck):
                             if not DRY_RUN:
                                 with IO_LOCK: COVER_RETRY.pop(key, None)
                             logging.info(f"        🖼️ Cover {'would be ' if DRY_RUN else ''}{'replaced (verified book)' if has_cover else 'set'} from Audible: {cover_used}")
-                        elif not DRY_RUN:
+                        elif not DRY_RUN and not BR.held(key, 'audible_cover_verified'):  # F922: nothing to retry while it is held
                             # F516 (user 2026-12-06, 'A Time of Courage': ABS timed out on Amazon on 12-05, 9 verified books kept the worse file cover):
                             # a failed REPLACEMENT is retried too ('replace' - quick mode retries books that have a cover only for it)
                             with IO_LOCK:
@@ -18343,7 +18353,7 @@ def process_queue(work_queue, history, failed, recheck):
                             with IO_LOCK: IDENTITY_DESC.add(key); rw_json(IDENTITY_DESC_FILE, sorted(IDENTITY_DESC))
                         logging.info(f"      -> ✅ {'WOULD UPDATE (DRY_RUN)' if DRY_RUN else 'SUCCESS'}: ratings block ({', '.join(parts) or 'data cleaned'})")
                         if has_aud or has_gr: stats['success'] += 1
-                    else: stats['failed'] += 1
+                    elif not BR.held(key, 'ratings'): stats['failed'] += 1  # F922: a held text is no error
                 else:
                     logging.info("      -> 🔒 Description Update Skipped (Locked)")
                     has_aud = bool(aud_data and int(aud_data.get('count', 0)) > 0)
@@ -18583,6 +18593,7 @@ def log_run_header():
     logging.info("=" * 60)
 
 def log_run_summary(start_time, series_result):
+    BR.finish(sys.modules[__name__])  # F922
     dur = format_time((datetime.now() - start_time).total_seconds())
     s = stats
     hc = HC_STATE
@@ -18807,6 +18818,7 @@ def main():
             except Exception as e: logging.warning(f"Release dates not looked up ({type(e).__name__}: {e})")
             goodreads_background()
         finally:
+            BR.finish(sys.modules[__name__])  # F922
             if not DRY_RUN:
                 # F225 (parallel review round 3): the hours-old copy of last_written.json is never written back (GR writes no watched field)
                 rw_json(SOURCE_STATE_FILE, SOURCE_STATE); rw_json(GR_CACHE_FILE, GR_CACHE)
@@ -18814,6 +18826,7 @@ def main():
         return
     import sys as sys_
     NB.begin(sys_.modules[__name__])  # F900
+    BR.begin(sys_.modules[__name__])  # F922
     if EBOOK_ONLY:  # F744: quick mode, new e-books (the chain wrote their metadata.json from the audiobook): only the e-book task
         if EBOOK_LIBRARY_IDS:
             try:
@@ -18843,6 +18856,8 @@ def main():
             try: backfill_release_dates()
             except Exception as e: logging.warning(f"Release dates not looked up ({type(e).__name__}: {e})")
         if 'audible' in SOURCE_DOWN: logging.error("🚨 Per-book part skipped: the Audible check failed (see above). The library task still runs.")
+        if not ONLY_ITEMS and not DRY_RUN and (again_ := BR.reopen(sys_.modules[__name__], lambda k: k.split('_', 1)[0] in LIBRARY_IDS)):
+            recheck.update({k: datetime.now(timezone.utc).isoformat(timespec='seconds') for k in again_}); rw_json(RECHECK_FILE, recheck); BR.taken(sys_.modules[__name__], again_)  # F922: held back before
         run_libraries(history, failed, recheck)
         if net_guard.GAVE_UP: logging.error(f"🌐 Run stopped early - network outage: {', '.join(f'{h} ({w})' for h, (w, _t) in net_guard.GAVE_UP.items())}. Untouched books are done next run, no strikes.")
         try: group_confirm()

@@ -608,6 +608,10 @@ def explain_entry(x, res_all):
     elif kind == 'missing':  # F900
         what = T('Still empty one day after the import: %(f)s', f=', '.join(T(f.capitalize()) for f in reason.split(': ')[-1].split(', ')))
         why = T('No source had it so far. Add it in ABS if you know it; the entry goes by itself as soon as it is filled.')
+    elif kind == 'brake':  # F922
+        c_ = x.get('ctx') or {}
+        what = T('The rule "%(r)s" wants to change the field "%(f)s" of %(n)s more books (%(l)s were changed already, stopped %(s)s).', r=c_.get('source'), f=T({'*': 'all fields', 'publishedYear': 'Year', 'asin': 'ASIN', 'isbn': 'ISBN'}.get(c_.get('field')) or str(c_.get('field')).capitalize()), n=c_.get('n'), l=c_.get('limit'), s=c_.get('since'))
+        why = T('That is far more than usual, so the rest was stopped: a source may deliver nonsense or a rule may be wrong. Examples: %(e)s', e='; '.join(c_.get('ex') or []))
     elif kind == 'authors':
         what = T('Audible names %(a)s as author(s) of exactly this recording (same runtime and narrator).', a=cand)
         why = reason + ' ' + T('A person is never replaced automatically (pen names, editors, translations).')
@@ -617,6 +621,7 @@ def explain_entry(x, res_all):
             'hardcover': T('Apply: this Hardcover page is used for the rating right away. Discard: no Hardcover rating for this book.'),
             'title': T('Apply: the title is written right away (can be undone). Discard: the title stays.'),
             'isbn': T('Apply: the ISBN is written right away (can be undone). Discard: the ISBN stays.'),
+            'brake': T('Apply: the changes are right - the next scans write them. Discard: they stay held back for 30 days; the ones already written can be undone in the history.'),
             'authors': T("Apply: Audible's authors are written right away (can be undone). Discard: the authors stay.")}.get(kind, T('Discard: the book stays as it is.'))
     return {'what': what, 'why': why, 'does': does}
 
@@ -676,6 +681,7 @@ def _queue_process(accept, reject):
     for x in accept:
         # F190 (parallel review 2026-12-02): 'apply' on a kind nothing writes (chapters, incomplete, description, ...) silently took the entry
         # off the list for good - it stays open (only 'discard' removes it)
+        if x.get('kind') == 'brake': core.set_queue_decision(x['id'], 'accept'); continue  # F922: the next run reads the decision
         if not x.get('candidate') or x.get('kind') not in ('asin', 'hardcover', 'title', 'authors', 'isbn'):
             cant_ += 1; continue
         if x.get('candidate'):
@@ -802,6 +808,8 @@ def queue_action(qid, action):
             core.pend_job('apply', job_)
             flash(T('Saved. A scan is running right now: it is written for this book with the next scan.'), 'ok'); return redirect(url_for('review_page') + '#buecher')
         return redirect(url_for('run_view', run_id=new_id))
+    elif item.get('kind') == 'brake':  # F922: the next run reads the decision (brake.begin)
+        flash(T('Released: the next scans write these changes.') if action == 'accept' else T('The changes stay held back.'), 'ok')
     elif action == 'accept' and item.get('kind') == 'missing':  # F900: nothing to apply
         flash(T('%(n)s entries cannot be applied automatically (fix them in ABS or discard them) - they stay on the list.', n=1), 'error'); return redirect(url_for('review_page') + '#buecher')
     elif action == 'accept':
@@ -931,7 +939,7 @@ def runs():
             kind = 'full' if meta else 'series'  # without metadata only the series/author task runs (whole library)
             tasks = [t for t, on in (('metadata', meta), ('authors', authors), ('series', series), ('only real authors', roles), ('empty authors', empty)) if on]
             label = f"{'Test run' if dry else 'Scan (real)'}: {', '.join(tasks)}"
-            rs = {'SERIES_MERGE': series, 'AUTHOR_NORMALIZE': authors, 'REMOVE_ROLE_CREDITS': roles, 'REMOVE_EMPTY_AUTHORS': empty,
+            rs = {**({'BRAKE': request.form.get('brake') == 'on'} if request.form.get('brake_shown') else {}), 'SERIES_MERGE': series, 'AUTHOR_NORMALIZE': authors, 'REMOVE_ROLE_CREDITS': roles, 'REMOVE_EMPTY_AUTHORS': empty,
                   'ABS_BACKUP': request.form.get('backup') == 'on'}
         else:  # older buttons (kept for links / scripts)
             kind = {'run': 'full', 'dry': 'full', 'series': 'series'}.get(a)

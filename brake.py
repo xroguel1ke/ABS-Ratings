@@ -1,0 +1,250 @@
+"""F922 (user 2026-12-23: the tool runs without anybody watching): the mass-change brake. When ONE rule (journal source + field) wants to overwrite or
+clear the values of unusually many books, the rest of its writes waits for the user - a source that delivers junk, a faulty rule after an update, a
+damaged state file. Counted are different books per rule in 24 hours (quick mode writes in small runs), only books added more than NEW_H hours ago and
+only values that were there: filling a gap, a new import, another spelling of the same value and the rating lines never count and are never held.
+Measured on the journal of 11-04 to 12-23: on ordinary days (up to 471 imports) one rule changed at most 26 older books in title / series / narrators / ASIN and at
+most 73 in the other fields (69 of them once authors: missing co-authors); above LIMITS were only the first runs after an update and one damage.
+abs_update / abs_set_cover / abs_author_order / set_cover_bytes750 ask hold(). A write is held as a whole (never the title without its subtitle, the ASIN
+without its title). A held rule stays held in every later run until the user applies its entry on the review list (brake.json; then RELEASE_DAYS free)
+or starts a run with BRAKE=false; a discarded one is counted anew after REJECT_DAYS. The books it left out are processed once more after the release,
+whatever the state files say (reopen) - except for the steps that look at every book in every run anyway (EVERY_RUN).
+An error in here never stops a run and never blocks a write: it is logged once and the write goes through (_safe)."""
+import functools, logging, os, re, time
+from datetime import datetime, timedelta, timezone
+
+FILE, KIND = 'brake.json', 'brake'
+ON = os.getenv('BRAKE', 'true').lower() == 'true'  # false = this run is a wave somebody started on purpose: nothing counts, nothing is held; a run over the library ends the open holds
+WINDOW_H, NEW_H, RELEASE_DAYS, REJECT_DAYS = 24, 48, 7, 30
+LIMITS = {f: (40, 0.005) for f in ('title', 'series', 'narrators', 'asin', '*')}  # books: (at least, share of the listed library)
+OTHER = (100, 0.01)
+YOURS = ('applied:', 'manual', 'review', 'series_page', 'book_page', 'user_alias870', 'ratings_removed')  # your own decisions and tasks
+WHOLE = ('series_spelling788', 'rating_symbols')  # spelling only; 788 renames the series object first - half of it would leave the books under the name in between
+# they write back what ABS lost: free - except over the tool's own last value (F837, 2026-12-22 12:02: an old kept state over 66 new e-books), there all fields and new books count
+RESTORE = ('ebook_moved803', 'ebook_fix837', 'reapply:')
+# these passes look at every book in every run: after a release they write by themselves, a second look at the book would only cost Hardcover requests
+EVERY_RUN = {'series_merge', 'author_normalize', 'genre_series', 'series_spelling', 'joined_narrators', 'genre_cleanup', 'tag_cleanup', 'language_consensus', 'shared_title_number',
+             'series_title_form', 'folder_number', 'duplicate_series', 'folder_only_series', 'folder_series', 'subseries_number', 'role_note_removed', 'role_credit_removed', 'franchise692',
+             'year_pair877', 'clean_title879', 'number880', 'same_title867', 'side_credit868', 'audible_series905', 'publisher_author904', 'series_fixed860', 'series_web861', 'series_number859',
+             'own_title852', 'author_order856', 'author_spelling856', 'litrpg846', 'year_series847', 'year_origin851', 'spelling790', 'joined_author872', 'title_spelling875', 'audio_cover853',
+             'ebook_cover763', 'ebook_moved803', 'audible_authors698'}
+RE_RATING_TAG = re.compile(r'(?:audible|hardcover) \d\.\d\+')
+
+
+class _Run:
+    def __init__(self): self.reset()
+
+    def reset(self):
+        self.held, self.reopen, self.loaded = {}, [], False  # held: {'source|field': {'wave', 'since', 'limit', 'ex', 'keys'} or {'until'}}
+        self.seen, self.mine, self.out = {}, {}, {}  # rule -> {book: time} of the last 24 h, rule -> books of this run; rule -> books left out in this run
+        self.added, self.libs, self.taken, self.saved, self.broken = {}, {}, set(), 0, set()
+
+
+RUN = _Run()
+
+
+def _safe(default):
+    """An error of the brake never reaches the run: logged once per function, then the default (False = the write goes through)."""
+    def deco(f):
+        @functools.wraps(f)
+        def g(*a, **k):
+            try: return f(*a, **k)
+            except Exception as e:
+                if f.__name__ not in RUN.broken: RUN.broken.add(f.__name__); logging.error(f"🛑 Brake: '{f.__name__}' failed ({type(e).__name__}: {e}) - changes are written without this check")
+                return default
+        return g
+    return deco
+
+
+def _now(): return datetime.now()
+
+
+def rule_of(source, field): return f"{source}|{'*' if str(source).startswith(RESTORE) else field}"
+
+
+def _empty(v): return v is None or v == '' or isinstance(v, (list, tuple, dict)) and not v
+
+
+def loses(A, field, old, new):
+    """An existing value is overwritten or cleared (not: filled, only spelled otherwise, only its rating lines renewed)."""
+    if _empty(old): return False
+    low = lambda v: {str(x).strip().lower() for x in v or [] if x}
+    if field == 'description':
+        text = lambda v: re.sub(r'\W+', '', A._plain_text(A.strip_rating_block(v or ''))).lower()
+        a = text(old)
+        return bool(a) and a != text(new) or bool(set(A.parse_rating_block(old)) - set(A.parse_rating_block(new or '')))
+    if field in ('genres', 'tags') and isinstance(old, (list, tuple)):
+        return bool({x for x in low(old) if field == 'genres' or not RE_RATING_TAG.fullmatch(x)} - low(new))
+    if field == 'series' and isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)):  # only a missing number is filled in
+        q = lambda v: {str(x.get('name')).strip().lower(): str(x.get('sequence') or '').strip() for x in v if isinstance(x, dict) and x.get('name')}
+        o, n = q(old), q(new)
+        return o.keys() != n.keys() or any(v and v != n[k] for k, v in o.items())
+    if field == 'language' and new and (l_ := A.map_language(str(old))) and l_ == A.map_language(str(new)): return False  # 'eng' -> 'English'
+    return A.listing_value(field, old) != A.listing_value(field, new)
+
+
+def limit(field, books=None):
+    least, share = LIMITS.get(field, OTHER)
+    return max(least, int(share * (sum(RUN.libs.values()) if books is None else books)))
+
+
+@_safe(None)
+def note(lib, its):
+    """A listing the run loads anyway: which books are new, how many there are."""
+    RUN.libs[lib] = max(RUN.libs.get(lib, 0), len(its or ()))
+    for it in its or ():
+        try: RUN.added[f"{lib}_{it['id']}"] = float(it.get('addedAt') or 0) / 1000
+        except (TypeError, ValueError, KeyError): pass
+
+
+@_safe(None)
+def past(e):
+    """A line of the change journal that counted (journal_last reads it once per run): the last 24 hours belong to this run's count."""
+    t = datetime.fromisoformat(str(e.get('ts'))).timestamp()
+    if t >= time.time() - WINDOW_H * 3600: RUN.seen.setdefault(rule_of(e.get('source'), e.get('field')), {})[e.get('key')] = t
+
+
+def counted(key, source, field):
+    """This run counted the write (kept in its journal line: the next run goes on counting there)."""
+    return key in RUN.mine.get(rule_of(source, field), ())
+
+
+def held(key, source):
+    """The brake left out a write of this source on this book in this run."""
+    return any(key in v for r, v in RUN.out.items() if r.startswith(f'{source}|'))
+
+
+def _load(A):
+    d = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); d = d if isinstance(d, dict) else {}
+    rules, again = d.get('rules'), d.get('reopen')
+    return {k: dict(v) for k, v in (rules.items() if isinstance(rules, dict) else ()) if isinstance(v, dict) and '|' in k}, [k for k in (again if isinstance(again, list) else ()) if isinstance(k, str)]
+
+
+@_safe(None)
+def begin(A):
+    """The kept holds; the ones you released on the review list are free for RELEASE_DAYS and their books are due again. Runs once per process."""
+    with A.IO_LOCK:
+        if RUN.loaded: return
+        RUN.loaded = True
+        RUN.held, RUN.reopen = _load(A)
+        dec, change = A.rw_json(os.path.join(A.SCRIPT_DIR, 'review_decisions.json'), track=False), False
+        dec = dec if isinstance(dec, dict) else {}
+        for k, v in list(RUN.held.items()):
+            name = k.replace('|', ' / ')
+            if 'wave' in v:
+                x = dec.get(f"{KIND}|{entry_key(k)}|{v['wave']}"); x = x if isinstance(x, dict) else {}
+                try: ts = datetime.fromisoformat(str(x.get('ts'))).replace(tzinfo=None)
+                except ValueError: ts = _now()
+                if x.get('action') == 'reject' and _now() - ts > timedelta(days=REJECT_DAYS):
+                    del RUN.held[k]; change = True
+                    logging.info(f"🛑 Brake: '{name}' was discarded {REJECT_DAYS} days ago - counted anew, it stops again when it is still wrong"); continue
+                if x.get('action') != 'accept' and (ON or A.ONLY_ITEMS):
+                    logging.info(f"🛑 Brake: '{name}' is held since {v.get('since')} ({'you discarded it' if x else 'waits for you on the review list'})"); continue
+                again = [] if k.split('|', 1)[0] in EVERY_RUN else [b for b in v.get('keys') or [] if isinstance(b, str)]
+                RUN.reopen = sorted({*RUN.reopen, *again}); change = True
+                # a wave on purpose: what counted before it would stop the next run at once
+                RUN.held[k] = {'until': (ts + timedelta(days=RELEASE_DAYS) if ON else _now() + timedelta(hours=WINDOW_H)).isoformat(timespec='seconds')}
+                logging.info(f"🛑 Brake: '{name}' released" + (f", {len(again)} books are due again" if again else ''))
+            if str(RUN.held[k].get('until') or '') < _now().isoformat(): del RUN.held[k]; change = True
+        if change and not A.DRY_RUN: _save(A, True)
+
+
+def _save(A, own=False):
+    """own: this process ends holds (begin). Else the holds another process (Goodreads background) added meanwhile stay."""
+    p, rules, again = os.path.join(A.SCRIPT_DIR, FILE), RUN.held, RUN.reopen
+    if not own:
+        disk, again = _load(A); again = [k for k in again if k not in RUN.taken]
+        for k, v in disk.items():
+            if k not in rules or 'until' in v: rules[k] = v
+            elif 'wave' in v and 'wave' in rules[k]: rules[k] = {**v, **rules[k], 'wave': v['wave'], 'since': v.get('since'), 'keys': sorted({*(v.get('keys') or []), *(rules[k].get('keys') or [])})}
+    A.rw_json(p, {'rules': rules, 'reopen': again})
+
+
+def entry_key(rule): return 'brake_' + rule.replace('|', ' / ')
+
+
+def _new(key): return bool((t := RUN.added.get(key)) and _now().timestamp() - t < NEW_H * 3600)
+
+
+def _leave(A, rule, key, example=None):
+    """The book is left out by this rule: kept for the release, shown on the review list."""
+    h = RUN.held[rule]; first = not h['keys']; RUN.out.setdefault(rule, set()).add(key)
+    if key in h['keys']: return
+    h['keys'].append(key)
+    if example and len(h['ex']) < 5: h['ex'].append(example)
+    if not A.DRY_RUN and (first or time.monotonic() - RUN.saved > 5): RUN.saved = time.monotonic(); _review(A, rule, h)  # a killed run forgets at most the last seconds
+
+
+@_safe(False)
+def hold(A, key, title, changes, source):
+    """changes: {field: (old, new)} of ONE write. True = the whole write waits (the caller leaves the book as it is). Also counts it."""
+    src = str(source); back = src.startswith(RESTORE)
+    if not ON or not key or src.startswith(YOURS + WHOLE) or 'undo' in src: return False
+    lost = {f: v for f, v in changes.items() if loses(A, f, *v)}
+    if not lost or not back and _new(key): return False
+    begin(A); last = {f: A.journal_last(key, f) or {} for f in lost}  # the first call reads the journal: past()
+    if back: lost = {f: v for f, v in lost.items() if last[f].get('source') and not str(last[f]['source']).startswith(RESTORE) and A.listing_value(f, last[f].get('new')) == A.listing_value(f, v[0])}
+    with A.IO_LOCK:
+        count, stop = set(), {}
+        for f in lost:
+            rule = rule_of(src, f); h = RUN.held.get(rule) or {}
+            # key in mine: the second half of a change this run began (a series merge takes the old name off first)
+            if 'until' in h or key in RUN.mine.get(rule, ()): continue
+            seen, most = RUN.seen.get(rule) or {}, limit(rule.split('|', 1)[1])
+            if 'wave' not in h and len(seen) >= most: seen = RUN.seen[rule] = {k: t for k, t in seen.items() if t >= time.time() - WINDOW_H * 3600}  # a run may last longer than a day
+            if 'wave' in h or key not in seen and len(seen) >= most: stop.setdefault(rule, f)
+            else: count.add(rule)
+        if not stop:
+            for rule in count: RUN.mine.setdefault(rule, set()).add(key); RUN.seen.setdefault(rule, {})[key] = time.time()
+            return False
+        for rule, f in stop.items():
+            if 'wave' not in (RUN.held.get(rule) or {}):
+                n = len(RUN.seen[rule]); RUN.held[rule] = {'wave': A.RUN_ID, 'since': _now().isoformat(sep=' ', timespec='minutes'), 'limit': n, 'ex': [], 'keys': []}
+                logging.warning(f"🛑 Brake: '{src}' changed the field '{f}' of {n} books within {WINDOW_H} hours - {'a real run would hold' if A.DRY_RUN else 'held'} the rest until you decide (review list)")
+            _leave(A, rule, key, f"'{str(title or '')[:60]}': {short(A, f, lost[f][0])} → {short(A, f, lost[f][1])}")
+        logging.debug(f"        🛑 '{title}': held back ({', '.join(stop)})")
+        return True
+
+
+@_safe(False)
+def waits(A, key, source, field):
+    """A write of this rule on this book would be held: the caller need not search for a value now (no requests in every run). The book is noted for the release."""
+    if not ON or A.DRY_RUN or _new(key): return False
+    begin(A); rule = rule_of(source, field)
+    with A.IO_LOCK:
+        if 'wave' not in (RUN.held.get(rule) or {}): return False
+        _leave(A, rule, key); return True
+
+
+def short(A, field, v):
+    if field == 'description': v = A._plain_text(A.strip_rating_block(v or '')) or ('(only ratings)' if v else '')
+    v = re.sub(r'\s+', ' ', A.listing_value(field, v) if isinstance(v, (list, tuple)) else str(v or '')).strip()
+    return (v[:60] + ' ...' if len(v) > 60 else v) or '-'
+
+
+def _review(A, rule, h):
+    """The one entry of this wave on the review list (review_queue.json, a dry run keeps it in memory) and the state on the disk."""
+    src, field = rule.split('|', 1); n = len(h['keys'])
+    A.add_review(entry_key(rule), f'{src} / {field}', KIND, h['wave'], f"rule '{src}' wants to change the field '{field}' of many more books ({h.get('limit')} are changed already)", None,
+                 {'source': src, 'field': field, 'n': n, 'limit': h.get('limit'), 'since': h.get('since'), 'ex': h['ex']})
+    if not A.DRY_RUN: _save(A)
+
+
+@_safe([])
+def reopen(A, keep):
+    """The books of released holds that keep() accepts (their library is processed now); the caller makes them due, saves that and calls taken()."""
+    begin(A); return [k for k in RUN.reopen if keep(k)]
+
+
+@_safe(None)
+def taken(A, keys):
+    with A.IO_LOCK: RUN.taken.update(keys); RUN.reopen = [k for k in RUN.reopen if k not in RUN.taken]; _save(A)
+
+
+@_safe(None)
+def finish(A):
+    """End of a run: numbers and state. The holds themselves are saved while they grow."""
+    with A.IO_LOCK:
+        for rule, keys in RUN.out.items():
+            if 'wave' not in (h := RUN.held.get(rule) or {}): continue
+            logging.warning(f"🛑 Brake: '{rule.replace('|', ' / ')}': {len(keys)} books {'would be left' if A.DRY_RUN else 'left'} as they are, e.g. {'; '.join(h.get('ex') or [])}")
+            _review(A, rule, h)

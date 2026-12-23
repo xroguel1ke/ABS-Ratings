@@ -122,7 +122,7 @@ def load_year_journal():
 
 def items(lib_id):
     its = A.abs_session.get(f"{A.ABS_URL}/api/libraries/{lib_id}/items", params={'limit': 0}, timeout=600).json()['results']
-    __import__('new_books').note(lib_id, its)  # F900
+    __import__('new_books').note(lib_id, its); __import__('brake').note(lib_id, its)  # F900 / F922
     return its
 
 
@@ -921,6 +921,7 @@ def repair_from_opf731(lid, it, dry):
     up = {k: v for k, v in up.items() if not _locked837(k, tags) and v != em.get(k) and not (k == 'authors' and [x['name'] for x in v] == [x.get('name') for x in em.get('authors') or []])}
     logging.warning(f"   📕 '{em.get('title')}' -> '{o['title']}': ABS showed another book's metadata - the e-book's own data (OPF) restored ({', '.join(sorted(up))})")
     if not dry and up: A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, OPF_SOURCE731)
+    if not A.DRY_RUN and A.BR.held(f"{lid}_{it['id']}", OPF_SOURCE731): return False  # F922: ABS still shows the other book
     md = it.setdefault('media', {}).setdefault('metadata', {})
     md.update(title=o['title'], authorName=', '.join(o['authors']) or md.get('authorName'),
               seriesName=', '.join(f"{x['name']}" + (f" #{x['sequence']}" if x.get('sequence') else '') for x in o['series']))
@@ -1215,7 +1216,7 @@ def year_step766(iid, key, em, tags, path, hc=None):
         # F847: Hardcover's single edition does not raise the year again that its series put right
         if src_ == 'year_hc767' and cur_.isdigit() and int(y_) > int(cur_) and any(e_.get('source') == 'year_series847' and str(e_.get('new')) == cur_ for e_ in year_writes847(key)): return False
         if A.user_year666(key, cur_, False): return False
-        if not A.abs_update(iid, key, em.get('title'), {'publishedYear': y_}, em, src_): return False
+        if not A.abs_update(iid, key, em.get('title'), {'publishedYear': y_}, em, src_): return A.BR.held(key, src_)  # F922: held = decided, no other source writes over it
         logging.info(f"   📕 '{em.get('title')}': year '{cur_}' -> '{y_}' (first publication: {why_})"); em['publishedYear'] = y_
     return True
 
@@ -2245,6 +2246,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     A = mod
     st, now = {'due': 0, 'done': 0}, int(time.time() * 1000)
     state = A.rw_json(state_file) or {}
+    if not new_only and not dry and not A.DRY_RUN and (again_ := A.BR.reopen(A, lambda k: k.split('_', 1)[0] in lib_ids)):
+        for k in again_: state[k.split('_', 1)[1]] = {'t': 1}  # F922: held back before - every step once more
+        A.rw_json(state_file, state); A.BR.taken(A, again_)
     due, all_, listed = [], [], set()
     audio, by_title = {}, {}
     for alid in A.LIBRARY_IDS:
@@ -5021,6 +5025,12 @@ def clean_title879(t, ser, au, folder, hc, file_t, lang='', others=0, slug='', t
         if sep and fold(h_) == fold(t) and real(r_) and (fold(r_) == fold(hc) or fold(re.sub(r'-(?:19|20)\d\d$', '', str(slug or '')).replace('-', ' ')) == fold(r_)): return r_
     if hc and t[:1].islower() and hc[:1].isupper() and fold(hc) == fold(t) and lang_of(lang) == 'english' and caps_(t) >= 0.5: return hc  # 'the Bacta War'
     if (m := re.match(r'^(.+?)\s*\([^()]*\b(?:book|band|vol(?:ume)?\.?)\s*#?0*(\d+(?:\.\d+)?)\)$', t, re.I)) and m[2] in nums and (p_ := m[1].partition(':'))[1] and any(series_key732(p_[0]) == series_key732(n) for n in names) and real(p_[2].strip()): return p_[2].strip()
+    # F923 (import 2026-12-23): 'A Fellowship of Tomes & Troth: Adenashire, A Cozy Fantasy Book Series' - the series' own name as a tail; Hardcover's book is called what stands
+    # before it. A number in words ('Adenashire, the Second Book') or a collection ('The Complete Series') says something about the book: stays
+    h_, sep, r_ = t.partition(': ')
+    if sep and real(h_) and fold(h_) == fold(hc) and not re.search(r'(?i)\b(?:one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|fourth|fifth|sixth|seventh|last|final|complete|collected|books|novels)\b', r_.partition(',')[2] or r_.partition(':')[2] or r_.partition(' - ')[2]) \
+            and any(re.match(rf"(?i)^(?:the\s+)?{w_}(?:\s+(?:series|saga))?(?:\s*[,:–-]\s*[^\d]*\b(?:series|saga|novel|book))?$", r_)
+                    for n in names if (w_ := r'[\s\W]+'.join(re.escape(x) for x in re.findall(r"[\w'’]+", re.sub(r'(?i)^the\s+', '', n))))): return h_
     # F893: '[Traveling] Merchant Crab (Book 2)' #2 - the volume label behind a title of its own
     if (m := re.match(r'^(.+?)\s*\((?:book|band)\s*#?0*(\d+(?:\.\d+)?)\)$', t, re.I)) and m[2] in nums and not any(series_key732(m[1]) == series_key732(n) for n in names) and real(m[1]): return m[1]
     if (x_ := own_label902(t, ser, lang) or stuck_digit903(t, folder, ser, (hc, twin))) and real(x_): return x_
@@ -5685,6 +5695,7 @@ def fields_step733(lid, it, dry, st):
     if 'authors' in up: up['authors'] = [{'name': a} for a in up['authors']]
     if 'series' in up: up['series'] = [{'name': n, 'sequence': q or None} for n, q in up['series']]
     ok_ = bool(A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, FIELDS_SOURCE733)) and not dry
+    if not A.DRY_RUN and A.BR.held(f"{lid}_{it['id']}", FIELDS_SOURCE733): return False  # F922: ABS keeps the old values
     m.update({k: v for k, v in (('title', up.get('title')), ('authorName', ', '.join(a['name'] for a in up.get('authors') or []))) if v})
     if 'series' in up: m['seriesName'] = ', '.join(s['name'] + (f" #{s['sequence']}" if s.get('sequence') else '') for s in up['series'])
     return ok_
@@ -6236,6 +6247,7 @@ def portrait_from_square750(data):
 
 def set_cover_bytes750(iid, key, title, data, source, replace):
     """Upload a cover file (the old one backed up first, like abs_set_cover) -> True when ABS took it."""
+    if replace and A.brake922(key, title, {'cover': ('(cover)', f'(file {source})')}, source): return False
     if A.DRY_RUN: A.journal_change(iid, key, title, 'cover', '(dry run)', f'(file {source})', source); return True
     old = None
     if replace:
@@ -6483,6 +6495,7 @@ def cover_check763(lid, it, dry, st, new=False):
     if {'lock_all', 'lock_cover'} & locks: return None
     has_ = shown_cover857(f_['media']); cur = _abs_cover763(iid) if has_ else None
     if has_ and cur is None: return False
+    if has_ and A.BR.waits(A, key, 'ebook_cover763', 'cover'): return False  # F922: the listed covers are looked at in every run
     own = _file_cover763(iid)
     def put(data, src):
         logging.info(f"   📕 '{title}': cover {'(' + ent['code'] + ': ' + str(ent.get('why'))[:80] + ') ' if ent else 'is another picture than the file has '}-> {src}")
@@ -6532,6 +6545,7 @@ def cover_step742(lid, it, dry, st):
     f_ = full(iid); em = f_['media']['metadata']
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if {'lock_all', 'lock_cover'} & locks: return False
+    if has_ and A.BR.waits(A, key, COVER_SOURCE742, 'cover'): return False  # F922: no search for a cover that waits ('cv' stays due: else asked in every run)
     got, src = None, ''
     c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(has_ and (why_ == 'text-like' and same_picture763(d_, rb.content)
                               or why_ in ('low resolution', 'tiny') and (image_size742(d_) or (0, 0))[1] < 1.3 * sz_[1]
@@ -7004,7 +7018,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         b = {'title': str(m.get('title') or '').strip(), 'sub': m.get('subtitle'), 'authors': author_list732(m.get('authorName')), 'lang': lang_of(m.get('language')), 'narr': [n for n in re.split(r'\s*,\s*', str(m.get('narratorName') or '')) if n],
              'aud': bool(m.get('asin') and str(A.COVER_STATE.get(iid) or '').split('@')[0] == m['asin']),
              'series': A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid))}
-        if not b['title'] or not b['authors'] or not b['lang']: continue
+        if not b['title'] or not b['authors'] or not b['lang'] or has and A.BR.waits(A, key, COVER_SOURCE853, 'cover'): continue  # F922: no search for a cover that waits
         cur = None
         if has and s.get('v') != 'broken':
             try: cur = _abs_cover763(iid)

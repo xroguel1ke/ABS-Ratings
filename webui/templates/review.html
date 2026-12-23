@@ -36,16 +36,16 @@
 <form id="qdecform" method="post" action="{{ url_for('queue_decide') }}" style="display:none"><input type="hidden" name="accept" id="qdacc"><input type="hidden" name="reject" id="qdrej"></form>{% endif %}
 {% for x in secs.buecher.entries %}{% set r = x.res %}{% set store = r.domain or 'www.audible.com' %}
 <div class="card mcard qentry" tabindex="-1" data-id="{{ x.id }}" data-kind="{{ x.kind }}">
- <div class="row" style="justify-content:space-between"><div><span class="badge warn">{{ {'asin': 'ASIN', 'isbn': 'ISBN', 'title': _('Title'), 'hardcover': 'Hardcover', 'series': _('Series'), 'missing': _('Details missing')}.get(x.kind, x.kind) }}</span>
-  <a href="{{ url_for('problem', key=x.key) }}"><b>{{ x.title }}</b></a></div>
+ <div class="row" style="justify-content:space-between"><div><span class="badge warn">{{ {'asin': 'ASIN', 'isbn': 'ISBN', 'title': _('Title'), 'hardcover': 'Hardcover', 'series': _('Series'), 'missing': _('Details missing'), 'brake': _('Mass-change brake')}.get(x.kind, x.kind) }}</span>
+  {% if x.kind == 'brake' %}<b>{{ x.title }}</b>{% else %}<a href="{{ url_for('problem', key=x.key) }}"><b>{{ x.title }}</b></a>{% endif %}</div>
   <div class="row qchoice" style="flex-wrap:nowrap">{% if x.kind != 'missing' %}<button type="button" class="qc" data-c="accept" aria-pressed="false">{{ icon('check', 14) }} {{ _('Apply') }}</button>{% endif %}
   <button type="button" class="qc" data-c="reject" aria-pressed="false">{{ icon('x', 14) }} {{ _('Discard') }}</button></div></div>
  {% set rid = r.id or x.key.split('_', 1)[-1] %}
  {% set newk, newid = ('audible', x.candidate) if x.kind == 'asin' and x.candidate else ('abs', rid) %}
- <div class="covers"><figure><a href="{{ url_for('cover', kind='abs', ident=rid, full=1) }}" target="_blank" title="{{ _('Open cover') }}"><img src="{{ url_for('cover', kind='abs', ident=rid) }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"></a><figcaption>{{ _('now') }}</figcaption></figure>
+ {% if x.kind != 'brake' %}<div class="covers"><figure><a href="{{ url_for('cover', kind='abs', ident=rid, full=1) }}" target="_blank" title="{{ _('Open cover') }}"><img src="{{ url_for('cover', kind='abs', ident=rid) }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"></a><figcaption>{{ _('now') }}</figcaption></figure>
   <span class="marrow">{{ icon('arrow-right', 14) }}</span>
   <figure><a href="{{ url_for('cover', kind=newk, ident=newid, full=1) }}" target="_blank" title="{{ _('Open cover') }}"><img src="{{ url_for('cover', kind=newk, ident=newid) }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'"></a>
-  <figcaption>{{ _('after Apply') if x.kind == 'asin' else _('unchanged') }}</figcaption></figure></div>
+  <figcaption>{{ _('after Apply') if x.kind == 'asin' else _('unchanged') }}</figcaption></figure></div>{% endif %}
  <p class="small" style="margin:8px 0 2px"><b>{{ x.explain.what }}</b></p>
  <p class="small" style="margin:0 0 2px">{{ x.explain.why|de }}</p>
  <p class="muted small" style="margin:0 0 4px">{{ x.explain.does }}</p>
@@ -60,7 +60,7 @@
  <div class="links small">{% if r.asin %}<a href="https://{{ store }}/pd/{{ r.asin }}" target="_blank">Audible ({{ _('current') }}) {{ icon('arrow-up-right', 14) }}</a>{% endif %}
   {% if x.kind == 'asin' and x.candidate %}<a href="https://{{ store }}/pd/{{ x.candidate }}" target="_blank">{{ _('Suggestion on Audible') }} {{ icon('arrow-up-right', 14) }}</a>{% if '.de' not in store %}<a href="https://www.audible.de/pd/{{ x.candidate }}" target="_blank">.de {{ icon('arrow-up-right', 14) }}</a>{% endif %}{% endif %}
   {% if r.goodreads %}<a href="{{ r.goodreads }}" target="_blank">Goodreads {{ icon('arrow-up-right', 14) }}</a>{% endif %}{% if r.hardcover %}<a href="{{ r.hardcover }}" target="_blank">Hardcover {{ icon('arrow-up-right', 14) }}</a>{% endif %}
-  {% if abs_base %}<a href="{{ abs_base }}/item/{{ rid }}" target="_blank"><b>{{ _('Open in ABS') }}</b> {{ icon('arrow-up-right', 14) }}</a>{% endif %}</div>
+  {% if abs_base and x.kind != 'brake' %}<a href="{{ abs_base }}/item/{{ rid }}" target="_blank"><b>{{ _('Open in ABS') }}</b> {{ icon('arrow-up-right', 14) }}</a>{% endif %}</div>
 </div>{% else %}<div class="card muted">{{ _('No open books.') }}</div>{% endfor %}
 {% if secs.buecher.entries %}<div class="savebar" id="qdecbar" hidden><span id="qdecsum"></span><button type="button" class="primary" onclick="qProcess()">{{ _('Process marked entries') }}</button>
  <button type="button" onclick="qMarkAll('')">{{ _('Clear marks') }}</button></div>{% endif %}
@@ -133,7 +133,7 @@ function qRender(){
   if(bar){ bar.hidden=!(a||d); document.getElementById('qdecsum').textContent=SUM.replace('§A',a).replace('§D',d); }
 }
 function qMark(id,c){ if(!c||marks[id]===c) delete marks[id]; else marks[id]=c; qRender(); }
-function qMarkAll(c,kind){ document.querySelectorAll('.qentry').forEach(e=>{ if((kind&&e.dataset.kind!==kind)||(c==='accept'&&e.dataset.kind==='missing')) return; if(c) marks[e.dataset.id]=c; else delete marks[e.dataset.id]; }); qRender(); }
+function qMarkAll(c,kind){ document.querySelectorAll('.qentry').forEach(e=>{ if((kind&&e.dataset.kind!==kind)||(c==='accept'&&e.dataset.kind==='missing')||(c&&!kind&&e.dataset.kind==='brake')) return; if(c) marks[e.dataset.id]=c; else delete marks[e.dataset.id]; }); qRender(); }
 function qProcess(){
   const acc=[], rej=[]; for(const [k,v] of Object.entries(marks)) (v==='accept'?acc:rej).push(k);
   if(!acc.length&&!rej.length) return;

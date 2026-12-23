@@ -17,6 +17,17 @@ add({
     'New releases gain many ratings at first: Audible, Hardcover and Goodreads are refreshed sooner (also after 5 misses)': 'Neue Releases bekommen anfangs viele Bewertungen dazu: Audible, Hardcover und Goodreads werden früher aufgefrischt (auch nach 5 Fehlversuchen)',
     'New release = released within (days)': 'Neues Release = erschienen innerhalb von (Tagen)', 'Release date from Audible': 'Erscheinungsdatum von Audible',
     'Refresh new releases after (days)': 'Neue Releases auffrischen nach (Tagen)',
+    # F922
+    'Mass-change brake': 'Massenänderungs-Bremse',
+    'Stops a rule that suddenly overwrites a field of very many older books (within 24 h: title, series, narrators, ASIN from 40 books, other fields from 100, more in big libraries). The rest waits for you on the review list. For big changes you want, untick it when you start that scan':
+        'Stoppt eine Regel, die plötzlich ein Feld bei sehr vielen älteren Büchern überschreibt (in 24 Stunden: Titel, Reihe, Sprecher, ASIN ab 40 Büchern, andere Felder ab 100, in großen Bibliotheken mehr). Der Rest wartet auf der Prüfliste auf dich. Für große Änderungen, die du willst, beim Start dieses Scans den Haken entfernen',
+    'Untick it for a wave of changes you start on purpose: this scan then writes everything and releases what is held back': 'Für eine gewollte Änderungswelle den Haken entfernen: dieser Scan schreibt dann alles und gibt Zurückgehaltenes frei',
+    'Released: the next scans write these changes.': 'Freigegeben: Die nächsten Scans schreiben diese Änderungen.',
+    'The changes stay held back.': 'Die Änderungen bleiben zurückgehalten.', 'all fields': 'alle Felder',
+    'The rule "%(r)s" wants to change the field "%(f)s" of %(n)s more books (%(l)s were changed already, stopped %(s)s).': 'Die Regel "%(r)s" will das Feld "%(f)s" bei weiteren %(n)s Büchern ändern (%(l)s sind schon geändert, gestoppt am %(s)s).',
+    'That is far more than usual, so the rest was stopped: a source may deliver nonsense or a rule may be wrong. Examples: %(e)s': 'Das sind viel mehr als üblich, deshalb wurde der Rest gestoppt: Vielleicht liefert eine Quelle Unsinn oder eine Regel ist falsch. Beispiele: %(e)s',
+    'Apply: the changes are right - the next scans write them. Discard: they stay held back for 30 days; the ones already written can be undone in the history.':
+        'Übernehmen: Die Änderungen sind richtig, die nächsten Scans schreiben sie. Verwerfen: Sie bleiben 30 Tage zurückgehalten; schon geschriebene lassen sich im Verlauf rückgängig machen.',
     'ABS backup before real scans': 'ABS-Backup vor echten Scans',
     'Creates an ABS backup before a scan without DRY_RUN (at most one per 24 h); if it fails nothing is written': 'Legt vor einem Scan ohne DRY_RUN ein ABS-Backup an (höchstens eins pro 24 h); schlägt es fehl, wird nichts geschrieben',
     'Extra pause between books (s)': 'Zusätzliche Pause zwischen Büchern (s)',
