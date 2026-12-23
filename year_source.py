@@ -292,6 +292,15 @@ def contradicted919(wy, eds, oy, ay=None):
     return None if len(eds['ey']) >= 60 and max(n) < wy else oy
 
 
+def own_date1163(wd_cands, wy, oy, eds):
+    """F1163 ('In Enemy Hands' 1996 -> 1997, July 1997): Wikidata's entry carries a publication date of its own ('dy') later than the year taken from it, and everybody else has that date: it is Open Library's year
+    and the most frequent one of Hardcover's editions (three or more; another year may be as frequent), no edition is of Wikidata's year or between the two. 13 books have such an entry; the 12 others fail one of these
+    ('Stardust', 'The Physician', 'Little Women', 'Effi Briest'). -> the year or None"""
+    _, n = main840(eds); d = {int(w['dy']) for w in wd_cands or [] if isinstance(w, dict) and wy in (w.get('y') or []) and str(w.get('dy') or '').isdigit()}
+    if not wy or not n or (eds or {}).get('ln') or len(d) != 1 or (dy := d.pop()) != oy or dy <= wy: return None
+    return dy if n.get(dy, 0) >= 3 and n[dy] == max(n.values()) and not any(wy <= y < dy for y in n) else None
+
+
 def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=None):
     """(year, source, why) by the F690 order, or (None, None, why) = the existing Hardcover / Audible logic decides, or (None, 'unclear840', why) =
     the sources contradict each other: the year that stands there stays (cur = that year).
@@ -310,6 +319,7 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=Non
         why840 = f"Wikidata {wq} says {wy}, most of Hardcover's editions {m840}"
         if m840 > wy and (eds or {}).get('tr') is not False: return None, 'unclear840', why840 + (' - a translation, the original may be older' if eds.get('tr') else ' - who translated it is not known')
         return m840, 'year_hc_ed840', why840
+    if y1163 := own_date1163(wd_cands, wy, oy, eds): return y1163, 'year_hc_ed840', f"Wikidata's own date ({wq}), Open Library and Hardcover's editions say {y1163}, nothing is of {wy}"
     if y919 := contradicted919(wy, eds, oy, max_year): return y919, 'year_hc_ed840', f"Open Library and most of Hardcover's editions say {y919}, no edition is of Wikidata's {wy} ({wq})"
     if wy and m0 == oy == wy - 1 and str(cur or '').strip() == str(m0) and not (eds or {}).get('ln'):
         # F840 review: one year apart, Hardcover's main year AND Open Library against Wikidata - 4 of 6 right (House of Open Wounds 2023, Magic's Price 1990,

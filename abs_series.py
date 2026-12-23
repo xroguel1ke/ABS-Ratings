@@ -4258,6 +4258,19 @@ def lone_genres984(r, others, lads, votes):
     return out
 
 
+RE_SHORT1167 = re.compile(r'(?i)short.?stor|antholog|collection|kurzgesch|erz(?:ä|ae)hlung|novella|stories|vignette')
+
+
+def no_shorts1167(r, lads, votes):
+    """F1167 ('Extinction', 'Homeland', 'Elantris', 'The Great Hunt' were 'Short Stories', from the genres of their files): a book of ten hours and more is a novel when Audible files it, but under no shelf of stories, five or more of
+    Hardcover's readers name genres and none of them stories, and neither its title, subtitle nor text speaks of any ('The Chronicles of Pern', 9 h, is a collection). All 10 hits among 114 audiobooks with this genre read. Judged without the genre
+    itself: nothing flips. -> bool"""
+    try: total = sum(int(v[1] or 0) for v in votes or [])
+    except (TypeError, ValueError, IndexError): return False
+    if total < 5 or not lads or (r.get('duration') or 0) < 36000 or any(RE_SHORT1167.search(str(n)) for l_ in lads if isinstance(l_, list) for n in l_) or any(RE_SHORT1167.search(str(v[0])) for v in votes): return False
+    return not RE_SHORT1167.search(re.sub(r'<[^>]+>', ' ', f"{r.get('title')} {r.get('subtitle')} {r.get('description')}"))
+
+
 RE_HIST1016, RE_FAN1016 = re.compile(r'(?i)histor(?!.*fantas)'), re.compile(r'(?i)fantas|magic|sorcer|dragon|paranormal|supernatural')
 RE_MYS1016, MYS1016 = re.compile(r'(?i)thrill|suspens|crim|espion|\bspy\b|spies|myster|detect|police|noir|murder'), frozenset(('mystery', 'thriller', 'crimefiction', 'suspense', 'historicalmystery', 'historicalthriller'))
 FAN1016 = frozenset(('fantasy', 'epicfantasy', 'historicalfantasy', 'militaryfantasy'))
@@ -4429,6 +4442,9 @@ def series_genre_fill(ctx, records):
     hist1016_ = hist_fantasy1016(records, lad984_, ctx['genre_votes984'], key_) if lad984_ else {}
     for r in records:
         if (g_ := hist1016_.get(key_(r))) and isinstance(r.get('genres'), list) and not r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} and any(isinstance(g, str) and genre_key(g) not in g_ and canonical_genre(g) for g in r['genres']): lone984_[key_(r)] = lone984_.get(key_(r), set()) | g_
+    for r in records if lad984_ else ():  # F1167
+        if not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} or not any(isinstance(g, str) and genre_key(g) not in ('shortstories', 'anthologiesshortstories') and canonical_genre(g) for g in r['genres']): continue
+        if no_shorts1167(r, lad984_.get(key_(r)), (ctx.get('genre_votes1167') or ctx['genre_votes984']).get(key_(r))): lone984_[key_(r)] = lone984_.get(key_(r), set()) | {'shortstories', 'anthologiesshortstories'}
     for r in records:
         if gone_ := lone984_.get(key_(r)):
             sdrops.setdefault(key_(r), set()).update(gone_)

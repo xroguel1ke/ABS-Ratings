@@ -3797,6 +3797,15 @@ def spell_map790():
 RE_YOURS981 = re.compile(r'(?:applied:)?(?:manual|book|review|series_page)')  # journal sources of your own choice ('applied:book-...' = a click on the book page; 'applied:<date>' = a test run)
 
 
+def votes1167():
+    """F1167: the readers' genres of every book, from the entry of the same Hardcover book that has the most of them (an audiobook's own one often holds only the sums, its e-book's the names)."""
+    best = {}
+    for h in list(HC_CACHE.values()):
+        for v in (h.get('gva'), h.get('gv')) if isinstance(h, dict) and h.get('id') else ():
+            if isinstance(v, list) and len(v) > len(best.get(h['id']) or ()): best[h['id']] = v
+    return {k: best[h['id']] for k, h in list(HC_CACHE.items()) if isinstance(h, dict) and h.get('id') in best}
+
+
 def yours981(key, field, cur):
     """F980 review: you chose exactly this value on the web page / by hand - no spelling table changes it."""
     j_ = journal_last(key, field) or {}
@@ -19524,7 +19533,7 @@ def main():
                 'decisions_file': os.path.join(SCRIPT_DIR, 'merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'merges.json'),
                 'review_file': os.path.join(SCRIPT_DIR, 'merge_review.json'), 'shared_desc_file': SHARED_DESC_FILE, 'summary_index': SUMMARY_INDEX,
                 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
-                'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_votes984': {k_: v_['gva'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gva')}, 'genre_de_en': de_genre_en, 'genre_blocked': genre_blocked756, 'author_seed': {a_: n_ / 2 for a_, n_ in author_seed769(EBOOK_LIBRARY_IDS).items()} if EBOOK_LIBRARY_IDS else None, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
+                'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_votes984': {k_: v_['gva'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gva')}, 'genre_votes1167': votes1167(), 'genre_de_en': de_genre_en, 'genre_blocked': genre_blocked756, 'author_seed': {a_: n_ / 2 for a_, n_ in author_seed769(EBOOK_LIBRARY_IDS).items()} if EBOOK_LIBRARY_IDS else None, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
                 'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'aud_authors': {k_: v_['compare']['Autor'][1] for k_, v_ in list(RESULTS.items()) if isinstance(v_, dict) and isinstance(v_.get('compare'), dict) and isinstance(v_['compare'].get('Autor'), list) and len(v_['compare']['Autor']) > 1 and v_['compare']['Autor'][1]},  # F676: each book's Audible author list (remove_role_credits)
                 'products': {k_: (a_.get('asin'), [(x_.get('name'), x_.get('part')) for x_ in (a_.get('meta_raw') or {}).get('series') or [] if isinstance(x_, dict)], a_.get('runtime_sec')) for k_, v_ in SOURCE_STATE.items() if isinstance(v_, dict) and isinstance(a_ := v_.get('aud'), dict)},  # F1117
                 'journal': journal_change,

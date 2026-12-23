@@ -3079,6 +3079,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             except Exception as e: logging.warning(f"   📚 Series numbers: failed ({type(e).__name__}: {e})")
         try: ebook_numbers863([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
         except Exception as e: logging.warning(f"   📕 Series against Hardcover: failed ({type(e).__name__}: {e})")
+        try: new_only or sub_series1161([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
+        except Exception as e: logging.warning(f"   📚 Missing volumes of a series: failed ({type(e).__name__}: {e})")
         try: series_pass858([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], ctx732, dry, st)  # fresh lists: series_spelling788 has just renamed series
         except Exception as e: logging.warning(f"   📕 Series check: failed ({type(e).__name__}: {e})")
         try: web_pass861([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
@@ -3591,7 +3593,7 @@ def edition_pick755(eds, lang, taken=lambda i: False, prefer=None):
 
     def fits(e):
         i_ = isbn13_755(e.get('isbn_13'))
-        if not i_ or taken(i_) or edition_audio755(e) or not A.isbn_group_fits(i_, lang): return False
+        if not i_ or taken(i_) or edition_audio755(e) or RE_ISBN_REC832.match(i_) or RE_ISBN_REC1165.match(i_) or not A.isbn_group_fits(i_, lang): return False  # F1165: Hardcover files recordings of Hachette Audio as prints ('Orbit', 9781549174568)
         el = str(((e.get('language') or {}).get('language')) or '').strip().lower()
         if not (el == l_ or (not el and A.ISBN_GROUPS.get(l_))): return False
         f_ = e.get('reading_format_id')
@@ -3614,9 +3616,16 @@ RE_ISBN_REC832 = re.compile(r'978(?:14233|14361|14407|14418|14526|14640|14692|14
                             r'979(?:82001|82121|83319|83491|83504|83508|87650|88555|887466|887477|88905|889178|88927)')
 RE_ISBN_PODIUM832 = re.compile(r'978(?:10394|17723|17742)|979(?:83470|88953)')  # Podium: its own e-books ('Podium Publishing') have numbers there too
 
+# F1165 (2026-12-23, 'The Stone Sky' 9781549128318 = Hachette Audio): blocks in which Hardcover's kept editions are recordings only and no e-book here has a number of its own - Macmillan Audio, Simon & Schuster Audio, Listening Library, Recorded Books,
+# Tantor, Brilliance, Hachette Audio. These name a print house as the audiobook's publisher ('Orbit'), so neither the twin's publisher nor the twin is needed; Hardcover is asked first as before (a number it knows as a print edition or e-book stays).
+# Not: 978140553 (Little, Brown Audio beside Hachette's e-books), 9798212 (Aethon's e-books beside Blackstone's recordings).
+RE_ISBN_REC1165 = re.compile(r'978(?:14272|15082|080722|080720|14561|14945|15159|15318|15436|15491|14789|16686|161969|074356)')
+# Blackstone's 979-8-8748 is no such block: it also numbers prints and the e-books it sells for other houses ('Warborn', 'Aethon Books, LLC / Blackstone Publishing') - 'Marauder', 'Challenger', 'Germination' keep theirs.
+
 
 def recording_isbn832(i13, cur_pub, twin_isbn, twin_pub):
     """The e-book's ISBN is the one of its audiobook here, from an audiobook publisher and out of a recording house's number block."""
+    if i13 and RE_ISBN_REC1165.match(i13): return True
     if not i13 or i13 != isbn13_755(twin_isbn) or publisher_clean755(twin_pub)[1] != 'audio': return False
     return bool(RE_ISBN_REC832.match(i13) or RE_ISBN_PODIUM832.match(i13) and 'podium' not in str(cur_pub or '').lower())
 
@@ -4864,6 +4873,101 @@ def umbrella_pass884(ebooks, audio, dry, st):
     return done
 
 
+HC_SERIES1161 = "query($i:[Int!]){ books(where:{id:{_in:$i}}, limit:100){ id title book_series{ position series{ name } } } }"
+
+
+def key1161(i): return 'ser1161:' + hashlib.sha1(HC_SERIES1161.encode()).hexdigest()[:8] + f':{i}'
+
+
+def hc_lists1161(ids):
+    """Every series Hardcover has for these books -> {id: (title, [(name, number)])}. Kept per BOOK (as hc_series863): a new book asks for itself, never for the whole list again."""
+    out, ask = {}, []
+    for i in sorted(set(ids)):
+        d_ = answer_get855(key1161(i))
+        if d_ is None: ask.append(i)
+        elif d_.get('b'): out[i] = (d_['b'][0], [tuple(x) for x in d_['b'][1]])
+    for x in range(0, len(ask), 100):
+        d_ = _hc_live855(HC_SERIES1161, {'i': ask[x:x + 100]})
+        if not isinstance(d_, dict) or not isinstance(d_.get('books'), list): continue  # no answer: nothing kept, asked again next run
+        got = {b['id']: [str(b.get('title') or ''), [[str((s_.get('series') or {}).get('name') or ''), num(s_.get('position'))] for s_ in b.get('book_series') or [] if isinstance(s_, dict)]] for b in d_['books'] if isinstance(b, dict) and b.get('id')}
+        for i in ask[x:x + 100]:
+            answer_put855(key1161(i), {'b': got.get(i) or []}, spread=f'ser1161:{i % 4}')
+            if i in got: out[i] = (got[i][0], [tuple(y) for y in got[i][1]])
+    return out
+
+
+def gaps1161(books):
+    """F1161: the whole numbers missing in a series here (from 1 to its last volume), both editions together. books [(key, title, authors, [(series, number)], language)]
+    -> {(series key, surname): ({missing numbers}, {the names it has here}, {the languages of its books})}. A number somebody holds, also as part of a range or by another author of the same series ('X-Wing', 'Jack
+    Ryan'), is no gap. Never a web version (Hardcover has no series of its own for it) or a franchise (fixed lists, F692 / F693)."""
+    held, all_, out, fr = {}, {}, {}, __import__('abs_series').franchise_series692
+    for _, t, au, ser, la in books:
+        for n, q in ser:
+            if not au or not q or RE_WEB861.search(n) or fr(n): continue
+            r = re.fullmatch(r'(\d+)(?:\.\d+)?(?:\s*[-–]\s*(\d+))?', str(q).strip()); e = held.setdefault((series_key732(n), surname(au[0])), (set(), set(), {}, set()))
+            if r and int(r[2] or r[1]) - int(r[1]) < 60: v = set(range(int(r[1]), int(r[2] or r[1]) + 1)); e[0].update(v); all_.setdefault(fold(n), set()).update(v); e[2].setdefault(num(q), set()).add(core_title(t))
+            e[1].add(n); e[3].add(la)
+    for k, (have, names, by, las) in held.items():
+        if k[0] and len(by) >= 2 and (miss := set(range(1, max(have, default=0))) - have - set().union(*(all_.get(fold(n), set()) for n in names))): out[k] = (miss, names, las)
+    return out
+
+
+def taken_off1161(k, skey):
+    """The last write of this book's series had the series before or after it, and it is not there now: another rule or you took it off - never added again (else to and fro in every run)."""
+    j_ = A.journal_last(k, 'series') or {}
+    return any(isinstance(x, dict) and series_key732(x.get('name')) == skey for v in (j_.get('old'), j_.get('new')) if isinstance(v, list) for x in v)
+
+
+def sub_series1161(ebooks, audio, dry, st):
+    """F1161 (user: series are the most important field; 'Bleak Seasons' stood only in the main series, 'The Books of the Glittering Stone' began with number 2): a volume missing here between the numbers of a series,
+    and a book of the same author and language without this series - Hardcover's full list of the book's series names it with exactly the missing number: the series is added LAST, the main series and all others stay.
+    Audiobook and e-book of one title together or none of them (twin_step would take it off the one again). Never a box set, a book with a lock, your own series or one that was taken off (user_drops, journal), a franchise
+    book, a fourth series; nor when two different books claim the number or Hardcover counts a neighbour otherwise. Only in full runs. -> keys written"""
+    Q, by, books, done = __import__('abs_series'), {}, [], set()
+    for l_, it in [*audio, *ebooks]:
+        if it.get('isMissing'): continue
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it
+        books.append((k, str(m.get('title') or ''), author_list732(m.get('authorName')), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)), lang_of(m.get('language'))))
+    gaps = gaps1161(books); st['gaps1161'] = len(gaps); ask, same, clash = {}, {}, set()
+    for k, t, au, ser, la in books:
+        if not au: continue
+        same.setdefault((core_title(t), surname(au[0]), la), []).append(k); sp = A.hc_facts(k).get('sp')
+        for n, q in ser:  # Hardcover's number of a volume we have is another one: it counts otherwise
+            if (g := (series_key732(n), surname(au[0]))) in gaps and isinstance(sp, (list, tuple)) and len(sp) > 1 and sp[1] is not None and num(q) and same_counting915(sp[0], n) and num(sp[1]) != num(q): clash.add(g)
+        mine = {series_key732(n) for n, _ in ser}
+        if A.is_boxset_title(t) or RE_OMNI759.search(t) or len(ser) > 2 or any(Q.franchise_series692(n) for n, _ in ser) or not str(h := A.hc_facts(k).get('id') or '').isdigit(): continue
+        if any(a == surname(au[0]) and s not in mine and la in gaps[(s, a)][2] for s, a in gaps): ask[k] = int(h)
+    if not ask or not A.HARDCOVER_ENABLED: return done
+    got, plan, tt = hc_lists1161(ask.values()), {}, {b[0]: b for b in books}
+    for k, h in ask.items():
+        _, t, au, ser, la = tt[k]; t_, src = got.get(h) or ('', [])
+        if not src or core_title(t_) != core_title(t) and A.title_similarity(t, t_) < 0.8: continue
+        for g, (miss, names, las) in gaps.items():
+            if g in clash or g[1] != surname(au[0]) or la not in las or g[0] in {series_key732(n) for n, _ in ser}: continue
+            q = {q for n, q in src if any(same_counting915(n, x) for x in names)}
+            if len(q) == 1 and (q := q.pop()).isdigit() and int(q) in miss: plan.setdefault((g, q), set()).add((core_title(t), g[1], la))
+    locked_ = lambda tags: {'lock_all', 'lock_series', 'lock_metadata'} & Q.expand_locks({x.strip() for x in tags or [] if isinstance(x, str)}); cur_ = lambda f_: [{'name': s.get('name'), 'sequence': s.get('sequence')} for s in f_['media']['metadata'].get('series') or []]
+    for (g, q), who in sorted(plan.items()):
+        name_ = sorted(gaps[g][1])[0]; ks = [k for w in sorted(who) for k in same[w]]
+        if len({w[0] for w in who}) > 1: logging.info(f"   📚 series '{name_}' #{q}: several books claim it ({sorted({tt[k][1] for k in ks})}), nothing written"); continue
+        try:
+            todo = []
+            for k in ks:
+                l_, it = k.split('_', 1)[0], by[k]; near = [n for b in books if b[2] and surname(b[2][0]) == g[1] for n, _ in b[3] if series_key732(n) == g[0]]; here = [n for b in books if b[0].startswith(l_ + '_') and b[2] and surname(b[2][0]) == g[1] for n, _ in b[3] if series_key732(n) == g[0]]
+                name = own_names869(l_, [(__import__('collections').Counter(here or near).most_common(1)[0][0], q)])[0][0]; one = [{'name': name, 'sequence': q}]
+                if series_key732(name) != g[0] or 'series' in (A.MANUAL_FIELDS.get(k) or {}) or (A.OVERRIDES.get(k) or {}).get('ignore') or A.without_user_dropped_series(k, one, []) != one or taken_off1161(k, g[0]) or locked_(it['media'].get('tags')): break
+                f_ = full(it['id'])
+                if locked_(f_['media'].get('tags')) or len(cur_(f_)) > 2 or any(series_key732(s['name']) == g[0] for s in cur_(f_)): break
+                todo.append((k, it, f_['media']['metadata'], [*cur_(f_), *one], name))
+            else:
+                for k, it, em, new, name in todo:  # the audiobook first: the e-book also gets it from there
+                    if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': new}, em, 'series_gap1161')): break
+                    it['media']['metadata']['seriesName'] = ', '.join(f"{s['name']} #{s['sequence']}" if s['sequence'] else s['name'] for s in new); done.add(k)
+                    st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series + '{name}' #{q} (Hardcover; the number was missing here between its neighbours)")
+        except Exception as e: logging.warning(f"   📚 '{name_}' #{q}: missing volume of a series failed ({type(e).__name__}: {e})")
+    return done
+
+
 def missing_series865(hc, ebooks, audio, dry, st):
     """-> keys written (missing_plan865)."""
     Q, by, books, done, sound = __import__('abs_series'), {}, [], set(), {f"{l_}_{it['id']}" for l_, it in audio}
@@ -5326,6 +5430,9 @@ def better_title875(ours, hc, own):
     q = lambda x: re.sub(r'\s+', ' ', str(x or '').replace('’', "'").replace('‘', "'")).strip(); art = lambda x: re.findall(r'\b(?:the|an?|der|die|das)\b', x.lower())
     o, h = q(ours), q(hc)
     if not o or not h or o == h or fold(o) != fold(h): return None
+    # F1160 ('11-22-63', Audible's spelling; Hardcover, the cover and the book: '11/22/63'): only the sign between digits differs and the book source has the slash
+    slash = lambda x: re.sub(r'(?<=\d)[-–—.:_/](?=\d)', '/', x)
+    if re.search(r'\d/\d', h) and slash(o) == slash(h): return h
     if o.isupper(): return h if not h.isupper() and h[:1].isupper() and len(re.sub(r'[^A-Za-z]', '', o)) > 4 else None
     if len(art(h)) > len(art(o)):
         f = q(own())
@@ -5695,6 +5802,23 @@ def imprint_pass1107(books, dry, st):
     A.YEAR_IMPRINT1107.update(new)
 
 
+def translated1163(rows, writes):
+    """F1163 ('Düsterer Ruhm' 2015 / 2017 = a part of 'The Blood Mirror', 2016): a translation has the year of the original (F723). Hardcover gives both the same number in the same series, the original
+    stands here in one or two copies of ONE year that Wikidata or Open Library names too (never the year of a recording alone), and the author writes English (Wikidata, kept) - 'Der Widersacher' of Torsten Weitze is
+    the original itself. Of 64 such pairs 62 had the year already. rows [(key, language, author, year, {(series, number)}, {years Wikidata and Open Library say})]; writes(author) -> language. -> {key: (year, why)}"""
+    orig, sure, out = {}, set(), {}
+    for k, l_, a, y, nums, said in rows:
+        if l_ == 'english' and str(y or '').isdigit():
+            for p in nums:
+                orig.setdefault((surname(a), *p), set()).add(str(y))
+                if str(y) in said: sure.add((surname(a), *p))
+    for k, l_, a, y, nums, _ in rows:
+        if l_ in ('', 'english') or not nums: continue
+        ps = [(surname(a), *p) for p in nums if (surname(a), *p) in orig]; ys = set().union(*(orig[p] for p in ps))
+        if len(ys) == 1 and sure & set(ps) and str(y or '') not in ys and writes(a) == 'English': out[k] = (next(iter(ys)), 'the year of the original, the same number of the series at Hardcover')
+    return out
+
+
 def year_pair_pass877(books, dry, st):
     try: imprint_pass1107(books, dry, st)  # F1107: first - the plans below leave its books alone
     except Exception as e: logging.warning(f"   📅 Years of the imprints: failed ({type(e).__name__}: {e})")
@@ -5734,6 +5858,9 @@ def year_pair_pass877(books, dry, st):
         p912 = year_pair_plan912(as_({**adv, **pair_, **plan}), ev912); weak = {k for k, v in p912.items() if v[1].startswith('the audiobook')} - pair_.keys() - plan.keys(); pair_ = {**p912, **pair_}
     except Exception as e: logging.warning(f"   📅 Years of audiobook and e-book not compared ({type(e).__name__}: {e})")
     adv = {k: v for k, v in adv.items() if k not in pair_}; plan = {**adv, **pair_, **plan}; old919, also960, stay960 = {}, {}, {}
+    try:  # F1163: last word over the plans above - they compare the two German editions with each other
+        for k, v in translated1163([(k, lang_of(by[k]['media']['metadata'].get('language')), a, y, MF.hc_pairs991(A, sys.modules[__name__], k), {str(v) for v in ev892(k)[1] if v}) for k, _, t, a, y, _, _ in as_(plan) if a], lambda a: A.YS.author_lang723(a, live=False)).items(): plan[k] = v; adv.pop(k, None)
+    except Exception as e: logging.warning(f"   📅 Years of translations not checked ({type(e).__name__}: {e})")
     def ev919(k):
         m_ = by[k]['media']['metadata']; _, *rest = ev892(k); y_ = str(m_.get('publishedYear') or ''); e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
         own_ = locked_(by[k]) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or rest[2][0].startswith(('manual', 'applied:', 'review')) or A.user_year666(k, y_, False) or A.origin_year851(k, m_.get('title'), y_)
@@ -8896,6 +9023,7 @@ def texts_pass940(all_, state, dry=False, st=None, only=None, limit=400, memo=No
                     new, w_ = (r_, 'audio') if r_ and audio_free755(r_) and not RE_SPOKEN942.search(A._plain_text(r_)) else text_from942(cur, m.get('language'), e_, src_, why, taken)
                     if not new and e_ and (a_ := RE_RIGHTS942P.sub('', A.RE_RATING_BLOCK.sub('', cur))) != cur and _letters755(a_) >= 150: new, w_ = a_, 'audio'  # '©2019 X (P)2019 Y' alone
                     if not new and e_ and (a_ := audio_sentences820(cur, m.get('language'))): new, w_ = a_, 'audio'
+                    if not new and e_ and (a_ := note1165(cur)): new, w_ = a_, 'audio'
                 finally: _NARR755['rx'] = None
                 return (new, w_) if new else (lost_chars943(A.desc_tidy940(cur), src_, vocab), '')
             def full_(t, d):  # the rating block stays letter for letter where it stands
@@ -8917,6 +9045,16 @@ def texts_pass940(all_, state, dry=False, st=None, only=None, limit=400, memo=No
         except Exception as e: logging.warning(f"   📝 '{m.get('title')}': description not checked ({type(e).__name__}: {e})")  # one unreadable item never stops the others
     if n: st['texts940'] = st.get('texts940', 0) + n
     return n
+
+
+RE_NOTE1165 = re.compile(r"(?:Note:\s*)?If you are experiencing audio (?:glitches|issues|problems)\b.{0,160}|Please note:\s*This is a vintage recording\b.{0,160}|READ BY (?!(?:MILLIONS|THOUSANDS|HUNDREDS|EVERYONE|ALL|MORE|OVER|GENERATIONS|READERS|FANS|CHILDREN|KIDS|YOUNG|MEN|WOMEN|PEOPLE)\b)(?:(?:ACTOR|ACTRESS|AUTHOR|THE AUTHOR,?) )?[A-Z][A-Z.'’ -]{4,40}")
+
+
+def note1165(html):
+    """F1165 (e-books 'Hallowed Bones': 'Note: If you are experiencing audio glitches, please delete and redownload the novel ...', 'The Last Hero': 'Please note: This is a vintage recording ...',
+    'Demon Copperhead': 'READ BY ACTOR CHARLIE THURSTON'): a paragraph of its own that speaks only of the recording goes; a sentence inside a paragraph never. -> text or '' (nothing to take off)"""
+    out = re.sub(r'(?is)<p\b[^>]*>(?:(?!</p>).)*</p>', lambda m: '' if RE_NOTE1165.fullmatch(re.sub(r'\s+', ' ', A._plain_text(m[0])).strip()) else m[0], html or '')
+    return out.strip() if out != (html or '') and _letters755(out) >= 150 else ''
 
 
 RE_RIGHTS942P = re.compile(r'(?i)(?:\s|<br\s*/?>)*(?:©|\(c\)|copyright)?\s*(?:19|20)\d\d\s[^<℗]{0,120}(?:℗|\(P\))\s*(?:19|20)\d\d[^<]{0,120}(?=\s*(?:</p>)?\s*$)|(?:\s|<br\s*/?>)*(?:℗|\(P\))\s*(?:19|20)\d\d[^<]{0,120}(?=\s*(?:</p>)?\s*$)|(?:\s|<br\s*/?>)*©\s*(?:19|20)\d\d by [^<.]{3,60}\.?(?=\s*(?:</p>)?\s*$)')
