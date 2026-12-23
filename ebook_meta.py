@@ -1266,6 +1266,49 @@ def year_step766(iid, key, em, tags, path, hc=None):
     return True
 
 
+def file_author990(key, em, hc, it, tags=()):
+    """F990 (import 2026-12-23 'Thunderbolt from Navarone', Guns of Navarone #4 by Sam Llewellyn, stood under Alistair MacLean, the folder of the series): Hardcover's book has our
+    title (or our ISBN) and only other authors, and the file itself names one of THEM and none of ours - two sources against the folder. The file's name alone says nothing (a
+    namesake: 'Eclipses', 'Entropy' have our author in the file too), Hardcover's alone neither. Never against you, a lock, or the audiobook of the same book. The file is read
+    once (file_opf871), only for such a book. -> the authors in Hardcover's spelling and order, or None"""
+    ours, ha = [x.get('name') for x in em.get('authors') or [] if x.get('name')], [a for a in (hc or {}).get('authors') or [] if a]; P = person_key871; O = {P(a) for a in ours}
+    if not ours or not ha or O & {P(a) for a in ha} or {'lock_all', 'lock_metadata', 'lock_authors'} & set(tags) or 'authors' in (A.MANUAL_FIELDS.get(key) or {}): return None
+    if _n759(em.get('title')) not in _hc_forms759(hc.get('title')) and not (hc.get('isbn_hit') and _words(em.get('title')) & _words(hc.get('title'))): return None
+    if RE_FORMAT762.search(f"{hc.get('title')} {hc.get('subtitle') or ''}") or RE_YOURS990.match(str((A.journal_last(key, 'authors') or {}).get('source') or '')): return None
+    tw = _same_twin({'title': em.get('title'), 'authorName': ', '.join(ours)}, _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, it.get('path'))[0]
+    if tw and O & {P(a) for a in author_list732(((tw[1].get('media') or {}).get('metadata') or {}).get('authorName'))}: return None
+    own = file_authors871(it) or []; F = {P(a) for a in own}
+    if not own or O & F or not all(RE_PERSON871.fullmatch(a) for a in own) or not F <= {P(a) for a in ha}: return None
+    new = [a for a in dict.fromkeys(ha) if P(a) in F]
+    w_ = lambda L: {x for a in L for x in fold(a).split() if len(x) > 2}
+    if w_(ours) & w_(new) or not all(RE_PERSON871.fullmatch(a) and re.search(r'[A-Za-z]', a) for a in ours): return None  # the same person written otherwise ('Motion Andrew', 'Hamuo' in another script), a handle ('JKSManga')
+    return new if all(RE_PERSON871.fullmatch(a) for a in new) and not any(removed889(key, a) for a in new) else None
+
+
+def series_ours990(em, hc, new):
+    """F990 review: which of the two is right - the author or the FILE ('Eclipses' by another author under the same title is a wrong download, its folder is right)? Only the series tells: Hardcover's
+    book stands in our series, with our number when both have one, and Hardcover gives another volume of it to OUR author ('Guns of Navarone' #1 is Alistair MacLean's, #4 is not). So a pen name never
+    changes: 'Cormoran Strike' under J. K. Rowling has Robert Galbraith on every volume. At most one request (hc_books871, kept)."""
+    P = person_key871; O, N = {P(a.get('name')) for a in em.get('authors') or [] if a.get('name')}, {P(a) for a in new}; su = {surname(a.get('name')) for a in em.get('authors') or []}; ids = set()
+    for s in em.get('series') or []:
+        if __import__('abs_series').umbrella_series692(s.get('name')) or not any(same_series859(n, s.get('name')) and (q is None or not s.get('sequence') or num(q) == num(s['sequence'])) for n, q in hc.get('series') or [] if n): continue
+        ids |= {h for u, h, *_ in (_CTX759.get('sib') or {}).get(series_key732(s.get('name'))) or () if u in su and str(h).isdigit() and h != hc.get('id')}
+    return any((x := {P(a) for a in b[1]}) & O and not x & N for b in (hc_books871(ids)[0].values() if ids else ()))
+
+
+RE_YOURS990 = re.compile(r'manual|applied:|review|book_page|series_page|user|undo')
+
+
+def author_due990(all_, state, faulty=()):
+    """F990 on the stock: the books whose Hardcover book was refused for its author, once per title and author. -> [(library id, item)]"""
+    rv = A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_review.json'), track=False) or {}; out = []
+    for l_, it in all_:
+        k = f"{l_}_{it['id']}"; s = state.get(it['id']) or {}; m = (it.get('media') or {}).get('metadata') or {}
+        if ': author differs' in str((rv.get(f'{k}|hardcover') or {}).get('reason') or '') and s.get('t') and k not in faulty and s.get('a990') != (v := f"{m.get('title')}|{m.get('authorName')}"):
+            s['a990'] = v; out.append((l_, it))
+    return out
+
+
 def hc_step(lid, iid, st):
     """Stage 2 for one e-book (fresh metadata). -> 'pending' when the year step waits for Wikidata, else None."""
     f_ = full(iid); em = f_['media']['metadata']; key = f"{lid}_{iid}"
@@ -1278,6 +1321,13 @@ def hc_step(lid, iid, st):
     had_ = (A.HC_CACHE.get(key) or {}).get('id')
     hc, ok, why = hc_match762(key, em, f_.get('path'), targets, clean_)
     if had_ and not (A.HC_CACHE.get(key) or {}).get('id'): _HC_POP760.add(key)  # F849: the lookup dropped the stored book
+    if hc and not ok and not _HCF760['failed'] and (na_ := file_author990(key, em, hc, f_, tags)) and (h2_ := hc_book759(hc['id'])):  # F990; its full record: 1 request
+        em2_ = dict(em, authors=[{'name': a} for a in na_]); ok2_, w2_ = hc_same_book(em2_, h2_)
+        if not ok2_: ok2_, w2_ = fit762(em2_, h2_, na_)
+        if not (ok2_ := ok2_ and series_ours990(em, h2_, na_)): why = f"{why}; the e-book file names {', '.join(na_)} too: the file or the author is wrong"
+        if ok2_ and A.abs_update(iid, key, title, {'authors': em2_['authors']}, em, 'file_author990'):
+            logging.info(f"   📚 '{title}': authors {', '.join(authors)} -> {', '.join(na_)} (the file and Hardcover's book of this title name them; the folder does not)")
+            st['people'] = st.get('people', 0) + 1; em, authors, hc, ok, why = em2_, na_, h2_, True, w2_
     if not ok and not _HCF760['failed']:  # F758: no silent miss
         review758(key, 'hardcover', f"no sure Hardcover match ({('candidate ' + repr(str(hc.get('title'))[:60]) + ': ') if hc else ''}{why})", title)
     elif ok: review758(key, 'hardcover', None)
@@ -2417,6 +2467,10 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     # F823: a 'Tie-In' tag on LitRPG goes in the next run, not when the book is due again (up to 90 days)
     from abs_series import tiein_litrpg823; in_ = {i_['id'] for _, i_ in sweep_}
     sweep_ += [(l_, i_) for l_, i_ in ([] if new_only else all_) if i_['id'] not in in_ and (state.get(i_['id']) or {}).get('t') and f"{l_}_{i_['id']}" not in faulty_ and tiein823(i_, tiein_litrpg823)]
+    try:  # F990: a Hardcover book refused for its author - does the file name that author too?
+        for l_, i_ in [] if new_only else author_due990(all_, state, faulty_):
+            if i_['id'] not in {x['id'] for _, x in due}: due.append((l_, i_)); st['due'] += 1
+    except Exception as e: logging.warning(f"   📕 Refused Hardcover authors: check failed ({type(e).__name__}: {e})")
     try:  # F826: before anything is searched by author; a corrected book is searched again with its real author in this run
         for l_, i_ in own_authors826(all_, dry, st, state, faulty_):
             open803.add(i_['id'])
@@ -2541,7 +2595,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1; closed803.add(it['id'])
         if not dry:
-            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'cl', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'y840': 1, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
+            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'cl', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw', 'a990') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'y840': 1, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
             if sig885_: state[it['id']]['fm' if not fixed885_ or old885_.get('fr') == sig885_ else 'fr'] = sig885_  # F885: checked, nothing wrong; a repair that did not stick gets one more try
             if n % 25 == 0:
@@ -2670,7 +2724,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         try: spelling_pass790([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 Publisher / narrator spelling failed ({type(e).__name__}: {e})")
     else:
-        try: MF.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], list(audio.values()), dry, st, only={i_['id'] for _, i_ in due})  # quick mode: the new e-books at once
+        try:
+            now_ = [(l_, i_) for l_ in lib_ids for i_ in items(l_)]; MF.run(A, sys.modules[__name__], now_, list(audio.values()), dry, st, only={i_['id'] for _, i_ in due})  # quick mode: the new e-books at once
+            if new_omnibus992([*audio.values(), *now_], {f"{l_}_{i_['id']}" for l_, i_ in due}): number_pass880([*audio.values(), *now_], dry, st)  # F992: '#0' was the first result of 'The Guns of Navarone/Force 10 ...'
         except Exception as e: logging.warning(f"   📚 Main fields: failed ({type(e).__name__}: {e})")
     if not new_only:
         if not dry and not A.DRY_RUN:
@@ -5440,6 +5496,38 @@ def omnibus935(rows):
     return out
 
 
+def omnibus992(rows):
+    """F992 (stock reading 2026-12-23): a title made of the titles of its series' volumes ('A / B', 'A & B', 'A, B and C', also behind the series' name) is their omnibus and
+    gets their range - every part is a volume with a whole number here and they follow each other. An existing range stays. A number 0 is none for such a book, also when its parts
+    have a gap; a real prequel #0 is no combination of titles. rows and result as omnibus935."""
+    vol, out = {}, {}
+    for _, t, _, ser in rows:
+        for n, q in ser:
+            q = num(q)
+            if re.fullmatch(r'[1-9]\d*', q): vol.setdefault(series_key732(n), {}).setdefault(_n759(t), set()).add(int(q))
+    for k, t, _, ser in rows:
+        for n, q in ser:
+            v, q = vol.get(series_key732(n)) or {}, num(q)
+            if len(v) < 2 or re.search(r'\d\s*[-–]\s*\d', str(q)): continue
+            for x in dict.fromkeys((t, re.sub(rf'(?i)^{re.escape(n)}\s*(?::|\s[-–])\s*', '', t))):
+                hit = None
+                for sep in (r'\s*/\s*', r'\s*(?:[,;/+]|\s[-–]\s)\s*(?:(?:and|und|&)\s+)?|\s+(?:and|und|&|\+)\s+'):
+                    p = [_n759(y) for y in re.split(sep, x) if y.strip()]
+                    if len(p) >= 2 and len(set(p)) == len(p) and all(y in v and len(v[y]) == 1 for y in p): hit = sorted(next(iter(v[y])) for y in p); break
+                if hit: break
+            if not hit: continue
+            if hit == list(range(hit[0], hit[0] + len(hit))): out[k] = (n, f'{hit[0]}-{hit[-1]}', 'the title names these volumes of the series')
+            elif q == '0': out[k] = (n, None, 'an omnibus has no number 0')
+    return out
+
+
+def new_omnibus992(books, new):
+    """One of the new books (keys) is an omnibus whose range is not there yet: only then the numbers of the whole stock are looked at in a quick run."""
+    if not any(f"{l_}_{it['id']}" in new and re.search(r'(?i)[/,;+&]|\s(?:and|und)\s', str(((it.get('media') or {}).get('metadata') or {}).get('title') or '')) for l_, it in books): return False
+    rows = [(f"{l_}_{it['id']}", str(m.get('title') or ''), '', A.split_series_name(m['seriesName'], lib_series_names732(l_))) for l_, it in books if (m := (it.get('media') or {}).get('metadata') or {}).get('seriesName')]
+    return bool(new & omnibus992(rows).keys())
+
+
 def number_pass880(books, dry, st):
     A.journal_last('', 'series'); Q = __import__('abs_series'); path = os.path.join(A.SCRIPT_DIR, 'number880.json'); kept = A.rw_json(path, track=False) or {}; rows, by = [], {}
     def hc_(k, ser, own):
@@ -5456,7 +5544,8 @@ def number_pass880(books, dry, st):
         rows.append((k, str(m.get('title') or ''), fo[1] if fo else '', hc_(k, {series_key732(n) for n, _ in ser}, any(num(q) == '1' and series_key732(n) == series_key732(m.get('title')) for n, q in ser)), ser))
     # a book that has the number keeps its entry: Hardcover's kept answer may be gone for a while, then every source would write the old number back
     new = {k: e for k, e in kept.items() if k in by and isinstance(e, dict) and any(series_key732(n) == series_key732(e.get('n')) and num(q) == num(e.get('q')) for n, q in A.split_series_name(by[k]['media']['metadata'].get('seriesName') or '', lib_series_names732(k.split('_', 1)[0])))}
-    for k, (n, q, why) in {**number_plan880(rows), **omnibus935([(k, t, by[k]['media']['metadata'].get('subtitle'), ser) for k, t, _, _, ser in rows])}.items():
+    o_ = [(k, t, by[k]['media']['metadata'].get('subtitle'), ser) for k, t, _, _, ser in rows]
+    for k, (n, q, why) in {**number_plan880(rows), **omnibus992(o_), **omnibus935(o_)}.items():
         try:
             f_ = full(by[k]['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
             if {'lock_all', 'lock_series', 'lock_metadata'} & tags or 'series' in (A.MANUAL_FIELDS.get(k) or {}): continue

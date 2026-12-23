@@ -12944,7 +12944,7 @@ def aud_label_only722(aud_data, meta, lang, title, authors=None):
     series label / shop line (the new-book subtitle check drops it whole) = Audible says the book has no subtitle -> Hardcover fills none."""
     if not isinstance(aud_data, dict): return False
     s_ = str(aud_data.get('subtitle_raw') or '').strip()
-    if not s_ or MF.RE_ED_ONLY.match(s_): return False  # F973: 'Revised Edition' names the edition and does not say that the book has no subtitle
+    if not s_ or MF.RE_ED_ONLY.match(s_) or MF.blurb993(s_): return False  # F973: 'Revised Edition' names the edition and does not say that the book has no subtitle; F993: a quoted review neither
     md_ = aud_data.get('meta_raw') or {}
     pub_ = (md_.get('publisher') or {}).get('name') if isinstance(md_.get('publisher'), dict) else md_.get('publisher')
     return not new_book_subtitle(s_, (meta or {}).get('series') or [], md_.get('series'), lang, title,
@@ -13036,7 +13036,7 @@ def new_book_subtitle(sub, folder_series, aud_series, lang=None, title=None, _cu
     if isinstance(sub, str) and RE_ZW663.search(sub): sub = RE_ZW663.sub('', sub).strip()  # F663: zero-width spaces (B0GY4TWZMH)
     if isinstance(sub, str) and (RE_VERSION_SUB665.fullmatch(sub) or RE_SEQUEL_SUB665.fullmatch(sub)): return ''  # F665: '2.0', 'A Novel: The Sequel to …'
     # F675 (review300_g46 B0DTKTQGMS "'A treat for book lovers everywhere!' HEIDI SWAIN"): a review quote + the reviewer's name in capitals
-    if isinstance(sub, str) and RE_QUOTE_SUB675.fullmatch(sub.strip()): return ''
+    if isinstance(sub, str) and (RE_QUOTE_SUB675.fullmatch(sub.strip()) or MF.blurb993(sub)): return ''  # F993: also without a name ('The Story of Russia')
     if _cut642 and isinstance(sub, str) and (p676_ := own_prefix_sub676(sub, list(folder_series or []) + list(aud_series or []))) is not None:
         if not p676_: return ''
         sub = p676_

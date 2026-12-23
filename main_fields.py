@@ -13,6 +13,94 @@ NO_NUMBER = set()  # F930: series (key) without an order in this library
 UMBRELLAS = {}  # F934: {audiobook's title: its franchise umbrellas ('Star Wars')}
 
 
+RE_MC994 = re.compile(r"\bMc(?!u|h(?!al|ar|at|en|ug))([a-z])(?=[a-z]{2,})")  # not 'Mchunu', 'Mcunu'; 'Maclean', 'Macey' are names of their own
+RE_DR994 = re.compile(r'^(?:Dr|Prof|Professor)\.?\s+(?:Dr\.?\s+)?(?=[^\W\d_]\S*\s+\S)')
+
+
+def mc_name994(name):
+    """F994 ('Patrick Mcenroe', Audible's cast of 'Carrie Soto Is Back'): a surname with Mc writes its next letter large. Never the first name ('Mckenna Grace')."""
+    a, _, b = str(name or '').partition(' '); return f'{a} {RE_MC994.sub(lambda m: "Mc" + m[1].upper(), b)}' if b else str(name or '')
+
+
+def plain_names994(names, here, writers=(), mc=True):
+    """F994: the names of one book as the book itself proves them -> {spelling: the right one}. 'Mcenroe'; the doctor's title goes when the same person stands without it on
+    this book or on its other edition (here: 'Dr Brian Klaas' reads the book of Brian Klaas) - never on the title's word alone ('Dr. Seuss', 'Dr. Elen Feuerriegel'); mc: not for authors - ABS finds an author case-blind,
+    'Seanan McGuire' would be written over 'Seanan Mcguire' in every run. A reader one slip
+    away from an author of the book (writers) is that author ('Feurriegel')."""
+    from abs_series import one_slip909
+    out = {}
+    for n in names:
+        x = mc_name994(n) if mc else n
+        if (p := RE_DR994.sub('', x)) != x and p in here: x = p
+        for a in writers:
+            v, w = x.split(), a.split()
+            if x.lower() != a.lower() and len(v) == len(w) >= 2 and v[:-1] == w[:-1] and min(len(v[-1]), len(w[-1])) >= 6 and one_slip909(v[-1].lower(), w[-1].lower()): x = a
+        if x != n: out[n] = x
+    return out
+
+
+def hc_pairs991(A, E, k):
+    """Every series with number the stored Hardcover data holds for this book: [(name, number)]; no request. A range ('#1-4', 'Four Past Midnight') is no volume, and then no other number
+    of that book counts either; nor does 0."""
+    h = A.HC_CACHE.get(k) or {}; out = set(); sp = h.get('sp')
+    if isinstance(sp, (list, tuple)) and len(sp) > 1 and sp[1] is not None: out.add((E.fold(sp[0]), E.num(sp[1])))
+    txt = [str((((A.RESULTS.get(k) or {}).get('compare') or {}).get('Reihe') or ['', '', ''])[-1])]
+    if h.get('id') and not re.search(r'#\d', txt[0]): txt.append(str(((E.answer_get855(E.key863(h['id'])) or {}).get('b') or ['', ''])[-1]))
+    for t in txt: out |= {(E.fold(n), q) for n, q in E.source_series859(t)}
+    if any('-' in q for _, q in out): return set()
+    return {(n, q) for n, q in out if n and re.fullmatch(r'\d+(?:\.\d+)?', q) and float(q) > 0}
+
+
+RE_ORDER991 = re.compile(r'\b(?:chronological|publication|published|reading)(?: order)?$')
+
+
+def numbers991(rows, doubt=None, left=None, box=None):
+    """F991 (imports 2026-12-23: the audiobooks 'Dead Moon' and '14' stood in Threshold Universe without a number, Hardcover has Threshold #3 and #1): that Hardcover's series is ours
+    is proved by the BOOKS, not by the name - same_counting915 rightly refuses 'Universe' in one name only ('Jack Ryan' #20 is 'Jack Ryan Universe' #29); a series of the same name is judged by
+    hc_number915 / number_pass859 alone. Over all libraries, by title: (a) two other volumes have in our series exactly the number they have in Hardcover's, none another one, AND the
+    neighbours fit: #n+1 is one of them, #n-1 too (or n = 1). Review: a sub-series counts like the main series at first ('Rincewind' #1, #2, then #3 is Discworld #5), a prequel is Hardcover's last volume ('The
+    Ballad of Songbirds and Snakes' #4 = #0) - both stand behind the last common volume; (b) one other volume, and the book's other edition carries the number; (c) no book of our series has a number, it is called like the
+    book that is Hardcover's #1, and Hardcover numbers all of them 1, 2, ... without a gap in one series ('Sapiens' #1, 'Homo Deus' #2 in Hardcover's 'Homo'). Without that name the first books of a sub-series
+    would count for the whole ('Ship of Magic' #1 in Realm of the Elderlings), or another order ('Lilac Girls'). Never: an umbrella, a collection most of whose volumes have none, a number another
+    book holds, a book of several volumes (box), a book that stands in Hardcover's series under its own name already. rows [(key, title, author keys, [(series, number)], {(Hardcover's series,
+    number)})] -> {key: new series list}"""
+    from ebook_meta import core_title, fold, num, same_counting915, same_series859, series_key732
+    from abs_series import umbrella_series692
+    T, has, hc, out, by, given = {}, {}, {}, {}, {}, {}
+    for _, t, au, _, H in rows:
+        for a in au: by.setdefault((core_title(t), a), set()).update(H)
+    rows = [(k, t, au, ser, H or set().union(*(by[(core_title(t), a)] for a in au))) for k, t, au, ser, H in rows]  # the e-book without a Hardcover book: its audiobook's
+    for k, t, au, ser, H in rows:
+        c = core_title(t)
+        for n, q in ser:
+            s = series_key732(n); T.setdefault(s, set()).add(c)
+            if num(q): has.setdefault(s, {}).setdefault(c, set()).add(num(q))
+            for h, p in H: hc.setdefault((s, h), {}).setdefault(c, set()).add(p)
+    ed = {(series_key732(n), core_title(t), a, num(q)) for _, t, au, ser, _ in rows for n, q in ser if num(q) for a in au}
+    for k, t, au, ser, H in rows:
+        c, new = core_title(t), list(ser)
+        for x, (n, q) in enumerate(ser):
+            s = series_key732(n)
+            if num(q) or not s or not H or umbrella_series692(n) or s in NO_NUMBER or box and box(k): continue
+            no, rest, hit = has.get(s) or {}, T[s] - {c}, set()
+            if any(num(b) and any(same_series859(a, h) or num(b) == p and fold(a) != fold(n) for h, p in H) for a, b in ser): continue  # stands in that series already ('Solar Cycle' beside 'The Book of the New Sun' #1)
+            for h, p in H:
+                if umbrella_series692(h) or same_counting915(h, n) or RE_ORDER991.search(h): continue
+                there = hc[(s, h)]; both = [y for y in rest if y in no and y in there]; same = sum(no[y] == there[y] for y in both); at = {float(z) for y in both for z in no[y]}
+                if len(there[c]) != 1 or same != len(both) or any(p in v for y, v in no.items() if y != c) or any(p in v for y, v in there.items() if y != c): continue
+                if no.get(c, {p}) != {p} or len(rest) >= 2 and 2 * len(rest & no.keys()) < len(rest) and no: continue
+                if same >= 2 and '.' not in p and float(p) + 1 in at and (p == '1' or float(p) - 1 in at) or same and any((s, c, a, p) in ed for a in au): hit.add(p)
+                elif not no and there.get(fold(n)) == {'1'}:
+                    v = [there.get(y) or set() for y in T[s]]
+                    if len(v) >= 2 and all(len(y) == 1 for y in v) and sorted(next(iter(y)) for y in v) == sorted(str(i + 1) for i in range(len(v))): hit.add(p)
+            if len(hit) != 1: continue
+            p = hit.pop()
+            if left and left(k) or doubt and doubt(k, n, p) or given.setdefault((s, p), c) != c: continue
+            new[x] = (n, p)
+        if new != list(ser): out[k] = new
+    return out
+
+
 def lead_editors(A):
     """F924 ('The End of the World As We Know It', edited by Christopher Golden and Brian Keene): {title: keys of the editors Audible names first} of the
     verified audiobooks. They are the anthology's authors: remove_role_credits took Keene off, 'editor' is all he is elsewhere. By title, so the e-book too."""
@@ -170,12 +258,37 @@ def title_series(rows, ordered=()):
 RE_ED_ONLY = re.compile(r'(?i)^\W*(?:(?:fully|completely|newly)\s+)?(?:revised|updated|expanded)(?:\s*(?:,|and|&)\s*(?:revised|updated|expanded))*(?:\s+(?:edition|version))?\W*$')
 
 
+# F993: one quoted text from end to end, and who said it. The praise words alone decide nothing: 'The Magnificent Seven' in quotation marks is a name
+_Q993 = r'"[^"“”„]+"|[“„][^"“”„]+[”“"]|«[^«»]+»|»[^«»]+«|[\'‘‚](?:[^\'‘’]|(?<=\w)[\'’](?=\w))+[\'’‘]'
+RE_QUOTE993 = re.compile(rf'^\s*({_Q993})\s*[.,!]?\s*(?:(?:[-–—|,:]\s*|\(\s*|\b(?:by|from|says)\s+)?([^"“”„«»]{{2,60}}?)\)?)?\s*$')
+RE_PRAISE993 = re.compile(r"""(?i)\b(?:excellent|brilliant\w*|gripping|masterpiece|masterful\w*|masterly|superb\w*|stunning\w*|wonderful\w*|compelling|fascinating|riveting|unputdownable|page[- ]turner|must[- ]read|magnificent|
+extraordinary|outstanding|hilarious|dazzling|remarkable|essential reading|enthralling|delightful|spellbinding|breathtaking|beautifully written|un(?:missable|forgettable)|tour de force|triumph|a joy|best book|
+großartig\w*|meisterhaft\w*|meisterwerk|brillant\w*|fesselnd\w*|hervorragend\w*|grandios\w*|packend\w*|lesenswert\w*|glänzend\w*)\b""".replace('\n', ''))
+RE_PRESS993 = re.compile(r'(?i)^(?:the\s+|die\s+|der\s+)?(?:(?:sunday|daily|new york|financial|irish|los angeles|washington|london|literary)\s+)?(?:times|guardian|telegraph|observer|independent|economist|spectator|mail|express|'
+                         r'post|wall street journal|new yorker|new statesman|kirkus(?: reviews)?|publishers weekly|booklist|library journal|scotsman|herald|usa today|review|spiegel|zeit|faz|stern|bbc\b.*|tls)(?:\s+(?:book\s+review|bestseller|magazine|literary supplement))?$')
+
+
+RE_NO_NAME993 = re.compile(r'(?i)\b(?:an?|the|and|of|in|to|for|from|with|my|novel\w*|books?|volume|part|story|stories|tales?|memoir|thriller|mystery|romance|series|edition|one|two|three|ein\w*|der|die|das|und|roman\w*|band|teil|buch|krimi)\b|\d')
+RE_NOUN993 = re.compile(r'(?i)masterpiece|meisterwerk|triumph|magnificent|extraordinary|remarkable|essential')  # one word alone in quotation marks may be a name
+
+
+def blurb993(sub):
+    """F993 (import 2026-12-23 'The Story of Russia' with "'An excellent short study'" from Audible): the subtitle is nothing but a quoted line of praise, with or without the
+    paper that wrote it. A name in quotation marks stays ('"The Music Room"', '"The Magnificent Seven"'), so does a quotation inside a subtitle ("A Prequel to 'Vicious'"). -> bool"""
+    m = RE_QUOTE993.match(str(sub or ''))
+    if not m: return False
+    q, who = m[1][1:-1].strip(), (m[2] or '').strip(); w = [x for x in re.findall(r"[^\W\d_][\w'’-]*", q)[1:] if len(x) > 3]
+    said = bool(w) and 2 * sum(x[:1].islower() for x in w) >= len(w)  # written like a sentence, not like a title
+    if who: return bool(RE_PRESS993.match(who)) or said and who == who.upper() and 1 < len(who.split()) <= 3 and not RE_NO_NAME993.search(who)  # 'HEIDI SWAIN' (F675), never '"Dead End" - BOOK ONE'
+    return bool(RE_PRAISE993.search(q)) and (said or not w and not RE_NOUN993.fullmatch(q.strip(' .,!')))
+
+
 def clean_subtitle(sub, title, series):
     """F936: 'A Very Short Introduction (Very Short Introductions)' -> without the own series behind it; '...; ungekürzte Lesung' -> without the recording. F973 (import 2026-12-23
     Freakonomics, the file's tag 'Revised Edition' came back with every scan): a subtitle that is nothing but 'Revised / Updated / Expanded Edition' is none; a named edition ('20th Anniversary
     Edition', 'Dunkle Edition') stays. -> subtitle"""
     from ebook_meta import fold
-    if RE_ED_ONLY.match(str(sub or '')): return ''
+    if RE_ED_ONLY.match(str(sub or '')) or blurb993(sub): return ''
     s = RE_SUB_AUDIO.sub('', str(sub or '').strip()).strip()
     if (m := re.match(r'^(.{4,}?)\s*\(([^()]+)\)$', s)) and fold(m[2]) in {fold(n) for n in series}: s = m[1]
     return s
@@ -265,6 +378,9 @@ def guard(A, key, up, old):
         q = lambda x: str(x.get('sequence') or '').strip(); ent = lambda L: sorted((str(x.get('name')), q(x)) for x in L or [] if isinstance(x, dict))
         s = [{**x, 'sequence': None} if isinstance(x, dict) and q(x) and series_key732(x.get('name')) in NO_NUMBER else x for x in up['series']]
         s = [x for x in s if not (isinstance(x, dict) and not q(x) and str(x.get('name') or '').lower() in e.get('so', ()))]
+        if e.get('num'):  # F991: Audible's 'Threshold Universe' without a number does not take the proved one off
+            have = {(str(x.get('name') or '').lower(), q(x)) for x in old.get('series') or [] if isinstance(x, dict)}
+            s = [{**x, 'sequence': n} if isinstance(x, dict) and not q(x) and (n := e['num'].get(str(x.get('name') or '').lower())) and (str(x['name']).lower(), n) in have else x for x in s]
         if ent(s) != ent(up['series']):
             up = {**up, 'series': s}
             if ent(s) == ent(old.get('series')): up.pop('series')
@@ -277,7 +393,7 @@ def guard(A, key, up, old):
 
 
 def load(A):
-    STATE.clear(); d = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); ok = {'t': str, 'so': list, 'nar': dict, 's': list, 'gr': str}
+    STATE.clear(); d = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); ok = {'t': str, 'so': list, 'nar': dict, 'num': dict, 's': list, 'gr': str}
     # only what has the right form: guard() stands in every write of the run
     STATE.update({k: {f: v for f, v in e.items() if isinstance(v, ok.get(f, ()))} for k, e in (d.items() if isinstance(d, dict) else ()) if isinstance(e, dict)})
     NO_NUMBER.clear(); NO_NUMBER.update(x for x in (STATE.get('no_number') or {}).get('s') or () if isinstance(x, str))
@@ -302,6 +418,19 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     for _, _, _, m, ser in books:
         for n, _ in ser: held.setdefault(E.fold(n), set()).add(E.fold(m.get('title')))
     now = {k: E.fold(m.get('title')) for k, _, _, m, _ in books}
+    vol = {k: (m, it) for k, _, it, m, _ in books}
+    def doubt991(k, n, p):  # what another volume proves counts for the series, not for this title: a part, a translation and another order stay a doubt; a book called like its series is its #1
+        m, it = vol[k]; fo = E.folder_number858(it); c = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Reihe') or []; h = A.HC_CACHE.get(k) or {}
+        return E.number_doubt915(n, p, m.get('title'), m.get('subtitle'), fo, str(h.get('t') or m.get('title')), '', E.source_series859(c[1]) if len(c) > 1 else (), int(p == '1' and E.fold(n) == E.fold(m.get('title'))))
+    def box991(k):
+        t, sub = (str(vol[k][0].get(f) or '') for f in ('title', 'subtitle')); return ' / ' in t or bool(A.is_boxset_title(t) or E.RE_OMNI759.search(t) or A.is_boxset_subtitle(sub))
+    open991 = {E.series_key732(n) for *_, ser in books for n, q in ser if not q and not Q.umbrella_series692(n)} - NO_NUMBER  # the kept answers are read only for these series
+    no991 = numbers991([(k, m.get('title'), {P(a) for a in E.author_list732(m.get('authorName'))}, ser, hc_pairs991(A, E, k)) for k, _, _, m, ser in books if keys(ser) & open991], doubt991, E.left_alone915, box991)
+    p994 = {}  # F994: {folder / title and author: names of the edition}
+    ed994 = lambda it, m: [E.folder_key739(it.get('path')), (E.core_title(m.get('title')), P(RE_DR994.sub('', (E.author_list732(m.get('authorName')) or [''])[0])))]
+    for _, _, it, m, _ in books:
+        for q in ed994(it, m):
+            if q: p994.setdefault(q, set()).update([*names(m), *E.author_list732(m.get('authorName'))])
     p972 = partners972(A, E, books, aud)  # F972
     new = {k: dict(e) for k, e in STATE.items() if k != 'no_number' and now.get(k, E.fold(e.get('t'))) == E.fold(e.get('t'))}  # a book that is not listed keeps its entry
     for e in new.values():
@@ -311,28 +440,32 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     firsts = {x[1] for k, _, _, m, ser in books for n, q in ser if E.num(q) == '1' and E.fold(n) == E.fold(m.get('title')) for u in link(k, m) if (x := re.search(r'/show/(\d+)', u))}
     for k, l_, it, m, ser in books:
         if only is not None and it['id'] not in only: continue
-        t = str(m.get('title') or ''); up, why = {}, []; a = (A.SOURCE_STATE.get(k) or {}).get('aud') or {} if k in aud else {}; ok = (A.RESULTS.get(k) or {}).get('status') == 'ok' and a.get('asin') and a.get('asin') == m.get('asin')
+        t = str(m.get('title') or ''); up, why, d994 = {}, [], {}; a = (A.SOURCE_STATE.get(k) or {}).get('aud') or {} if k in aud else {}; ok = (A.RESULTS.get(k) or {}).get('status') == 'ok' and a.get('asin') and a.get('asin') == m.get('asin')
         try:
             if ok and (x := editors_missing(A, E.author_list732(m.get('authorName')), a.get('authors_raw'))) and not any(E.removed889(k, n) for n in x): up['authors'] = [{'name': n} for n in x]; why.append('the editors Audible names first')
             if k in aud:
                 ns = names(m); n2 = [n for n in ns if A.name_key(n) not in A.NARR_NONPERSON647] or ns
                 if ok and (x := missing_narrators(A, n2, a.get('narrators_raw'), A.folder_narrators(it), a.get('runtime_sec'), (it.get('media') or {}).get('duration'))): n2 = x
                 if k in one: n2 = list(dict.fromkeys(one[k].get(n, n) for n in n2))
+                if d994 := plain_names994(n2, here := {x for q in ed994(it, m) for x in p994.get(q, ())}, [RE_DR994.sub('', a) if RE_DR994.sub('', a) in here else a for a in E.author_list732(m.get('authorName'))]): n2 = list(dict.fromkeys(d994.get(n, n) for n in n2))
                 if n2 != ns: up['narrators'] = n2; why.append('narrators as Audible, the folder and the other books of the cast show them')
                 if RE_ASIN.fullmatch(str(m.get('isbn') or '').strip()) and not m.get('asin') and (A.RESULTS.get(k) or {}).get('status') == 'not_found': up['isbn'] = ''; why.append('an ASIN is no ISBN')
             elif k in alien:
                 up['asin'] = ''; why.append(f"the ASIN of '{alien[k]}'")
                 if m.get('subtitle') and E.fold(alien[k]).endswith(E.fold(m['subtitle'])): up['subtitle'] = ''
+            if 'authors' not in up and (au := E.author_list732(m.get('authorName'))) and (a994 := plain_names994(au, {x for q in ed994(it, m) for x in p994.get(q, ())}, mc=False)):
+                up['authors'] = [{'name': n} for n in dict.fromkeys(a994.get(n, n) for n in au)]; why.append('the name as the book and its other edition write it')
+            ser0, ser = ser, no991.get(k, ser)  # F991
             s2 = [(n, None if q and E.series_key732(n) in NO_NUMBER else q) for n, q in ser if k not in alone]
-            if s2 != ser: up['series'] = [{'name': n, 'sequence': q} for n, q in s2]; why.append('only its own title' if k in alone else 'a collection without an order')
+            if s2 != ser0: up['series'] = [{'name': n, 'sequence': q} for n, q in s2]; why.append('only its own title' if k in alone else 'a collection without an order' if s2 != ser else "Hardcover's number, its series counts like ours")
             cmp_ = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Titel') or []; hc = A.HC_CACHE.get(k) or {}
             if (x := clean_title(t, [*cmp_[1:], hc.get('t'), re.sub(r'-', ' ', str(hc.get('slug') or ''))], [n for n, _ in ser], m.get('language'))) and not (E.fold(x) != E.fold(t) and editions[(l_, E.fold(x))] > 1): up['title'] = x; why.append('title as the sources have it')
             sub = str(m.get('subtitle') or '')
             if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t)) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
-                if not x and RE_ED_ONLY.match(sub): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
+                if not x and (RE_ED_ONLY.match(sub) or blurb993(sub)): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
                 up['subtitle'] = x; why.append('subtitle without label / repeat')
             if w972 := bool(sub) and 'subtitle' not in up and wrong_sub972(A, E, k, it, m, aud, *p972): up['subtitle'] = ''; why.append("Hardcover's subtitle of another book")
-            if up and put(A, E, Q, k, it, m, up, '; '.join(why), new, one.get(k), alone.get(k), dry, st) and w972 and k in aud:
+            if up and put(A, E, Q, k, it, m, up, '; '.join(why), new, {**(one.get(k) or {}), **d994} if k in aud else None, alone.get(k), dry, st, {n.lower(): q for n, q in no991.get(k, ()) if (n, q) not in ser0}) and w972 and k in aud:
                 for q in p972[0](k, it, m): p972[2].setdefault(q, set()).add(E.fold(sub))  # the e-books come behind the audiobooks: the copy goes in the same run
             g = next((u for u in link(k, m) if other_volume(u, t, ser, firsts)), ''); g_ = g and re.search(r'/show/(\d+)', g)[1]
             # once per page: when the search brings the same one back the pages' own check has let it pass - no search and no two writes in every run
@@ -356,7 +489,7 @@ def held_(A, Q, k, it, field, tags=None):
     return bool({'lock_all', 'lock_metadata', f'lock_{field}'} & tags or field in (A.MANUAL_FIELDS.get(k) or {}))
 
 
-def put(A, E, Q, k, it, m, up, why, new, nar, so, dry, st):
+def put(A, E, Q, k, it, m, up, why, new, nar, so, dry, st, num=None):
     up = {f: v for f, v in up.items() if not held_(A, Q, k, it, f)}  # from the listing: a locked book is not read in every run
     if not up: return
     f_ = E.full(it['id']); em = f_['media']['metadata']; tags = f_['media'].get('tags')
@@ -375,5 +508,6 @@ def put(A, E, Q, k, it, m, up, why, new, nar, so, dry, st):
         e = {**new.get(k, {}), 't': up.get('title', em.get('title'))}
         if 'series' in up and so: e['so'] = sorted({*e.get('so', []), so.lower()})
         if 'narrators' in up and nar: e['nar'] = {**e.get('nar', {}), **nar}
+        if 'series' in up and num: e['num'] = {**e.get('num', {}), **num}
         if len(e) > 1: new[k] = e
         return 'subtitle' in up

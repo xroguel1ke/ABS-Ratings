@@ -904,6 +904,23 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   (3+ votes, 20 % of the top, 10+ in all: `votes_genres985`); renames + F984 for the others. Twin
   with only F756 names = stays empty. First full run after the deploy without the brake (609 + 56 books are over its limit), else spelling790|publisher is held for your release.
   tests/test_f980_publishers.py, tests/test_f983_genres.py
+  F990-F994 (2026-12-23, errors of the day's imports; all 133 first results of new_books.json read; dry run over 10,000 books: 12 books + the omnibus, 2nd and 3rd run 0, no Hardcover request).
+  F990: `ebook_meta.file_author990()` + `series_ours990()` in hc_step, source 'file_author990': Hardcover's book has our title (or ISBN) and only other authors, the e-book file's own OPF names them and none of
+  ours, AND Hardcover's book stands in OUR series with our number while another volume of it is our author's at Hardcover ('Thunderbolt from Navarone': Sam Llewellyn, 'Alistair MacLean' was the series folder) ->
+  Hardcover's authors (at most 2 requests). Without the series it is as likely a WRONG FILE under the same title ('Eclipses'): the folder's author stays, the review entry says that the file names the other one. A pen name
+  (whole series under it at Hardcover) never changes. Never a lock, your own choice, an audiobook with our author, a handle ('JKSManga'). Stock: `author_due990`, once per title + author (state 'a990').
+  F991: `numbers991()` in MF.run ('Dead Moon', '14' in Threshold Universe, Hardcover's Threshold #3, #1) - only where the NAMES differ (the same name: hc_number915 / number_pass859): the BOOKS of all libraries prove that
+  both series count alike: two other volumes with the same number, none with another, and the neighbours #n+1 and #n-1 are among them (behind the last common volume a sub-series or a prequel counts otherwise: 'Rincewind' #3 = Discworld
+  #5, 'The Ballad of Songbirds and Snakes' #4 = #0); or one + the other edition's number; or nobody has a number, the series is called like Hardcover's #1 and Hardcover numbers all of them 1..n ('Sapiens', 'Homo Deus').
+  Then number_doubt915 / left_alone915; never a book of several volumes. Kept in main_fields924.json ('num'): guard() does not let Audible's list without a number take it off. Measured by hiding every number of the stock, also with
+  only 1-3 other volumes: 0 wrong (the first version: up to 19 of 5,400). Stays open: Elric Saga (counts otherwise), The Goblin Emperor (#1 is taken), Solar Cycle / Riyria Universe / Great Lives.
+  F992: `omnibus992()` in number_pass880: a title made of volume titles of its series ('A/B', 'A, B and C') = their range; with a gap between them only a #0 goes. A real prequel #0 stays. In a quick run only when a new book is one.
+  F993: `MF.blurb993()` in clean_subtitle (= every write), new_book_subtitle and the stock: a subtitle that is only a quoted line of praise ("'An excellent short study'") or a quote + its paper is none; '"The Music
+  Room"' and '"Dead End" - BOOK ONE' stay. A file tag: cleared once, as F973.
+  F994: `mc_name994` / `plain_names994`: 'Mcenroe' -> 'McEnroe' (narrators only: ABS finds AUTHORS case-blind, the write would come back in every run; never a first name, 'Mchunu'), 'Dr' goes when the person stands without
+  it on the book or its other edition, a reader one letter away from the book's author is that author; kept by guard(). NOT solved: the year of 'I Am Malala' (2012 at Hardcover and Open Library, 2013 is right): Wikidata +
+  the recording's release say 2013, but for 'The Radium Girls' the same two say 2017 and 2016 is right - only the copyright page tells them apart.
+  tests/test_f990_new_book_fields.py
   F692 (batch 43, user decisions 2026-12-15, Star Wars import review). FRANCHISE SERIES (abs_series franchise_*692): Audible's
   catch-all series of a franchise ('Star Wars' #55 on The Force Awakens, #10 Master & Apprentice, #4 Light of the Jedi - also from chain
   folders 'Author/Star Wars/04 - Title' -; 'Star Wars: Legends', 'Star Wars (Zahn)', 'Star Wars: Disney Canon Novels') is no real
