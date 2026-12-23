@@ -5,12 +5,23 @@ to spoken_narrators.json {ABS item id: {abs_id, path, title, date, language, int
   2. the name is one of the narrators of the library or of Audible's stored answers (pick()); a small hearing mistake counts when exactly one of them fits and stands on a
      book of the same series / author - otherwise Audible's catalogue is asked once by narrator (ask(), MAX_ASK names per run, the answer is kept for good) whether somebody
      really has the heard name; without a common book a mistake counts only in a name of three parts or beside a proven fellow reader
+'<Name> liest <Titel> von <Autor>' at the start counts, too, but the name only from a catalogue record (reads()).
+F1200 (tests/test_f1200_spoken_proof.py): a credit also counts when the title is misheard but the closing announcement frames it (framed()); a recording of the Library of Congress is looked up in the catalogue
+of its talking books, a German one nobody else knows in the German National Library (catalogue()): the spelling of a record of this very book, one request per book, answer kept.
 Anything else: nothing is written, the book stays without narrator. What was written stands in spoken957.json: guard() keeps the other passes from changing it (only Audible's
 own list may), FILLED_NARR and mark() keep it from proving Audible's recording. Journal source: SOURCE."""
-import collections, difflib, json, logging, os, re
+import collections, difflib, json, logging, os, re, threading, time, unicodedata
+import xml.etree.ElementTree as ET
+from xml.parsers import expat
 
 FILE, STATE_FILE, SOURCE = 'spoken_narrators.json', 'spoken957.json', 'spoken_narrator957'
 MAX_ASK = 3
+# F1200: public catalogues without registration (SRU, MARC 21): name -> (address, record schema). Hosts: net_guard.OPTIONAL
+CATALOGUES = {'nls': ('http://lx2.loc.gov:210/NLSBPH', 'marcxml'), 'dnb': ('https://services.dnb.de/sru/dnb', 'MARC21-xml')}
+MAX_CAT, CAT_AGAIN, CAT_GAP = 3, 180 * 86400, 2  # questions per run; a question without a proof is asked again after half a year; seconds between two
+CAT_BYTES, CAT_SECONDS, BAD_AGAIN = 4_000_000, 40, 3 * 86400  # the largest answer (unpacked), the whole time for one question, the pause for a question without a readable answer
+BAD = {}  # {question: when} - no readable answer: the others have their turn first
+CAT = {}  # {'nls|title|author': {'t': when, 'r': [{'n': [narrators], 'm': minutes or 0, 'w': record}]}} - the recordings of this very book in the catalogue
 SET = {}  # {library_item: {'t': title, 'n': [narrators], 'm': minutes of the audio}} - what this rule wrote
 ASKED = {}  # {heard name (key): {'q': as heard, 'p': [[narrator, [authors]]]}} - Audible's answers, for good
 
@@ -39,6 +50,21 @@ RE_ON = re.compile(r"-\w|\s+(?-i:[A-ZÄÖÜ])")
 RE_CREWNAME = re.compile(r"(?i)(?:regie|musik|produ\w+|direct\w*|record\w*|copyright|redaktion|ton|music|übersetz\w*|translat\w*|audible|audio\w*|penguin|random|hörbuch\w*|der|die|das|in|for|the|this|chapter|kapitel|erste\w*|part|teil)\b")
 RE_SELF = re.compile(r'(?i)\bthis\s+is\s+the\s+author,?\s+')
 RE_BYE = re.compile(r"(?i)\bthis\s+is\s+((?:\w+\.?\s+){0,3}\w+)\.\s+(?:i|we)\s+hope\s+you(?:['’]ve|\s+have)?\s+enjoyed\b")
+# F1200: the closing announcement up to the title; the formula of the Library of Congress behind the names; a recording of the library at all
+RE_END = re.compile(r"(?i)\b(?:(?:the\s+)?end\s+of|here\s+ends|(?:this|that)\s+concludes|ende\s+(?:von|des|der))\s+")
+RE_STUDIO = re.compile(r"(?i)[\s,.]*in\s+the\s+studios?\s+of\b.{0,120}?\bfor\s+the\s+library\s+of\s+congress\b")
+RE_LOC = re.compile(r"(?i)\bfor\s+the\s+library\s+of\s+congress\b|\blibrary\s+of\s+congress\s+annotation\b")
+# a recording for the blind: its reader is often in no shop, and a misheard name there is easily somebody else's ('Patrick Hogan')
+RE_TALKING = re.compile(r"(?i)\blibrary\s+of\s+congress\b|\btalking\s+books?\b|\bnational\s+institute\s+(?:for|of)\s+(?:the\s+)?blinds?\b|\bfor\s+the\s+blind\b|\b(?:RNIB|CNIB)\b|\bcassette\s+(?:player|in\s+this\s+book)\b|\bblindenhör\w+")
+# '<Name> liest <Titel> von <Autor>' at the start (reads())
+RE_READS = re.compile(r"(?:^|[.!?:]\s+)\W*((?:[^\W\d_a-zäöüß][\w'’-]*\.?\s+){1,3}[^\W\d_a-zäöüß][\w'’-]*)\s+(?:liest|reads)[:,]?\s+")
+RE_SPELLED = re.compile(r"\b(?:[A-Z]-)+[A-Z]\b\.?")
+RE_COAUTHOR = re.compile(r"\s*(?:and|&)\s+(?!(?:The|A|An)\b)(?:[A-Z][\w'’-]*\s*){2,3}(?=[.,]|$)")
+RE_JR = re.compile(r'(?i)[\s,]+(?:jr|sr|ii|iii|iv)\.?\s*$')
+RE_ROMAN = re.compile(r"\b((?i:part|book|volume|vol\.?|band|teil|buch),?\s+)(I(?=\s*(?:[,.:;)]|$))|II|III|IV|V|VI|VII|VIII|IX|X)\b(?!['’])")
+ROMAN = {r: str(i) for i, r in enumerate('I II III IV V VI VII VIII IX X'.split(), 1)}
+RE_PART = re.compile(r"(?i)\b(?:part|book|volume|vol\.?|band|teil|buch)\s+\w+\W*$")
+FILL_TITLE = set('part parts books teil teile through to a an of in this novel unabridged recording production reading audiobook light story series roman hörbuch'.split())
 NUMBER = {w: str(i % 12 + 1) for i, w in enumerate('one two three four five six seven eight nine ten eleven twelve eins zwei drei vier funf sechs sieben acht neun zehn elf zwolf'.split())}
 STOP = {'the', 'and', 'der', 'die', 'das', 'und', 'von', 'des', 'for', 'with', 'ein', 'eine', 'vol', 'volume', 'book', 'band'}
 
@@ -46,11 +72,12 @@ STOP = {'the', 'and', 'der', 'die', 'das', 'und', 'von', 'des', 'for', 'with', '
 def ratio(a, b): return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
-def sound(A, w):
-    """How a word of a name sounds, roughly: its consonants without their spelling ('Redding' / 'Reading', 'Talbach' / 'Thalbach', 'Named' / 'Németh')."""
+def sound(A, w, crisp=False):
+    """How a word of a name sounds, roughly: its consonants without their spelling ('Redding' / 'Reading', 'Talbach' / 'Thalbach', 'Named' / 'Németh'). crisp: b / p, d / t, g / k, v / w / f stay apart."""
     s = re.sub(r'[^a-z]', '', A.fold_accents_s(w).lower())
+    s = re.sub(r'(?<!s)c(?=[eiy])', 's', s)  # 'Faciliman' / 'Suleyman'
     for a, b in (('sch', '$'), ('sh', '$'), ('ph', 'f'), ('th', 't'), ('ck', 'k'), ('ch', 'k'), ('x', 'ks')): s = s.replace(a, b)
-    s = s.translate(str.maketrans('cqgdbvwz', 'kkktpffs')); s = ('0' if s[:1] in tuple('aeiou') else '') + re.sub(r'[aeiouyjh]', '', s)
+    s = s.translate(str.maketrans('cqz', 'kks') if crisp else str.maketrans('cqgdbvwz', 'kkktpffs')); s = ('0' if s[:1] in tuple('aeiou') else '') + re.sub(r'[aeiouyjh]', '', s)
     return re.sub(r'(.)\1+', r'\1', s)
 
 
@@ -68,12 +95,15 @@ def misheard(A, heard, name):
     return one_slip909(x, y) or len(a) >= 3 and ratio(x, y) >= 0.5
 
 
+def arabic(s): return RE_ROMAN.sub(lambda m: m[1] + ROMAN[m[2]], str(s or ''))  # 'Part II' -> 'Part 2'
+
+
 def words(A, s): return [NUMBER.get(x, x) for w in str(s or '').split() if (x := re.sub(r'[^a-z0-9]', '', A.fold_accents_s(w).lower()))]
 
 
 def title_forms(A, title, series):
     """The title and its last part without the series ('Merle. Das Gläserne Wort' -> 'Das Gläserne Wort')."""
-    out, own = [words(A, title)], {''.join(words(A, s)) for s in series}
+    title = arabic(title); out, own = [words(A, title)], {''.join(words(A, s)) for s in series}
     p = [x for x in re.split(r'[.:–—]\s+|\s+-\s+', str(title or '')) if x.strip()]
     if len(p) > 1 and len(w := words(A, p[-1])) >= 2 and not {'vol', 'volume', 'book', 'band', 'teil', 'part'} & {w[0]} and ''.join(w) not in own: out.append(w)
     return [w for w in out if w]
@@ -83,7 +113,7 @@ def find_title(A, forms, text):
     """[(start, end)] where the recogniser wrote this title ('Das Glesene Wort', 'White Goldweilder'). Every longer word has to be there, a number exactly."""
     tok = [(m.start(), m.start() + len(re.sub(r'\W+$', '', m[0])), w) for m in re.finditer(r'\S+', text) if (w := ''.join(words(A, m[0])))]; out = []
     for f in forms:
-        hits = []; t = ''.join(f); big = [w for w in f if len(w) >= 4 and w not in STOP]; dig = sorted(w for w in f if w.isdigit())
+        hits = []; t = ''.join(f); st = sound(A, t); big = [w for w in f if len(w) >= 4 and w not in STOP]; dig = sorted(w for w in f if w.isdigit())
         for i in range(len(tok)):
             best = (0, None)
             for n in {max(1, len(f) - 1), len(f), len(f) + 1}:
@@ -92,6 +122,7 @@ def find_title(A, forms, text):
                 r = ratio(s, t)
                 if len(t) < 5: ok = s == t and text[g[0][0]].isupper()
                 else: ok = r >= 0.9 or r >= 0.75 and big and all(any(ratio(w, x[2]) >= 0.75 for x in g) for w in big)
+                if not ok and n != len(f) and len(st) >= 5 and sound(A, s) == st: ok, r = True, max(r, 0.75)  # F1200: misheard across the words ('The Back to War' = 'The Bacta War')
                 if ok and r > best[0]: best = (r, (g[0][0], g[-1][1]))
             if best[1]: hits.append(best)
         own = []
@@ -99,6 +130,12 @@ def find_title(A, forms, text):
             if not any(x[0] < b and a < x[1] for a, b in own): own.append(x)
         out += own
     return out
+
+
+def own_title(A, forms, text, others):
+    """find_title() without the places that name another book of this author here to the letter ('Grey Sister' beside 'Red Sister', 'Eragon - Der Auftrag des Ältesten' beside 'Eragon')."""
+    said = lambda s, e: ''.join(words(A, arabic(text[s:e])))
+    return [(s, e) for s, e in find_title(A, forms, text) if not others or (w := said(s, e)) not in others and not any(len(o) > len(w) and o.startswith(w) and any(said(s, x.end()) == o for x in re.finditer(r'\S+', text[:e + 120]) if x.end() > e) for o in others)]
 
 
 def plain(A, gap, authors, volumes):
@@ -121,9 +158,9 @@ def plain(A, gap, authors, volumes):
     return True
 
 
-def own_credit(A, text, m, rest, forms, authors, series, intro):
+def own_credit(A, text, m, rest, forms, authors, series, intro, others=()):
     """The credit at m (rest = the text behind its names) speaks of this book: its title - or 'this book' in a text that names the title - stands before it, nothing else in between."""
-    at = m.start(); found = find_title(A, forms, text)
+    at = m.start(); found = own_title(A, forms, text, others)
     if not found or RE_AD.search(text[max(0, at - 400):at]) or RE_AD.search(re.match(r'[^.]{0,80}', text[m.end():])[0]): return False
     au = {p for a in authors for p in parts(A, a)}
     def lead(s):
@@ -138,11 +175,61 @@ def own_credit(A, text, m, rest, forms, authors, series, intro):
     return intro and not text[:at].strip(' .,') and any(s == after for s, _ in found)  # 'Read by X. The One Tree, by ...'
 
 
-def credits(A, e, title, authors, series):
+def settled(A, text, title, series):
+    """F1200: one way of writing for what an announcement says: 'Part II' = 'part two', 'and the studios of' = 'in the studios of', no series name between a title and its number
+    ('The Book of Lost Tales, the history of Middle Earth, part two')."""
+    text = re.sub(r'(?i)\b(?:and|at) the studios of\b', 'in the studios of', arabic(' '.join(text.split())))
+    if RE_PART.search(arabic(title)):
+        for w in (words(A, s) for s in series):
+            for s, e in sorted(find_title(A, [w], text), reverse=True) if len(w) >= 3 else ():
+                if text[:s].endswith(', ') and re.match(r',\s*(?:part|book|volume|vol|band|teil)\b', text[e:], re.I): text = text[:s - 2] + text[e:]
+    return text
+
+
+def by_author(A, text, authors):
+    """'by <the author>' at the start of text -> the end of the name, None = somebody else. Initials do not count ('Stephen Donaldson')."""
+    if not (m := re.match(r'(?i)[\s,]*(?:(?:written|geschrieben)\s+)?(?:by|von)\s+((?-i:(?:[A-Z]\.?\s*)(?![a-zäöü]))*)', text)): return None
+    tok = [x for x in re.finditer(r"[^\s,;:!?]+", text[m.end():m.end() + 120]) if not re.fullmatch(r'[A-Z]\.?', x[0])]
+    for a in authors:
+        p = [x for x in parts(A, a) if len(x) > 1]; t = tok[:len(p)]
+        if p and len(t) == len(p) and all(len(y := parts(A, x[0])) == 1 and ratio(q, y[0]) >= 0.6 for q, x in zip(p, t)) and not any(re.search(r'[.]$', x[0]) for x in t[:-1]): return m.end() + t[-1].end() - (t[-1][0][-1] == '.')
+    return None
+
+
+def announced(A, intro, forms, authors, others=()):
+    """The recording opens as this book: its title - first in its sentence or behind 'Book 4,' - and its author."""
+    for s, e in own_title(A, forms, intro[:1500], others):
+        before = re.split(r'[.!?:]\s+', intro[max(0, s - 150):s])[-1]
+        if (RE_LEAD.search(before) or RE_PART.search(re.sub(r"(?i)(?:the|das|die|der)?\W*$", '', before))) and by_author(A, intro[e:], authors) is not None: return True
+    return False
+
+
+def framed(A, text, m, rest, names, forms, authors, series, opened, mates, others):
+    """F1200: the credit at m stands in the closing announcement ('That is the end of <title> by <author>, and read by ...') though its title is misheard or shortened ('the one', 'Star Wars, X-Wing
+    books four through six'). The author has to be named there, nothing unknown may follow him, no advertisement; the title holds no word foreign to this book and its series, and one more thing speaks
+    for it: the recording opened with title and author, the Library of Congress' own formula stands behind the names, or these narrators read another volume of the series here (mates).
+    A foreign title passes only with the opening AND the formula, the title of another book of the author here (others) never without the formula ('Defiance of the Fall' in volume 15)."""
+    at = m.start(); ends = list(RE_END.finditer(text, max(0, at - 300), at))
+    if not ends or RE_AD.search(text[max(0, at - 400):at]) or RE_AD.search(re.match(r'[^.]{0,80}', text[m.end():])[0]): return False
+    gap = text[ends[-1].end():at]; b = next((x for x in re.finditer(r'(?i)[\s,]+(?:by|von)\s', gap)), None)
+    if not b or re.search(r'[.!?]\s', gap[:b.start()]) or (n := by_author(A, gap[b.start():], authors)) is None: return False
+    loc = bool(RE_STUDIO.match(rest)); tail = RE_SPELLED.sub('', gap[b.start() + n:])
+    if loc: tail = RE_COAUTHOR.sub('', tail, count=1)  # a compilation: 'by Michael A. Stackpole and Aaron Allston'
+    if not plain(A, tail.strip(), authors, True): return False
+    own = {w for f in forms for w in f} | {w for s in series for w in words(A, s)}; said = [w for w in words(A, gap[:b.start()]) if w not in STOP and w not in FILL_TITLE]
+    like = [w in own or not w.isdigit() and any(ratio(w, o) >= 0.75 for o in own if len(o) > 3) for w in said]
+    if loc and opened: return True
+    if not loc and ''.join(words(A, gap[:b.start()])) in others: return False
+    # numbers of volumes ('books four through six') are no foreign word beside the name of the series
+    return any(like) and all(k or loc and w.isdigit() for k, w in zip(like, said)) and (opened or loc or bool(names) and all(h and A.name_key(h) in mates for h in names))
+
+
+def credits(A, e, title, authors, series, mates=(), others=()):
     """The narrator lists the transcript names for this very book: [[heard name or None for the author]]; None = doubtful (a name of a list is missing)."""
     heard = sorted({' '.join(h.split()) for h in e['heard'] if isinstance(h, str) and h.strip()}, key=len, reverse=True); forms = title_forms(A, title, series); out = []
-    for f in ('intro', 'credits'):
-        text = ' '.join(e[f].split())
+    others = set(others or ()) - {''.join(f) for f in forms}
+    said = {f: settled(A, e[f], title, series) for f in ('intro', 'credits')}; opened = announced(A, said['intro'], forms, authors, others)
+    for f, text in said.items():
         for m in RE_CREDIT.finditer(text):
             rest, names, joined = text[m.end():], [], ''
             while True:
@@ -151,16 +238,27 @@ def credits(A, e, title, authors, series):
                 names.append(h); rest = rest[len(h) if h else a.end():]; joined = ''
                 if not (j := RE_JOIN.match(rest)): break
                 joined, rest = j[0], rest[j.end():]
-            if not names or not own_credit(A, text, m, rest, forms, authors, series, f == 'intro'): continue
+            behind = rest if not joined else joined + rest
+            if not names or not own_credit(A, text, m, rest, forms, authors, series, f == 'intro', others) and not (f == 'credits' and framed(A, text, m, behind, names, forms, authors, series, opened, mates, others)): continue
             if joined and (RE_LIST.match(rest) or RE_MORE.match(rest) and (joined.strip() != ',' or not RE_CREWNAME.match(rest))): return None
             if RE_CAST.match(joined + rest) or not joined and RE_ON.match(rest) and not RE_CREWNAME.match(rest.strip()): return None  # 'and a full cast', 'and others', 'as Billy'
             if names not in out: out.append(names)
     if not out and len(authors) == 1 and (a := parts(A, authors[0])) and len(a) >= 2:
         # 'The Coming Wave': 'This is the author, Mustafa ...' behind the title and 'This is ... We hope you have enjoyed' at the end: he reads all of it himself
-        text = ' '.join(e['intro'].split()); m = RE_SELF.search(text); bye = RE_BYE.search(' '.join(e['credits'].split()))
+        text = said['intro']; m = RE_SELF.search(text); bye = RE_BYE.search(said['credits'])
         if m and m.start() < 400 and bye and parts(A, (text[m.end():].split() or [''])[0]) == a[:1] and len(sound(A, a[-1])) >= 3 and sound(A, a[-1]) in sound(A, bye[1].split()[-1]) \
                 and any(x <= m.start() for _, x in find_title(A, forms, text)): out.append([None])
     return out
+
+
+def reads(A, e, title, authors, series, others=()):
+    """'Gerhard Dongus liest Der Richter und sein Henker von Friedrich Dürrenmatt' at the start of the recording -> 'Gerhard Dongus' or None. The whole title directly behind the verb ('liest aus' is an
+    excerpt), its author behind it, no advertisement around it. The name is only what was heard: run() takes it from a catalogue record of this book or not at all."""
+    text = settled(A, e['intro'], title, series); forms = title_forms(A, title, series); found = own_title(A, forms, text[:600], set(others or ()) - {''.join(f) for f in forms})
+    for m in RE_READS.finditer(text[:300]):
+        end = next((x for s, x in found if s == m.end()), None); n = None if end is None else by_author(A, text[end:], authors)
+        if n is not None and not RE_AD.search(text[:m.end()]) and not RE_AD.search(re.match(r'[^.]{0,80}', text[end + n:])[0]) and not RE_CAST.match(text[end + n:]): return ' '.join(m[1].split())
+    return None
 
 
 def person(A, n, publisher=None):
@@ -188,16 +286,22 @@ def known(A, E, rows):
     return out
 
 
-def pick(A, heard, book, pool, asked=None, beside=()):
+def pick(A, heard, book, pool, asked=None, beside=(), strict=False):
     """The proven narrator behind a heard name -> spelling, '' = nobody, None = Audible has to be asked first. book: {'s', 'a', 'p'} keys; asked: its answer for this name;
-    beside: the answers for the other names of the same list (Nina Petri's products name Katharina Thalbach)."""
+    beside: the answers for the other names of the same list (Nina Petri's products name Katharina Thalbach). strict (a recording for the blind): that somebody has the name
+    proves nothing, he has to stand on a book of the same series / author - or the better speech model
+    (strict = 'model') heard, to the letter, a narrator of Audible's stored answers for this library ('David Thorpe'; the first model had written 'David Ford' and 'David Fulton' for him)."""
     from abs_series import best_spelling790
-    pool = dict(pool); k = A.name_key(heard)
+    pool = dict(pool); k = A.name_key(heard); stored = k in pool and pool[k]['aud']
     for n, au in [*((asked or {}).get('p') or ()), *beside]:
         if not person(A, n): continue
         r = pool.get(A.name_key(n)) or {'n': collections.Counter(), 's': set(), 'a': set(), 'p': set()}
         pool[A.name_key(n)] = {**r, 'n': r['n'] + collections.Counter([n]), 'aud': True, 'a': r['a'] | {A.name_key(x) for x in au}}
     fits = [x for x in pool if x != k and misheard(A, heard, next(iter(pool[x]['n'])))]; spell = lambda x: best_spelling790(dict(pool[x]['n']))
+    if strict:
+        same = [k] if k in pool else fits; near = next((n for f in 'sa' if (n := [x for x in same if pool[x][f] & book[f]])), [])
+        if not near and stored and strict == 'model': near = [k]
+        return spell(near[0]) if len(near) == 1 else None if asked is None else ''
     # one book's file tag alone ('Kate Redding') proves nothing beside a narrator of many books who sounds like that
     if k in pool and (pool[k]['aud'] or not any(sum(pool[x]['n'].values()) >= 10 * sum(pool[k]['n'].values()) for x in fits)): return spell(k)
     read_with = {A.name_key(n) for n, _ in beside}
@@ -223,11 +327,107 @@ def ask(A, name, language, beside=()):
     return {'q': name, 'p': [[n, sorted(a)] for n, a in sorted(out.items())]}
 
 
-def narrators(A, lists, authors, book, pool):
+def record_name(s):
+    """'Ramsdell, Doug,' -> 'Doug Ramsdell'"""
+    a, _, b = (s or '').strip(' ,.;/').partition(','); return ' '.join(f'{b} {a}'.split())
+
+
+def valid_name(A, n):
+    """What a catalogue calls a reader and may be written: two to five words of Latin letters, nothing else in it (the Library of Congress answers over plain http)."""
+    return person(A, n) and len(n) <= 60 and bool(re.fullmatch(r"[^\W\d_](?:[^\W\d_]|[ .'’-])*", n)) and all(unicodedata.name(c, '').startswith('LATIN') for c in n if c.isalpha()) and n not in (n.upper(), n.lower())
+
+
+def parsed(raw):
+    """The XML tree; None = none, or one with a document type (entities): no answer of these interfaces has one."""
+    def no(*a): raise ValueError('document type')
+    try:
+        p = expat.ParserCreate(); p.StartDoctypeDeclHandler = no; p.Parse(raw, True); return ET.fromstring(raw)
+    except (ET.ParseError, expat.ExpatError, ValueError, LookupError, RecursionError, MemoryError): return None
+
+
+def catalogue_records(A, raw, title, series, authors):
+    """The recordings of this very book in an SRU answer (MARC 21) that name their narrators -> [{'n', 'm', 'w'}]; None = no answer."""
+    if (root := parsed(raw)) is None: return None
+    tag = lambda x: x.tag.rpartition('}')[2]; out = []
+    number = next((x.text or '' for x in root if tag(x) == 'numberOfRecords'), ''); marc = [x for x in root.iter() if tag(x) == 'record' and any(tag(y) == 'leader' for y in x)]
+    # an error of the interface is no answer: a message ('temporarily unavailable'), records announced that are not there
+    if tag(root) != 'searchRetrieveResponse' or not number.strip().isdecimal() or any(tag(x) == 'diagnostics' for x in root) or int(number) and not marc: return None
+    clean = lambda s: re.sub('[\x80-\x9f]', '', ' '.join(unicodedata.normalize('NFC', s or '').split()))
+    norm = lambda s: re.sub(r'^(?:the|an?|der|die|das|ein|eine)(?=.)', '', ''.join(words(A, arabic(s)))) if words(A, s)[:1] and words(A, s)[0] in ('the', 'a', 'an', 'der', 'die', 'das', 'ein', 'eine') else ''.join(words(A, arabic(s)))
+    want = {norm(' '.join(f)) for f in title_forms(A, title, series)}
+    for rec in marc:
+        lead = next(y.text or '' for y in rec if tag(y) == 'leader'); F = [(y.get('tag'), [(z.get('code'), clean(z.text)) for z in y]) for y in rec if tag(y) == 'datafield']
+        if lead[6:7] != 'i': continue  # no spoken recording
+        sub = lambda sf, codes: ' '.join(v for c, v in sf if c in codes); titles, people, compiled = set(), [], False
+        for t, sf in F:
+            if t == '245': titles |= {norm(sub(sf, c)) for c in ('anp', 'p', *(('an', 'ap') if {'n', 'p'} <= {c for c, _ in sf} else ()))}  # 'Star Wars.' alone is not 'Star Wars. X-Wing, Books 4-6'
+            elif t in ('246', '740'): titles.add(norm(sub(sf, 'anp')))
+            elif t == '505': titles |= {norm(re.sub(r'[\s.-]+$', '', v)) for c, v in sf if c == 't'}; compiled |= 'compilation' in sub(sf, 'g').lower()
+            if t in ('100', '700') and not any(c == 't' for c, _ in sf): people.append((record_name(sub(sf, 'a')), sub(sf, 'e4').lower()))
+        last = lambda n: ([x for x in parts(A, RE_JR.sub('', n)) if len(x) > 1] or [''])[-1]
+        if not want & titles or not any(last(n) == last(a) and parts(A, n)[:1] and parts(A, n)[0][0] == parts(A, a)[0][0] for n, _ in people for a in authors if parts(A, a)): continue
+        by = next((v for t, sf in F if t == '245' for c, v in sf if c == 'c'), ''); by = re.search(r'(?i)\b(?:gelesen|gesprochen)\s+von:?\s+(.*?)(?:\.\s|$)', by)  # older German records: the role stands in the text only
+        names = [n if valid_name(A, n) else '' for n, role in people if (re.search(r'narrator|erzähler|sprecher|\bnrt\b', role) or by and n and re.search(rf'(?<!\w){re.escape(n)}(?!\w)', by[1]))]
+        # a reader who is not written down as a person, too: '' = one more, nameless ('Gelesen von Nina Petri und Katharina Thalbach', only the first one listed)
+        if by and (left := re.sub('|'.join(re.escape(n) for n in names if n) or r'(?!)', ' ', by[1])) and (RE_MORE.search(left) or re.search(r'(?i)\bu(?:\.\s*a\b|\.?\s*$)|\.\.\.|\band(?:ere[nr]?|\.)', left)): names.append('')
+        mins = next((int(x[0:2]) * 60 + int(x[2:4]) for t, sf in F if t == '306' for c, x in sf if c == 'a' and re.fullmatch(r'\d{6}', x)), 0)
+        number = next((re.sub(r'\s*\(.*', '', v) for t, sf in F if t == '084' for c, v in sf if c == 'a' and re.match(r'(?:RC|DB|TB|FD)', v)), '') or next((y.text for y in rec if tag(y) == 'controlfield' and y.get('tag') == '001'), '') or ''
+        if names: out.append({'n': list(dict.fromkeys(names)), 'm': 0 if compiled else mins, 'w': clean(number)[:40]})
+    return out
+
+
+def fetch(A, url, params):
+    """The answer of a catalogue -> bytes; None = none. In a thread of its own: a server that sends drop by drop or unpacks to gigabytes holds no run up. No redirect is followed."""
+    out = []
+    def go():
+        try:
+            with A.requests.get(url, params=params, headers={'User-Agent': 'audiobook-metadata/1.0'}, timeout=(6, 20), stream=True, allow_redirects=False) as r:
+                if r.status_code != 200: return
+                raw, end = bytearray(), time.monotonic() + CAT_SECONDS
+                for c in r.iter_content(65536):
+                    raw += c
+                    if len(raw) > CAT_BYTES or time.monotonic() > end: return
+                out.append(bytes(raw))
+        except Exception as x: logging.debug(f"catalogue: {type(x).__name__}")
+    t = threading.Thread(target=go, daemon=True); t.start(); t.join(CAT_SECONDS); return out[0] if out else None
+
+
+def catalogue(A, src, title, authors, series, heard):
+    """One question to a catalogue: the recordings of this title by this author; the German one is asked with the heard first names, too (a classic has hundreds of editions). None = no answer."""
+    if src not in CATALOGUES or not authors: return None
+    url, schema = CATALOGUES[src]; f = title_forms(A, title, series); p = [x for x in re.split(r'[.:–—]\s+|\s+-\s+', str(title)) if x.strip()]
+    t = p[-1] if len(f) > 1 else str(title); w = lambda s: ' '.join(re.findall(r"[^\W_]+", s))
+    t = w(re.sub(r'(?i)^(?:the|an?)\s+', '', re.sub(r"(?i)[\s,:-]+(?:part|book|volume|vol\.?)\s+\w+\W*$", '', t) or t) if src == 'nls' else t); a = w(RE_JR.sub('', authors[0])).split()[-1:]
+    if not t or not a: return None
+    q = f'"{t}" and "{a[0]}"' if src == 'nls' else ' and '.join([f'tit="{t}"', *(f'per="{x}"' for x in dict.fromkeys([a[0], *(w(h).split()[0] for h in heard if h and w(h))]))])
+    A.MIN_INTERVAL.setdefault('catalogue', CAT_GAP); A.throttle('catalogue', src)
+    raw = fetch(A, url, {'version': '1.1', 'operation': 'searchRetrieve', 'maximumRecords': 50, 'recordSchema': schema, 'query': q})
+    return None if raw is None else catalogue_records(A, raw, title, series, authors)
+
+
+def same_reader(A, heard, name):
+    """The heard name and the narrator a record of this very book names: the first names to the letter, the last one as it sounds or nearly written so ('Brian Khan' / 'Brian Conn', 'Hogan' / 'Horgan').
+    Hard and soft consonants are the same sound only in names that also look alike ('Beck' is not 'Page')."""
+    a, b = ([x for x in parts(A, n) if len(x) > 1] for n in (heard, name))
+    if len(a) != len(b) or len(a) < 2 or a[:-1] != b[:-1]: return False
+    x, y = a[-1], b[-1]; return x == y or len(sound(A, x)) >= 2 and sound(A, x) == sound(A, y) and (ratio(x, y) >= 0.5 or sound(A, x, True) == sound(A, y, True)) or min(len(x), len(y)) >= 5 and x[0] == y[0] and ratio(x, y) >= 0.8
+
+
+def recorded(A, records, names, minutes):
+    """One recording of the catalogue has exactly these readers -> ({heard key: spelling}, record). Its length must not speak against it; two spellings = none."""
+    out = {}
+    for r in records:
+        if None in names or len(r['n']) != len(names) or r['m'] and minutes and abs(r['m'] - minutes) > 0.05 * minutes: continue
+        got = [[n for n in r['n'] if same_reader(A, h, n)] for h in names]
+        if all(len(g) == 1 for g in got) and len({g[0] for g in got}) == len(names): out.setdefault(tuple(g[0] for g in got), r['w'])
+    return ({A.name_key(h): n for h, n in zip(names, next(iter(out)))}, next(iter(out.values()))) if len(out) == 1 else ({}, '')
+
+
+def narrators(A, lists, authors, book, pool, proven=None, strict=False):
     """The narrators behind the lists of one transcript -> (names or None, [heard names Audible has to be asked about])."""
     beside = lambda L, h: [p for x in L if x and x != h for p in (ASKED.get(A.name_key(x)) or {}).get('p') or ()]
-    got = [[(h, authors[0] if h is None and len(authors) == 1 else '' if h is None else next((a for a in authors if A.name_key(a) == A.name_key(h)), None)
-             or pick(A, h, book, pool, ASKED.get(A.name_key(h)), beside(L, h))) for h in L] for L in lists]
+    got = [[(h, authors[0] if h is None and len(authors) == 1 else '' if h is None else (proven or {}).get(A.name_key(h)) or next((a for a in authors if A.name_key(a) == A.name_key(h)), None)
+             or pick(A, h, book, pool, ASKED.get(A.name_key(h)), beside(L, h), strict)) for h in L] for L in lists]
     sure = [L for L in got if all(n for _, n in L)]; keys = lambda L: {A.name_key(n) for _, n in L}
     # the same list once more, a name written otherwise by the recogniser: the proven one counts
     alike = lambda L, S: len(L) == len(S) and all(n and A.name_key(n) == A.name_key(m) or h and g and ratio(''.join(parts(A, h)), ''.join(parts(A, g))) >= 0.7 for (h, n), (g, m) in zip(L, S))
@@ -247,11 +447,13 @@ def read(A):
 
 
 def load(A):
-    SET.clear(); ASKED.clear(); d = A.rw_json(os.path.join(A.SCRIPT_DIR, STATE_FILE), track=False); d = d if isinstance(d, dict) else {}; S = lambda L: isinstance(L, list) and all(isinstance(x, str) for x in L)
+    SET.clear(); ASKED.clear(); CAT.clear(); BAD.clear(); d = A.rw_json(os.path.join(A.SCRIPT_DIR, STATE_FILE), track=False); d = d if isinstance(d, dict) else {}; S = lambda L: isinstance(L, list) and all(isinstance(x, str) for x in L)
     f = lambda x: x.items() if isinstance(x, dict) else ()
     SET.update({k: e for k, e in f(d.get('set')) if isinstance(e, dict) and isinstance(e.get('t'), str) and S(e.get('n')) and isinstance(e.get('m', 0), (int, float))})
     ASKED.update({k: e for k, e in f(d.get('asked')) if isinstance(e, dict) and isinstance(e.get('p'), list) and all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and S(x[1]) for x in e['p'])})
-    A.FILLED_NARR.update(SET)
+    CAT.update({k: e for k, e in f(d.get('cat')) if isinstance(e, dict) and isinstance(e.get('t'), (int, float)) and isinstance(e.get('r'), list)
+                and all(isinstance(x, dict) and S(x.get('n')) and isinstance(x.get('m'), (int, float)) and isinstance(x.get('w'), str) for x in e['r'])})
+    BAD.update({k: t for k, t in f(d.get('bad')) if isinstance(t, (int, float))}); A.FILLED_NARR.update(SET)
 
 
 class Heard(list):
@@ -281,32 +483,88 @@ def guard(A, key, up, old, title, source):
     return {f: v for f, v in up.items() if f != 'narrators'}
 
 
+def other_file(e, dur):
+    """The transcript was taken from another file than the one there now (the chain replaces files in place, the entry and its folder stay): its length in seconds."""
+    d = e.get('duration'); return isinstance(d, (int, float)) and d > 0 and bool(dur) and abs(d - dur) > 120
+
+
+def drop_old(A, E, MF, Q, k, it, m):
+    """A name this rule wrote for a file that is gone (another length now): the reader of the new one is unknown. It is cleared, the chain listens to the new file (it takes the books without a
+    narrator) and the name is proven anew. What somebody else wrote since stays. -> True = cleared"""
+    e, dur = SET.get(k), (it.get('media') or {}).get('duration') or 0; key = lambda L: {A.name_key(n) for n in L or [] if isinstance(n, str)} - {''}
+    if not e or not e.get('m') or not dur or abs(dur / 60 - e['m']) <= 2 or key(str(m.get('narratorName') or '').split(', ')) != key(', '.join(e['n']).split(', ')) or MF.held_(A, Q, k, it, 'narrators'): return False
+    f_ = E.full(it['id']); em = f_['media']['metadata']
+    if key(em.get('narrators')) != key(e['n']) or abs((f_['media'].get('duration') or dur) / 60 - e['m']) <= 2 or MF.held_(A, Q, k, it, 'narrators', f_['media'].get('tags')): return False
+    del SET[k]; ok = A.abs_update(it['id'], k, em.get('title'), {'narrators': []}, em, SOURCE)
+    if not ok or A.DRY_RUN: SET[k] = e
+    if ok: logging.info(f"   🎙️ '{em.get('title')}': another file now ({e['m']} -> {round(dur / 60)} min), the narrator {', '.join(e['n'])} heard in the old one is cleared")
+    return bool(ok)
+
+
+def save(A, gone=()):
+    """Answers are knowledge: kept in a dry run too. What another process wrote meanwhile stays."""
+    mine = dict(SET), dict(ASKED), dict(CAT), dict(BAD); load(A); SET.update(mine[0]); ASKED.update(mine[1]); CAT.update(mine[2]); BAD.update(mine[3])
+    for k in gone: SET.pop(k, None)
+    for q in [q for q, t in BAD.items() if q in CAT and CAT[q]['t'] >= t or not 0 <= time.time() - t < BAD_AGAIN]: del BAD[q]
+    A.rw_json(os.path.join(A.SCRIPT_DIR, STATE_FILE), {'set': SET, 'asked': ASKED, 'cat': CAT, 'bad': BAD})
+
+
 def run(A, only=()):
     """Every run, before the embed. only: the books of a quick run ('<lib>_<item>'). -> number of books written"""
     if A.recorder.RECORD_DIR or A.recorder.REPLAY_DIR: return 0
     ids = {k.partition('_')[2] for k in only or ()}
-    todo = {i: e for i, e in read(A).items() if (not only or i in ids) and (e['heard'] or RE_CREDIT.search(e['intro'] + ' ' + e['credits']) or RE_SELF.search(e['intro']))}
+    todo = {i: e for i, e in read(A).items() if (not only or i in ids) and (e['heard'] or RE_CREDIT.search(e['intro'] + ' ' + e['credits']) or RE_SELF.search(e['intro']) or RE_READS.search(e['intro']))}
     if not todo: return 0
     import ebook_meta as E
     import main_fields as MF
-    Q = __import__('abs_series'); E.A = A; A.journal_last('', 'title'); done = asked = 0; stop = not A.USE_AUDIBLE_API or 'audible' in A.SOURCE_DOWN; changed = False
+    Q = __import__('abs_series'); E.A = A; A.journal_last('', 'title'); done = asked = looked = 0; mute = set(); stop = not A.USE_AUDIBLE_API or 'audible' in A.SOURCE_DOWN; changed = False; gone = set()
     books = [(l_, it, (it.get('media') or {}).get('metadata') or {}) for l_ in A.LIBRARY_IDS for it in E.items(l_)]
-    if not any(it['id'] in todo and not m.get('narratorName') for _, it, m in books): return 0
+    for l_, it, m in books:
+        if it['id'] not in todo or f"{l_}_{it['id']}" not in SET: continue
+        try:
+            if drop_old(A, E, MF, Q, f"{l_}_{it['id']}", it, m): done += 1; gone |= {f"{l_}_{it['id']}"} - set(SET)
+        except Exception as x: logging.warning(f"   🎙️ '{m.get('title')}': narrator of the old file not cleared ({type(x).__name__}: {x})")
+    if gone: save(A, gone)
+    if not any(it['id'] in todo and not m.get('narratorName') and it.get('path') == todo[it['id']]['path'] and not other_file(todo[it['id']], (it.get('media') or {}).get('duration')) for _, it, m in books): return done
     ser = lambda l_, m: [n for n, _ in A.split_series_name(m.get('seriesName') or '', E.lib_series_names732(l_)) if n]
     pool = known(A, E, [(f"{l_}_{it['id']}", m, ser(l_, m)) for l_, it, m in books])
+    titles = {}  # {author: titles of his audiobooks here}, the book's own title is taken out in credits()
+    for _, _, m in books: titles.setdefault(A.name_key((E.author_list732(m.get('authorName')) or [''])[0]), set()).update(''.join(f) for f in title_forms(A, m.get('title'), ()))
     for l_, it, m in books:
         e, k, t = todo.get(it['id']), f"{l_}_{it['id']}", m.get('title')
-        if not e or m.get('narratorName') or m.get('narrators') or it.get('path') != e['path'] or MF.held_(A, Q, k, it, 'narrators'): continue
+        if not e or m.get('narratorName') or m.get('narrators') or it.get('path') != e['path'] or other_file(e, (it.get('media') or {}).get('duration')) or MF.held_(A, Q, k, it, 'narrators'): continue
         try:
             authors = E.author_list732(m.get('authorName')); series = ser(l_, m)
-            if not (lists := credits(A, e, t, authors, series)): continue
+            here = {E.series_key732(n) for n in series if not Q.umbrella_series692(n)} - {''}
+            others = titles.get(A.name_key(authors[0])) if authors else (); lists = credits(A, e, t, authors, series, {n for n, r in pool.items() if r['s'] & here}, others); lone = None
+            if lists is not None and (lone := reads(A, e, t, authors, series, others)):
+                if not lists: lists = [[lone]]
+                elif not all(len(L) == 1 and L[0] and A.name_key(L[0]) == A.name_key(lone) for L in lists): continue  # two different readers
+                else: lone = None
+            if not lists: continue
             book = {'s': {E.series_key732(n) for n in series if not Q.umbrella_series692(n)} - {''}, 'a': {A.name_key(a) for a in authors}, 'p': {E.fold(m.get('publisher'))} - {''}}
             if not all(h is None or person(A, h, m.get('publisher')) for L in lists for h in L): continue
-            names, open_ = narrators(A, lists, authors, book, pool)
+            proven, where = {}, ''; first = max(lists, key=len); mins = ((it.get('media') or {}).get('duration') or 0) / 60
+            def look(src):  # -> the recordings of this book in the catalogue; None = no answer yet
+                nonlocal looked, changed
+                q = '|'.join([src, t, authors[0] if authors else '', *(h or '' for h in first)]); c = CAT.get(q)
+                if c and (recorded(A, c['r'], first, mins)[0] or 0 <= time.time() - c['t'] < CAT_AGAIN): return c['r']
+                if src in mute or looked >= MAX_CAT or 0 <= time.time() - BAD.get(q, 0) < BAD_AGAIN: return None
+                looked += 1; got = catalogue(A, src, t, authors, series, first)
+                if got is None: mute.add(src); BAD[q] = int(time.time()); changed = True; logging.info(f"   🎙️ '{t}': the library catalogue ({src}) gave no readable answer - asked again in some days"); return None
+                CAT[q] = {'t': int(time.time()), 'r': got}; BAD.pop(q, None); changed = True; return got
+            if None not in first and authors and RE_LOC.search(e['intro'] + ' ' + e['credits']):  # F1200: first of all, Audible may know another 'Patrick Hogan'
+                if (got := look('nls')) is None: continue
+                proven, where = recorded(A, got, first, mins)
+                if got and not proven: logging.info(f"   🎙️ '{t}': the recording names {', '.join(first)}, the Library of Congress has it from {', '.join(n or '?' for n in got[0]['n'])} - nothing written"); continue
+            strict = RE_TALKING.search(e['intro'] + ' ' + e['credits']) and ('model' if e.get('model') else 'old') or False; names, open_ = narrators(A, lists, authors, book, pool, proven, strict) if proven or not lone else (None, [])  # lone: only from a catalogue
             while open_ and not stop and asked < MAX_ASK:
                 h = open_[0]; asked += 1; a = ask(A, h, e.get('language') or m.get('language'), [x for L in lists if h in L for x in L if x and x != h])
                 if a is None: stop = True; logging.info(f"   🎙️ '{t}': Audible gave no answer about the narrator '{h}' - next run"); break
-                ASKED[A.name_key(h)] = a; changed = True; names, open_ = narrators(A, lists, authors, book, pool)
+                ASKED[A.name_key(h)] = a; changed = True; names, open_ = narrators(A, lists, authors, book, pool, proven, strict)
+            if not names and not open_ and not proven and authors and None not in first and A.map_language(str(e.get('language') or m.get('language') or '')) == 'German':
+                if (got := look('dnb')) is None: logging.info(f"   🎙️ '{t}': the recording names {', '.join(first)}, the German National Library is asked in a later run"); continue
+                proven, where = recorded(A, got, first, mins); names = narrators(A, lists, authors, book, pool, proven, strict)[0] if proven else None
             if not names:
                 logging.info(f"   🎙️ '{t}': the recording names {', '.join(h or 'the author' for L in lists for h in L)} - " + ('Audible is asked in a later run' if open_ else 'no known narrator, nothing written')); continue
             if A.listing_value('narrators', names) in A._UNDONE_VAL.get((k, 'narrators'), ()): continue
@@ -314,9 +572,8 @@ def run(A, only=()):
             if em.get('narrators') or em.get('title') != t or f_.get('path', it['path']) != e['path'] or MF.held_(A, Q, k, it, 'narrators', f_['media'].get('tags')): continue
             wr = {}
             if A.abs_update(it['id'], k, t, {'narrators': names}, em, SOURCE, written=wr):
-                done += 1; logging.info(f"   🎙️ '{t}': narrator {', '.join(names)} (named in the recording)")
+                done += 1; logging.info(f"   🎙️ '{t}': narrator {', '.join(names)} (named in the recording{f', spelled as in the catalogue: {where}' if where else ''})")
                 if not A.DRY_RUN: SET[k] = {'t': t, 'n': wr.get('narrators') or names, 'm': round(((it.get('media') or {}).get('duration') or 0) / 60)}; A.FILLED_NARR.add(k); changed = True
         except Exception as x: logging.warning(f"   🎙️ '{t}': narrator from the recording failed ({type(x).__name__}: {x})")
-    if changed:  # answers are knowledge: kept in a dry run too. What another process wrote meanwhile stays
-        mine = dict(SET), dict(ASKED); load(A); SET.update(mine[0]); ASKED.update(mine[1]); A.rw_json(os.path.join(A.SCRIPT_DIR, STATE_FILE), {'set': SET, 'asked': ASKED})
+    if changed: save(A)
     return done
