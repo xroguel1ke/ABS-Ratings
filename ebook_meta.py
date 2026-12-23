@@ -3733,7 +3733,11 @@ def spelling_pass790(stock, st, dry=False):
         for n in str(md(it).get('narratorName') or '').split(', '):
             if n: val['narrators'][n] += 1
     m = S.spellings790(val, A.rw_json(A.SPELL790_FILE, track=False) if os.path.exists(A.SPELL790_FILE) else None)
-    if not dry and not A.DRY_RUN: A.rw_json(A.SPELL790_FILE, m)
+    # F909 review: a name you hold on a book (lock / your own value) is no misspelling - on no book
+    held = {S.spell_key790(n) for lid, it in stock if 'narrators' in (A.MANUAL_FIELDS.get(f"{lid}_{it['id']}") or {})
+            or 'lock_narrators' in S.expand_locks({t.strip() for t in (it.get('media') or {}).get('tags') or [] if isinstance(t, str)}) for n in str(md(it).get('narratorName') or '').split(', ')}
+    m['narrators'] = {k: v for k, v in m['narrators'].items() if k not in held or S.spell_key790(v) == k}
+    if not dry and not A.DRY_RUN: A.rw_json(A.SPELL790_FILE, m); S.set_typos909(m)
     done = 0
     for lid, it in stock:
         ns = [n for n in str(md(it).get('narratorName') or '').split(', ') if n]

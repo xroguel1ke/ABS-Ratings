@@ -1225,10 +1225,19 @@ def unverified_series665(series, aud_series, title, lib_id, key, same=None):
     return [x for x in sers if not str(x.get('sequence') or '').strip() and not on_aud(x) and not _series_verified665(x['name'], title, lib_id, key)]
 
 
-def hc_series_verified665(name, title, authors, lib_id, key):
+def hc_own910(hc):
+    """Hardcover's own title for hc_series_verified665 - not of a bundle ('Seventh Son and Red Prophet: The First Two Volumes of The Tales of Alvin Maker', #1 with
+    the range 1-2): its number is not the book's."""
+    return '' if re.search(r'\d\s*(?:[-–,&+]|to|and)\s*\d', str((hc or {}).get('range') or '')) else str((hc or {}).get('title') or '')
+
+
+def hc_series_verified665(name, title, authors, lib_id, key, own=None):
     """F665 (live import 2026-12-13 'Ancestors' by Alice Roberts got Hardcover's 'ABC Death' #1): a Hardcover-only series on a recently added
     book whose Audible product lists NO series is taken only when it is backed - another library volume of it by the same author, or all its
-    words in the title."""
+    words in the title. own (F910, 'Parting the Waters' 2026-12-23: right only one run later): Hardcover's own title of the book names it behind the colon
+    ('Parting the Waters : America in the King Years 1954-63'), three words or more."""
+    sub_ = normalize_title_text(str(own or '').partition(':')[2]); nm_ = normalize_title_text(name or '')
+    if len(nm_.split()) >= 3 and f' {nm_} ' in f' {sub_} ': return True
     ak = {name_key(a_) for a_ in authors or [] if a_}
     vols = [b_ for b_ in SERIES_BOOKS.get((lib_id, str(name or '').strip().lower())) or [] if b_.get('key') != key]
     if vols and (not ak or ak & SERIES_AUTHORS.get((lib_id, str(name or '').strip().lower()), set())): return True
@@ -17699,13 +17708,13 @@ def process_queue(work_queue, history, failed, recheck):
                     hcok666_ = False  # F666 B: Hardcover's series would be taken but nothing backs it on a new book
                     if new_book and hs_name and hs_pos is not None and not meta.get('series') and not hc_aud_ser and aud_data and aud_data.get('meta_raw') \
                             and 'lock_series' not in tags and lads665_ and not any(__import__('abs_series').fiction_ladder646(l_) for l_ in lads665_) \
-                            and not hc_series_verified665(hs_name, meta.get('title') or title, authors, lib_id, key):
+                            and not hc_series_verified665(hs_name, meta.get('title') or title, authors, lib_id, key, hc_own910(hc_data)):
                         logging.info(f"        ⏭️ Hardcover's series '{hs_name}' not taken: a non-fiction book Audible lists without a series, nothing here backs it")
                     elif not meta.get('series') and not hc_aud_ser and hs_name and hs_pos is not None and 'lock_series' not in tags \
                             and not RE_PUBLISHER_SERIES640.search(hs_name) and not own_title_series644(hs_name, title) \
                             and not hc_series_foreign(hs_name, hc_data, title, (aud_data or {}).get('title_raw'), meta.get('language') or lang) \
                             and normalize_title_text(title) not in {normalize_title_text(p_) for p_ in [hs_name] + re.split(r'\s+[/&]\s+', hs_name)[:1]} \
-                            and (hcok666_ := True) and not (new_book and not hc_series_verified665(hs_name, meta.get('title') or title, authors, lib_id, key)):  # 'The Tatami Galaxy' #1 on The Tatami Galaxy: noise; F315 'Cujo / Rattlesnakes' too; F453
+                            and (hcok666_ := True) and not (new_book and not hc_series_verified665(hs_name, meta.get('title') or title, authors, lib_id, key, hc_own910(hc_data))):  # 'The Tatami Galaxy' #1 on The Tatami Galaxy: noise; F315 'Cujo / Rattlesnakes' too; F453
                         q_ = str(hs_pos).rstrip('0').rstrip('.') if '.' in str(hs_pos) else str(hs_pos)
                         fc692_ = __import__('abs_series').franchise_series692(hs_name)
                         if fc692_ and fc692_[0] == 'umbrella':  # F692: a franchise catch-all ('Star Wars Legends') is no series
@@ -18669,6 +18678,7 @@ def main():
     HC_USAGE.update(rw_json(HC_USAGE_FILE) or {})
     SOURCE_STATE.update(rw_json(SOURCE_STATE_FILE) or {})
     LAST_WRITTEN.update(rw_json(LAST_WRITTEN_FILE) or {}); MANUAL_FIELDS.update(rw_json(MANUAL_FIELDS_FILE) or {})
+    __import__('abs_series').set_typos909(spell_map790())  # F909
     FILLED_NARR.update(rw_json(FILLED_NARR_FILE) or [])
     IDENTITY_DESC.update(rw_json(IDENTITY_DESC_FILE) or [])
     SHARED_DESC.update(rw_json(SHARED_DESC_FILE) or [])

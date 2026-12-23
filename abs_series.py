@@ -1384,7 +1384,19 @@ def name_key(x):
     """Comparable person key: letters only, accents folded ('J.R.R. Tolkien' = 'JRR Tolkien'). A name in another script ('花澤香菜',
     'Иван') keeps its own characters - code loop 2026-11-30 (F96/F97): it folded to '' and matched every other such name."""
     t = str(x or '')
-    return re.sub(r'[^a-z]', '', fold_accents(t).lower()) or re.sub(r'\s+', '', t).lower()
+    k = re.sub(r'[^a-z]', '', fold_accents(t).lower()) or re.sub(r'\s+', '', t).lower()
+    return NAME_TYPO909.get(k, k)
+
+
+NAME_TYPO909 = {}  # F909 review: {person key of a known misspelling: key of the right name} - Audible's 'Jonanthan Davis' and the library's 'Jonathan Davis' are one person in every comparison
+
+
+def set_typos909(m):
+    """The misspellings of the spelling map (F790) for name_key. Without it the corrected book no longer shares its only narrator with Audible's product:
+    no 'same recording' any more, and every run logged Audible's spelling as a change."""
+    global NAME_TYPO909
+    letters = lambda v: re.sub(r'[^a-z]', '', fold_accents(str(v or '')).lower())
+    NAME_TYPO909 = {re.sub(r'[^a-z]', '', k): letters(v) for k, v in ((m or {}).get('narrators') or {}).items() if spell_key790(v) != k and letters(v)}
 
 def is_latin(name):
     return not any(c.isalpha() and "LATIN" not in unicodedata.name(c, "") for c in (name or ""))  # letters only: "86—EIGHTY-SIX" (em dash) is Latin
@@ -7243,6 +7255,39 @@ def best_spelling790(counts):
     return sorted(counts, key=lambda n: (caps(n), bool(RE_LEGAL790.search(n)), -counts[n], -sum(ord(c) > 127 and c.isalpha() for c in n), n))[0]
 
 
+def one_slip909(a, b):
+    """One letter too many, too few, wrong, or two neighbours swapped."""
+    if a == b or abs(len(a) - len(b)) > 1: return False
+    i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return a[i + 1:] == b[i + 1:] or a[i + 1:] == b[i:] or a[i:] == b[i + 1:] or (a[i:i + 2] == b[i:i + 2][::-1] and a[i + 2:] == b[i + 2:])
+
+
+def two_names909(a, b):
+    """Two first names that both exist, not a slip: only a vowel, an 'h', a doubled letter or s/z, c/k differ ('Natalie' / 'Nathalie', 'Elisabeth' / 'Elizabeth',
+    'Daniele' / 'Danielle', 'Nicolas' / 'Nicholas'). Two neighbours swapped ('Micheal') are a slip."""
+    if len(a) == len(b) and sorted(a) == sorted(b): return False
+    s = lambda n: re.sub(r'[aeiouyh]', '', re.sub(r'(.)\1+', r'\1', re.sub(r'ck|k', 'c', n.lower().replace('z', 's'))))
+    return s(a) == s(b)
+
+
+def name_typos909(cnt):
+    """F909 ('Jonanthan Davis' at Audible itself, Tempest Breaker 2026-12-23): a narrator of one single book whose first name is one slip away from a narrator of ten or
+    more books with the same surname. No second real name (two_names909, or another narrator has that first name). First names of seven letters or more only, both start with the same three letters, the frequent name is the only one that fits
+    ('Jon' / 'John', 'Christina' / 'Christine' with books of their own stay). The only hit in 1,411 names. -> {key: spelling}"""
+    out, big, first = {}, {}, {}
+    for n, c in cnt.items():
+        w = str(n).split()
+        if len(w) >= 2: first.setdefault(w[0].lower(), set()).add(spell_key790(n))
+        if c >= 10 and len(w) >= 2: big.setdefault(w[-1].lower(), []).append(n)
+    for n, c in cnt.items():
+        w = str(n).split()
+        if c != 1 or len(w) < 2 or len(w[0]) < 7 or len(first[w[0].lower()]) > 1: continue
+        hit = [b for b in big.get(w[-1].lower(), ()) if b.split()[1:] == w[1:] and len(b.split()[0]) >= 7 and b[:3].lower() == n[:3].lower() and b[-1] == n[-1] and w[0][-1] == b.split()[0][-1]
+               and one_slip909(w[0].lower(), b.split()[0].lower()) and not two_names909(w[0].lower(), b.split()[0].lower())]
+        if len(hit) == 1: out[spell_key790(n)] = hit[0]
+    return out
+
+
 def spellings790(values, old=None):
     """{field: Counter of values} + the last map -> {field: {key: spelling}}: every key with two spellings now, and the old entries still used."""
     out = {}
@@ -7250,9 +7295,11 @@ def spellings790(values, old=None):
         by = {}
         for v, c in cnt.items():
             if (k := spell_key790(v)) and len(k) > 2: by.setdefault(k, {})[v] = c
-        m = {k: v for k, v in ((old or {}).get(f) or {}).items() if k in by}
+        # F909: a typo stays known, Audible would write it back - until two books or more carry that name (a real person)
+        m = {k: v for k, v in ((old or {}).get(f) or {}).items() if (k in by if f != 'narrators' or spell_key790(v) == k else cnt.get(v) and sum(by.get(k, {}).values()) < 2)}
         for k, vs in by.items():
             if len(vs) > 1 and m.get(k) not in vs: m[k] = best_spelling790(vs)
+        if f == 'narrators': m.update(name_typos909(cnt))
         out[f] = m
     return out
 
