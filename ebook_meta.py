@@ -2364,7 +2364,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     for l_, i_ in [] if new_only else all_:
         s8_, m8_ = state.get(i_['id']) or {}, (i_.get('media') or {}).get('metadata') or {}; p8_ = str(m8_.get('publisher') or '')
         if not s8_.get('t') or f"{l_}_{i_['id']}" in faulty_ or not p8_ or s8_.get('pb') == p8_ and not pub_back921(f"{l_}_{i_['id']}", i_, p8_) or 'publisher' in (A.MANUAL_FIELDS.get(f"{l_}_{i_['id']}") or {}): continue
-        if publisher_clean755(p8_)[1] != 'unknown' and not foreign_pub824(p8_, m8_.get('isbn')) and pub_catalogue897(p8_) == p8_.strip(): continue  # F897: a catalogue line too
+        if publisher_clean755(p8_)[1] != 'unknown' and (not pub_none981(l_, i_) or A.yours981(f"{l_}_{i_['id']}", 'publisher', p8_)) and not foreign_pub824(p8_, m8_.get('isbn')) and pub_catalogue897(p8_) == p8_.strip(): continue  # F897: a catalogue line too
         if not dry: s8_['iv'] = 0; s8_['pb'] = p8_
         if i_['id'] not in in_: sweep_.append((l_, i_))
     in_ = {i_['id'] for _, i_ in sweep_}
@@ -2663,6 +2663,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📚 Authors / narrators: failed ({type(e).__name__}: {e})")
         try: author_pass856([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)  # F856
         except Exception as e: logging.warning(f"   📕 Author order: failed ({type(e).__name__}: {e})")
+        try: genre_pass985([(l_, i_) for l_ in lib_ids for i_ in items(l_) if f"{l_}_{i_['id']}" not in faulty_], dry, st)
+        except Exception as e: logging.warning(f"   📕 Genres of the e-books failed ({type(e).__name__}: {e})")
         try: litrpg_pass846([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 LitRPG genre failed ({type(e).__name__}: {e})")
         try: spelling_pass790([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
@@ -3001,7 +3003,8 @@ RE_PUB_UNKNOWN755 = re.compile(r'(?i)^\s*(?:unknown|n/?a|none|null|-|\?+|publish
 # F921 (e-books of 2026-12-23): firms that bind other houses' paperbacks for libraries ('Paw Prints' on The Tommyknockers, 'San Val, Incorporated' on Mortalis) never publish an
 # e-book; and words that are no publisher: a converter's program, a file-share name, 'anonymous', the series' own name ('Hell Divers Series, 5')
 RE_PUB_NONE921 = re.compile(r'(?i)^\s*(?:(?:san val|paw prints|turtleback|perfection learning|tandem library|demco media)\b.*|baker & taylor, cats|anonymous|not avail(?:able)?\.?|thriller|\* clean text|'
-                            r'acrobat distiller\b.*|a cognizant original\b.*|chenjin5\.com\b.*|cj5(?:_\d+)?|.+\bseries, \d+)\s*$')
+                            r'acrobat distiller\b.*|a cognizant original\b.*|chenjin5\.com\b.*|cj5(?:_\d+)?|.+\bseries, \d+|'
+                            r'smashwords\b.*|draft2digital\b.*|publishdrive\b.*|lightning source\b.*|mobileread|netseeker|\[[^\[\]]*\])\s*$')  # F981: distributors, a print shop, file-share names, a catalogue's place
 _PUB_NAMES761 = {}  # F761: publisher key -> the spelling most e-books use ('Del-Rey' / 'Del Rey', 'ORION' / 'Orion')
 
 
@@ -3038,6 +3041,12 @@ def publisher_clean755(p):
     if RE_PUB_UNKNOWN755.match(x) or RE_PUB_NONE921.match(x) or A.placeholder_publisher(x): return x, 'unknown'
     if RE_AUDIO_PUB755.search(x): return x, 'audio'
     return _PUB_NAMES761.get(pub_key761(x), x), 'ok'
+
+
+def pub_none981(lid, it):
+    """F981 on a listed item (the listing holds names as text)."""
+    m = (it.get('media') or {}).get('metadata') or {}; f = lambda k: [x.strip() for x in str(m.get(k) or '').split(', ') if x.strip()]
+    return bool(m.get('publisher')) and A.publisher_none981(m['publisher'], {**m, 'series': [n for n, _ in A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid))], 'authors': f('authorName'), 'narrators': f('narratorName')})
 
 
 def pub_back921(key, it, p):
@@ -3135,7 +3144,7 @@ def recording_isbn832(i13, cur_pub, twin_isbn, twin_pub):
     return bool(RE_ISBN_REC832.match(i13) or RE_ISBN_PODIUM832.match(i13) and 'podium' not in str(cur_pub or '').lower())
 
 
-def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, twin_isbn=None, hc_id=None, title=None, twin_pub=None):
+def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, twin_isbn=None, hc_id=None, title=None, twin_pub=None, none=lambda p: False):
     """The decision of one e-book -> (updates, reasons). eds: Hardcover editions of the SURE book (None = no Hardcover answer: only the
     local repairs); own: Hardcover's edition(s) of the current ISBN. A broken ISBN is replaced or removed; an ISBN of an AUDIO edition is
     replaced or removed; an empty ISBN gets the e-book / print edition's; a good one stays. The publisher: an audio / placeholder / empty
@@ -3172,12 +3181,14 @@ def isbn_pub755(cur_isbn, cur_pub, eds, lang, taken=lambda i: False, own=None, t
             up['isbn'] = ''; own_ed = None
             why.append(f"ISBN {cur_isbn!r} removed ({'no ISBN' if ist == 'bad' else 'another book' if ist == 'other' else 'the audiobook edition'}; no e-book / print edition found)")
     pub, pk = publisher_clean755(cur_pub)
+    if pk == 'ok' and none(pub): pk = 'unknown'  # F981: the book's own series, title or author
     if pk == 'ok' and market_ and ist == 'other' and up.get('isbn'): pk = 'unknown'  # F830: the publisher came with that ISBN
     if pk == 'ok' and foreign_pub824(pub, up.get('isbn') or cur_isbn): pk = 'unknown'
     if pk == 'ok' and pub != str(cur_pub or '').strip(): up['publisher'] = pub; why.append(f"publisher '{cur_pub}' -> '{pub}' (tidy)")
     if pk in ('empty', 'unknown', 'audio') or (pk == 'ok' and A.PRINT_PLACEHOLDER_PUB_RE.search(pub)):
         ep_, ek_ = publisher_clean755(((own_ed or {}).get('publisher') or {}).get('name'))
         if ek_ == 'ok' and foreign_pub824(ep_, (own_ed or {}).get('isbn_13') or (own_ed or {}).get('isbn_10')): ek_ = 'unknown'
+        if ek_ == 'ok' and none(ep_): ek_ = 'unknown'
         if ek_ == 'ok' and not (A.PRINT_PLACEHOLDER_PUB_RE.search(ep_) and pk == 'ok') and ep_ != pub:
             up['publisher'] = ep_; why.append(f"publisher {('of the audiobook ' + repr(pub)) if pk == 'audio' else repr(pub) if pub else 'empty'} -> '{ep_}' (the ISBN edition, Hardcover)")
         elif pk in ('audio', 'unknown'):
@@ -3282,7 +3293,7 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
     tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
     twm = ((tw[1].get('media') or {}).get('metadata') or {}) if tw else {}
     taken = lambda i_: bool(_EB_ISBN755.get(i_, set()) - {key})
-    up, why = isbn_pub755(em.get('isbn'), em.get('publisher'), eds, lang, taken, own, twm.get('isbn'), hid, em.get('title'), twm.get('publisher'))
+    up, why = isbn_pub755(em.get('isbn'), em.get('publisher'), eds, lang, taken, own, twm.get('isbn'), hid, em.get('title'), twm.get('publisher'), none=lambda p: A.publisher_none981(p, em) and not A.yours981(key, 'publisher', p))
     if cur and other_market830(cur, lang) and 'isbn' in up and up['isbn'] != cur and ('lock_isbn' in locks or not hc_ok):  # F830: Hardcover gave no answer / the ISBN is locked - its publisher stays with it
         up.pop('isbn'); why = [w for w in why if not w.startswith('ISBN ')]
         if publisher_clean755(em.get('publisher'))[1] == 'ok' and up.pop('publisher', None) is not None: why = [w for w in why if not w.startswith('publisher ')]
@@ -3850,12 +3861,18 @@ def spelling_pass790(stock, st, dry=False):
     held = {S.spell_key790(n) for lid, it in stock if 'narrators' in (A.MANUAL_FIELDS.get(f"{lid}_{it['id']}") or {})
             or 'lock_narrators' in S.expand_locks({t.strip() for t in (it.get('media') or {}).get('tags') or [] if isinstance(t, str)}) for n in str(md(it).get('narratorName') or '').split(', ')}
     m['narrators'] = {k: v for k, v in m['narrators'].items() if k not in held or S.spell_key790(v) == k}
+    who_ = {}  # F981 review: a name two or more authors here have as publisher is a house (a list: only its keys count)
+    for _, it in stock:
+        if md(it).get('publisher') and md(it).get('authorName'): who_.setdefault(S.spell_key790(md(it)['publisher']), set()).add(fold(str(md(it)['authorName']).split(', ')[0]))
+    m['houses'] = sorted(k for k, a in who_.items() if k and len(a) > 1)
     if not dry and not A.DRY_RUN: A.rw_json(A.SPELL790_FILE, m); S.set_typos909(m)
     done = 0
     for lid, it in stock:
         ns = [n for n in str(md(it).get('narratorName') or '').split(', ') if n]
-        want = S.apply_spellings790({'publisher': md(it).get('publisher'), 'narrators': ns}, m)
-        fields = [f for f, c in (('publisher', md(it).get('publisher')), ('narrators', ns)) if want.get(f) != c]
+        want = S.apply_spellings790({'publisher': md(it).get('publisher'), 'narrators': ns}, m, audio=lid in A.LIBRARY_IDS)
+        # F981: no publisher at all - on an audiobook it goes here (Audible's fills the empty field), an e-book gets its ISBN edition's (run_task)
+        if lid in A.LIBRARY_IDS and want.get('publisher') and (pub_none981(lid, it) or RE_PUB_NONE921.match(want['publisher'])): want = dict(want, publisher='')
+        fields = [f for f, c in (('publisher', md(it).get('publisher')), ('narrators', ns)) if want.get(f) != c and not A.yours981(f"{lid}_{it['id']}", f, c)]
         sub_ = md(it).get('subtitle') and lid in A.LIBRARY_IDS and sub_series761(md(it)['subtitle'], [{'name': n} for n, _ in A.split_series_name(md(it).get('seriesName'), lib_series_names732(lid))])  # F791
         ti_ = S.small_words795(md(it).get('title')) if A.map_language(md(it).get('language') or '') == 'English' else md(it).get('title')  # F795
         if not fields and not sub_ and ti_ == md(it).get('title'): continue
@@ -3863,7 +3880,8 @@ def spelling_pass790(stock, st, dry=False):
         if dry: done += 1; logging.info(f"   📚 '{md(it).get('title')}': " + (f"subtitle '{md(it)['subtitle']}' removed " if sub_ else '') + (f"title -> '{ti_}' " if ti_ != md(it).get('title') else '') + ', '.join(f"{f} {md(it).get('publisher') if f == 'publisher' else ns} -> {want[f]}" for f in fields)); continue
         f_ = full(it['id']); em = f_['media']['metadata']; tags = S.expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
         cur = {f: em.get(f) for f in fields if f'lock_{f}' not in tags and f not in (A.MANUAL_FIELDS.get(key) or {}) and em.get(f)}
-        up = {f: v for f, v in S.apply_spellings790(cur, m).items() if v != cur[f]}
+        up = {f: v for f, v in S.apply_spellings790(cur, m, audio=lid in A.LIBRARY_IDS).items() if v != cur[f]}
+        if 'publisher' in cur and want['publisher'] == '' and cur['publisher'] == md(it).get('publisher'): up['publisher'] = ''
         if sub_ and em.get('subtitle') and not {'lock_subtitle', 'lock_title'} & tags and 'subtitle' not in (A.MANUAL_FIELDS.get(key) or {}): up['subtitle'] = ''
         if 'lock_title' not in tags and 'title' not in (A.MANUAL_FIELDS.get(key) or {}) and em.get('title') == md(it).get('title') != ti_: up['title'] = ti_
         if up and A.abs_update(it['id'], key, em.get('title'), up, em, 'spelling790'): done += 1
@@ -7635,6 +7653,54 @@ def litrpg_pass846(pairs, st, dry):
         n_ = A.with_litrpg846(g)
         if dry and not A.DRY_RUN or A.abs_update(it['id'], key, em.get('title'), {'genres': n_}, em, 'litrpg846'):
             A._LITRPG846[key] = True; m['genres'] = n_; st['litrpg'] = st.get('litrpg', 0) + 1; logging.info(f"   📚 '{em.get('title')}': genre LitRPG (named by the book's own title)")
+
+
+_BIO985 = {'biography', 'biographyautobiography', 'autobiography', 'memoir', 'memoirs', 'biographymemoir', 'autobiographymemoir'}
+
+
+def votes_genres985(votes):
+    """F985: Hardcover's votes with the e-book step's own thresholds (hc_genres / F666b: 3+ votes, 20 % of the top genre, 10+ votes in all), the spellings of one genre added up ('Sci-fi' 2 + 'Science
+    Fiction' 1), and a main genre among them. Review: the first version took two votes, or one vote plus the author's other books - the user wants genres of Hardcover only with enough votes."""
+    from collections import Counter
+    from abs_series import canonical_genre as cg, genre_key as gk, MAIN_GENRES
+    c, total = Counter(), 0
+    for v in votes or []:
+        try: t, n = re.sub(r'^\W+|\W+$', '', str(v[0])), int(v[1] or 0)
+        except (TypeError, ValueError, IndexError): continue
+        total += n
+        if t and not RE_JUNK_GENRE.match(t): c['Biographies & Memoirs' if gk(t) in _BIO985 else cg(A.apply_genre_rules(A.de_genre_en(t)) or t) or t] += n
+    if not c or total < A.HC_CONFIRM666B_TOTAL: return []
+    out = [g for g, n in c.most_common() if n >= A.HC_CONFIRM666B_MIN and n >= A.HC_CONFIRM666B_SHARE * max(c.values())]
+    return out if any(gk(g) in MAIN_GENRES | {'biographiesmemoirs', 'crimefiction'} for g in out) else []
+
+
+def genre_pass985(books, dry, st):
+    """F985 (2026-12-23: 21 e-books without a genre, 18 of them processed and emptied afterwards when ABS read the file again): every e-book of the stock in every run, from the listing, no request outside. An empty
+    one: the audiobook of its folder, the other volumes of its series, Hardcover's stored votes. Two names of one genre become one (F983); what the series check took off the audiobook (F984) goes here too."""
+    import abs_series as S
+    md = lambda it: (it.get('media') or {}).get('metadata') or {}; done = 0; lone = {k[len(S.LONE984_PREFIX):]: set(v) for k, v in A.GENRE_SERIES_DROPS.items() if str(k).startswith(S.LONE984_PREFIX)}
+    for lid, it in books:
+        m, key = md(it), f"{lid}_{it['id']}"; cur = list(m.get('genres') or []); tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path')))); why = ''
+        if tw and (core_title(md(tw[1]).get('title')) != core_title(m.get('title')) or lang_of(md(tw[1]).get('language')) != lang_of(m.get('language'))): tw = None
+        if cur:
+            off = lone.get(f"{tw[0]}_{tw[1]['id']}", set()) if tw else set()
+            new = [S.canonical_genre(g) if S.genre_key(g) in S.RENAMED983 else g for g in cur if isinstance(g, str) and S.genre_key(g) not in off]
+            new = [g for g in dict.fromkeys(new) if not (S.genre_key(g) == 'education' and A.genre_blocked756(g, lid))]; why = 'one name per genre / like its audiobook'
+        else:
+            drop = A.user_dropped(key, 'genres'); ok = lambda gs: [x for x in ebook_genres752(gs) if not A.genre_blocked756(x, lid) and S.genre_key(x) not in drop and x.lower() not in drop]
+            tg = md(tw[1]).get('genres') if tw else None; new, why = ok(tg), 'of its audiobook'
+            if not new and tg: continue  # a non-fiction book in the fiction library ('On Writing'): its genres may not stand here, nothing else is guessed
+            if not new:  # two volumes or more with genres; the web version ('The Wandering Inn (Web)': one volume with genres) counts like the books after that
+                ns_ = [n for n, _ in sorted(A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid)), key=lambda x: not x[1])]; ns_ += [w for n in ns_ if (w := RE_WEB861.sub('', n).strip()) and w != n]
+                new, why = ok(series_genres761([n for n in ns_ if len(_SER_GENRES761.get(series_key732(n)) or ()) >= 2])), 'of its series'
+            if not new: new, why = ok(votes_genres985((A.HC_CACHE.get(key) or {}).get('gva'))), "Hardcover's readers"
+        if not new or new == cur or 'genres' in (A.MANUAL_FIELDS.get(key) or {}) or cur and A.yours981(key, 'genres', cur): continue
+        f_ = full(it['id']); em = f_['media']['metadata']; tags = S.expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
+        if {'lock_all', 'lock_genres', 'lock_metadata'} & tags or list(em.get('genres') or []) != cur: continue
+        if dry and not A.DRY_RUN or A.abs_update(it['id'], key, em.get('title'), {'genres': new}, em, 'ebook_genres985'):
+            m['genres'] = new; done += 1; logging.info(f"   📕 '{em.get('title')}': genres {cur} -> {new} ({why})")
+    if done: st['genres985'] = done
+    return done
 
 
 _YEARJ847 = {}  # book key -> its year writes (load_year_journal, without the ones you undid), read at most once per run

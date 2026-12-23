@@ -168,7 +168,7 @@ def test_hardcover_genre_votes_kept_in_cache(monkeypatch):
     src = open(A.__file__, encoding='utf-8').read()
     uses = [l for l in src.splitlines() if 'gva' in l and 'def ' not in l and not l.strip().startswith('#')]
     assert all('hc_confirmed_genres666b' in l or "e['gva']" in l or 'gva_' in l or "old.get('gva')" in l or "old['gva']" in l
-               or 'gva688_' in l for l in uses), uses
+               or 'gva688_' in l or "'genre_votes984': {" in l for l in uses), uses  # F984: a veto only - readers who name the genre keep it
 
 
 def test_prefix_cut_fiction_only():

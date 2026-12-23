@@ -98,6 +98,9 @@ def level(field, a, b, split=None):
     if a == b: return ''
     if not a or not b: return 'content'
     if field == 'year': return '' if a[:4] == b[:4] else 'content'
+    if field == 'publisher':  # F980: the other name of the same house ('HarperCollins Publishers', 'Yen On' on a recording) is no correction
+        from abs_series import house980, spell_key790
+        if spell_key790(house980(a, True)) == spell_key790(house980(b, True)): return 'spelling'
     if field in ('authors', 'narrators'): ok = _sets(_names(a), _names(b), _person)
     elif field == 'series':
         ok = _sets(_parts(a), _parts(b), _part) or bool(split) and _sets(split(a), split(b), _part)  # parts: several series without a number cannot be told apart by split

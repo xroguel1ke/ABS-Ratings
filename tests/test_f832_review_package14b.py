@@ -62,7 +62,7 @@ def test_step_no_answer_or_lock(monkeypatch):
     em = {'title': 'T', 'isbn': TAN, 'publisher': '', 'description': f'<p>{PLOT}</p>'}
     real = E.folder_key739; monkeypatch.setattr(E, 'folder_key739', lambda p: real(p) or ('k',))
     def run(eds, **k):
-        orig = E.isbn_pub755; monkeypatch.setattr(E, 'isbn_pub755', lambda *a: orig(*a[:6], TAN, *a[7:9], 'Tantor Audio'))
+        orig = E.isbn_pub755; monkeypatch.setattr(E, 'isbn_pub755', lambda *a, **kw: orig(*a[:6], TAN, *a[7:9], 'Tantor Audio', **kw))
         try: return step(monkeypatch, em, eds, **k)
         finally: monkeypatch.setattr(E, 'isbn_pub755', orig)
     assert run(None) == ({}, False) and run([], tags=['lock_isbn'])[0] == {} and run([])[0] == {'isbn': ''}

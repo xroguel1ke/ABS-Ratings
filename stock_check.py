@@ -50,7 +50,7 @@ def check(A, E, stock, audio_ids):
         if not b['au']: add('author_empty', b)
         for a in b['au']: autho[S.author_key(a)][a].append(b)
         if b['a'] and not b['nar']: add('narrator_empty', b)
-        if m.get('publisher'): pubs[S.spell_key790(m['publisher'])][m['publisher']].append(b)
+        if m.get('publisher'): pubs[S.spell_key790(S.house980(m['publisher'], b['a']))][m['publisher']].append(b)
         else: add('publisher_empty', b)
         if m.get('language') not in ('English', 'German'): add('language', b, m.get('language'))
         if m.get('isbn'):

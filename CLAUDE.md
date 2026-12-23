@@ -887,6 +887,23 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   spoiling known years (docstring, last paragraph). Translations carry the ORIGINAL's year (all German copies whose original is here do).
   Left open on purpose: Open Library, a lone edition and the file against the recording ('World Unbound'), one description's year at Wikidata ('Der nasse Fisch'), translations without
   their original here, light novels (F851). tests/test_f960_open_pairs.py
+  F980-F985 (2026-12-23, user request; all 927 publishers and 307 genres of the four libraries read; dry run over 10,031 books: 609 publishers, 100 genre lists, 2nd and 3rd run 0).
+  F980: `abs_series._HOUSES980` = the publisher's own name + the other names of the SAME house; `house980()` runs before the learned map of F790 in `apply_spellings790`, so in abs_update (every source but
+  yours: applied: / review / manual / book_page) and in `spelling_pass790`. A new pair goes into the table, never into publisher_clean755 (tests there: a series name alone is 'ok'). Imprint and parent house,
+  audio label and print house, two countries stay apart; 'X; parent house' loses the parent (RE_PARENT980). F982: `AUDIO_HOUSES982`, on recordings only: Yen On / Yen Press -> Yen Audio, Podium Publishing ->
+  Podium Audio (Audible names it so on all 10). There is NO general rule 'Audible's publisher replaces another one': tests/test_behaviour_r126.py (Blackwing, Baptism of Fire) decides the opposite.
+  F981: `pub_none981()` = the book's own series, title, narrators or (book before 1950) its author as publisher; never a known house, an imprint's line ('SF Masterworks') or a name two authors here have as publisher (spellings790.json 'houses'); RE_PUB_NONE921 = no publisher anywhere (+ Smashwords, Draft2Digital, PublishDrive, '[place]').
+  abs_update never writes either (`publisher_none981`); an audiobook's is cleared by spelling_pass790, an e-book gets its ISBN edition's (loop F824, once per value). An author on his own newer book stays.
+  Review: your own choice (`yours981`: journal source manual / review / applied:book-...) is not respelled by the stock pass; new_books counts the other name of the same house as spelling, not as a correction.
+  F983: `_GENRE_SYN` + `RENAMED983`: Military & Wars, Crime -> Crime Fiction, Biological Sciences -> Biology, Education & Learning -> Education ('education' is in the F756 list like its old name). The F756
+  filter in abs_update no longer empties a book ('On Writing': every genre it has is on the list).
+  F984: `lone_genres984()`: Thriller / Romance (+ the sub-genres of those categories) goes when Audible files only THIS volume there: 2+ other volumes of series + author with categories, none has it, 5+ votes at
+  Hardcover with a main genre among them and none names it ('The Ruby Knight'); 'Romance > Fantasy' alone takes 'Fantasy' along ('The Hollow', a Poirot); never a book's only genre. Worked out anew in every run from the stored categories, kept in genre_series_drops ('lone984|key'). Not for Mystery, Horror, Crime Fiction (hits were wrong).
+  'Classics' on the Elenium stays: Audible names it on all three volumes, F87 allows it before 2000.
+  F985: `ebook_meta.genre_pass985()`, source 'ebook_genres985' (brake EVERY_RUN): e-books without a genre: folder twin, series (two volumes with genres or more; '(Web)' then counts like the books), Hardcover's stored votes with the thresholds of hc_genres
+  (3+ votes, 20 % of the top, 10+ in all: `votes_genres985`); renames + F984 for the others. Twin
+  with only F756 names = stays empty. First full run after the deploy without the brake (609 + 56 books are over its limit), else spelling790|publisher is held for your release.
+  tests/test_f980_publishers.py, tests/test_f983_genres.py
   F692 (batch 43, user decisions 2026-12-15, Star Wars import review). FRANCHISE SERIES (abs_series franchise_*692): Audible's
   catch-all series of a franchise ('Star Wars' #55 on The Force Awakens, #10 Master & Apprentice, #4 Light of the Jedi - also from chain
   folders 'Author/Star Wars/04 - Title' -; 'Star Wars: Legends', 'Star Wars (Zahn)', 'Star Wars: Disney Canon Novels') is no real

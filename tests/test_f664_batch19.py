@@ -138,7 +138,7 @@ def test_genres():
     assert not set(S._WRITING664) & set(S.rebuild_genres(['Audiobook'], cls))
     # B00L5FY0Y6 with Classics dropped (F87): the old fallback 'Education & Learning', not the writing leaf
     unt = [['Literature & Fiction', 'Classics'], ['Literature & Fiction', 'Genre Fiction'], ['Education & Learning', 'Words, Language & Grammar']]
-    assert S.rebuild_genres(['Audiobook'], unt, 6, {'classics'}) == ['Education & Learning']
+    assert S.rebuild_genres(['Audiobook'], unt, 6, {'classics'}) == ['Education']  # F983: one name for 'Education & Learning' / 'Education'
     assert S.canonical_genre(S._SENT664['Writing & Publishing']) is None and S._SENT664['Words, Language & Grammar'] in S.HOWTO_LEAF661
     lad = [['Mystery, Thriller & Suspense', 'Thriller & Suspense', 'Suspense']]
     r = S.rebuild_genres(['Suspense, Family Life, Literature & Fiction', 'Thriller'], lad)

@@ -2396,6 +2396,7 @@ _GENRE_SYN = {
     'Mythology': ['Greek & Roman', 'Norse'],
     'Dramatized': ['Dramatizations', 'Audio Performances & Dramatizations', 'Hörspiele & Dramatisierungen', 'Dramatisierungen'],  # F640
     'Ancient': ['Ancient World'],  # F628 (genres loop GC7: Anathem had both)
+    'Military & War': ['Military & Wars'], 'Crime Fiction': ['Crime'], 'Biology': ['Biological Sciences'], 'Education': ['Education & Learning'],  # F983 (user 2026-12-23): two names of one genre (4 books had both of the last pair)
     # F639 (import check 2026-12-11): audible.de leaf names GENRE_MAP_DE did not know (genres are English) - Der Trafikant 'Psychologie',
     # Käpt'n Blaubär 'Literatur des Absurden', Eine Billion Dollar 'Großstadtleben', Das Jesus-Video 'Übernatürliches'; the library's names
     'Psychological': ['Psychologie'], 'Absurdist': ['Literatur des Absurden'], 'City Life': ['Großstadtleben'], 'Supernatural': ['Übernatürliches'],
@@ -2466,6 +2467,8 @@ GENRE_TOP = {'Teen & Young Adult': 'Young Adult', "Children's Audiobooks": "Chil
              'Jugendliche & Heranwachsende': 'Young Adult', 'Kinder-Hörbücher': "Children's Audiobooks"}  # audience roots (F424: Audible.de's too)
 F626_CANON = {'roleplayinggames', 'sliceoflife'}  # F626: synonyms / spellings rebuild_genres writes in their canonical form
 F626_CANON |= {genre_key(x) for x in ('Psychologie', 'Literatur des Absurden', 'Großstadtleben', 'Übernatürliches')}  # F639: audible.de leaves in English
+RENAMED983 = frozenset(genre_key(x) for x in ('Military & Wars', 'Crime', 'Biological Sciences', 'Education & Learning'))
+F626_CANON |= RENAMED983
 
 
 def audience_unnamed(ladders):
@@ -4175,6 +4178,31 @@ def classics_modern646(year, release=None, hc_year=None):
     return True
 
 
+LONE984_PREFIX = 'lone984|'  # F984: genre_series_drops entry the e-book of the same folder follows (ebook_meta.genre_pass985)
+_LONE984 = {'thriller': re.compile(r'(?i)thrill|suspens|crim|espion|spy|spies|myster|detect'), 'romance': re.compile(r'(?i)roman|love|liebe')}
+
+
+def lone_genres984(r, others, lads, votes):
+    """F984 (user 2026-12-23: The Ruby Knight, a fantasy of 1990, was 'Thriller' and 'Supernatural'): Audible files single volumes under Thriller / Romance as well. Such a genre goes when Audible files none of
+    the other volumes of the same series and author (two or more with categories) there, none of them carries it, and Hardcover's readers (5+ votes) do not know it either - with the sub-genres that
+    come only from those categories. Judged from Audible's fixed categories in every run, also when the book no longer carries it: nothing flips. Review: the readers must name a main genre at all (else their
+    silence says nothing); 'Romance > Fantasy' alone made 'The Hollow' (Poirot) a fantasy - that goes with it. -> set of genre keys."""
+    try: total = sum(int(v[1] or 0) for v in votes or [])
+    except (TypeError, ValueError, IndexError): return set()
+    if total < 5 or len(others) < 2 or not any(genre_key(canonical_genre(str(v[0])) or str(v[0])) in MAIN_GENRES for v in votes): return set()
+    nodes = lambda L: {genre_key(canonical_genre(n) or n) for l_ in L or [] if isinstance(l_, list) for n in l_ if n and n != 'Mystery, Thriller & Suspense'}
+    has = lambda o: {genre_key(g) for g in o.get('genres') or [] if isinstance(g, str)}
+    out = set()
+    for k, rx in _LONE984.items():
+        if k not in nodes(lads.get(r['_k984'])) or any(rx.search(str(v[0])) for v in votes) or any(k in nodes(lads.get(o['_k984'])) or k in has(o) for o in others): continue
+        in_ = [l_ for l_ in lads[r['_k984']] if k in nodes([l_])]; rest = nodes([l_ for l_ in lads[r['_k984']] if l_ not in in_])
+        subs = {genre_key(g) for l_ in in_ if (g := ladder_leaf_genre(l_))} - MAIN_GENRES - rest
+        if k == 'romance': subs |= {b for b, rb in (('fantasy', r'(?i)fantas'), ('sciencefiction', r'(?i)scien|sci-?fi|\bsf\b')) if b in nodes(in_) - rest and not any(re.search(rb, str(v[0])) for v in votes)
+                                    and not any(b in nodes(lads.get(o['_k984'])) for o in others)}
+        out |= {k} | {s for s in subs if not any(s in has(o) for o in others)}
+    return out
+
+
 HCFIX_PREFIX = 'hcfix|'  # F476: genre_series_drops entry of a book whose only Audible genre F464 replaced
 
 
@@ -4298,6 +4326,18 @@ def series_genre_fill(ctx, records):
             eff_ = xl688_effective(xl688_[key_(r)], r, sib688_, xl688_)
             if eff_: sdrops.setdefault(key_(r), set()).update(eff_)
 
+    lone984_, lad984_ = {}, {k_: (v_.get('ladders') if isinstance(v_, dict) else v_) for k_, v_ in lads_all.items()} if isinstance(lads_all, dict) and ctx.get('genre_votes984') else {}
+    for r in records if lad984_ else ():  # F984, before anything is filled: judged on what the books carry now
+        if not isinstance(r.get('genres'), list) or not lad984_.get(key_(r)) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue
+        oth_ = list({id(o): o for x in r['series'] if x.get('name') for o in by_series[(r['lib'], series_key(x['name']))] if o is not r and lad984_.get(key_(o)) and _auk669(r) & _auk669(o)}.values())
+        for o in (r, *oth_): o['_k984'] = key_(o)
+        gone_ = lone_genres984(r, oth_, lad984_, ctx['genre_votes984'].get(key_(r)))
+        if gone_ and (not r['genres'] or any(isinstance(g, str) and genre_key(g) not in gone_ and canonical_genre(g) for g in r['genres'])): lone984_[key_(r)] = gone_  # never its only genre
+    for r in records:
+        if gone_ := lone984_.get(key_(r)):
+            sdrops.setdefault(key_(r), set()).update(gone_)
+            if isinstance(r.get('genres'), list) and not r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} and (left_ := [g for g in r['genres'] if not (isinstance(g, str) and genre_key(g) in gone_)]): r['genres'] = left_
+
     def series_check():
         """returns True when it removed something (re-run after each fill round: a book that just got 'LitRPG' from its series judges
         its 'Science Fiction > Post-Apocalyptic' as a LitRPG stand-in now - Saviors needed a second run before)"""
@@ -4356,6 +4396,7 @@ def series_genre_fill(ctx, records):
             ctx['genre_series_drops'].clear(); ctx['genre_series_drops'].update({k: sorted(v) for k, v in sdrops.items()})
             ctx['genre_series_drops'].update({HCFIX_PREFIX + k: sorted(v) for k, v in hcfix_.items()})  # F476: the marks stay
             ctx['genre_series_drops'].update({XL688_PREFIX + k: sorted(v) for k, v in xl688_.items()})  # F688: the marks stay
+            ctx['genre_series_drops'].update({LONE984_PREFIX + k: sorted(v) for k, v in lone984_.items()})  # F984
         return moved_
 
     series_check()
@@ -7317,6 +7358,80 @@ def best_spelling790(counts):
     caps = lambda n: any(len(w) > 3 and w.isupper() for w in re.findall(r'[^\W\d_]+', n)) or (n.isupper() and len(n) > 2 and any(not x.isupper() for x in counts))
     return sorted(counts, key=lambda n: (caps(n), bool(RE_LEGAL790.search(n)), -counts[n], -sum(ord(c) > 127 and c.isalpha() for c in n), n))[0]
 
+# F980 (user 2026-12-23, all 927 publishers of the four libraries read): one spelling per publisher also where the letters differ ('AETHON' / 'Aethon Books', 'HarperCollins Publishers', 'Orbit; Hachette
+# Book Group', the typo 'Sand Hill Publising'). {the publisher's own name: other names of the SAME house}. An imprint and its parent stay two ('Tor Books' / 'Tom Doherty Associates' / 'Tor Publishing Group',
+# 'Crown' / 'Crown Publishing Group', 'Orion' / 'Orion Publishing Group'), so do the audio label and the print house ('Aethon Audio', 'Podium Audio'), two countries ('HarperCollins UK') and every doubtful pair:
+# 'Tor' (Audible: Pan Macmillan's), 'Random House AudioBooks' (the British house?), 'Tantor Audio' / 'Tantor Media' and 'Blackstone Audio' / 'Blackstone Publishing' (Audible names both), 'Penguin' / 'Penguin Books'.
+_HOUSES980 = {
+    'Ace': ['Ace Books', 'Ace Hardcover'], 'Aethon Books': ['AETHON'], 'Aetherworld Productions Inc.': ['Ætherworld Productions'], 'Allen & Unwin': ['Allen & Unwin Australia'],
+    'Amazon Original Stories': ['AOS'], 'Anchor': ['Anchor Books'], 'Argon Verlag': ['argon'], 'Atria Books': ['Atria'], 'Baen Books': ['Baen'], 'Ballantine Books': [], 'Bantam Books': ['Bantam'],
+    'Bastei Lübbe': ['Bastei Lübbe AG'], 'Berkley': ['Berkley Books'], 'Berkley Publishing Group': ['Berkley Publishing'], 'Bloomsbury Publishing': ['Bloomsbury', 'Bloomsbury Publishing Plc', 'Bloomsbury_UK'],
+    'Broadway Books': ['Broadway'], 'Carlsen': ['Carlsen Verlag'], 'CreateSpace Independent Publishing Platform': ['CreateSpace', 'Createspace Independent Pub', 'On Demand Publishing, LLC-Create Space'],
+    'Crown': ['Crown Publishers'], 'DAW': ['Daw Books'], 'Del Rey': ['Del Rey Books', 'Del Rey Book', 'Del Rey-Ballantine Books'], 'Dell': ['Dell Publishing'], 'Diogenes': ['Diogenes Verlag', 'Diogenes Verlag AG'],
+    'Dragonsteel': ['Dragonsteel Entertainment'], 'Dutton': ['Dutton Adult'], 'Dynamite Entertainment': ['Dynamic Forces', 'Dynamic Forces, Incorporated DBA Dynamite Entertainment'],
+    'Erick Thiemke': ['AlwaysRollsAOne', 'AlwaysRollsAOne - Erick Thiemke'], 'Fantasy Unlimited Publishing Group': ['Fantasy Unlimited'], 'Fischer Taschenbuch': ['Fischer Taschenbuch Verlag'],
+    "G.P. Putnam's Sons": ['Putnam Adult'], 'Goldmann Verlag': ['Goldmann'], 'Grand Central Publishing': ['Grand Central Pub'], 'Hachette Book Group': ['Hachette Book Group USA'],
+    'Harper Voyager': ['HarperVogager'], 'HarperCollins': ['HarperCollins Publishers', 'HarperCollins e-books', 'HarperCollins US', 'Harpercollins Pb', 'HarperCollinPublishers'],
+    'HarperCollins UK': ['Harper Collins Publ. UK'], 'Henry Holt and Co.': ['Henry Holt and Company', 'Henry Holt & Co.', 'Henry Holt & Company'], 'Heyne Verlag': ['Heyne'],
+    'HighBridge Audio': ['HighBridge, a Division of Recorded Books'], 'Hörbuch Hamburg': ['HörbucHHamburg HHV'], 'Houghton Mifflin': ['Houghton Mifflin Co.', 'Houghton Mifflin Company'],
+    'Houghton Mifflin Harcourt': ['Houghton Mifflin Harcourt Publishing Company'], 'Hugh Howey': ['H. Howey'], 'Joseph R. Lallo': ['Joseph Lallo', 'Joseph Lallo, via Smashwords'],
+    'Kiepenheuer & Witsch': ['Kiepenheuer & Witsch GmbH & Co. KG', 'Kiepenheuer & Witsch Verlag', 'Verlag Kiepenheuer & Witsch', 'eBook by Kiepenheuer&Witsch', 'KIWI GE'], 'Klett-Cotta': ['Klett-Cotta Verlag'],
+    'Knaur eBook': ['Knaur e-books'], 'Large Print Press': ['Large Print Pr'], 'Little, Brown Book Group': ['Little Brown UK'], 'Little, Brown Books for Young Readers': ['Little, Brown Young Readers'],
+    'Loewe': ['Loewe Verlag'], 'Mango Media LLC': ['Mango Media Publishing LLC'], 'Mariner Books': ['Mariner'], 'MC Publications Inc.': ['MC Publishing Inc.', 'Michael Chatfield Publications Inc.',
+    'Michael Chatfield Publications Incorporated', 'Chatfield Publications Incorporated, Michael'], 'Michael G. Manning': ['Michael Manning'], 'Open Road Media': ['Open Road', 'Open Road Integrated Media'],
+    'Orbit': ['Orbit Books'], 'Oxford University Press': ['OUP Oxford', 'OxfordUP', 'Oxford University Press, USA'], 'Pan': ['Pan Books', 'Pan Books, Macmillan'],
+    'Pan Macmillan': ['Pan Macmillan UK', 'Macmillan; Pan Macmillan', 'Pan MacMillan Paperback Omes'], 'Patrick G. Laplante': ['Patrick Georges Laplante'],
+    'Penguin Books': ['Penguin Books Ltd (UK)'], 'Penguin Group (Canada)': [], 'Penguin Group (USA)': ['Penguin Group US', 'Penguin USA', 'Penguin Group (USA) Incorporated'], 'Penguin Publishing Group': ['Penguin Publishing'],
+    'Pocket Books': ['Pocket'], 'Pottermore Publishing': ['Pottermore'], 'Profile Books': ['Profile'], 'Puffin': ['Puffin Books', 'Puffin / Penguin Books'],
+    "Random House Children's Books": ["Random House Children's"], 'ReadyMan Publishing, LLC': ['ReadyMan', 'ReadyMan Series'], 'Roc': ['ROC Hardcover', 'Penguin ROC', 'Penguin (ROC imprint)', 'Roc Books'],
+    'Rowohlt': ['Rowohlt Verlag'], 'Saga Press': ['S&S/Saga Press', 'Gallery / Saga Press'], 'Sand Hill Publishing': ['Sand Hill Publising'], 'Scholastic': ['Scholastic Books'],
+    'Scholastic Audio': ['Scholastic Audio Books'], 'Scribner': ['Scribner Book Company'], 'Seven Seas Entertainment': ['Seven Seas'], 'Shadow Mountain': ['Shadow Mountain Publishing'],
+    'Signet': ['Signet Books'], 'Simon & Schuster': [], 'Sky Pony Press': ['Sky Pony'], 'Spectra': ['Spectra Books', 'Bantam Spectra'], "St. Martin's Press": ["St. Martin's"], 'Sterling': ['Sterling Publishing Company'],
+    'Titan Books': ['Titan'], 'Tor Books': ['Tor; Tom Doherty Associates'], 'Tor UK': ['Tor; Pan Macmillan'], 'Tordotcom': ['Tor.com'], 'Tom Doherty Associates': ['A Tom Doherty Associates Book'],
+    'Transworld': ['Transworld Publishers', 'Transworld Publishers Limited'], 'TSR': ['TSR, Incorporated'], 'Ullstein Buchverlage': ['Ullstein Buchverlage GmbH, Berlin'], 'Viking': ['Viking Adult', 'Viking Books'],
+    'W. W. Norton & Company': ['W. W. Norton', 'W. W. Norton Company', 'W.W. Norton & Co.', 'Norton'], 'Wizards of the Coast': ['Wizards of the Coast Publishing'],
+}
+HOUSES980 = {spell_key790(v): n for n, vs in _HOUSES980.items() for v in (n, *vs)}
+# F982: the print imprint on a recording - Audible names the audio label on every one of them (snapshot 2026-11-15: 8 of 8 Yen, 2 of 2 Podium)
+AUDIO_HOUSES982 = {'yenon': 'Yen Audio', 'yenpress': 'Yen Audio', 'podiumpublishing': 'Podium Audio'}
+# 'Ace Books; Berkley Publishing Group', 'Gollancz, Orion Publishing': the parent house behind the imprint goes
+RE_PARENT980 = re.compile(r'(?i)^(\S.*?)\s*[;,]\s*(?:berkley publishing group|random house publishing(?: group)?|penguin group|penguin random house|orion publishing(?: group)?|bloomsbury publishing|'
+                          r'hachette book group|little, brown book group|rebellion publishing|titan publishing group|tom doherty associates)$')
+
+
+def house980(p, audio=False):
+    """The publisher's one name (the text itself when nothing is known). audio: the book is a recording."""
+    x = re.sub(r'\s+', ' ', str(p or '')).strip()
+    if not x: return p
+    x = __import__('ebook_meta').pub_catalogue897(x) or x  # 'Brilliance Audio, all rights reserved.', 'Spectra ,elib.cc'
+    k = spell_key790(x)
+    if k not in HOUSES980 and (m := RE_PARENT980.match(x)): x = m.group(1); k = spell_key790(x)
+    return audio and AUDIO_HOUSES982.get(k) or HOUSES980.get(k) or x
+
+
+RE_HOUSE_WORD981 = re.compile(r"(?i)\b(?:books?|press|publish\w*|publications?|media|studios?|audio|entertainment|productions?|verlag|group|house|library|llc|inc|ltd|gmbh|editions?|comics)\b")
+
+
+RE_LINE981 = re.compile(r'(?i)\b(?:classics|masterworks|originals|modern library|penguin|vintage)\b')  # an imprint whose books are a 'series' of the same name ('SF Masterworks', 'Vintage Classics')
+
+
+def pub_none981(p, title='', series=(), authors=(), narrators=(), year=None, houses=()):
+    """F981: this book's 'publisher' is none: its own series ('Hell Divers' on Hell Divers IX, 'The Ronin Saga'), its own title ('Wilkie Collins Classics: The Woman in White'), its narrators ('Jeff Hays, Annie
+    Ellicott ...'), or the author of a book older than self-publishing ('George Orwel' on Animal Farm; 'Martha Wells' on her own new editions is one). Names with a company word are never judged.
+    Review: before 1950 only (an author of the sixties may sell his old books himself); two authors who read their own book are no narrator list; a name that two or more authors here have as publisher (houses:
+    its keys), a known house or an imprint's line ('SF Masterworks') is a house, also with a series of that name."""
+    x = re.sub(r'\s+', ' ', str(p or '')).strip(); names = lambda v: [str(n.get('name') if isinstance(n, dict) else n or '').strip() for n in v or ()]
+    if not x: return False
+    ns = {spell_key790(n) for n in names(narrators)} - {''} - {spell_key790(n) for n in names(authors)}; ps = [spell_key790(y) for y in x.split(',')]
+    if len(ps) >= 2 and (hit := sum(y in ns for y in ps)) >= 2 and hit >= 0.75 * len(ps): return True  # one may be written differently
+    if RE_HOUSE_WORD981.search(x): return False
+    core = lambda v: re.sub(r'^the', '', spell_key790(re.sub(r'(?i)\s+(?:series|saga|trilogy)$', '', str(v or '').strip()))); k, t = core(x), core(title)
+    if len(x.split()) >= 2 and len(k) >= 5 and k not in {core(a) for a in names(authors)} and spell_key790(x) not in houses and spell_key790(x) not in HOUSES980 and not RE_LINE981.search(x):
+        if k in {core(n) for n in names(series)} or k == t: return True
+    if ':' in x and len(t) >= 8 and core(x.split(':', 1)[1]) == t: return True
+    y = re.match(r'\s*(\d{4})', str(year or ''))
+    return bool(y and int(y.group(1)) < 1950 and len(x.split()) >= 2 and any(len(a.split()) >= 2 and (spell_key790(a) == spell_key790(x) or one_slip909(a.lower(), x.lower())) for a in names(authors)))
+
 
 def one_slip909(a, b):
     """One letter too many, too few, wrong, or two neighbours swapped."""
@@ -7361,16 +7476,20 @@ def spellings790(values, old=None):
         # F909: a typo stays known, Audible would write it back - until two books or more carry that name (a real person)
         m = {k: v for k, v in ((old or {}).get(f) or {}).items() if (k in by if f != 'narrators' or spell_key790(v) == k else cnt.get(v) and sum(by.get(k, {}).values()) < 2)}
         for k, vs in by.items():
-            if len(vs) > 1 and m.get(k) not in vs: m[k] = best_spelling790(vs)
+            if len(vs) > 1 and f == 'publisher' and k in HOUSES980: m[k] = HOUSES980[k]
+            elif len(vs) > 1 and m.get(k) not in vs: m[k] = best_spelling790(vs)
         if f == 'narrators': m.update(name_typos909(cnt))
         out[f] = m
     return out
 
 
-def apply_spellings790(updates, m):
-    """The metadata of one write with the known spellings (same object when nothing changes)."""
+def apply_spellings790(updates, m, audio=False):
+    """The metadata of one write with the known spellings (same object when nothing changes). audio: F982."""
     p = updates.get('publisher')
-    if isinstance(p, str) and p and (n := (m.get('publisher') or {}).get(spell_key790(p))) and n != p: updates = dict(updates, publisher=n)
+    if isinstance(p, str) and p:
+        n = house980(p, audio); k = spell_key790(n)
+        if k not in HOUSES980: n = (m.get('publisher') or {}).get(k) or n  # F980 decides first, else the map
+        if n != p: updates = dict(updates, publisher=n)
     ns = updates.get('narrators')
     if isinstance(ns, list) and ns:
         nn = list(dict.fromkeys((m.get('narrators') or {}).get(spell_key790(x), x) if isinstance(x, str) else x for x in ns))

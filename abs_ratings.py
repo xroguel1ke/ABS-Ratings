@@ -3604,7 +3604,7 @@ def listing_field(item, field):
 # States', ...) never stay in a fiction library (every library whose name has no 'Non-Fiction' / 'Sachbuch'), and the recording words
 # 'Audiobook' / 'Dramatized' in no library. One place: every genre write (Audible, Hardcover, twin, series task) passes abs_update.
 GENRE_BLOCK_ALL756 = frozenset(('audiobook', 'audiobooks', 'dramatized', 'hörbuch', 'hörbücher'))
-GENRE_BLOCK_FICTION756 = frozenset(('authors', 'birthdays', 'unitedstates', 'baseballsoftball', 'difficultdiscussions', 'educationlearning',
+GENRE_BLOCK_FICTION756 = frozenset(('authors', 'birthdays', 'unitedstates', 'baseballsoftball', 'difficultdiscussions', 'educationlearning', 'education',
                                     'entertainmentperformingarts', 'genderspecifictopics', 'popularculture', 'relationships', 'socialsciences',
                                     'wordslanguagegrammar', 'writingpublishing', 'biographiesmemoirs', 'essays'))
 _LIB_NF756 = {}  # library id -> True (non-fiction) / False (fiction); unknown library (test fakes, listing failed) = non-fiction (no block)
@@ -3722,6 +3722,22 @@ def spell_map790():
     return _SPELL790['m']
 
 
+RE_YOURS981 = re.compile(r'(?:applied:)?(?:manual|book|review|series_page)')  # journal sources of your own choice ('applied:book-...' = a click on the book page; 'applied:<date>' = a test run)
+
+
+def yours981(key, field, cur):
+    """F980 review: you chose exactly this value on the web page / by hand - no spelling table changes it."""
+    j_ = journal_last(key, field) or {}
+    return bool(j_) and bool(RE_YOURS981.match(str(j_.get('source') or ''))) and listing_value(field, j_.get('new')) == listing_value(field, cur)
+
+
+def publisher_none981(p, md):
+    """F981: this value is no publisher (of this book: abs_series.pub_none981; of any: F921)."""
+    if __import__('ebook_meta').RE_PUB_NONE921.match(str(p or '')): return True
+    from abs_series import pub_none981 as pn_
+    return pn_(p, md.get('title'), md.get('series') or (), md.get('authors') or (), md.get('narrators') or (), md.get('publishedYear'), (spell_map790().get('houses') or ()))
+
+
 def guard867(key, updates, old_meta, title=None, source=''):
     """F867 / F868: what the passes of the last run settled is not turned back by a source - 'Genghis' over 'Genghis: Birth of an Empire', the illustrator as
     a second author. title: the caller's, for an old_meta without one ({'subtitle': ...}). -> updates without it."""
@@ -3804,7 +3820,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         g756_ = [g for g in updates['genres'] if not genre_blocked756(g, str(key).split('_', 1)[0])]  # F756
         if g756_ != updates['genres']:
             updates = dict(updates, genres=g756_)
-            if g756_ == list((old_meta or {}).get('genres') or []): updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'genres'}
+            if g756_ == list((old_meta or {}).get('genres') or []) or not g756_ and (old_meta or {}).get('genres'): updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'genres'}
             if not updates and tags is None: return True
     if isinstance(updates.get('series'), list) and updates['series']:
         # F692 (user 2026-12-15, hard rule): a franchise umbrella series ('Star Wars' / 'Star Wars Legends') NEVER carries a number - from
@@ -3879,9 +3895,12 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if isinstance(updates.get('subtitle'), str) and updates['subtitle'] and (s936_ := MF.clean_subtitle(updates['subtitle'], '', [x_.get('name') for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)])) != updates['subtitle']:
             updates = dict(updates, subtitle=s936_) if s936_ != (old_meta or {}).get('subtitle') else {k_: v_ for k_, v_ in updates.items() if k_ != 'subtitle'}  # F936
             if not updates and tags is None: return True
-        if ('publisher' in updates or 'narrators' in updates) and (m790_ := spell_map790()):  # F790: one spelling per publisher / narrator
+        if updates.get('publisher') and publisher_none981(updates['publisher'], {**(old_meta or {}), **updates}):  # F981: never written, from no source
+            updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'publisher'}
+            if not updates and tags is None: return True
+        if 'publisher' in updates or 'narrators' in updates:  # F790 / F980: one spelling per publisher / narrator
             from abs_series import apply_spellings790 as _as790
-            updates = _as790(updates, m790_)
+            updates = _as790(updates, spell_map790(), audio=str(key).split('_', 1)[0] in LIBRARY_IDS)
             for f_ in ('publisher', 'narrators'):
                 if f_ in updates and (old_meta or {}).get(f_) and updates[f_] == (old_meta or {}).get(f_): updates = {k_: v_ for k_, v_ in updates.items() if k_ != f_}
             if not updates and tags is None: return True
@@ -14285,7 +14304,7 @@ def hc_cache_entry(key, hc_data):
     e = {'id': hc_data['id'], 'slug': hc_data.get('slug')}
     if old.get('gv') and old.get('id') == hc_data['id']: e['gv'] = old['gv']
     # F649 (6, data only): Hardcover's full genre vote list (top 15, [name, count]) of every fetch - kept for a later measurement of a
-    # 'Hardcover must support single cross-listing genres' rule. Nothing reads 'gva' (no genre decision changes); an answer without votes
+    # 'Hardcover must support single cross-listing genres' rule. Since F984 / F985 it is read: as a veto and for e-books without a genre; an answer without votes
     # keeps the stored list of the same book
     if (gva_ := hc_genre_votes_all649(hc_data.get('genre_votes'))) is not None: e['gva'] = gva_
     elif old.get('gva') is not None and old.get('id') == hc_data['id']: e['gva'] = old['gva']
@@ -16237,6 +16256,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # loop 2026-11-29 ('Atmende B&uuml;cher GmbH'): Audible's value can carry HTML entities - written as the text they mean
                     new_pub = html_lib.unescape(new_pub).strip() if new_pub else new_pub
                     if new_pub and re.search(r'(?i)\ball rights reserved\b', new_pub): new_pub = __import__('ebook_meta').pub_catalogue897(new_pub)  # F897: else written with the note, cleaned a run later
+                    if new_pub and publisher_none981(new_pub, {**meta, 'narrators': meta.get('narrators') or aud_data.get('narrators_raw')}): new_pub = None  # F981: 'The Ronin Saga'
                     # Publisher and year are only filled when empty (Audible has the audiobook edition's data)
                     if 'lock_publisher' not in tags:
                         if new_pub and not meta.get('publisher'):
@@ -19185,7 +19205,7 @@ def main():
                 'decisions_file': os.path.join(SCRIPT_DIR, 'merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'merges.json'),
                 'review_file': os.path.join(SCRIPT_DIR, 'merge_review.json'), 'shared_desc_file': SHARED_DESC_FILE, 'summary_index': SUMMARY_INDEX,
                 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
-                'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_de_en': de_genre_en, 'genre_blocked': genre_blocked756, 'author_seed': {a_: n_ / 2 for a_, n_ in author_seed769(EBOOK_LIBRARY_IDS).items()} if EBOOK_LIBRARY_IDS else None, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
+                'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_votes984': {k_: v_['gva'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gva')}, 'genre_de_en': de_genre_en, 'genre_blocked': genre_blocked756, 'author_seed': {a_: n_ / 2 for a_, n_ in author_seed769(EBOOK_LIBRARY_IDS).items()} if EBOOK_LIBRARY_IDS else None, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
                 'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'aud_authors': {k_: v_['compare']['Autor'][1] for k_, v_ in list(RESULTS.items()) if isinstance(v_, dict) and isinstance(v_.get('compare'), dict) and isinstance(v_['compare'].get('Autor'), list) and len(v_['compare']['Autor']) > 1 and v_['compare']['Autor'][1]},  # F676: each book's Audible author list (remove_role_credits)
                 'journal': journal_change,
                 'audible_series_names': set(SERIES_ASINS),
