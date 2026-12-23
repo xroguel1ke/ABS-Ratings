@@ -7778,6 +7778,19 @@ def get_audible_api(asin, domain):
 AUD_PREFETCH = {}  # (api host, asin) -> catalog product of this run (bulk request, 50 per request)
 
 
+def tag_sub973(item, title):
+    """F973: file_tag_subtitle, but '' for a tag that says nothing ('Revised Edition', the title once more): it does not keep Hardcover's subtitle out -
+    ABS only fills an EMPTY subtitle from the tag, so the real one lasts, an empty one would not."""
+    t = file_tag_subtitle(item)
+    return '' if t and (sub_repeats667(t, title) or not MF.clean_subtitle(t, title, [])) else t
+
+
+def embed_sub973(key):
+    """F973: the book has a right subtitle now - the end-of-run embed neither clears it (embed_clears_subtitle) nor waits for it (kept_subtitle)."""
+    with IO_LOCK:
+        for f_ in ('clear_subtitle', 'kept_subtitle'): (EMBED_JOBS.get(key) or {}).pop(f_, None)
+
+
 def file_tag_subtitle(item):
     """The subtitle tag of the book's audio files (ABS puts it back into an empty subtitle at every scan), or ''."""
     for f in ((item or {}).get('media') or {}).get('audioFiles') or []:
@@ -12912,7 +12925,7 @@ def aud_label_only722(aud_data, meta, lang, title, authors=None):
     series label / shop line (the new-book subtitle check drops it whole) = Audible says the book has no subtitle -> Hardcover fills none."""
     if not isinstance(aud_data, dict): return False
     s_ = str(aud_data.get('subtitle_raw') or '').strip()
-    if not s_: return False
+    if not s_ or MF.RE_ED_ONLY.match(s_): return False  # F973: 'Revised Edition' names the edition and does not say that the book has no subtitle
     md_ = aud_data.get('meta_raw') or {}
     pub_ = (md_.get('publisher') or {}).get('name') if isinstance(md_.get('publisher'), dict) else md_.get('publisher')
     return not new_book_subtitle(s_, (meta or {}).get('series') or [], md_.get('series'), lang, title,
@@ -17651,6 +17664,9 @@ def process_queue(work_queue, history, failed, recheck):
                             # F256 (parallel review round 4): narrators just COPIED from Audible would prove 'same recording' against
                             # themselves (description replacement, audio ISBN) - they stay out of meta
                             meta.update(_copy.deepcopy({k_: v_ for k_, v_ in wr_.items() if not (k_ == 'narrators' and narr_filled_)}))
+                            # F973 (import 2026-12-23 'Freakonomics: Revised Edition' -> 'Freakonomics', then Hardcover's series 'Freakonomics' #1): every later comparison
+                            # of this run (Hardcover's series, year and ISBN, runtime, description) is made with the title the book has now
+                            title = meta.get('title') or title
                             if 'narrators' in wr_ and narr_filled_:
                                 with IO_LOCK: FILLED_NARR.add(key)  # F203: only narrators really written
                     else: logging.info("        ✅ No metadata updates necessary.")
@@ -18170,7 +18186,7 @@ def process_queue(work_queue, history, failed, recheck):
                     dup665_ = bool(recent_ and not nb_sub_ and hc_data.get('_cc_ok') and normalize_title_text(meta.get('title') or title)
                                    and any(normalize_title_text(t_) == normalize_title_text(meta.get('title') or title) for t_, _s in series_siblings665(lib_id, key, meta.get('series'))))
                     lbl722_ = bool(recent_ and not dup665_ and hc_data and aud_data and aud_label_only722(aud_data, meta, meta.get('language') or lang, meta.get('title') or title, authors))  # F665: a title shared with a sibling keeps Hardcover's subtitle
-                    if (nb_sub_ or dup665_) and not lbl722_ and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data) \
+                    if (nb_sub_ or dup665_) and not lbl722_ and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not tag_sub973(item_data, title) \
                             and (hs_ := hc_sub_ok697(hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                                  or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang),  # F697
                                                meta, aud_data, meta.get('language') or lang, meta.get('title') or title, authors, item_data.get('path'))) \
@@ -18185,7 +18201,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # F416 (shadow test 2026-12-03): a new book (folder data only) whose subtitle is still empty after every rule - the
                         # subtitle of its verified Hardcover title ('Babel' + 'Or the Necessity of Violence: ...'); labels / marketing never
                         logging.info(f"        📚 Subtitle from Hardcover: '{hs_}'{' (DRY_RUN, not saved)' if DRY_RUN else ''}")
-                        meta['subtitle'] = hs_
+                        meta['subtitle'] = hs_; embed_sub973(key)
                     # F722 follow-up: a recent book that already got Hardcover's subtitle this way (an earlier run) loses it again - only when the
                     # subtitle is exactly what the fill would write (no file tag, no lock), so a subtitle of another source stays
                     # F724: also when the line itself is a series label with a number ('Kylar Chronicles Bk 1')
@@ -18232,12 +18248,12 @@ def process_queue(work_queue, history, failed, recheck):
                         # cross-checked Hardcover entry has the subtitle without the edition note -> only the note goes
                         logging.info(f"        🧹 Subtitle: '{sub666_pending_}' -> '{hs680_}' (edition note cut; Hardcover has the rest){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = hs680_
-                    elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title) and not RE_PART_HEAD704.match(hs669_) and not hc_sub_bad705(hs669_, authors) and not file_tag_subtitle(item_data) \
+                    elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title) and not RE_PART_HEAD704.match(hs669_) and not hc_sub_bad705(hs669_, authors) and not tag_sub973(item_data, title) \
                             and not hc_sub_unbacked972(hs669_, meta, aud_data, item_data.get('path')) and not sub_dropped672(key, hs669_) \
                             and abs_update(iid, key, title, {'subtitle': hs669_}, meta, 'hardcover_subtitle'):
                         # F669: the subtitle the fill would have written after the removal (one write instead of two)
                         logging.info(f"        📚 Subtitle: '{sub666_pending_}' -> '{hs669_}' (from Hardcover; not on Audible's verified edition){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
-                        meta['subtitle'] = hs669_
+                        meta['subtitle'] = hs669_; embed_sub973(key)
                     elif not (hc_data or locals().get('hc_status') == 'not_found'):
                         # F684 (2026-12-14 live: 25 real subtitles - 'Man Out of Time', 'Adventures of a Curious Character' - removed while
                         # Hardcover was blocked by its source check): no Hardcover answer is no evidence -> decide in a run where Hardcover answers
@@ -18707,6 +18723,7 @@ def process_queue(work_queue, history, failed, recheck):
                         and (ft800_ := __import__('abs_series').folder_title800(meta.get('title'), item.get('path'), authors, meta.get('series'), meta.get('language'))) \
                         and abs_update(iid, key, title, {'title': ft800_}, meta, 'folder_title800'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{ft800_}' (file junk around the folder's title){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                    meta['title'] = ft800_  # F973: the result of the run holds the new title too
 
                 # F665b: the file length this check saw - an in-place audio swap (another recording, same folder) shows as a changed length
                 # next run (swap guard above). Not on a network outage: the guarded search may not have run

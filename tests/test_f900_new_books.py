@@ -413,3 +413,17 @@ def test_empty_fields_have_no_apply_button(w, ui):
     w.save('review_queue.json', [e, dict(e, key='A_2', status='resolved', closed_by='revalidate698', closed_ts='2999-01-01', closed_reason='the missing fields are filled now')])
     h = ui('/review', 'de')
     assert 'Dune &lt;b&gt;' in h and 'Angaben fehlen' in h and 'data-c="reject"' in h and 'data-c="accept"' not in h and 'die fehlenden Angaben sind jetzt da' in h
+
+
+# ------------------------------------------------------------------------------------------------ F974: the subtitle
+def test_f974_the_subtitle_is_watched_beside_the_figure(w):
+    a, b = item(subtitle='Stories of Faith and Doubt from Atlantic Canada'), item('2', subtitle=None)
+    w.run(T0 + 2 * H, [a, b]); assert w.book()['first']['subtitle'].startswith('Stories') and w.book('A_2')['first']['subtitle'] == '' and w.book('A_2')['miss'] == []
+    w.run(T0 + 5 * H, [a, b], writes=[('A_1', 'subtitle', a['media']['metadata']['subtitle'], '', 'main_fields924')])
+    s = NB.summary(w.state(), T0 + 5 * H); assert (s['week']['ok'], s['week']['n'], s['week']['side']) == (2, 2, 1) and not s['list']  # counted beside year / publisher, no error of the book
+    assert w.book()['fix']['subtitle']['by'] == 'tool' and w.book()['fix']['subtitle']['lv'] == 'content'
+
+
+def test_f974_an_entry_from_before_is_no_correction(w):
+    w.run(T0 + 2 * H, [item(subtitle='A Novel')]); d = w.state(); d['books']['A_1']['first'].pop('subtitle'); w.save(NB.FILE, d)
+    w.run(T0 + 5 * H, [item(subtitle='Another')], writes=[('A_1', 'subtitle', 'A Novel', 'Another', 'x')]); assert w.book()['fix'] == {} and w.week(T0 + 5 * H)['side'] == 0

@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 
 FILE = 'new_books.json'
 KEEP_DAYS, WAIT_HOURS = 90, 24
-MAIN = ('title', 'authors', 'series', 'narrators')  # the figure; year and publisher are counted on their own
-SIDE = ('year', 'publisher')
+MAIN = ('title', 'authors', 'series', 'narrators')  # the figure; subtitle, year and publisher are counted on their own
+SIDE = ('subtitle', 'year', 'publisher')  # F974: the subtitle too; an empty one is no gap (most books have none)
 GAPS = ('title', 'authors', 'narrators', 'cover', 'language', 'description', 'genres', 'year', 'publisher')
 IMPORTANT = GAPS[:5]  # these go to the review list
 GAP_NAMES = {'title': 'title', 'authors': 'author', 'narrators': 'narrator', 'cover': 'cover', 'language': 'language'}
@@ -19,7 +19,7 @@ RE_YOURS = re.compile(r'applied:(?!\d{8}-)|manual|review|series_page|book_page')
 MERGES = ('series_merge', 'duplicate_series', 'series_spelling', 'user_alias870')  # journal sources that only join / rename series
 # the steps that judge one book; the first run they appear in is the one that processed it (_earlier)
 BOOK_STEPS = ('ratings', 'audible_meta', 'hardcover_meta', 'audible_authors698', 'ebook_twin725', 'ebook_fields733', 'ebook_series732', 'ebook_hc725')
-JOURNAL = {'publishedYear': 'year', 'authors': 'authors', 'narrators': 'narrators', 'series': 'series', 'title': 'title', 'publisher': 'publisher', 'language': 'language',
+JOURNAL = {'publishedYear': 'year', 'authors': 'authors', 'narrators': 'narrators', 'series': 'series', 'title': 'title', 'subtitle': 'subtitle', 'publisher': 'publisher', 'language': 'language',
            'asin': 'asin', 'cover': 'cover', 'description': 'description', 'genres': 'genres'}
 LATER_STEPS = ('series task failed', 'e-book series task failed', 'e-book task failed', 'years of the originals failed')  # these may still change the book
 LOCK = threading.RLock()
@@ -125,7 +125,7 @@ def _text(v):
 def look(it):
     """The fields of a listing item that count here."""
     media = it.get('media') or {}; m = media.get('metadata') or {}
-    return {'title': _joined('title', m.get('title')), 'authors': _joined('authors', m.get('authorName') or m.get('authors')),
+    return {'title': _joined('title', m.get('title')), 'subtitle': _joined('subtitle', m.get('subtitle')), 'authors': _joined('authors', m.get('authorName') or m.get('authors')),
             'series': _joined('series', m.get('seriesName') or m.get('series')), 'narrators': _joined('narrators', m.get('narratorName') or m.get('narrators')),
             'year': _joined('year', m.get('publishedYear')), 'publisher': _joined('publisher', m.get('publisher')), 'language': _joined('language', m.get('language')),
             'cover': bool(media.get('coverPath')), 'description': _text(m.get('description')), 'genres': bool(m.get('genres')),
@@ -305,6 +305,7 @@ def _compare(A, books, view, faults, now):
         if key in faults or f.get('dur') and v['dur'] and abs(f['dur'] - v['dur']) > 60: r['rep'] = now; continue  # another file
         ask = ['asin'] if f.get('asin') and v['asin'] and v['asin'] not in (f['asin'], r.get('asin')) else []
         for x in MAIN + SIDE:
+            if x == 'subtitle' and x not in f: continue  # first result noted before F974
             lv = level(x, f.get(x), v[x], _splitter(A, key.split('_', 1)[0]))
             if not lv: fix.pop(x, None)
             elif (fix.get(x) or {}).get('b') != v[x] or fix[x].get('lv') not in (lv, 'joined'): ask.append(x)

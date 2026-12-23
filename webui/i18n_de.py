@@ -649,7 +649,7 @@ add({
     'Last 7 days': 'Letzte 7 Tage', 'Last 100 books': 'Letzte 100 Bücher', 'no new books': 'keine neuen Bücher',
     '%(x)s of %(y)s right at once (%(z)s %%)': '%(x)s von %(y)s direkt richtig (%(z)s %%)', '%(x)s of %(y)s (%(z)s %%)': '%(x)s von %(y)s (%(z)s %%)',
     'Right at once = title, author, series and narrator did not have to be corrected later.': 'Direkt richtig = Titel, Autor, Reihe und Sprecher mussten später nicht mehr korrigiert werden.',
-    'Not counted, last 100 books': 'Nicht mitgezählt, letzte 100 Bücher', 'year or publisher corrected': 'Jahr oder Verlag korrigiert',
+    'Not counted, last 100 books': 'Nicht mitgezählt, letzte 100 Bücher', 'subtitle, year or publisher corrected': 'Untertitel, Jahr oder Verlag korrigiert',
     'only the spelling corrected': 'nur die Schreibweise korrigiert', 'changed by you': 'von dir geändert', 'series only renamed, joined or added': 'Reihe nur umbenannt, zusammengelegt oder ergänzt',
     'file replaced later': 'Datei später ersetzt', 'the missing fields are filled now': 'die fehlenden Angaben sind jetzt da', 'something is still missing': 'es fehlt noch etwas',
     'Corrected later': 'Später korrigiert', 'Before → after': 'Vorher → nachher', 'By import day': 'Nach Importtag', 'Day': 'Tag', 'Right at once': 'Direkt richtig',

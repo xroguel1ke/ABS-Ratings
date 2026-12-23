@@ -191,6 +191,7 @@ def ebook_updates(eb, ab, akey, journal, lid=None, item=None):
     if ab.get('subtitle') and ab.get('subtitle') != eb.get('subtitle'):
         if RE_AUDIO_SUB.search(ab['subtitle']) or any(fold(s.get('name')) and fold(s.get('name')) in fold(ab['subtitle']) for s in ab.get('series') or []):
             notes.append(f"subtitle '{ab['subtitle']}' not taken (recording / series label)")
+        elif not MF.clean_subtitle(ab['subtitle'], '', []): notes.append(f"subtitle '{ab['subtitle']}' not taken (an edition note)")  # F973
         else: up['subtitle'] = ab['subtitle']
     au = [{'name': a['name']} for a in ab.get('authors') or [] if a.get('name')]
     if au and [a['name'] for a in au] != [a.get('name') for a in eb.get('authors') or []]: up['authors'] = au
@@ -1032,6 +1033,7 @@ def twin_differs926(lid, it, key, tw, akey, how):
     if {A.name_key(a['name']) for a in am['authors']} & A.authors_off917(akey) or {'lock_all', 'lock_metadata'} & Q.expand_locks({x.strip() for x in it['media'].get('tags') or [] if isinstance(x, str)}): return ''
     if how != 'hardcover' and not twin_fits886(em, am, how, akey, (folder_ref733(it) or ('',))[0]): return ''
     up = ebook_updates(em, am, akey, {}, lid, tw[1])[0]; man_ = A.MANUAL_FIELDS.get(key) or {}
+    if 'series' not in up and twin_no_series973(em, am): up['series'] = []
     if 'authors' in up and {a['name'] for a in up['authors']} == {a['name'] for a in em['authors']}: up.pop('authors')  # the order alone: F856
     return json.dumps({f: up[f] for f in ('title', 'authors', 'series') if f in up and f not in man_}, ensure_ascii=False, sort_keys=True) if {'title', 'authors', 'series'} & set(up) - set(man_) else ''
 
@@ -1067,6 +1069,14 @@ def twin_no_sub835(sub, title, am):
     if s_ in fold(am.get('title')): return False
     fic = any(fold(g) in ('fiction', 'fantasy', 'science fiction', 'litrpg', 'mystery', 'thriller', 'horror', 'romance', 'historical fiction', 'young adult', 'classics') or 'fantasy' in fold(g) for g in am.get('genres') or [])
     return len(s_.split()) < 4 or fic
+
+
+def twin_no_series973(em, am):
+    """The audiobook has no series and the e-book's is none of the e-book-only series on the chain's list: twin_step takes it off. F973 ('Freakonomics' #1, copied from the
+    audiobook in the minutes before that lost it): twin_differs926 asks this too, else it stayed until the e-book was due again (up to 90 days)."""
+    if [s for s in am.get('series') or [] if s.get('name')] or not em.get('series'): return False
+    keep_ = {series_key732(n) for n in only_names732(os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json'))}
+    return not any(series_key732(s.get('name')) in keep_ for s in em.get('series') or [])
 
 
 def twin_step(lid, it, audio, by_title, links, journal, dry, st):
@@ -1107,10 +1117,8 @@ def twin_step(lid, it, audio, by_title, links, journal, dry, st):
     if 'subtitle' not in up and (A.RESULTS.get(akey) or {}).get('status') == 'ok' and 'subtitle' not in (A.MANUAL_FIELDS.get(f"{lid}_{it['id']}") or {}) and twin_no_sub835(em.get('subtitle'), em.get('title'), am): up['subtitle'] = ''; notes.append(f"subtitle '{em['subtitle']}' removed (the audiobook has none)")
     # user 2026-12-21 ('120 Reihen mehr als bei den Hörbüchern'): the sure twin has NO series -> the e-book keeps none either ('Fight Club',
     # 'Jaws', 'Tigana'), except a real e-book-only series on the chain's list
-    if not [s for s in am.get('series') or [] if s.get('name')] and em.get('series') and 'series' not in up:
-        keep_ = {series_key732(n) for n in only_names732(os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json'))}
-        if not any(series_key732(s.get('name')) in keep_ for s in em.get('series') or []):
-            up['series'] = []; notes.append(f"series {', '.join(s.get('name') or '' for s in em['series'])} removed (the audiobook has none)")
+    if 'series' not in up and twin_no_series973(em, am):
+        up['series'] = []; notes.append(f"series {', '.join(s.get('name') or '' for s in em['series'])} removed (the audiobook has none)")
     locks = __import__('abs_series').expand_locks({t.strip() for t in ebf['media'].get('tags') or [] if isinstance(t, str)})
     if {'lock_title', 'lock_subtitle'} & locks and ({'title', 'subtitle'} & set(up)):  # F755: title + subtitle move together (a tagline) or not at all
         up.pop('title', None); up.pop('subtitle', None)

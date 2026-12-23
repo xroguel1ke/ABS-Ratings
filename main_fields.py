@@ -167,12 +167,27 @@ def title_series(rows, ordered=()):
     return out
 
 
+RE_ED_ONLY = re.compile(r'(?i)^\W*(?:(?:fully|completely|newly)\s+)?(?:revised|updated|expanded)(?:\s*(?:,|and|&)\s*(?:revised|updated|expanded))*(?:\s+(?:edition|version))?\W*$')
+
+
 def clean_subtitle(sub, title, series):
-    """F936: 'A Very Short Introduction (Very Short Introductions)' -> without the own series behind it; '...; ungekürzte Lesung' -> without the recording. -> subtitle"""
+    """F936: 'A Very Short Introduction (Very Short Introductions)' -> without the own series behind it; '...; ungekürzte Lesung' -> without the recording. F973 (import 2026-12-23
+    Freakonomics, the file's tag 'Revised Edition' came back with every scan): a subtitle that is nothing but 'Revised / Updated / Expanded Edition' is none; a named edition ('20th Anniversary
+    Edition', 'Dunkle Edition') stays. -> subtitle"""
     from ebook_meta import fold
+    if RE_ED_ONLY.match(str(sub or '')): return ''
     s = RE_SUB_AUDIO.sub('', str(sub or '').strip()).strip()
     if (m := re.match(r'^(.{4,}?)\s*\(([^()]+)\)$', s)) and fold(m[2]) in {fold(n) for n in series}: s = m[1]
     return s
+
+
+def stored_subtitle(A, k, it, m, title, ser):
+    """F973: the subtitle in the title of the book's stored Hardcover entry ('Freakonomics: A Rogue Economist Explores the Hidden Side of Everything') under the checks of the
+    new-book fill, for a book whose own subtitle said nothing. No request. -> subtitle or ''"""
+    d, g, lang = A.strip_rating_block(m.get('description')), m.get('genres') or [], m.get('language'); s = [{'name': n, 'sequence': q} for n, q in ser]
+    hs = d and A.hc_title_tail((A.HC_CACHE.get(k) or {}).get('t'), title, s, lang)
+    hs = hs and A.hc_sub_ok697(hs, {'series': s, 'genres': g, 'description': d}, {'summary': d}, lang, title, [x for x in str(m.get('authorName') or '').split(', ') if x], it.get('path'))
+    return hs if hs and not A.sub_repeats667(hs, title) and not A.sub_dropped672(k, hs) else ''
 
 
 def clean_title(title, sources, series, lang):
@@ -313,7 +328,9 @@ def run(A, E, ebooks, audio, dry, st, only=None):
             cmp_ = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Titel') or []; hc = A.HC_CACHE.get(k) or {}
             if (x := clean_title(t, [*cmp_[1:], hc.get('t'), re.sub(r'-', ' ', str(hc.get('slug') or ''))], [n for n, _ in ser], m.get('language'))) and not (E.fold(x) != E.fold(t) and editions[(l_, E.fold(x))] > 1): up['title'] = x; why.append('title as the sources have it')
             sub = str(m.get('subtitle') or '')
-            if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t)) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub: up['subtitle'] = x; why.append('subtitle without label / repeat')
+            if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t)) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
+                if not x and RE_ED_ONLY.match(sub): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
+                up['subtitle'] = x; why.append('subtitle without label / repeat')
             if w972 := bool(sub) and 'subtitle' not in up and wrong_sub972(A, E, k, it, m, aud, *p972): up['subtitle'] = ''; why.append("Hardcover's subtitle of another book")
             if up and put(A, E, Q, k, it, m, up, '; '.join(why), new, one.get(k), alone.get(k), dry, st) and w972 and k in aud:
                 for q in p972[0](k, it, m): p972[2].setdefault(q, set()).add(E.fold(sub))  # the e-books come behind the audiobooks: the copy goes in the same run
@@ -347,9 +364,14 @@ def put(A, E, Q, k, it, m, up, why, new, nar, so, dry, st):
            'series': [(s.get('name'), str(s.get('sequence') or '')) for s in em.get('series') or []]}
     val = lambda f, v: [x['name'] for x in v] if f == 'authors' else [(x['name'], str(x['sequence'] or '')) for x in v] if f == 'series' else v
     up = {f: v for f, v in up.items() if not held_(A, Q, k, it, f, tags) and val(f, v) != now[f] and not (A.listing_value(f, v) in A._UNDONE_VAL.get((k, f), ()))}
+    if up.get('subtitle') == '' and 'without label' in why and E.fold(tag := A.file_tag_subtitle(f_)) == E.fold(now['subtitle']) and tag and not A.embed_clears_subtitle(k, f_, em.get('asin')):
+        # F973: the file has it as tag and is not embedded in this run - cleared once; when a scan has put it back it stays (the rule of the book step: no write in every run)
+        j = A.journal_last(k, 'subtitle') or {}
+        if j.get('source') == 'main_fields924' and not j.get('new') and E.fold(j.get('old')) == E.fold(tag): up.pop('subtitle')
     if not up or em.get('title') != m.get('title'): return
     if dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), up, em, 'main_fields924'):
         st['main_fields'] = st.get('main_fields', 0) + 1; logging.info(f"   📚 '{em.get('title')}': {', '.join(sorted(up))} corrected ({why})")
+        if up.get('subtitle'): A.embed_sub973(k)
         e = {**new.get(k, {}), 't': up.get('title', em.get('title'))}
         if 'series' in up and so: e['so'] = sorted({*e.get('so', []), so.lower()})
         if 'narrators' in up and nar: e['nar'] = {**e.get('nar', {}), **nar}
