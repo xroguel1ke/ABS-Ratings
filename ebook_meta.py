@@ -2392,9 +2392,14 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             pn_.setdefault(pub_key761(p_), {}).setdefault(p_, 0); pn_[pub_key761(p_)][p_] += 1
     for k_, c_ in pn_.items():  # most used first; a tie: the one not written in capitals
         if k_ and len(c_) > 1: _PUB_NAMES761[k_] = max(c_, key=lambda x: (c_[x], x != x.upper() and x[:1].isupper(), x))
+    text_ = None
     if listed == set(lib_ids):  # wrong copies -> the chain's order list (review.json, export_review); only from complete listings
         ff_ = file_faults(all_, time.strftime('%Y-%m-%d %H:%M'))
         ff_.update(folder_faults758(all_, ff_, time.strftime('%Y-%m-%d %H:%M')))
+        try:  # F1000: does the text belong to the book? New files are read here, the stock at the end of a night run
+            import ebook_content
+            text_ = ebook_content.Check(A, sys.modules[__name__], all_, list(audio.values()), dry); text_.new(); ff_.update(text_.orders(ff_, time.strftime('%Y-%m-%d %H:%M')))
+        except Exception as e: logging.warning(f"   📕 Text check failed ({type(e).__name__}: {e})")
         old_ = A.rw_json(A.EBOOK_FAULTS_FILE) or {}
         for k_, v_ in ff_.items(): v_['since'] = (old_.get(k_) or {}).get('since') or v_['since']
         if not dry: A.rw_json(A.EBOOK_FAULTS_FILE, ff_)
@@ -2504,6 +2509,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     except Exception as e: logging.warning(f"   📝 Descriptions: check failed ({type(e).__name__}: {e})")
     if not due and not sweep_ and not (st.get('genres825') or st.get('texts940')) and (new_only or not any(text_due829(l_, i_, state, faulty_, now) for l_, i_ in all_)):  # genres written: the rest runs, its end keeps the state (else these books were due again, with Hardcover requests)
         if not dry: A.rw_json(state_file, state); save_review755(all_, listed == set(lib_ids))  # F825: when Audible was asked; F826: its review entries
+        if text_ and not new_only: text_.stock()
         logging.info("📕 E-books: nothing due"); return st
     # new books first, then the ones still without a Hardcover match under the current match rules (F761), then the oldest
     due.sort(key=lambda x: (bool((state.get(x[1]['id']) or {}).get('t')), (state.get(x[1]['id']) or {}).get('hv') == HC_VERSION740
@@ -2746,6 +2752,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 snapshot803(l_, its, state, dry, st, restore=False)
             except Exception as e: logging.warning(f"   📕 State of the e-books not kept ({type(e).__name__}: {e})")
         A.rw_json(state_file, state)
+    if text_ and not new_only: text_.stock()  # F1006
     if _KEEP855['hits']: st['hc_kept'] = _KEEP855['hits']  # F855: requests saved
     logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")
     return st

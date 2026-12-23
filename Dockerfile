@@ -8,7 +8,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
  && apt-get update && apt-get install -y --no-install-recommends tzdata curl ffmpeg && rm -rf /var/lib/apt/lists/*
 
-COPY abs_ratings.py abs_series.py abs_undo.py abs_apply.py recorder.py year_source.py year_origin.py source_state.py source_health.py missing_series.py abs_verify.py net_guard.py chapter_audio.py chapter_check.py embed_new.py new_books.py brake.py main_fields.py spoken_narrators.py ebook_meta.py authors_meta.py stock_check.py ./
+COPY abs_ratings.py abs_series.py abs_undo.py abs_apply.py recorder.py year_source.py year_origin.py source_state.py source_health.py missing_series.py abs_verify.py net_guard.py chapter_audio.py chapter_check.py embed_new.py new_books.py brake.py main_fields.py spoken_narrators.py ebook_meta.py ebook_content.py authors_meta.py stock_check.py ./
 COPY webui ./webui
 
 ARG VERSION=dev
