@@ -2730,16 +2730,22 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             pn_.setdefault(pub_key761(p_), {}).setdefault(p_, 0); pn_[pub_key761(p_)][p_] += 1
     for k_, c_ in pn_.items():  # most used first; a tie: the one not written in capitals
         if k_ and len(c_) > 1: _PUB_NAMES761[k_] = max(c_, key=lambda x: (c_[x], x != x.upper() and x[:1].isupper(), x))
-    text_ = None
+    text_ = repl_ = None
     if listed == set(lib_ids):  # wrong copies -> the chain's order list (review.json, export_review); only from complete listings
         ff_ = file_faults(all_, time.strftime('%Y-%m-%d %H:%M'))
         ff_.update(folder_faults758(all_, ff_, time.strftime('%Y-%m-%d %H:%M')))
         try:  # F1000: does the text belong to the book? New files are read here, the stock at the end of a night run
             import ebook_content
-            text_ = ebook_content.Check(A, sys.modules[__name__], all_, list(audio.values()), dry); text_.new(); ff_.update(text_.orders(ff_, time.strftime('%Y-%m-%d %H:%M')))
+            text_ = ebook_content.Check(A, sys.modules[__name__], all_, list(audio.values()), dry)
+            try: import ebook_replaced; repl_ = ebook_replaced.Replaced(A, sys.modules[__name__], all_, text_, state, dry); again_ = repl_.begin(); due += [x for x in again_ if x[1]['id'] not in {i_['id'] for _, i_ in due}]  # F1131: files the chain has replaced
+            except Exception as e: logging.warning(f"   📕 Replaced e-book files: failed ({type(e).__name__}: {e})")
+            text_.new(); ff_.update(text_.orders(ff_, time.strftime('%Y-%m-%d %H:%M')))
         except Exception as e: logging.warning(f"   📕 Text check failed ({type(e).__name__}: {e})")
         old_ = A.rw_json(A.EBOOK_FAULTS_FILE) or {}
         for k_, v_ in ff_.items(): v_['since'] = (old_.get(k_) or {}).get('since') or v_['since']
+        if repl_:
+            try: repl_.end(ff_, time.strftime('%Y-%m-%d %H:%M'))  # F1131
+            except Exception as e: logging.warning(f"   📕 Replaced e-book files: failed ({type(e).__name__}: {e})")
         if not dry: A.rw_json(A.EBOOK_FAULTS_FILE, ff_)
         st['wrong_files'] = len(ff_)
         for k_ in ff_: state.pop(k_.split('_', 1)[-1], None)

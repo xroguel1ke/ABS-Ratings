@@ -646,7 +646,7 @@ class TimeoutSession(requests.Session):
     def request(self, method, url, *args, **kwargs):
         kwargs.setdefault('timeout', ABS_TIMEOUT)
         if str(method).upper() != 'GET':
-            if str(url).endswith('/api/items/batch/get'): return super().request(method, url, *args, **kwargs)  # a read
+            if str(url).endswith(('/api/items/batch/get', '/api/filesystem/pathexists')): return super().request(method, url, *args, **kwargs)  # a read
             list_written1045(url)
             try: return super().request(method, url, *args, **kwargs)
             finally: list_written1045(url)  # a listing another thread loaded meanwhile may be from before the write
@@ -4968,7 +4968,7 @@ def export_review():
             except OSError: big_ = False
             if (not v_ and big_) or not isinstance(v_, (dict, list)):
                 logging.warning(f"        ⚠️ review.json not written: {os.path.basename(p_)} could not be read (the chain keeps its orders)"); return
-        q = [x for x in q_raw if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key') and x.get('kind') not in (NB.KIND, BR.KIND)]  # F900: an empty field is nothing for the chain
+        q = [x for x in q_raw if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key') and x.get('kind') not in (NB.KIND, BR.KIND, 'empty_entry')]  # F900: an empty field is nothing for the chain
         res = rw_json(RESULTS_FILE, track=False) or {}
         ip_ = rw_json(ITEM_PATHS_FILE, track=False); ip_ = ip_ if isinstance(ip_, dict) else {}
         # F1120 (The Three-Body Problem: its series folder was renamed after the order, the chain looked in the old one: 'path not found'): today's folder
@@ -8903,7 +8903,7 @@ def review_revalidate698(lib_id, items):
         if not isinstance(q, list): return 0
         rd_ = rw_json(REDOWNLOAD_FILE) or {}
         rd_ = rd_ if isinstance(rd_, dict) else {}
-        eb_ = [x for x in q if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('kind') != BR.KIND and str(x.get('key') or '').partition('_')[0] in EBOOK_LIBRARY_IDS]  # F1114: Iron Gold, judged as an audiobook
+        eb_ = [x for x in q if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('kind') not in (BR.KIND, 'empty_entry') and str(x.get('key') or '').partition('_')[0] in EBOOK_LIBRARY_IDS]  # F1114: Iron Gold, judged as an audiobook
         br_ = [x for x in q if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('kind') == BR.KIND and BR.ended(sys.modules[__name__], x)]  # F1122
         noted_ = [x for x in q if isinstance(x, dict) and x.get('status') == RL.NOTED and x.get('key') in listing_]
         open_ = [x for x in q if isinstance(x, dict) and x.get('status', 'open') == 'open' and x.get('key') in listing_] + noted_
@@ -19435,6 +19435,7 @@ def main():
                 import ebook_meta
                 wait_for_abs_scan('the e-book task')
                 eb_st_ = keep_own_writes(lambda: ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), min(EBOOK_PER_RUN, 50), REFRESH_DAYS, DRY_RUN, new_only=True, closing=closing_task1105))
+                if not DRY_RUN: export_review()  # F1133
                 save_source_caches(force=True); YS.save()
             except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
             if AUTHOR_META and (eb_st_ or {}).get('keys1105'):  # F773 / F1105: photo + biography of their authors
@@ -19487,6 +19488,11 @@ def main():
         if not DRY_RUN and len(SIBLING_CACHE) > 1: rw_json(SIBLING_FILE, {k: v for k, v in SIBLING_CACHE.items() if k != '_'})
         if not DRY_RUN: rw_json(FILLED_NARR_FILE, sorted(FILLED_NARR))
 
+    if not SERIES_ONLY and (not ONLY_ITEMS or FOLLOW_UP_TASKS):  # F1130: before the library tasks, they work on what is left
+        try:
+            import empty_entries, sys as sys_
+            empty_entries.run(sys_.modules[__name__])
+        except Exception as e: logging.warning(f"Empty entries: check failed ({type(e).__name__}: {e}) - nothing (more) removed")
     series_result, kinds1081_, kinds_done1081_ = {}, {}, []  # F1081: canon / Legends of the audiobooks' works, for the e-books' pass
     # F550 (review round 86): the embed runs after the series task because that task may still rename a series / author - when it was due
     # but failed or stopped early (library listing failed), its changes and review entries (F549) are missing: no embed in this run
@@ -19594,6 +19600,7 @@ def main():
             import ebook_meta, sys as sys_
             wait_for_abs_scan('the e-book task')
             keep_own_writes(lambda: ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), EBOOK_PER_RUN, REFRESH_DAYS, DRY_RUN, closing=closing_task1105))
+            if not DRY_RUN: export_review()  # F1133: an order this task took back (or gave) reaches the chain now, not one run later
             save_source_caches(force=True); YS.save()
         except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
     if YO.ENABLED and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F851: the last year step - audiobooks and e-books together, after every step that reads a year

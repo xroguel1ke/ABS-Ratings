@@ -18,7 +18,23 @@ add({
     'New release = released within (days)': 'Neues Release = erschienen innerhalb von (Tagen)', 'Release date from Audible': 'Erscheinungsdatum von Audible',
     'Refresh new releases after (days)': 'Neue Releases auffrischen nach (Tagen)',
     # F922
-    'Mass-change brake': 'Massenänderungs-Bremse',
+    'Mass-change brake': 'Massenänderungs-Bremse', 'Empty entry': 'Leerer Eintrag',
+    'The same book stands at: %(p)s': 'Dasselbe Buch steht hier: %(p)s', 'The folder of this book is there, ABS still calls it missing.': 'Der Ordner dieses Buchs ist da, ABS führt es trotzdem als fehlend.',
+    'The folder of this book is gone, only its empty entry is left in ABS.': 'Der Ordner dieses Buchs ist weg, in ABS steht nur noch der leere Eintrag.',
+    'It was not removed: %(u)s would lose the reading or listening progress. Set the progress at the other entry of the book, then this one goes by itself; or delete it in ABS.':
+        'Er wurde nicht entfernt: %(u)s würde den Lese- oder Hörfortschritt verlieren. Setz den Fortschritt beim anderen Eintrag des Buchs, dann verschwindet dieser von selbst; oder lösch ihn in ABS.',
+    'It was not removed: it is in %(u)s. Put the other entry of the book there, then this one goes by itself; or delete it in ABS.':
+        'Er wurde nicht entfernt: Er steht in %(u)s. Nimm den anderen Eintrag des Buchs dort auf, dann verschwindet dieser von selbst; oder lösch ihn in ABS.',
+    'Your own values belong to one of several entries of this book, the tool cannot tell which one. Delete the empty entry in ABS when they are right.':
+        'Deine eigenen Angaben gehören zu einem von mehreren Einträgen dieses Buchs, das Tool kann nicht erkennen, zu welchem. Lösch den leeren Eintrag in ABS, wenn dort alles stimmt.',
+    'Your own values could not be written to the other entry of the book. The tool tries it again.': 'Deine eigenen Angaben konnten nicht in den anderen Eintrag des Buchs geschrieben werden. Das Tool versucht es wieder.',
+    'It was a single file without a folder of its own. ABS cannot check that: please delete the entry in ABS.': 'Es war eine einzelne Datei ohne eigenen Ordner. Das kann ABS nicht prüfen: Bitte lösch den Eintrag in ABS.',
+    'Please look into the folder: %(p)s': 'Bitte schau in den Ordner: %(p)s', 'It lies in the folder of another book, ABS takes both for one: %(p)s': 'Es liegt im Ordner eines anderen Buchs, ABS hält beide für eines: %(p)s',
+    'The ABS access of the tool may not delete entries: give its user the right to delete, or delete the entry in ABS.': 'Der ABS-Zugang des Tools darf keine Einträge löschen: Gib seinem Benutzer das Recht zu löschen, oder lösch den Eintrag in ABS.',
+    'The tool cannot read the progress of all users: its ABS access needs an administrator. Nothing is removed until then.': 'Das Tool kann den Fortschritt der Benutzer nicht vollständig lesen: Sein ABS-Zugang braucht einen Administrator. Bis dahin wird nichts entfernt.',
+    '%(n)s books of this library have no folder and stand nowhere else. Perhaps a disk is not there. Nothing is removed until fewer are missing.':
+        '%(n)s Bücher dieser Bibliothek haben keinen Ordner und stehen auch sonst nirgends. Vielleicht fehlt eine Festplatte. Es wird nichts entfernt, bis weniger fehlen.',
+
     'Stops a rule that suddenly overwrites a field of very many older books (within 24 h: title, series, narrators, ASIN from 40 books, other fields from 100, more in big libraries). The rest waits for you on the review list. For big changes you want, untick it when you start that scan':
         'Stoppt eine Regel, die plötzlich ein Feld bei sehr vielen älteren Büchern überschreibt (in 24 Stunden: Titel, Reihe, Sprecher, ASIN ab 40 Büchern, andere Felder ab 100, in großen Bibliotheken mehr). Der Rest wartet auf der Prüfliste auf dich. Für große Änderungen, die du willst, beim Start dieses Scans den Haken entfernen',
     'Untick it for a wave of changes you start on purpose: this scan then writes everything and releases what is held back': 'Für eine gewollte Änderungswelle den Haken entfernen: dieser Scan schreibt dann alles und gibt Zurückgehaltenes frei',

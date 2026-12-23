@@ -29,16 +29,16 @@
  {% for e in secs.buecher.chain_busy %}<div class="small" style="margin-top:4px">{{ e.title }} <span class="muted">· {{ e.reason }} · {{ cst.get(e.chain.status, _('waits for the chain')) }}{% if e.chain.ts %} ({{ e.chain.ts[:16]|replace('T', ' ') }}){% endif %}</span></div>{% endfor %}</details>{% endif %}
 {% if secs.buecher.auto_closed %}<details class="card"><summary><b>{{ _('Closed automatically') }}</b> <span class="badge">{{ secs.buecher.auto_closed|length }}</span>
  <span class="muted small">– {{ _('the runs re-check every open entry; these no longer applied (last 7 days)') }}</span></summary>
- {% for e in secs.buecher.auto_closed %}<div class="small" style="margin-top:4px">{{ e.title }} <span class="muted">· {{ _('Details missing') if e.kind == 'missing' else e.kind }} · {{ {'resolved': _('done'), 'merged': _('merged'), 'accepted': _('accepted'), 'noted': _('nothing to decide')}.get(e.status, e.status) }}: {{ _(e.closed_reason or '') }} ({{ (e.closed_ts or '')[:16]|replace('T', ' ') }}, {{ e.closed_run }})</span></div>{% endfor %}</details>{% endif %}
+ {% for e in secs.buecher.auto_closed %}<div class="small" style="margin-top:4px">{{ e.title }} <span class="muted">· {{ {'missing': _('Details missing'), 'empty_entry': _('Empty entry')}.get(e.kind, e.kind) }} · {{ {'resolved': _('done'), 'merged': _('merged'), 'accepted': _('accepted'), 'noted': _('nothing to decide')}.get(e.status, e.status) }}: {{ _(e.closed_reason or '') }} ({{ (e.closed_ts or '')[:16]|replace('T', ' ') }}, {{ e.closed_run }})</span></div>{% endfor %}</details>{% endif %}
 {% if secs.buecher.entries %}<div class="row small selbar"><span class="muted">{{ _('Mark every entry, then process them all at once.') }}</span>
  <button type="button" onclick="qMarkAll('accept')">{{ _('Mark all: apply') }}</button><button type="button" onclick="qMarkAll('reject')">{{ _('Mark all: discard') }}</button><button type="button" onclick="qMarkAll('')">{{ _('Clear marks') }}</button>
  <span class="muted keys"><kbd>J</kbd><kbd>K</kbd> {{ _('next/previous') }} · <kbd>A</kbd> {{ _('apply') }} · <kbd>D</kbd> {{ _('discard') }} · <kbd>U</kbd> {{ _('unmark') }}</span></div>
 <form id="qdecform" method="post" action="{{ url_for('queue_decide') }}" style="display:none"><input type="hidden" name="accept" id="qdacc"><input type="hidden" name="reject" id="qdrej"></form>{% endif %}
 {% for x in secs.buecher.entries %}{% set r = x.res %}{% set store = r.domain or 'www.audible.com' %}
 <div class="card mcard qentry" tabindex="-1" data-id="{{ x.id }}" data-kind="{{ x.kind }}">
- <div class="row" style="justify-content:space-between"><div><span class="badge warn">{{ {'asin': 'ASIN', 'isbn': 'ISBN', 'title': _('Title'), 'hardcover': 'Hardcover', 'series': _('Series'), 'missing': _('Details missing'), 'brake': _('Mass-change brake')}.get(x.kind, x.kind) }}</span>
+ <div class="row" style="justify-content:space-between"><div><span class="badge warn">{{ {'asin': 'ASIN', 'isbn': 'ISBN', 'title': _('Title'), 'hardcover': 'Hardcover', 'series': _('Series'), 'missing': _('Details missing'), 'brake': _('Mass-change brake'), 'empty_entry': _('Empty entry')}.get(x.kind, x.kind) }}</span>
   {% if x.kind == 'brake' %}<b>{{ x.title }}</b>{% else %}<a href="{{ url_for('problem', key=x.key) }}"><b>{{ x.title }}</b></a>{% endif %}</div>
-  <div class="row qchoice" style="flex-wrap:nowrap">{% if x.kind != 'missing' %}<button type="button" class="qc" data-c="accept" aria-pressed="false">{{ icon('check', 14) }} {{ _('Apply') }}</button>{% endif %}
+  <div class="row qchoice" style="flex-wrap:nowrap">{% if x.kind not in ('missing', 'empty_entry') %}<button type="button" class="qc" data-c="accept" aria-pressed="false">{{ icon('check', 14) }} {{ _('Apply') }}</button>{% endif %}
   <button type="button" class="qc" data-c="reject" aria-pressed="false">{{ icon('x', 14) }} {{ _('Discard') }}</button></div></div>
  {% set rid = r.id or x.key.split('_', 1)[-1] %}
  {% set newk, newid = ('audible', x.candidate) if x.kind == 'asin' and x.candidate else ('abs', rid) %}
@@ -133,7 +133,7 @@ function qRender(){
   if(bar){ bar.hidden=!(a||d); document.getElementById('qdecsum').textContent=SUM.replace('§A',a).replace('§D',d); }
 }
 function qMark(id,c){ if(!c||marks[id]===c) delete marks[id]; else marks[id]=c; qRender(); }
-function qMarkAll(c,kind){ document.querySelectorAll('.qentry').forEach(e=>{ if((kind&&e.dataset.kind!==kind)||(c==='accept'&&e.dataset.kind==='missing')||(c&&!kind&&e.dataset.kind==='brake')) return; if(c) marks[e.dataset.id]=c; else delete marks[e.dataset.id]; }); qRender(); }
+function qMarkAll(c,kind){ document.querySelectorAll('.qentry').forEach(e=>{ if((kind&&e.dataset.kind!==kind)||(c==='accept'&&['missing','empty_entry'].includes(e.dataset.kind))||(c&&!kind&&e.dataset.kind==='brake')) return; if(c) marks[e.dataset.id]=c; else delete marks[e.dataset.id]; }); qRender(); }
 function qProcess(){
   const acc=[], rej=[]; for(const [k,v] of Object.entries(marks)) (v==='accept'?acc:rej).push(k);
   if(!acc.length&&!rej.length) return;
@@ -149,7 +149,7 @@ qRender();
     if(e.target.matches('input,textarea,select')||e.ctrlKey||e.metaKey||e.altKey) return;
     const L=ent(); if(!L.length) return; const k=e.key.toLowerCase();
     if(k==='j'||k==='k'){ go(L, cur+(k==='j'?1:-1)); e.preventDefault(); }
-    else if(cur>=0&&L[cur]&&((k==='a'&&L[cur].dataset.kind!=='missing')||k==='d'||k==='u')){ const id=L[cur].dataset.id;
+    else if(cur>=0&&L[cur]&&((k==='a'&&!['missing','empty_entry'].includes(L[cur].dataset.kind))||k==='d'||k==='u')){ const id=L[cur].dataset.id;
       if(k==='u') delete marks[id]; else marks[id]=(k==='a'?'accept':'reject'); qRender(); if(k!=='u'&&cur<L.length-1) go(L, cur+1); }
   });
 })();

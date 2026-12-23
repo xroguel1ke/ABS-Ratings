@@ -51,7 +51,7 @@ def de(text):
 app.jinja_env.filters['de'] = de
 
 
-FIELD_NAMES = {'asin': 'ASIN', 'title': 'Title', 'subtitle': 'Subtitle', 'description': 'Description', 'genres': 'Genres', 'cover': 'Cover',
+FIELD_NAMES = {'entry': 'Empty entry', 'asin': 'ASIN', 'title': 'Title', 'subtitle': 'Subtitle', 'description': 'Description', 'genres': 'Genres', 'cover': 'Cover',
                'language': 'Language', 'publisher': 'Publisher', 'publishedYear': 'Year', 'narrators': 'Narrators', 'authors': 'Authors',
                'series': 'Series', 'isbn': 'ISBN', 'explicit': 'Explicit', 'abridged': 'Abridged', 'tags': 'Tags', 'author': 'Empty author', 'chapters': 'Chapters',
                'author_description': 'Author biography', 'author_image': 'Author photo', 'author_asin': 'Author ID', 'series_name': 'Series name'}
@@ -613,6 +613,20 @@ def explain_entry(x, res_all):
     elif kind == 'missing':  # F900
         what = T('Still empty one day after the import: %(f)s', f=', '.join(T(f.capitalize()) for f in reason.split(': ')[-1].split(', ')))
         why = T('No source had it so far. Add it in ABS if you know it; the entry goes by itself as soon as it is filled.')
+    elif kind == 'empty_entry':  # F1130
+        x_ = [str(v) for v in (x.get('ctx') or {}).get('x') or []] + ['', '']
+        at_ = {'progress': 1, 'collection': 1}.get(cand, 0); at_ = T('The same book stands at: %(p)s', p=x_[at_]) if x_[at_] and cand not in ('folder', 'hidden', 'mass', 'users', 'refused') else ''
+        what = T('The folder of this book is there, ABS still calls it missing.') if cand in ('folder', 'hidden') else T('The folder of this book is gone, only its empty entry is left in ABS.')
+        why = {'progress': T('It was not removed: %(u)s would lose the reading or listening progress. Set the progress at the other entry of the book, then this one goes by itself; or delete it in ABS.', u=x_[0]),
+               'collection': T('It was not removed: it is in %(u)s. Put the other entry of the book there, then this one goes by itself; or delete it in ABS.', u=x_[0]),
+               'several': T('Your own values belong to one of several entries of this book, the tool cannot tell which one. Delete the empty entry in ABS when they are right.'),
+               'values': T('Your own values could not be written to the other entry of the book. The tool tries it again.'),
+               'file': T('It was a single file without a folder of its own. ABS cannot check that: please delete the entry in ABS.'),
+               'folder': T('Please look into the folder: %(p)s', p=x_[0]), 'hidden': T('It lies in the folder of another book, ABS takes both for one: %(p)s', p=x_[0]),
+               'refused': T('The ABS access of the tool may not delete entries: give its user the right to delete, or delete the entry in ABS.'),
+               'users': T('The tool cannot read the progress of all users: its ABS access needs an administrator. Nothing is removed until then.'),
+               'mass': T('%(n)s books of this library have no folder and stand nowhere else. Perhaps a disk is not there. Nothing is removed until fewer are missing.', n=x_[0])}.get(cand, reason)
+        why = f'{why} {at_}'.strip()
     elif kind == 'brake':  # F922
         c_ = x.get('ctx') or {}
         what = T('The rule "%(r)s" wants to change the field "%(f)s" of %(n)s more books (%(l)s were changed already, stopped %(s)s).', r=c_.get('source'), f=T({'*': 'all fields', 'publishedYear': 'Year', 'asin': 'ASIN', 'isbn': 'ISBN'}.get(c_.get('field')) or str(c_.get('field')).capitalize()), n=c_.get('n'), l=c_.get('limit'), s=c_.get('since'))
@@ -815,7 +829,7 @@ def queue_action(qid, action):
         return redirect(url_for('run_view', run_id=new_id))
     elif item.get('kind') == 'brake':  # F922: the next run reads the decision (brake.begin)
         flash(T('Released: the next scans write these changes.') if action == 'accept' else T('The changes stay held back.'), 'ok')
-    elif action == 'accept' and item.get('kind') == 'missing':  # F900: nothing to apply
+    elif action == 'accept' and item.get('kind') in ('missing', 'empty_entry'):  # F900: nothing to apply
         flash(T('%(n)s entries cannot be applied automatically (fix them in ABS or discard them) - they stay on the list.', n=1), 'error'); return redirect(url_for('review_page') + '#buecher')
     elif action == 'accept':
         flash(T('Proposal confirmed: %(c)s. This kind is not written automatically yet - please change it in ABS.', c=item.get('candidate')), 'ok')

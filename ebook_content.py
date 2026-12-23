@@ -15,6 +15,7 @@ import year_imprint as YI
 
 FILE = 'ebook_content.json'
 VERSION = 2            # of the judgement: books that were not 'right' are read again under a new one
+JUDGE = 3              # of judge() alone: the books with a digest ('wrong', new 'unclear' ones) are judged again from it, no file is read (F1133)
 MODE = os.getenv('EBOOK_TEXT_CHECK', 'auto').strip().lower()  # auto = new files at once, the stock 02:00-05:00; all = the stock now; new = only new files; off
 PER_NIGHT = int(os.getenv('EBOOK_TEXT_PER_NIGHT', '1500') or 0)
 MAX_TRIES = 3          # that many different files with a wrong text in one folder: no further order, the owner looks
@@ -123,7 +124,9 @@ def read(f):
         man = {a.get('id'): posixpath.normpath(posixpath.join(posixpath.dirname(on), urllib.parse.unquote(a.get('href') or ''))) for a in map(at, re.findall(r'<(?:\w{1,20}:)?item\b[^<>]{0,5000}>', opf))}
         pages = [n for n in (man.get(at(t).get('idref')) for t in re.findall(r'<(?:\w{1,20}:)?itemref\b[^<>]{0,5000}>', opf)) if n in info] or [n for n in info if re.search(r'(?i)\.x?html?$', n)]
         if not pages: raise Unreadable('no text pages in the file')
-        d = dict(titles=Counter(), start=[], heads=[], isbn=set(), firsts=set(), words=Counter(), caps=Counter(), n=0, docs=len(pages), pics=sum(bool(re.search(r'(?i)\.(?:jpe?g|png|gif|webp)$', n)) for n in info), key='', cut=False, imp=[])
+        d = dict(titles=Counter(), start=[], heads=[], isbn=set(), firsts=set(), words=Counter(), caps=Counter(), n=0, docs=len(pages), pics=sum(bool(re.search(r'(?i)\.(?:jpe?g|png|gif|webp)$', n)) for n in info), key='', cut=False, imp=[],
+                 opf=re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub('', html.unescape(m[1])))).strip()[:300] if (m := re.search(r'(?is)<dc:title\b[^<>]*>(.{0,2000}?)</dc:title', opf)) else '',
+                 opf_au=[x for v in re.findall(r'(?is)<dc:creator\b[^<>]*>([^<>]{0,300})</dc:creator', opf)[:20] if (x := re.sub(r'\s+', ' ', html.unescape(html.unescape(v))).strip())])
         got, bad, keys, front = 0, 0, [], 0
         for i, n in enumerate(dict.fromkeys(pages)):
             if i >= MAX_DOCS or got > MAX_TEXT or time.time() - t0 > MAX_SEC: d['cut'] = True; break
@@ -301,6 +304,11 @@ def volume_numbers(d, names, lists=()):
     return out
 
 
+def running(d, test):
+    """The share of the pages whose HTML title passes. Below 0.4 it may be a left-over: the publisher's '86—EIGHTY-SIX, Vol. 5' on 4 of the 33 pages of volume 7 (F1133)."""
+    return sum(kind[1] for kind, w, x in places(d) if kind[0] == 'title' and test(w, x))
+
+
 def list_pages(d, keys):
     """Pages of the beginning that list several titles of the author (no title page): three or more other books on lines of their own."""
     hit = {}
@@ -397,6 +405,10 @@ def judge(d, b, lib):
             if len(k) >= (8 if i else 5) and k not in full and not any(k in n for n in names_) and not split_only_label(x): sib.setdefault(k, o)
     mine = variants(b, [k for k, o in sib.items() if k == key(plain_title(o['t']))])
     mine = [*mine, *(k for o in others if same_title(b, o) and (k := key(plain_title(o['t']))) not in mine)]; sib = {k: o for k, o in sib.items() if k not in mine}
+    # F1133: the chain replaces the file of a 'wrong' book by itself, so it has to be practically certain: two independent proofs of the OTHER book (running title / real title page / the names of
+    # our description missing / another author) and nothing for ours. What speaks for ours (its title in the file's own record, which a tool may have written, or in the text) needs the missing names as one of the two
+    ro = d.get('opf') or ''; rk = key(ro); own_rec, rec_t = record(d, b, mine, sib); rec = own_rec == 'ours' or any(len(k) >= 5 and has(k, rk) for k in mine)
+    sure = lambda ours, title, page, names, author=False: (title or page) and names if ours else title + page + names + author >= 2
     lists = list_pages(d, set(sib) | set(mine)); ger = b.get('lang') == 'German'
     nm = lib.names(' '.join(filter(None, (b.get('d'), b.get('sub'), b.get('tw')))), aw, ger)
     need = 1 if d['n'] < 20000 else 2
@@ -415,6 +427,7 @@ def judge(d, b, lib):
     # 'Yugoslavia' in a thriller, 'Orange' in any book says nothing: few of the names and seldom, or a single one while the title's own word ('Navarone') is missing
     seldom = sum(d['caps'][w] for w in hit) / max(1, d['n']); few = len(hit) / max(1, len(nm))
     none = not hit or few <= 0.3 and seldom <= 1 / 5000 or seldom <= 1 / 1000 and (few <= 0.1 or len(hit) == 1 and len(nm) >= 4 and tw and not th)
+    miss = not hit or few <= 0.2 and seldom <= 1 / 5000   # 'Keith' three times in a thriller of 100,000 words: the names of the description are missing all the same (the record of the Navarone file was ours)
     if d['n'] < 1500: return res('right', 'title / ISBN') if own or isbn else res('unclear', 'little text')
     if isbn: return res('right', 'its ISBN')
     # another author, nothing of this book but perhaps words of its title ('Fight Club 3' -> 'Hard Justice: The Asylum Fight Club Book 3')
@@ -422,22 +435,29 @@ def judge(d, b, lib):
     if d['n'] >= 5000 and not hit and (x := other_author(d, b)):
         ev['other'] = x
         if own in ('title', 'line'):
+            if len(nm) >= 6 and by_line(d, x, mine): return res('wrong', f"another book of this title, by {x}; our author and all {len(nm)} names of the description are nowhere in it")   # 'Aftermath', its record said Chuck Wendig
             if len(nm) >= 6 and not th: return res('unclear', f"the same title, but by {x}, and none of {len(nm)} names of the description")   # another book of this name, or a pen name
-        elif not own and not phrase and ((t := page_of(d, b, x)) or len(nm) >= 4 and not th):
+        elif not own and not phrase and sure(rec, False, bool(t := page_of(d, b, x)), len(nm) >= 4, True):
             t = f" '{t[:80]}'" if (t := t or other_title(d, b, lists)) else ''
             return res('wrong', f"the text is{t} by {x}; author and title of this book are nowhere in it" + (f", nor is one of the {len(nm)} names of its description" if nm else ''))
     # F1002: a title that is only series + number: the number beside the name decides
     if num is not None and num.is_integer():
         found = volume_numbers(d, {root, *(n for n, _ in b['ser'])}, lists); ev['volumes'] = sorted(found)
         if num in found or found and {q for _, q in pos} & set(found): return res('right', 'volume number at the beginning')
-        if len(found) == 1 and not omni and 'label' in found.values() and not look(full): return res('wrong', f"the file names itself '{root}' volume {next(iter(found)):g}, not {num:g}")
+        if len(found) == 1 and not omni and 'label' in found.values() and not look(full):
+            q = next(iter(found)); nms = {root, *(n for n, _ in b['ser'])}; one = lambda kind, w, x: q in volume_numbers({'places': [(kind, w, x)]}, nms)
+            ours = rec or phrase or num in volume_numbers({'places': [(('title', 1), rk, ro)]}, nms) or any(count(d, f'volume{num:g}of{key(n)}') for n in nms)
+            if not sure(bool(ours), running(d, lambda w, x: one(('title', 1), w, x)) >= 0.4, title_page(d, b['au'], lists, lambda w, x: one(('line', 0, 0, 1), w, x)), len(nm) >= 4 and not hit):
+                return res('unclear', f'volume {q:g} at the beginning, but that alone proves nothing')
+            return res('wrong', f"the file names itself '{root}' volume {next(iter(found)):g}, not {num:g}")
         if found: return res('unclear', 'other volume numbers at the beginning')
         if key(root) in ser or any(key(split_number(o['t'])[0]) == key(root) for o in others): own = look(full)   # the name of the series alone proves no volume
     if own in ('title', 'line'): return res('right', f'title at the beginning ({own})')
     if not omni:
         for k, o in sorted(sib.items(), key=lambda x: -len(x[0])):
             r = named(k, d, [s for s in sib if k in s and s != k], lists, True)
-            if r in ('', 'page') or r == 'line' and not _title_page(k, d, b, lists): continue
+            page = title_page(d, o['au'], lists, lambda w, x: w == k)
+            if r in ('', 'page') or r == 'line' and not page: continue   # 'Warmaster Slaydo, to an aide': a rank, not The Warmaster
             n1, n2 = (lib.names(x.get('d'), aw, ger) for x in (b, o)); sh = lambda s: sum(d['caps'][w] >= need for w in s) / max(1, len(s))
             if r == 'line' and o.get('lang') != b.get('lang'): return res('unclear', f"names '{o['t']}' - perhaps its original title")
             ev['other'] = o['t']; ev['own names'] = f'{sh(n1 - n2):.2f} of {len(n1 - n2)} / other {sh(n2 - n1):.2f} of {len(n2 - n1)}'
@@ -445,11 +465,14 @@ def judge(d, b, lib):
             if not any(a == n and q not in (None, c) for a, c in pos for n, q in at(o)) and (len(n1 - n2) < 2 or sh(n1 - n2) > 0.34 or len(nm) >= 4 and len(hit) >= 0.5 * len(nm)):
                 return res('unclear', f"names itself '{o['t']}' - perhaps another title of this book")   # not two numbers of one series: only missing names prove another book
             if len(n1 - n2) >= 3 and len(n2 - n1) >= 3 and sh(n1 - n2) >= 0.5 and sh(n2 - n1) <= 0.34: return res('unclear', f"names itself '{o['t']}', but the names are this book's")
+            if not sure(bool(rec or own or phrase or th), r == 'title', page, len(n1 - n2) >= 3 and sh(n1 - n2) <= 0.34 or len(nm) >= 4 and not hit): return res('unclear', f"names itself '{o['t']}', but that alone proves nothing")
             return res('wrong', f"the file names itself '{o['t']}' ({'title of its pages' if r == 'title' else 'title page'})")
     if own: return res('right', 'title at the beginning (page)')
     # the persons of a series are in all its volumes: without a name of this one's description it may be any of them (no order, but counted)
     vol = [o for o in others if ser & {key(n) for n, _ in o['ser']}] if not omni else []
-    if vol and (many or th or phrase) and not hit - set().union(*(lib.names(o.get('d'), aw, ger) for o in vol)): return res('unclear', 'names no title, only the names of the series: perhaps another volume')
+    if vol and (many or th or phrase) and not hit - set().union(*(lib.names(o.get('d'), aw, ger) for o in vol)):
+        if own_rec == 'ours': return res('right', 'its own record and the names of the series')
+        return res('unclear', f"its own record names '{rec_t[:80]}', the text only the names of the series" if own_rec else 'names no title, only the names of the series: perhaps another volume')
     if many: return res('right', 'names of the description')
     if th and (len(nm) < 4 or hit or sum(d['words'][w] for w in th) > d['n'] / 20000): return res('right', 'word of the title in the text')
     if phrase: return res('right', 'title in the text')
@@ -457,9 +480,13 @@ def judge(d, b, lib):
     known = len(nm) >= 4 or not author and len(nm) >= 2 and bool(other_author(d, b))   # a working title in the HTML ('final layout') alone proves nothing
     if none and (known or not author) and (o := library_title(d, b, lib, lists, [*mine, *ser])):
         ev['other'] = o['t']
+        k = {key(x) for x in title_parts(o['t'])}
+        if not sure(bool(rec or phrase), running(d, lambda w, x: w in k) >= 0.4, title_page(d, o['au'], lists, lambda w, x: w in k), known and miss, not author): return res('unclear', f"names '{o['t']}', but that alone proves nothing")
         return res('wrong', f"the file names itself '{o['t']}' by {', '.join(o['au'])}; no word of the title and none of the names of the description in it")
     if none and known and (x := other_title(d, b, lists)):
         ev['other'] = x
+        k = key(x); who = [*b['au'], *filter(None, [other_author(d, b)])]
+        if not sure(bool(rec or phrase), running(d, lambda w, _: has(k, w)) >= 0.4, title_page(d, who, lists, lambda w, _: w == k), miss, not author): return res('unclear', f"names '{x[:80]}', but that alone proves nothing")
         return res('wrong', f"the file names itself '{x[:80]}'; no word of the title and {len(hit)} of {len(nm)} names of the description in it")
     return res('unclear', 'too little evidence')
 
@@ -493,6 +520,56 @@ def missing_parts(d, b, lib):
     return gone if len(gone) < len(parts) else []
 
 
+def by_line(d, who, mine):
+    """The title page names our title and this other person as its writer: 'Aftermath / by William Frank Diedrich' or in one line. A copyright line alone may be the real name behind a pen name."""
+    w = key(who)
+    for pg in d['start'][:12]:
+        for i, x in enumerate(pg[:60]):
+            if re.search(r'(?i)©|\(c\)|copyright', x) or RE_CREDIT.search(x) or i and len(pg[i - 1]) < 90 and RE_CREDIT.search(pg[i - 1]): continue
+            if any(key(x) in (k + 'by' + w, k + 'von' + w, k + w) for k in mine): return True
+            if key(re.sub(r'(?i)^\W*(?:by|von)\b', '', x)) == w and any(key(' '.join(pg[a:b])) in mine for a in range(max(0, i - 3), i + 2) for b in range(a + 1, min(a + 5, len(pg) + 1)) if not a <= i < b): return True
+    return False
+
+
+RE_NO_RECORD = re.compile(r'(?i)\bworking title\b|^\W*(?:untitled|unknown|unbekannt)\b|\.(?:docx?|indd|pdf|epub|x?html?)\W*$')
+
+
+def record(d, b, mine, sib):
+    """F1133: what the file's own record (title and authors of the OPF) says: ('ours', title), ('other', title) = another volume of the series, ('', '') = nothing. A record that has only the name of the
+    series, a file name, a working title or somebody else as the author proves nothing. Title and author may be swapped, 'Artemis Fowl 03, Eternity Code 0786856289' is a title too."""
+    au, who = surnames(b['au']), d.get('opf_au') or []; ser = {key(n) for n, _ in b['ser']}; root, num = split_number(b['t'])
+    for t, a in ((d.get('opf') or '', ' '.join(who)), (' '.join(who), d.get('opf') or '')):
+        aw = {fold(w) for w in RE_WORD.findall(a)}
+        if not t or RE_NO_RECORD.search(t) or not (aw & au or any(alike(x, y) for x in aw for y in au)): continue
+        t = re.sub(r'\b\d[\d-]{8,}[\dXx]\b', ' ', t).strip(); k1, k2 = key(t), key(re.sub(r'[(\[][^()\[\]]*[)\]]', ' ', t))
+        nums = {q for q in volume_numbers({'places': [(('title', 1), k1, t), (('title', 1), k2, re.sub(r'\s*[(\[][^()\[\]]*[)\]]\s*', ' ', t))]}, {n for n, _ in b['ser']} | ({root} if num is not None else set()))}
+        full = key(plain_title(b['t']))
+        if len(full) >= 5 and full not in ser and (has(full, k1) or has(full, k2)): return 'ours', t
+        ours = {num, *(number(q) for _, q in b['ser'])} - {None}
+        if nums and ours: return ('ours', t) if nums & ours else ('other', t)
+        if num is not None: return ('ours', t) if any(num == n and key(r) == key(root) for r, n in [split_number(t)]) else ('', '')
+        if any(len(k) >= 5 and k not in ser and (has(k, k1) or has(k, k2)) for k in mine) or k1 in mine and k1 not in ser: return 'ours', t
+        for k, o in sib.items():
+            if k in (k1, k2) or len(k) >= 8 and (has(k, k1) or has(k, k2)): return 'other', t
+    return '', ''
+
+
+def title_page(d, au, lists, test):
+    """F1133: a real title page: the title alone on one line (or on up to four in a row), one of its authors on a line of his own beside it. Not a sentence, a motto or a line of contents."""
+    who = surnames(au); seen = 0
+    def name(x): W = [fold(w) for w in RE_WORD.findall(x)]; return len(W) <= 7 and bool(who & set(W)) and x[-1:] not in '.,;:?!…' and not re.search('[“”‘"„»«]', x)
+    for p, pg in enumerate(d['start'][:12]):
+        if seen > 90: break
+        if p not in lists:
+            for i in range(min(len(pg), 60)):
+                for n in range(1, 5):
+                    x = re.split(r'(?i)\W*(?:copyright\b|©|\(c\))', ' '.join(pg[i:i + n]))[0].strip()
+                    if i + n > len(pg) or not x or len(x) > 120 or x[0] in '—–-“‘"„»«' or not test(key(x), x): continue
+                    if any(name(y) and test(key(y), y) is False for y in [*pg[max(0, i - 3):i], *pg[i + n:i + n + 4]]): return True
+        seen += len(pg)
+    return False
+
+
 def _title_page(k, d, b, lists):
     """The line is a title page: among the first 60 lines, with the author, a copyright or 'a novel' within 6 lines - not one line of a table of contents."""
     au, seen = surnames(b['au']), 0
@@ -512,7 +589,7 @@ def pack(d):
     title in the text): 'wrong' from a digest is only a reason to read the file again (Check.new)."""
     c = {w: n for w, n in d['caps'].items() if n >= (1 if d['n'] < 20000 else 2)}
     x = {'titles': d['titles'].most_common(40), 'start': [[y[:200] for y in p[:80]] for p in d['start'][:14]], 'heads': d['heads'][:150], 'isbn': sorted(d['isbn']), 'firsts': sorted(d['firsts'])[:400],
-         'caps': c, 'words': {w: d['words'][w] for w in c}, 'n': d['n'], 'docs': d['docs'], 'asked': d.get('asked') or {}}
+         'caps': c, 'words': {w: d['words'][w] for w in c}, 'n': d['n'], 'docs': d['docs'], 'asked': d.get('asked') or {}, 'opf': d.get('opf'), 'opf_au': d.get('opf_au') or []}
     return base64.b64encode(zlib.compress(json.dumps(x, ensure_ascii=False).encode(), 9)).decode()
 
 
@@ -549,7 +626,7 @@ def book_of(A, E, lid, it, twin=None):
             'folder': E.folder_title854(it).replace('_', ' ') if twin is not False and len(parts) > 2 else ''}
 
 
-def meta_sig(b): return hashlib.md5('|'.join(str(b[k]) for k in ('t', 'sub', 'ser', 'au', 'd', 'tw', 'lang', 'isbn', 'folder')).encode()).hexdigest()[:10] + f':{VERSION}'
+def meta_sig(b): return hashlib.md5('|'.join(str(b[k]) for k in ('t', 'sub', 'ser', 'au', 'd', 'tw', 'lang', 'isbn', 'folder')).encode()).hexdigest()[:10] + f':{VERSION}.{JUDGE}'
 
 
 def night(now=None): return 2 <= time.localtime(now).tm_hour < 5
@@ -559,7 +636,7 @@ class Check:
     """One run. new() before the wrong-file orders of ebook_meta.run_task, orders() -> the orders, stock() at its end."""
     def __init__(self, A, E, ebooks, audio, dry):
         self.A, self.E, self.dry, self.path = A, E, dry or A.DRY_RUN, os.path.join(A.SCRIPT_DIR, FILE)
-        self.st = A.rw_json(self.path, track=False) or {}; self.books = self.st.setdefault('books', {}); self.tries = self.st.setdefault('tries', {}); self.lib = None; self.changed = False; self.count = Counter()
+        self.st = A.rw_json(self.path, track=False) or {}; self.books = self.st.setdefault('books', {}); self.tries = self.st.setdefault('tries', {}); self.lib = None; self.changed = False; self.count = Counter(); self.found = {}  # F1131: {key: what the file read in this run says about ABS's ISBN and description}
         self.audio, self.items = audio, {f"{l_}_{it['id']}": (l_, it) for l_, it in ebooks if not it.get('isMissing') and str((it.get('media') or {}).get('ebookFormat') or 'epub').lower() == 'epub'}
 
     @staticmethod
@@ -581,7 +658,9 @@ class Check:
     def verdict(self, k, d):
         l_, it = self.items[k]; b = self.book(k); r = judge(d, b, self.library()); e = self.books[k]
         for x in ('why', 'miss', 'dg', 'bad', 'f'): e.pop(x, None)
-        e.update(v=r['v'], m=meta_sig(b))
+        h_, n_ = map(int, str(r['ev'].get('names') or '0/0').split('/')); self.found[k] = {'isbn': bool(r['ev'].get('isbn')), 'names': h_ >= 3 and h_ >= 0.2 * n_ or h_ >= 2 and h_ >= 0.34 * n_}
+        e.update(v=r['v'], m=meta_sig(b)); e.pop('o', None)
+        if d.get('opf') is not None: e['o'] = 1   # its record is known
         if 'imp' in d: self.imprint(e, d, b)
         if r['v'] != 'right': e['why'] = r['why'][:300]
         if r['v'] != 'wrong' and omnibus(b) and (d.get('firsts')) and (x := missing_parts(d, b, self.library())): e['miss'] = x[:12]
@@ -589,6 +668,7 @@ class Check:
         self.changed = True
         if r['v'] == 'wrong' and (p := e.get('p')) and p not in (t := self.tries.setdefault(it.get('path') or k, [])): t.append(p); del t[:-10]   # by folder: a new file may come as a new item
         if r['v'] == 'right': self.tries.pop(it.get('path') or k, None)
+        if r['v'] == 'unclear' and e.get('p') in (t := self.tries.get(it.get('path') or k) or []): t.remove(e['p'])   # F1133: the old rule was wrong about it
         if r['v'] == 'wrong': logging.warning(f"   📕 '{b['t']}': wrong text - {r['why']}")
         logging.debug(f"   📕 text of '{b['t']}': {r['v']} ({r['why']}) {r['ev']}")
         return r
@@ -608,7 +688,7 @@ class Check:
     def look(self, k):
         """Reads one file. A file ABS did not deliver is asked again after a day, three times."""
         l_, it = self.items[k]; old = self.books.get(k) or {}; p = self.file(it)
-        if p and old.get('p') == p and 'v' in old and old.get('ver') == VERSION and (old.get('yv') == YI.VERSION or self.due(k) != 'years'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
+        if p and old.get('p') == p and 'v' in old and old.get('ver') == VERSION and (old.get('o') or old['v'] in ('right', 'unreadable')) and (old.get('yv') == YI.VERSION or self.due(k) != 'years'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
         if self.due(k) == 'years': return self.look_years(k, it, old, p)
         e = self.books[k] = {'s': self.sig(it), 'p': p, 'ver': VERSION}; self.changed = True; self.count['read'] += 1
         try:
@@ -630,17 +710,17 @@ class Check:
         if e is None: return 'new'
         if e.get('s') != self.sig(self.items[k][1]): return 'changed'
         if 'v' not in e: return 'again' if e.get('f', 0) < 3 and time.time() - e.get('w', 0) > 86400 else ''
-        if e.get('ver') != VERSION and e['v'] not in ('right', 'unreadable'): return 'again'
+        if (e.get('ver') != VERSION or not e.get('o')) and e['v'] not in ('right', 'unreadable'): return 'again'   # 'o': judged without the file's own record (before F1133), read once more
         return 'years' if e['v'] in ('right', 'unclear') and e.get('yv') != YI.VERSION and e.get('yf', 0) < 3 and time.time() - e.get('yw', 0) > 86400 else ''   # F1107: only its imprint was never read
 
-    def loop(self, keys, limit, until):
+    def loop(self, keys, limit, until, tick=None):
         n = 0
         for k in keys:
             if n >= limit or time.time() > until: break
             try: self.look(k)
             except Exception as x: self.books[k] = {'s': self.sig(self.items[k][1]), 'f': 3, 'w': int(time.time())}; logging.warning(f"   📕 Text check of {k} failed ({type(x).__name__}: {x})")
             n += 1
-            if n % 100 == 0: self.save()
+            if tick: tick()
         return n
 
     def new(self):
@@ -654,7 +734,7 @@ class Check:
         if len(keys) > 2: logging.info(f"   📕 Reading the text of {min(len(keys), NEW_MAX)} of {len(keys)} new or changed e-book files, each file once (up to {NEW_SEC} s)")  # F1048
         self.loop(sorted(keys, key=lambda k: ((self.books.get(k) or {}).get('v') != 'wrong', -(self.items[k][1].get('addedAt') or 0))), NEW_MAX, time.time() + NEW_SEC)
         end = time.time() + NEW_SEC
-        for k, e in list(self.books.items()):
+        for k, e in sorted(self.books.items(), key=lambda x: x[1].get('v') != 'wrong'):   # an order that may be false first
             if e.get('dg') and k in self.items:
                 if e['v'] == 'unclear' and not self.recent(self.items[k][1], 14 * 24): del e['dg']; self.changed = True; continue
                 try:
@@ -691,11 +771,21 @@ class Check:
         if self.dry or getattr(self.A, 'ONLY_ITEMS', None) or not (MODE == 'all' or MODE == 'auto' and night()): return
         day = time.strftime('%Y-%m-%d'); t = self.st.get('night') or {}; done = t.get('n', 0) if t.get('d') == day else 0; t0 = time.time()
         keys = sorted((k for k in self.items if self.due(k)), key=lambda k: (self.due(k) == 'years', str(self.items[k][1].get('path'))))   # folder by folder, the ones with only the imprint open at last
-        n = 0
-        while n < len(keys) and done + n < PER_NIGHT and time.time() - t0 < 1800 and (MODE == 'all' or night()): n += self.loop(keys[n:n + 20], PER_NIGHT - done - n, t0 + 1800) or len(keys)
+        n = x = 0; y = min(len(keys), max(0, PER_NIGHT - done)); said = [0, t0]
+
+        def tick():
+            """F1132: after each file. Every 100 files the state is kept, the night's count with it (a deploy in between lost up to 30 minutes of reading); every 100 files or 60 s one line."""
+            nonlocal x
+            x += 1; now = time.time()
+            if x % 100 == 0: self.st['night'] = {'d': day, 'n': done + x}; self.changed = True; self.save()
+            if x >= y or x - said[0] < 100 and now - said[1] < 60: return
+            said[:] = [x, now]; c = Counter((self.books.get(k) or {}).get('v') or 'not read' for k in keys[:x]); left = (now - t0) / x * (y - x); stop = t0 + 1800 - now
+            logging.info(f"   📕 Text of the e-books: {x} of {y} files read, {left / 60:.0f} min left (measured)" + (f', this run goes on for {max(0, stop) / 60:.0f} min' if left > stop else '')
+                         + f", so far: {c['right']} right / {c['unclear']} unclear / {c['wrong']} wrong" + ''.join(f' / {c[v]} {v}' for v in ('unreadable', 'not read') if c[v]))
+        while n < len(keys) and done + n < PER_NIGHT and time.time() - t0 < 1800 and (MODE == 'all' or night()): n += self.loop(keys[n:n + 20], PER_NIGHT - done - n, t0 + 1800, tick) or len(keys)
         if keys:
-            self.st['night'] = {'d': day, 'n': done + min(n, len(keys))}; self.changed = True; self.save()
-            logging.info(f"📕 Text of the e-books: {min(n, len(keys))} of {len(keys)} open files read in {time.time() - t0:.0f} s; all so far: {dict(Counter(e.get('v') or 'not read' for e in self.books.values()))}")
+            self.st['night'] = {'d': day, 'n': done + x}; self.changed = True; self.save()
+            logging.info(f"📕 Text of the e-books: {x} of {len(keys)} open files read in {time.time() - t0:.0f} s; all so far: {dict(Counter(e.get('v') or 'not read' for e in self.books.values()))}")
 
     def save(self):
         if self.changed and not self.dry: self.A.rw_json(self.path, self.st)
