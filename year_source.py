@@ -304,6 +304,9 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=Non
     oy = (ol or {}).get('y') if isinstance(ol, dict) else None
     agree = bool(hy and oy and hy == oy and MIN_YEAR <= hy <= hi)
     if wy and (m840 := veto840(wy, eds, oy)):
+        if agree and m840 < hy < wy:  # F971 ('The Secret Garden' 1910 / 1911 / 1912): the editions carry the magazine serial's year, Hardcover's own year and Open Library the book's
+            return hy, 'year_hc_ol', f"Hardcover and Open Library agree on {hy}, between Hardcover's editions ({m840}) and Wikidata ({wy})"
+        if not hy and oy and m840 < oy < wy: return None, 'unclear840', f"Wikidata {wq} says {wy}, most of Hardcover's editions {m840}, Open Library {oy}"  # F971 without Hardcover's own year this time: the year above stays
         why840 = f"Wikidata {wq} says {wy}, most of Hardcover's editions {m840}"
         if m840 > wy and (eds or {}).get('tr') is not False: return None, 'unclear840', why840 + (' - a translation, the original may be older' if eds.get('tr') else ' - who translated it is not known')
         return m840, 'year_hc_ed840', why840

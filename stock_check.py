@@ -2,10 +2,11 @@
 können'). Pure measuring on the ABS listings: nothing is written to ABS, no request to a provider. Every check is a mistake found by hand on
 2026-12-21; the rules that repair it run before. What is left goes to stock_check.json (counts, up to 25 examples, last counts for the
 comparison) and as one line into the log; a kind that GROWS since the last run is named as a warning."""
-import re, html, time, logging
+import os, re, html, time, logging
 from collections import defaultdict
 
 FILE = 'stock_check.json'
+EVERY_H = float(os.getenv('STOCK_CHECK_HOURS', '6'))  # F952: after an import at most this often; every full run
 KINDS = {'title_junk': 'file junk in the title', 'title_caps': 'title in capitals / small letters', 'subtitle_series': 'subtitle only names the series',
          'subtitle_repeats': 'subtitle repeats the title', 'series_spelling': 'one series in two spellings', 'series_number': 'odd series number',
          'series_double': 'one number on two books of a series', 'author_empty': 'no author', 'author_double': 'one author in two spellings',
@@ -98,9 +99,18 @@ def check(A, E, stock, audio_ids):
     return out
 
 
+def due(A, path):
+    """F952: the check only measures (21 of the 270 s of a run, up to 60 runs a day). A run over the library always makes it; the run after an import when the
+    last one is EVERY_H hours old, its time is missing or lies in the future."""
+    if not getattr(A, 'ONLY_ITEMS', None): return True
+    try: age = time.time() - float((A.rw_json(path, track=False) or {}).get('at') or 0)
+    except (TypeError, ValueError, AttributeError): return True
+    return not 0 <= age < EVERY_H * 3600
+
+
 def run(A, E, stock, audio_ids, path):
     """check() -> the file and the log. -> the counts."""
-    old = (A.rw_json(path, track=False) or {}) if __import__('os').path.exists(path) else {}
+    old = (A.rw_json(path, track=False) or {}) if os.path.exists(path) else {}
     res = check(A, E, stock, audio_ids); cnt = {k: len(res.get(k) or []) for k in KINDS}; was = old.get('counts') or {}
     A.rw_json(path, {'at': int(time.time()), 'books': len(stock), 'counts': cnt, 'before': was, 'examples': {k: v[:25] for k, v in res.items()}})
     logging.info(f"🔎 Full check of {len(stock)} books: " + (', '.join(f'{KINDS[k]} {n}' for k, n in cnt.items() if n) or 'nothing found'))

@@ -87,7 +87,8 @@ def test_f912_pass(monkeypatch, tmp_path):
         if n == 1: m['h'].update(publishedYear='2022'); J['a_h'] = {'source': 'year_wikidata', 'new': '2022'}
     assert _runs(monkeypatch, d('d'), wiki) == one  # Wikidata found it later: not turned back (the e-book gets it in its own year step)
     assert _runs(monkeypatch, d('e'), lang='German') == none and _runs(monkeypatch, d('f'), aud={'authors_raw': ['D.M. Rhodes', 'Jane Roe - translator']}) == none
-    assert _runs(monkeypatch, d('g'), tags=['lock_year']) == none and _runs(monkeypatch, d('h'), undone={('a_h', 'publishedYear'): {'2021'}}) == none and _runs(monkeypatch, d('i'), manual={'a_h': {'publishedYear': '2022'}}) == none
+    assert _runs(monkeypatch, d('g'), tags=['lock_year']) == none and _runs(monkeypatch, d('h'), undone={('a_h', 'publishedYear'): {'2021'}}) == none
+    assert _runs(monkeypatch, d('i'), manual={'a_h': {'publishedYear': '2022'}}) == [[('e', '2022')], [], [], []]  # yours: the audiobook stays, since F969 its e-book follows
     # the audiobook's Hardcover answer has no years, another entry with the same id has them
     assert _runs(monkeypatch, d('j'), hc={'a_h': {'id': 7}, 'b_e': {'id': 7}, 'c_x': {'id': 7, 'y': 2022, 'ey': [2022]}}) == none and _runs(monkeypatch, d('k'), hc={'a_h': {'id': 7}, 'c_x': {'id': 7, 'y': 2022}}) == none
     assert _runs(monkeypatch, d('l'), hc={'a_h': {'id': 7}, 'c_x': {'id': 7, 'y': 2021, 'ey': [2021]}}) == one

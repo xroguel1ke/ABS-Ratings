@@ -10,7 +10,7 @@ Per e-book (new, changed, or older than REFRESH_DAYS), after the normal run:
     tool's first-publication year step (F690: Wikidata / Hardcover + Open Library).
 abs_ratings.py calls run_task(<its own module>, ...) - this module never imports abs_ratings itself (the running script is __main__).
 CLI (in the container): python ebook_meta.py [--dry] [--limit N] [--all]"""
-import os, re, json, sys, logging, argparse, unicodedata, difflib, time, contextlib, hashlib, zlib
+import os, re, json, sys, logging, argparse, unicodedata, difflib, time, contextlib, hashlib, zlib, functools
 
 import main_fields as MF
 A = None  # the abs_ratings module (bound by run_task)
@@ -32,12 +32,25 @@ RE_AUDIO_SUB = re.compile(r'(?i)\b(performance|performed|narrat\w*|read by|geles
 RE_AUDIO_TEXT = re.compile(r'(?i)\b(audiobook|audio book|hörbuch|narrated by|gelesen von|performed by|listen(ing)? (to|experience)|unabridged|ungekürzt)\b')
 
 
+def text_cache950(f):
+    """F950: a pure function of ONE text answers the same name, title or path from memory (a run asked fold() 3.8 million times for some 30,000 texts). Every
+    falsy value counts as ''; long texts (descriptions) are not kept."""
+    g = functools.lru_cache(maxsize=65536)(f)
+    @functools.wraps(f)
+    def h(s):
+        s = str(s or '')
+        return g(s) if len(s) < 400 else f(s)
+    return h
+
+
+@text_cache950
 def fold(s):
     s = unicodedata.normalize('NFKD', str(s or '')).encode('ascii', 'ignore').decode().lower()
     s = re.sub(r'\b(the|a|an|der|die|das)\b', ' ', s)
     return re.sub(r'[^a-z0-9]+', ' ', s).strip()
 
 
+@text_cache950
 def core_title(t):
     """Title without volume prefix / '(Volume 5)' / subtitle after ':' - for the same-book check only."""
     t = re.sub(r'^\s*\d+(\.\d+)?\s*-\s*', '', str(t or ''))
@@ -45,6 +58,7 @@ def core_title(t):
     return fold(re.sub(r'\((?:vol(?:ume)?|book|band|teil)\.?\s*\d+[^)]*\)', ' ', t, flags=re.I))
 
 
+@text_cache950
 def surname(n):
     """Last name; 'Williams, Tad' (library-style e-book metadata) -> 'williams'."""
     n = str(n or '')
@@ -987,6 +1001,7 @@ def own_authors826(all_, dry, st, state=None, faulty=()):
     return done
 
 
+@text_cache950
 def folder_key739(path):
     """F739: 'Author/Series/NN - Title' below the library folder, narrator braces / copy marks off - the same for an audiobook and the
     e-book the chain put beside it. -> tuple or None."""
@@ -1285,6 +1300,9 @@ def hc_step(lid, iid, st):
         m8_ = {'title': title, 'language': em.get('language'), 'authorName': ', '.join(authors)}
         tw_ = _same_twin(m8_, _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, f_.get('path'))[0] or hc_twin834(key, m8_)  # the same audiobook as twin_step
         if hs and tw_ and lang_of(em.get('language')) in ('', lang_of(tw_[1]['media']['metadata'].get('language'))) and twin_no_sub835(hs, title, (tw_[1].get('media') or {}).get('metadata') or {}): hs = ''  # F835
+        # F972: another book's subtitle (nothing in this book speaks for it), or one that was taken off this book before
+        if hs and (d_ := A.strip_rating_block(em.get('description'))) and not MF.sub_backed(hs, d_, *(em.get('genres') or []), *(s_.get('name') for s_ in em.get('series') or []), MF.folder_tail(sys.modules[__name__], f_.get('path'))): hs = ''
+        if hs and A.sub_dropped672(key, hs): hs = ''
         if hs and not RE_AUDIO_SUB.search(hs) and not A.sub_repeats667(hs, title): up['subtitle'] = hs
     if up:
         logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}': {', '.join(sorted(up))}")
@@ -2331,7 +2349,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     st['due'] = len(due)
     # F732: books processed before the series fix get it once (pre-checked on the listing, only proposed changes read the item)
     sweep_ = [] if new_only else [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and ((state.get(i_['id']) or {}).get('sv') != SERIES_VERSION732
-              or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755 or f"{l_}_{i_['id']}" in _COVERLIST763['d'] or cover_due765(state.get(i_['id'])))
+              or (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755 or cover_list_due954(state.get(i_['id']), f"{l_}_{i_['id']}", i_) or cover_due765(state.get(i_['id'])))
               and f"{l_}_{i_['id']}" not in faulty_]
     # F824: a publisher that is junk under today's rules is looked at again (once per value: a lock or a missing answer never repeats it)
     in_ = {i_['id'] for _, i_ in sweep_}
@@ -2515,7 +2533,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1; closed803.add(it['id'])
         if not dry:
-            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'y840': 1, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
+            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'cl', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'y840': 1, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
             if sig885_: state[it['id']]['fm' if not fixed885_ or old885_.get('fr') == sig885_ else 'fr'] = sig885_  # F885: checked, nothing wrong; a repair that did not stick gets one more try
             if n % 25 == 0:
@@ -2648,7 +2666,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if not dry and not A.DRY_RUN:
             try:  # F796: the full field check of what ABS holds now
                 import stock_check
-                stock_check.run(A, sys.modules[__name__], [(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], set(A.LIBRARY_IDS), os.path.join(A.SCRIPT_DIR, stock_check.FILE))
+                if stock_check.due(A, os.path.join(A.SCRIPT_DIR, stock_check.FILE)): stock_check.run(A, sys.modules[__name__], [(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], set(A.LIBRARY_IDS), os.path.join(A.SCRIPT_DIR, stock_check.FILE))
             except Exception as e: logging.warning(f"🔎 Full check failed ({type(e).__name__}: {e})")
     if not dry and not A.DRY_RUN:
         # F803: the state after this run is kept for a move of the files. The spelling passes write after a book was marked done - without this
@@ -3426,9 +3444,18 @@ def ebook_series_gaps730(mod, ebook_ids, audio_ids, cache, with_novellas=False):
         hosts = AUDIO_HOSTS730.get(lang)
         if not hosts: continue
         sa, host = None, None
-        for h in hosts:
-            sa = find_series_asin730(name, books, h)
-            if sa: host = h; break
+        # F955: these searches ran in every run (8 s, 4 series); the answer is kept as long as Audible's series lists, a new volume asks at once
+        k955_, sig_ = f'eb730|{lid}|{name}', sorted(f"{b.get('num')}|{b.get('title')}|{b.get('author')}" for b in books)
+        old_ = cache.get(k955_) if isinstance(cache.get(k955_), dict) else {}
+        if old_.get('sig') == sig_ and old_.get('hosts') == hosts and 0 <= time.time() - float(old_.get('t') or 0) < A.SERIES_LIST_DAYS * 86400: sa, host = old_.get('sa'), old_.get('host')
+        else:
+            open_ = False
+            for h in hosts:
+                sa = find_series_asin730(name, books, h)
+                if sa: host = h; break
+                open_ = open_ or sa == ''
+            if not open_: cache[k955_] = {'t': int(time.time()), 'sig': sig_, 'hosts': list(hosts), 'sa': sa, 'host': host}
+            else: cache.pop(k955_, None)  # an unanswered request is no answer
         if not sa: st['unknown' if sa == '' else 'no_audible'] += 1; continue
         members = A.series_members_full(host, sa, cache)
         if not members: continue
@@ -3461,6 +3488,7 @@ RE_SERIES_WORDS732 = re.compile(r'\b(series|trilogy|duology|quartet|saga|sequenc
 RE_WEB861 = re.compile(r'(?i)\s*\((?:web|web ?novel|web version|web serial)\)\s*$')
 
 
+@text_cache950
 def series_key732(n):
     n = re.sub(r'\([^)]*\)', ' ', RE_WEB861.sub(' webversion', str(n or '')))  # F861: the web version is another division of the story, never the book series
     return re.sub(r'\s+', '', RE_SERIES_WORDS732.sub(' ', re.sub(r'\bvs\b', 'versus', fold(n))))
@@ -4079,12 +4107,15 @@ def number_plan859(rows, doubt=None):
                 c_ = {b for a, b in src if b and (series_key732(a) == k_ or same_series859(a, n))}  # F915 review: 'Star Wars: X-Wing' counts for 'Star Wars Legends: X-Wing' here too
                 if c_ and num(q) not in c_: clash.add(k_)
                 if c_ and src is hc: seen.setdefault(k_, set()).add(i_)
+    idx_ = {}  # F950: {series key: [(book, has a number)]} - every open book went through all rows
+    for j_, s2_, *_ in rows:
+        for a, b in s2_: idx_.setdefault(series_key732(a), []).append((j_, bool(num(b))))
     for i_, ser, au, hc, fo in rows:
         new = list(ser)
         for x, (n, q) in enumerate(ser):
             k_ = series_key732(n)
             if num(q) or not k_ or k_ in clash or Q.umbrella_series692(n): continue
-            oth_ = [bool(num(b)) for j_, s2_, *_ in rows if j_ != i_ for a, b in s2_ if series_key732(a) == k_]
+            oth_ = [h_ for j_, h_ in idx_.get(k_, ()) if j_ != i_]
             if len(oth_) >= 2 and 2 * sum(oth_) < len(oth_): continue  # a collection without an order ('The Cosmere'): its few numbers mean nothing
             c_ = {b for a, b in [*au, *hc] if b and same_series859(a, n)}; by_folder = not c_
             if not c_ and fo and fo[0] and len(ser) == 1 and any(b == fo[0] and same_series859(a, fo[1]) for a, b in [*au, *hc]) and not used.get(series_key732(fo[1]), {}).get(fo[0]): c_ = {fo[0]}
@@ -4949,6 +4980,114 @@ def two_witnesses919(rows, ev):
     return {**{k: v for k, v in copies.items() if v[0] not in ev(k)[4].get('no', ())}, **out}
 
 
+def year_pair_plan960(rows, ev, stay=None):
+    """F960-F970 (90 books with an audiobook and an e-book of two years read one by one 2026-12-23; each proof counted against the 2,052 books whose first year Wikidata states):
+    what the plans before leave open. ev(key) -> {'ey': Hardcover's edition years, 'hc': Hardcover's own years, 'wd': the year Wikidata STATES (not its description's), 'ol', 'aud':
+    Audible's release, 'last': (source, year), 'file': a function -> the e-book's year before our first write, 'hid', 'lang', 'tr': translated, 'own': locked / yours, 'mine': set by you, 'no': undone,
+    'veto': year -> veto840's answer}. -> {key: (year, why, True when Wikidata is already heard, the years weighed and refused)}. Every other pair stays as it is.
+    F960 the e-book's step compared Wikidata's earlier year (the short story, the first instalment) with Hardcover's editions and knew that nobody translated it, the audiobook's did
+         not know ('Spinning Silver' 2016 -> 2018, 'The Gunslinger' 1978 -> 1982, 'Exhalation' 2008 -> 2019).
+    F961 Wikidata's stated year: Open Library has it too (17 books against Hardcover's main year, 17 right: 'And the Mountains Echoed' 2013, 'The Better Angels of Our Nature' 2011),
+         or the e-book's is a later one of one or two editions ('Sovereign' 2008 -> 2006). Not one description's year ('Der nasse Fisch'). The audiobook's gives way only when
+         Hardcover's main year is the same and no edition has it ('Der Augensammler' 2009 -> 2010).
+    F962 the audiobook's year: no edition has it, five or more and Open Library have the e-book's (8 of 8: 'Chaos' 1986 -> 1987); or no source names it at all ('Five Ways to Forgiveness'
+         1989 -> 2017); or it is the recording's / the file's and the e-book's is Hardcover's main one ('The Book of Lost Tales' 2009 -> 1983).
+    F963 the audiobook's year is one lone edition's. The e-book's own file and most editions name a later one (125 of 128: 'Awakening' 2021 = the web serial -> 2023), or Open Library and
+         four or more (56 of 59: 'Inferno' 2010 -> 2011), or eight or more and the recording's release, even when Open Library repeats the lone one (9 of 10, the tenth was right too:
+         'Johannes Cabal the Necromancer' 2008 -> 2009, 'The Romanovs' 2012 -> 2016). Also a lone entry that is all Hardcover has, five or more years before the file's and the
+         recording's common year, with nothing at Wikidata and Open Library ('Activation' 2003 -> 2021).
+    F964 the e-book's file and Open Library name the same later year and two editions have it (42 of 43: 'Theft of Swords' 2008 = its first volume -> 2011).
+    F965 a book is not younger than its recording: the e-book's year is later than Audible's release, which the audiobook has and no source names an earlier one (737 of 750: 'Defiance of the Fall 8' 2023 -> 2022;
+         with an earlier edition - 'Sabriel' 1995, recorded 2002, file 2009 - both are wrong and stay).
+    F966 the audiobook has only its recording's year; the e-book's file and Hardcover's first year agree on an earlier one ('Dark Imperium' 2021 -> 2017), or Open Library names it.
+    F967 the e-book's step took the year of its own file away, which the audiobook has, too: Open Library or Audible with an edition name it ('Livewired' 2014 -> 2020); or the file's year
+         is one before the main year of Hardcover, which the recording has ('A Deadly Episode' 2025 -> 2026).
+    F968 an empty one: Hardcover's first year in the other edition's entry ('Die Furcht des Weisen 1' 2011), or its file and Hardcover's year ('Hellifax' 2012).
+    F969 the year you set at the audiobook goes to its e-book ('Trust').
+    F970 the original is here, too: the same Hardcover entry in another language, all copies with Hardcover's first year ('The Naming' 2019 / 2020 = 'Die Ernennung' 2017; 29 of 38
+         such books had one year already). The rule for translations: the original's year (all German copies whose original is here have it).
+    Review (years known from Wikidata, one side spoiled): F962's 'no source names it' and F966 took the later, right year when Hardcover's main one was an advance entry ('The High Lord' 2003, 'And the
+    Mountains Echoed' 2013): three years apart at least / not against Open Library, not on one lone edition ('The Hidden Kingdom'). F965 not on the recording's own lone entry either ('The Road Virus
+    Heads North' 1999, recorded 2006), F967 only when an edition has the e-book's year. F968: Wikidata's year only when nobody contradicts it ('Magic's Price', 'Stalingrad'). F970: a first year of one
+    lone edition (wrong in 254 of 292) needs a copy whose file or Open Library has it. 'also' holds Wikidata's year, too: your year at the e-book does not flip with it."""
+    from collections import Counter
+    pair, out, ids, evs, seen, top = {}, {}, {}, {}, {}, time.gmtime().tm_year; nums = lambda r: {series_key732(n): float(q) for n, q in r[5] if re.fullmatch(r'\d+(?:\.\d+)?', str(q or ''))}
+    def get(k):
+        if k not in evs: evs[k] = ev(k)
+        return evs[k]
+    cnt = lambda *es: __import__('functools').reduce(lambda a, b: a | b, (Counter(int(v) for v in e.get('ey') or () if str(v).isdigit() and 1450 <= int(v) <= top) for e in es))
+    int_ = lambda v: int(v) if re.fullmatch(r'\d{4}', str(v or '')) and 1000 < int(v) <= top else 0
+    def put(k, y, why, sure=False):
+        if y and not get(k).get('own') and str(y) not in get(k).get('no', ()): out[k] = (str(y), why, sure)
+    for r in rows:
+        if r[3] and fold(r[2]): pair.setdefault((fold(r[2]), surname(r[3])), ([], []))[0 if r[1] else 1].append(r)
+        if hid := get(r[0]).get('hid'): ids.setdefault(hid, {}).setdefault(get(r[0]).get('lang') or 'English', []).append(r)
+    orig = {}  # F970: Hardcover id -> (language, year) of the original
+    for hid, g in ids.items():
+        if len(g) < 2: continue
+        c = cnt(*(get(r[0]) for rs in g.values() for r in rs)); hit = [(l, int_(rs[0][4])) for l, rs in g.items() if len(rs) > 1 and len({str(r[4]) for r in rs}) == 1 and c and (y := int_(rs[0][4])) == min(c)
+                                                                         and (c[y] >= 2 or any(e['last'] in (('', ''), ('year_hc_ol', str(y))) or y in (int_(e.get('ol')), int_(e.get('wd'))) for r in rs for e in [get(r[0])]))]
+        if not hit or any(e.get('wd') and e['wd'] != hit[0][1] for rs in g.values() for r in rs for e in [get(r[0])]): continue
+        orig[hid] = ({l for l, _ in hit}, hit[0][1])
+        for l, rs in g.items():
+            for r in rs:
+                if int_(r[4]) > hit[0][1]: put(r[0], hit[0][1], f"the first publication, all {hit[0][0]} editions here")
+    for h_, e_ in pair.values():
+        if len(h_) != 1 or len(e_) != 1 or h_[0][0] in out or e_[0][0] in out: continue
+        h, e = h_[0], e_[0]; hk, ek, hy, ey = h[0], e[0], int_(h[4]), int_(e[4]); nh, ne = nums(h), nums(e)
+        if hy == ey or h[4] and not hy or e[4] and not ey or A.name_key(h[3]) != A.name_key(e[3]) or any(nh[n] != ne[n] for n in nh.keys() & ne.keys()): continue
+        H, E_ = get(hk), get(ek); c = cnt(H, E_); lh, aud, file = H['last'], int_(H.get('aud')), int_(E_['file']()); hc = {int_(v) for x in (H, E_) for v in x.get('hc', ())} - {0}
+        wd, ol = ({v for x in (H, E_) if (v := int_(x.get(f)))} for f in ('wd', 'ol')); own_src = lh[0] in ('', 'audible_meta', 'year_pair877')  # no source named it
+        most = max(c.values(), default=0); best = next(iter(b)) if len(b := [y for y in c if c[y] == most]) == 1 else 0; main = best if most >= 3 and 2 * most >= sum(c.values()) else 0
+        seen[hk] = seen[ek] = {hy, ey, *c, *hc, *ol, *wd}; tr = H.get('tr') or E_.get('tr'); asked = any(x.get('ol_asked') for x in (H, E_))
+        if H.get('mine') and hy: put(ek, hy, 'the year you set at the audiobook', True); continue
+        if hy and (o := orig.get(H.get('hid'))) and o[0] - {H.get('lang') or 'English'} and o[1] == hy and (not ey or ey > hy): put(ek, hy, f"the first publication, the {'/'.join(sorted(o[0] - {H.get('lang') or 'English'}))} editions here"); continue
+        if not hy or not ey:
+            k, y, x = (ek, hy, H) if hy else (hk, ey, E_)
+            if wd == {y} and ol <= {y} and not x['veto'](y): put(k, y, 'Wikidata', True)
+            if wd or tr or not c or ol - {y}: continue
+            if min(c) == y and c[y] >= 3 and 2 * c[y] >= most: put(k, y, "Hardcover's first year")
+            elif x['last'][0] == '' and hc == {y} and c[y] and c[y] == most and aud > y: put(k, y, "its own file's year and Hardcover's")
+            continue
+        if E_['last'] == ('year_hc_ed840', str(ey)) and hy in wd and H['veto'](hy) == ey: put(hk, ey, f"{c[ey]} of Hardcover's editions; no edition is of Wikidata's {hy}", True); continue
+        if hy in wd:
+            if hy in ol or ey > hy and c[ey] < 3 and most < 3: put(ek, hy, 'Wikidata and Open Library' if hy in ol else f"Wikidata; {ey} is a later edition", True)
+            continue
+        if wd:
+            if wd == {ey} and main == ey and not c[hy] and own_src and hy not in ol: put(hk, ey, "Wikidata and most of Hardcover's editions", True)
+            continue
+        # review of 'The Lords of the North' 2006: 1, 2007: 17 (British first, 2006 is right) and 'Sapiens' (15 editions of 1967): not before Wikidata was asked
+        if not any(x.get('wd_asked') for x in (H, E_)): continue
+        if hy not in ol and not c[hy] and ey == main and c[ey] >= 5 and ol == {ey}: put(hk, ey, f"Open Library and {c[ey]} of Hardcover's editions; none is of {hy}"); continue
+        if abs(hy - ey) >= 3 and ol <= {ey} and hy not in hc and not c[hy] and hy != aud and hc == {ey} and ey == best == min(c) and c[ey] >= 3: put(hk, ey, f"no source names {hy}; Hardcover's first editions"); continue
+        if asked and own_src and ol <= {ey} and hy - ey >= 2 and ey == main and c[ey] >= 5 * max(1, c[hy]): put(hk, ey, f"{c[ey]} of Hardcover's editions; {hy} is the recording's or the file's year"); continue
+        if tr: continue
+        if hy < ey and lh[0] in ('book_year', 'year_hc_ol', 'year_pair877'):
+            if c and hy == min(c) and best > hy and (not aud or best <= aud):
+                lone = c[hy] == 1
+                if best == ey and hy not in ol and (file == ey and most >= (2 if lone else 10) and c[hy] <= 2 or lone and ol == {ey} and most >= 4): put(hk, ey, f"{most} of Hardcover's editions and {'the file of the e-book' if file == ey else 'Open Library'}; {hy} is an early entry"); continue
+                if lone and most >= 8 and aud == best and ol <= {hy, best}:
+                    for k, y in ((hk, hy), (ek, ey)):
+                        if y != best: put(k, best, f"{most} of Hardcover's editions and Audible's release; {hy} is one lone entry")
+                    continue
+            if dict(c) == {hy: 1} and file == ey == aud and ey - hy >= 5 and not ol and asked: put(hk, ey, f"the e-book's file and the recording; {hy} is all Hardcover has"); continue
+            if ol == {ey} == {file} and c[ey] >= 2 and (not aud or ey <= aud): put(hk, ey, f"Open Library, the e-book's file and {c[ey]} editions"); continue
+        if aud == hy < ey and (min(c) == hy and (sum(c.values()) > 1 or ey - hy == 1) if c else not hc and ey - hy == 1) and all(y >= hy for y in ol): put(ek, hy, 'the recording came out then'); continue
+        if own_src and ey < hy and hy - ey <= 6:
+            if file == ey and ey in hc and hy not in ol and (not c or min(c) == ey and c[ey] == most and sum(c.values()) > 1 and ol <= {ey}):
+                if c[hy] > 1 and hy - ey == 1 and not asked: continue  # 'Horns' 2009: 16 advance entries, 2010: 8, 2010 is right - first Open Library has to be asked (year_backfill690)
+                put(hk, ey, "the e-book's file and Hardcover's first year; the audiobook had the recording's"); continue
+            if aud == hy and hy - ey <= 3 and ol == {ey} and (not c or min(c) >= hy): put(hk, ey, "Open Library; the audiobook had the recording's year"); continue
+        if file == hy and E_['last'][0] in ('year_hc767', 'year_pair877') and (hy in ol and sum(c.values()) == 1 or aud == hy and 0 < hy - ey <= 6 and 2 * c[hy] >= c[ey] > 0): put(ek, hy, f"its own file, the audiobook and {'Open Library' if hy in ol else 'its release'}")
+        elif ey == file == hy - 1 and not c[ey] and ey not in ol | hc and hy == main == aud: put(ek, hy, f"most of Hardcover's editions and the recording; {ey} was its file's year")
+    also = lambda k, y: sorted(str(z) for z in seen.get(k, ()) if z and str(z) != y)
+    if stay is not None:  # the edition that has the right year already: {key: (its mate, year, sure, also)}
+        for h_, e_ in pair.values():
+            for a, b in ((h_, e_), (e_, h_)):
+                if len(a) == len(b) == 1 and a[0][0] in out and a[0][0] in seen and b[0][0] not in out and str(b[0][4]) == out[a[0][0]][0] and not get(b[0][0]).get('own'): stay[b[0][0]] = (a[0][0], str(b[0][4]), out[a[0][0]][2], also(b[0][0], str(b[0][4])))
+    return {k: (*v, also(k, v[0])) for k, v in out.items()}
+
+
 def year_pair_pass877(books, dry, st):
     A.journal_last('', 'publishedYear'); Q = __import__('abs_series'); path = os.path.join(A.SCRIPT_DIR, 'year_pair877.json'); kept = A.rw_json(path, track=False) or {}; rows, by = [], {}
     for l_, it in books:
@@ -4985,7 +5124,7 @@ def year_pair_pass877(books, dry, st):
     try:
         p912 = year_pair_plan912(as_({**adv, **pair_, **plan}), ev912); weak = {k for k, v in p912.items() if v[1].startswith('the audiobook')} - pair_.keys() - plan.keys(); pair_ = {**p912, **pair_}
     except Exception as e: logging.warning(f"   📅 Years of audiobook and e-book not compared ({type(e).__name__}: {e})")
-    adv = {k: v for k, v in adv.items() if k not in pair_}; plan = {**adv, **pair_, **plan}; old919 = {}
+    adv = {k: v for k, v in adv.items() if k not in pair_}; plan = {**adv, **pair_, **plan}; old919, also960, stay960 = {}, {}, {}
     def ev919(k):
         m_ = by[k]['media']['metadata']; _, *rest = ev892(k); y_ = str(m_.get('publishedYear') or ''); e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
         own_ = locked_(by[k]) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or rest[2][0].startswith(('manual', 'applied:', 'review')) or A.user_year666(k, y_, False) or A.origin_year851(k, m_.get('title'), y_)
@@ -5014,6 +5153,20 @@ def year_pair_pass877(books, dry, st):
             if kind_ != 'wd': adv[k] = plan[k]  # Wikidata's answer still counts when it comes
             old919[k] = next((z for z in (str((A.HC_CACHE.get(k) or {}).get('y') or ''), str(min(ev919(k)[0] or [''])),) if z and z != y_), '')  # what the book's own steps would write into an empty one
     except Exception as e: logging.warning(f"   📅 Years against two witnesses not checked ({type(e).__name__}: {e})")
+    def ev960(k):
+        m_ = by[k]['media']['metadata']; _, *rest = ev892(k); y_ = str(m_.get('publishedYear') or ''); c_, q_ = A.HC_CACHE.get(k) or {}, A.YS.vol840(A.YS.cached(k)); e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
+        wy_, id_ = A.YS.wd_year(q_.get('wd')); mine_ = 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or A.user_year666(k, y_, False) or rest[2][0].startswith('manual') and rest[2][1] == y_
+        return {'ey': e_.get('ey') or [], 'hc': [c_.get('y'), c_.get('yr')], 'wd': wy_ if any(w_.get('q') == id_ and wy_ in (w_.get('y') or []) for w_ in q_.get('wd') or [] if isinstance(w_, dict)) else None, 'ol': rest[0][1],
+                'aud': rest[1], 'last': rest[2], 'file': lambda: next((str(w_.get('old') or '')[:4] for w_ in year_writes847(k)), y_), 'hid': str(c_.get('id') or ''), 'lang': A.map_language(m_.get('language')) or 'English', 'mine': mine_, 'no': A._UNDONE_VAL.get((k, 'publishedYear'), ()),
+                'tr': bool(e_.get('tr')) or any('translat' in str(a_).lower() for a_ in ((A.SOURCE_STATE.get(k) or {}).get('aud') or {}).get('authors_raw') or ()), 'wd_asked': 'wd' in q_, 'ol_asked': 'ol' in q_,
+                'own': bool(mine_ or locked_(by[k]) or rest[2][0].startswith(('manual', 'applied:', 'review')) or A.origin_year851(k, m_.get('title'), y_)), 'veto': lambda y: A.YS.veto840(y, {**e_, 'tr': False}, rest[0][1])}
+    try:
+        for k in [k for k in plan if ev960(k)['own']]: del plan[k]  # never written: 'Trust' would look settled with the year F892 wants at the audiobook
+        for k, (y_, why_, sure_, no_) in year_pair_plan960(as_(plan), ev960, stay960).items():
+            if k in plan: continue
+            plan[k] = (y_, why_); also960[k] = no_  # the book's own steps would write one of these again ('The Romanovs': Open Library's 2012 after 2016)
+            if not sure_: adv[k] = plan[k]  # Wikidata's answer still counts when it comes
+    except Exception as e: logging.warning(f"   📅 Open pairs of years not checked ({type(e).__name__}: {e})")
     for k, (y_, ne) in plan.items():
         if (dry or A.DRY_RUN) and (A.YEAR_PAIR877.get(k) or {}).get('y') == y_: new[k] = A.YEAR_PAIR877[k]; continue  # planned at the start of this run
         if locked_(by[k]) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}): continue  # known from the listing: no request in every run
@@ -5023,8 +5176,10 @@ def year_pair_pass877(books, dry, st):
             if locked_(f_) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or A.user_year666(k, old, False): continue
             if (k in new and y_ == str(new[k].get('bad')) and (k in adv or not new[k].get('adv'))) or y_ in A._UNDONE_VAL.get((k, 'publishedYear'), ()) or str((A.journal_last(k, 'publishedYear') or {}).get('source') or '').startswith(('manual', 'applied:', 'review')): continue
             if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'publishedYear': y_}, em, 'year_pair877'):
-                pre_ = '' if k in adv or k in old919 else "the other edition's; "; new[k] = {'y': y_, 'bad': old or old919.get(k, ''), **({'adv': 1} if k in adv else {}), **({'weak': 1} if k in weak else {})}; st['year_pair'] = st.get('year_pair', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year {old} -> {y_} ({pre_}{ne if isinstance(ne, str) else f'the neighbour volumes are from {ne}'})")
+                pre_ = '' if k in adv or k in old919 or isinstance(ne, str) and k not in pair_ else "the other edition's; "; new[k] = {'y': y_, 'bad': old or old919.get(k, ''), **({'adv': 1} if k in adv else {}), **({'weak': 1} if k in weak else {}), **({'also': also960[k]} if also960.get(k) else {})}; st['year_pair'] = st.get('year_pair', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year {old} -> {y_} ({pre_}{ne if isinstance(ne, str) else f'the neighbour volumes are from {ne}'})")
         except Exception as e: logging.warning(f"   📅 '{k}': year failed ({type(e).__name__}: {e})")
+    for k, (mate_, y_, sure_, no_) in stay960.items():  # F960 review: the steps of the edition that was right do not undo the pair either ('Johannes Cabal the Necromancer': Hardcover and Open Library 2008 at the e-book)
+        if k not in plan and (new.get(mate_) or {}).get('y') == y_: new[k] = {**(new.get(k) or {'y': y_, 'bad': '', **({} if sure_ else {'adv': 1})}), 'also': no_}
     if new != kept and not dry and not A.DRY_RUN: A.rw_json(path, new)
     A.YEAR_PAIR877.clear(); A.YEAR_PAIR877.update(new)
 
@@ -6544,6 +6699,23 @@ def shown_cover857(media):
     return bool(p_ and x_) and (x_.group(1).lower() in ('jpg', 'jpeg', 'png', 'webp'))
 
 
+def cover_list_sig954(key, it):
+    """What the search went by: the entry, the Hardcover book, the audiobook in the same folder (its artwork is a source) and the size of the item (a replaced file)."""
+    ent, tw = (_COVERLIST763['d'] or {}).get(key), _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))
+    return f"{json.dumps(ent, sort_keys=True, ensure_ascii=False)}|{(A.HC_CACHE.get(key) or {}).get('id')}|{tw[1].get('id') if tw else ''}|{it.get('size') or ''}"
+
+
+def cover_list_due954(s_, key, it):
+    """F954 (2026-12-23: 24 books on the list of bad covers cost every run 60 s - the whole EPUB, Apple Books every 3.5 s, the Kindle and Hardcover pictures - and
+    nothing was found): a listed cover searched in vain is due again after 1, 7, 30, then every 90 days; at once when its entry, its Hardcover book, its file or its audiobook changes."""
+    if key not in (_COVERLIST763['d'] or {}): return False
+    cl = (s_ or {}).get('cl') or [0, 0, '']
+    return cl[2] != cover_list_sig954(key, it) or time.time() - cl[0] >= CL_DAYS954[min(max(cl[1], 1), len(CL_DAYS954)) - 1] * 86400
+
+
+CL_DAYS954 = (1, 7, 30, 90)
+
+
 def cover_check763(lid, it, dry, st, new=False):
     """F763 for one e-book (see above). -> True when a cover was set, None when nothing was to do."""
     iid = it['id']; key = f"{lid}_{iid}"
@@ -6578,6 +6750,9 @@ def cover_check763(lid, it, dry, st, new=False):
         if not dry: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()), 1, 'artwork']
         return put(pt, 'the audiobook artwork as a portrait')
     review758(key, 'cover', f"cover {ent['code']}: {ent.get('why')}; no better one found (file, Apple Books, Hardcover, audiobook)", title)
+    if not dry and not _HCF760['failed'] and not _APPLE750['stopped']:  # F954: all sources answered
+        s_ = _CVSTATE765.setdefault(iid, {}); sig_ = cover_list_sig954(key, it); cl = s_.get('cl') or [0, 0, '']
+        s_['cl'] = [int(time.time()), cl[1] + 1 if cl[2] == sig_ else 1, sig_]
     return False
 
 

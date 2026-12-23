@@ -11,7 +11,7 @@ recorder.install()  # record / replay of outside HTTP traffic (tests); a no-op w
 import net_guard
 net_guard.install(os.getenv('ABS_URL', ''))  # network outages: wait for the host instead of 'not found' + strike (user 2026-11-24)
 import source_health as SH
-from abs_series import name_key, plain_key, append_jsonl  # F97 / F99: one person key for every name comparison (abs_series imports nothing from here)
+from abs_series import _text_cache950, name_key, plain_key, append_jsonl  # F97 / F99: one person key for every name comparison (abs_series imports nothing from here)
 from abs_series import AUTHOR_NO_NAME as AUTHOR_NO_NAME645  # F645: placeholder author keys (N.N., Unknown)
 import missing_series as MS
 import year_source as YS  # F690: first-publication year (Wikidata / Open Library), optional sources
@@ -606,11 +606,41 @@ def gr_impersonated_get(url, params, accept_language):
         return _GR_CURL.get(url, params=params, headers={'Accept-Language': accept_language}, timeout=20)
 
 HEADERS_ABS = {"Authorization": f"Bearer {API_TOKEN}", "Content-Type": "application/json"}
+LIST_KEEP951 = 45  # seconds
+_LISTS951, _LISTS951_LOCK = {'n': 0}, threading.Lock()
+RE_LIST951, RE_ITEM951 = re.compile(r'/api/libraries/[^/?]+/items$'), re.compile(r'/api/items/[^/?]+$')
+
+def lists_forget951():
+    """The next library listing comes from ABS again."""
+    # (readers hold the lock too: between clear() and the new 'n' a parallel reader had a KeyError)
+    with _LISTS951_LOCK: n = _LISTS951['n'] + 1; _LISTS951.clear(); _LISTS951['n'] = n
+
 class TimeoutSession(requests.Session):
-    """requests.Session that applies a default timeout to every request."""
-    def request(self, *args, **kwargs):
+    """requests.Session that applies a default timeout to every request. F951: a whole library listing is answered from memory while this process wrote nothing to
+    ABS since it was loaded and it is at most LIST_KEEP951 seconds old - the e-book passes loaded all four libraries 25 times a run (2 - 3 s each time). Every
+    caller still parses its own copy; every write reads the book itself first."""
+    def request(self, method, url, *args, **kwargs):
         kwargs.setdefault('timeout', ABS_TIMEOUT)
-        return super().request(*args, **kwargs)
+        if str(method).upper() != 'GET':
+            if str(url).endswith('/api/items/batch/get'): return super().request(method, url, *args, **kwargs)  # a read
+            lists_forget951()
+            try: return super().request(method, url, *args, **kwargs)
+            finally: lists_forget951()  # a listing another thread loaded meanwhile may be from before the write
+        p = kwargs.get('params') or {}
+        if args or not RE_LIST951.search(str(url)) or not isinstance(p, dict) or set(p) - {'limit'} or p.get('limit'):
+            r = super().request(method, url, *args, **kwargs)
+            if getattr(r, 'status_code', 200) == 404 and RE_ITEM951.search(str(url)): lists_forget951()  # a book of the listing is gone (the chain replaced it): the next pass knows
+            return r
+        with _LISTS951_LOCK: n, hit = _LISTS951['n'], _LISTS951.get(url)
+        if hit and hit[0] == n and time.monotonic() - hit[1] < LIST_KEEP951: return hit[2]
+        t = time.monotonic(); r = super().request(method, url, *args, **kwargs)
+        c = getattr(r, 'content', None) or b''
+        if r.status_code == 200 and c.rstrip()[-1:] == b'}' and not re.search(rb'"results"\s*:\s*\[\s*\]', c[:300]):  # an empty or cut answer is asked again by the next pass
+            with _LISTS951_LOCK:
+                if _LISTS951['n'] == n: _LISTS951[url] = (n, t, r)
+        return r
+
+    def lists_forget(self): lists_forget951()
 
 abs_session = TimeoutSession()
 abs_session.headers.update(HEADERS_ABS)
@@ -2102,6 +2132,7 @@ SERIES_ALIASES, SERIES_INDEX = {}, {}  # Loaded in main()
 CO_AUTHORS889 = {}  # F889: {library_item: {'a': the co-authors added, 't': the title then}}
 NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the number it replaced}}
 import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN against the stored answers
+import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
 CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
 YEAR_PAIR877 = {}  # F877: {library_item: {'y': year, 'bad': the year it replaced}}
 SAME_TITLE867, SIDE_CREDIT868 = {}, {}  # F867 / F868: {library_item: ...}, filled by the last run's passes (ebook_meta)
@@ -2887,7 +2918,7 @@ def same_recording_loose(abs_dur, abs_narrators, aud, share=0.02):
     """F445 (shadow test 2026-12-03, 13 books: At All Costs 11 min, The Skies of Pern 16 min, Throne of Glass 15 min on 15-30 h): the
     recording details (narrators, publisher, year, abridged) need the SAME recording - EDITION_FILL_MIN (10 min) called a confirmed long
     recording 'another one'. Also the same: runtime within share (2 %) AND a shared real narrator (no Full Cast / Various)."""
-    if not (abs_dur and aud and aud.get('runtime_sec')) or abs(abs_dur - aud['runtime_sec']) > share * aud['runtime_sec']: return False
+    if isinstance(abs_narrators, SN.Heard) or not (abs_dur and aud and aud.get('runtime_sec')) or abs(abs_dur - aud['runtime_sec']) > share * aud['runtime_sec']: return False
     n = lambda xs: {k for x in (xs or []) if x and (k := name_key(x)) and k not in NARR_PLACEHOLDERS}
     return bool(n(abs_narrators) & n(aud.get('narrators_raw')))
 
@@ -2895,7 +2926,7 @@ def same_recording_loose(abs_dur, abs_narrators, aud, share=0.02):
 def same_recording(abs_dur, abs_narrators, aud):
     """Same recording: runtime within 2 min AND a shared narrator. Then a differing volume NUMBER is a numbering scheme difference
     ('Book 8' in ABS vs 'Book 7' on Audible), not a wrong ASIN."""
-    if not (abs_dur and aud and aud.get('runtime_sec') and abs(abs_dur - aud['runtime_sec']) <= 120): return False
+    if isinstance(abs_narrators, SN.Heard) or not (abs_dur and aud and aud.get('runtime_sec') and abs(abs_dur - aud['runtime_sec']) <= 120): return False  # F957
     # code loop 2026-11-30 (F96): a name in another script ('花澤香菜', 'Иван') gives an EMPTY key - two different such narrators matched
     n = lambda xs: {k for x in (xs or []) if x and (k := name_key(x))}
     if n(abs_narrators) and n(abs_narrators) <= {'fullcast', 'variousnarrators', 'various', 'multiplenarrators', 'variousreaders'} \
@@ -3006,8 +3037,8 @@ def verified_recording(abs_dur, abs_narrators, abs_authors, aud):
     (or the author field holding Audible's narrator: 'Of Empires and Dust' had the narrator as author)."""
     if same_recording(abs_dur, abs_narrators, aud): return True
     if not (abs_dur and aud and aud.get('runtime_sec') and abs(abs_dur - aud['runtime_sec']) <= 120): return False
-    if any(n for n in (abs_narrators or [])): return False
     n = lambda xs: {_k_ for x in (xs or []) if x and (_k_ := name_key(x))}
+    if any(n for n in (abs_narrators or [])) and not (isinstance(abs_narrators, SN.Heard) and n(abs_narrators) & n(aud.get('narrators_raw'))): return False  # F957: a heard name only vetoes
     return bool(abs_authors and (match_author(abs_authors, ', '.join(aud.get('authors_raw') or [])) or n(abs_authors) & n(aud.get('narrators_raw'))))
 
 def series_fix671(sers, title, subtitle):
@@ -3585,7 +3616,7 @@ def author_seed769(lib_ids, weight=1):
     out = Counter()
     try:
         for l_ in lib_ids:
-            for it_ in abs_session.get(f"{ABS_URL}/api/libraries/{l_}/items", params={'limit': 0, 'minified': 1}, timeout=300).json().get('results') or []:
+            for it_ in abs_session.get(f"{ABS_URL}/api/libraries/{l_}/items", params={'limit': 0}, timeout=300).json().get('results') or []:
                 for a_ in re.split(r',\s+', str(((it_.get('media') or {}).get('metadata') or {}).get('authorName') or '')):
                     if a_.strip(): out[a_.strip()] += weight
     except Exception as e:
@@ -3696,7 +3727,7 @@ def guard867(key, updates, old_meta, title=None, source=''):
     a second author. title: the caller's, for an old_meta without one ({'subtitle': ...}). -> updates without it."""
     from ebook_meta import fold
     up = dict(updates); e_ = SAME_TITLE867.get(key)
-    if 'publishedYear' in up and (y_ := YEAR_PAIR877.get(key)) and str(old_meta.get('publishedYear')) == y_['y'] and str(up['publishedYear']) == y_['bad'] \
+    if 'publishedYear' in up and (y_ := YEAR_PAIR877.get(key)) and str(old_meta.get('publishedYear')) == y_['y'] and str(up['publishedYear']) in (y_['bad'], *y_.get('also', ())) \
             and not (y_.get('adv') and source in ('year_wikidata', 'year_origin851')) \
             and not (y_.get('weak') and source in ('year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'book_year')): up.pop('publishedYear')  # F898 stands only as long as Wikidata does not know the book, F912's e-book year until a source names one
     if isinstance(e_, dict) and fold(old_meta.get('title') or title) == fold(e_.get('t')):
@@ -3756,6 +3787,9 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if not updates and tags is None: return True
     if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877', 'co_author889', 'side_credit868', 'main_fields924')) and (key in CO_AUTHORS889 or key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880 or key in MF.STATE or MF.NO_NUMBER and updates.get('series')):
         updates = guard867(key, updates, old_meta or {}, title, source)
+        if not updates and tags is None: return True
+    if key in SN.SET and 'narrators' in updates and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):  # F957: also for main_fields924
+        updates = SN.guard(sys.modules[__name__], key, updates, old_meta or {}, title, str(source))
         if not updates and tags is None: return True
     if isinstance(updates.get('genres'), list) and updates['genres'] and key and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):
         # a write that turns the entry into another book (F731 repair of swapped metadata): only the new title counts, not what stood there before
@@ -3970,8 +4004,8 @@ def wait_for_abs_scan(where, max_wait=900):
         busy = [t for t in tasks if 'scan' in str(t.get('action') or '').lower() and not t.get('isFinished')]
         if not busy: break
         if not said: logging.info(f"   ⏳ ABS is scanning a library - waiting before {where} (writes during a scan can be overwritten)"); said = True
-        time.sleep(10)
-    if said: logging.info(f"   ABS scan finished after {time.monotonic() - t0:.0f}s")
+        time.sleep(2 if time.monotonic() - t0 < 60 else 10)  # F956: a scan after an import takes 5 - 20 s
+    if said: lists_forget951(); logging.info(f"   ABS scan finished after {time.monotonic() - t0:.0f}s")
 
 _SCAN_GATE = {'t': 0.0}
 _SCAN_GATE_LOCK = threading.Lock()
@@ -4102,6 +4136,7 @@ def refresh_own_fingerprints():
     those seen at the START of that run, before our own writes. After the run, the books we wrote get the fingerprint of their new
     state (one listing per library), so only YOUR later changes count as manual updates."""
     if DRY_RUN or not OUR_WRITTEN: return
+    lists_forget951()  # the state after ABS's own rescan
     fp = rw_json(META_FP_FILE) or {}; n = 0
     keep_ = manual_unprocessed()  # F519: an unprocessed manual update keeps its old fingerprint (F187)
     for lib in LIBRARY_IDS:
@@ -7485,6 +7520,7 @@ def narr_keys(names):
 _FOLD_EXTRA = str.maketrans({'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'ß': 'ss', 'æ': 'ae', 'Æ': 'Ae', 'œ': 'oe', 'Œ': 'Oe', 'đ': 'd', 'Đ': 'D', 'þ': 'th', 'Þ': 'Th'})  # F208 (parallel review round 2): 'Jo Nesbo' != 'Jo Nesbø' before
 
 
+@_text_cache950
 def fold_accents(s):
     """'Kurmaić' -> 'Kurmaic' so that spelling without diacritics still matches (F668: an escaped byte '\\xed' decoded first)."""
     return "".join(c for c in unicodedata.normalize("NFKD", __import__('abs_series').unesc668(s).translate(_FOLD_EXTRA)) if not unicodedata.combining(c))
@@ -8710,7 +8746,7 @@ def _revalidate_entry698(x, it, rd_, now_):
             return None
         rt_, _c = _aud_lengths698(x.get('key'), md['asin'])
         an_ = [a_.strip() for a_ in str(((cmp_.get('Sprecher') or ['', '']) + [''])[1] or '').split(',') if a_.strip()]
-        if rt_ and dur and same_recording(dur, _listing_names698(md, 'narrators', 'narratorName'), {'runtime_sec': rt_, 'narrators_raw': an_}) \
+        if rt_ and dur and x.get('key') not in SN.SET and same_recording(dur, _listing_names698(md, 'narrators', 'narratorName'), {'runtime_sec': rt_, 'narrators_raw': an_}) \
                 and (not credits_ or people(cl_) <= {name_key(c_) for c_ in credits_ if name_key(c_)}):
             return 'resolved', f"Audible's authors of the verified recording written ({', '.join(cl_)}; F698)", ('authors', list(cl_), cur_)
     return None
@@ -10286,6 +10322,7 @@ HC_WRONG849 = {}  # HC_WRONG849_FILE
 SIB849 = {}  # (library, series name lower) -> [{'key', 'num', 'title', 'lang'}] of all libraries (ebook_meta.run_task); before that SERIES_BOOKS
 
 
+@_text_cache950
 def fold849(t):
     t = re.sub(r'[\W_]+', ' ', fold_accents(html_lib.unescape(str(t or ''))).lower().replace('&', ' and ').replace("'", '').replace('’', '')).strip()
     return re.sub(r'^(?:the|an?|der|die|das) (?=\w)', '', t).replace(' ', '')
@@ -12892,7 +12929,14 @@ RE_SERNUM724 = re.compile(r"(?i)^(?:the\s+)?[^\W\d_][\w'’&.-]*(?:\s+[^\W\d_][\
 RE_STUDY811 = re.compile(r"(?i:\bkaplan\b|score[- ]raising|study guide|student edition|school edition|classroom edition|enriched classics|vocabulary builder)|\b(?:SAT|GRE|GMAT|TOEFL)\b")
 
 
-def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
+def hc_sub_unbacked972(hs, meta, aud_data, folder=''):
+    """F972: Audible's text of the book is known and neither it nor the book's own text, genres, series or folder has a word of Hardcover's subtitle."""
+    MF_ = __import__('main_fields'); m_ = meta or {}
+    return bool(hs and isinstance(aud_data, dict) and aud_data.get('summary')) and not MF_.sub_backed(hs, aud_data['summary'], strip_rating_block(m_.get('description')), *(m_.get('genres') or []),
+        *(s_.get('name') for s_ in m_.get('series') or [] if isinstance(s_, dict)), MF_.folder_tail(__import__('ebook_meta'), folder))
+
+
+def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None, folder=''):
     """F697 (user 2026-12-15, Pines: Audible's 'Wayward Pines: 1' was refused as a series label, then Hardcover's 'Wayward Pines: 2' was
     filled): Hardcover's subtitle for a new book passes the same new-book subtitle check as Audible's (series label, shop / ad / edition /
     publisher line; the book's series + Audible's series of the product) - a line that check drops or cuts is not taken (None)."""
@@ -12920,6 +12964,9 @@ def hc_sub_ok697(hs, meta, aud_data, lang, title, authors=None):
     md_ = (aud_data or {}).get('meta_raw') or {} if isinstance(aud_data, dict) else {}
     if __import__('abs_series').franchise_label_sub708(hs, list((meta or {}).get('series') or []) + [s_ for s_ in (md_.get('series') or []) if isinstance(s_, dict)]):
         logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: the book's franchise line label (F708)")
+        return None
+    if hc_sub_unbacked972(hs, meta, aud_data, folder):
+        logging.info(f"        ⏭️ Hardcover's subtitle '{hs}' not taken: nothing in the book's text speaks for it (F972)")
         return None
     pub_ = (md_.get('publisher') or {}).get('name') if isinstance(md_.get('publisher'), dict) else md_.get('publisher')
     nb_ = new_book_subtitle(hs,(meta or {}).get('series') or [], md_.get('series'), lang, title,
@@ -14041,10 +14088,11 @@ def missing_in_series_task():
         by_key.setdefault(_k(t), set()).update(asins)
         # F692: the library names a franchise sub-series '<Franchise>: <Sub-series>' (Audible: 'Star Wars: The Thrawn Trilogy - Legends')
         if (c692_ := __import__('abs_series').franchise_series692(t)) and c692_[0] == 'sub': by_key.setdefault(_k(c692_[2]), set()).update(asins)
+    clean950_ = {}  # F950: asked for every series against every name
     def asins818(lib, name):
         # F818 review: a renamed series keeps the Audible list it had ('Jack Ryan' = the list of 'A Jack Ryan Novel (chronological order)') - by its
         # new name it had none (Ranger's Apprentice, Last Kingdom, Hornblower left the report) or the list of another reading order
-        clean_ = __import__('ebook_meta').clean_series818
+        clean_ = lambda n_: clean950_.get(n_) or clean950_.setdefault(n_, __import__('ebook_meta').clean_series818(n_))
         old_ = [o for o, t in (SERIES_ALIASES.get(lib) or {}).items() if t == name and _k(o) != _k(name) and str(clean_(o)).lower() == name.lower() and by_key.get(_k(o))]
         if not old_ and not by_key.get(_k(name)):  # F821: without the alias table (Shelfhound runs this task in its own folder) by the clean name
             old_ = [t for t in SERIES_ASINS if _k(t) != _k(name) and str(clean_(t)).lower() == name.lower() and by_key.get(_k(t))]
@@ -14546,7 +14594,7 @@ def process_queue(work_queue, history, failed, recheck):
                     with IO_LOCK: NEW_PENDING.add(key)
                 from abs_series import expand_locks
                 tags = expand_locks(item_tags(item_data))
-                meta = item_data['media']['metadata']
+                meta = item_data['media']['metadata']; SN.mark(sys.modules[__name__], key, meta)  # F957
                 sub_start669_ = str(meta.get('subtitle') or '')  # F669b: the subtitle at the start of this book's run (meta is updated in place)
                 title = meta.get('title')
                 # also for lock_cover / lock_all (spin-up chat 2026-11-19): the image stays byte for byte the same, only where ABS keeps it changes
@@ -18125,7 +18173,7 @@ def process_queue(work_queue, history, failed, recheck):
                     if (nb_sub_ or dup665_) and not lbl722_ and not str(meta.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & set(tags)) and not file_tag_subtitle(item_data) \
                             and (hs_ := hc_sub_ok697(hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                                  or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang),  # F697
-                                               meta, aud_data, meta.get('language') or lang, meta.get('title') or title, authors)) \
+                                               meta, aud_data, meta.get('language') or lang, meta.get('title') or title, authors, item_data.get('path'))) \
                             and not sub_repeats667(hs_, meta.get('title') or title) \
                             and normalize_title_text(hs_) != normalize_title_text(locals().get('sub_start669_') or '') \
                             and not sub_dropped672(key, hs_, locals().get('sub_start669_') or '') \
@@ -18185,6 +18233,7 @@ def process_queue(work_queue, history, failed, recheck):
                         logging.info(f"        🧹 Subtitle: '{sub666_pending_}' -> '{hs680_}' (edition note cut; Hardcover has the rest){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = hs680_
                     elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title) and not RE_PART_HEAD704.match(hs669_) and not hc_sub_bad705(hs669_, authors) and not file_tag_subtitle(item_data) \
+                            and not hc_sub_unbacked972(hs669_, meta, aud_data, item_data.get('path')) and not sub_dropped672(key, hs669_) \
                             and abs_update(iid, key, title, {'subtitle': hs669_}, meta, 'hardcover_subtitle'):
                         # F669: the subtitle the fill would have written after the removal (one write instead of two)
                         logging.info(f"        📚 Subtitle: '{sub666_pending_}' -> '{hs669_}' (from Hardcover; not on Audible's verified edition){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
@@ -19006,6 +19055,7 @@ def main():
     LAST_WRITTEN.update(rw_json(LAST_WRITTEN_FILE) or {}); MANUAL_FIELDS.update(rw_json(MANUAL_FIELDS_FILE) or {})
     __import__('abs_series').set_typos909(spell_map790())  # F909
     FILLED_NARR.update(rw_json(FILLED_NARR_FILE) or [])
+    SN.load(sys.modules[__name__])  # F957
     IDENTITY_DESC.update(rw_json(IDENTITY_DESC_FILE) or [])
     SHARED_DESC.update(rw_json(SHARED_DESC_FILE) or [])
     IDENTITY_META.update(rw_json(IDENTITY_META_FILE) or [])
@@ -19173,6 +19223,11 @@ def main():
             wait_for_abs_scan('the main fields')
             MF.new_audio(sys.modules[__name__], ONLY_ITEMS)
         except Exception as e: logging.warning(f"Main fields of the new books failed ({type(e).__name__}: {e})")
+    if LIBRARY_IDS and not SERIES_ONLY and not stats['aborted_ratelimit']:  # F957: before the embed, too
+        try:
+            import sys as sys_
+            keep_own_writes(lambda: SN.run(sys_.modules[__name__], ONLY_ITEMS))
+        except Exception as e: logging.warning(f"Narrators from the recordings failed ({type(e).__name__}: {e})")
     if LIBRARY_IDS and not SERIES_ONLY and (FILL_COVERS or UPDATE_COVERS) and not stats['aborted_ratelimit']:  # F853: covers of the audiobooks without an Audible edition - before the embed (it takes the cover into the file)
         try:
             import ebook_meta, sys as sys_

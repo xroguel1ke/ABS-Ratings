@@ -42,6 +42,7 @@ KNOWN = {
     'EMBED_JOBS',  # 2026-12-06: run-wide 'subtitle cleared for the embed' marks, written under IO_LOCK, read at the run's end
     'PENDING_MANUAL', 'MANUAL_QUEUED', 'BOOK_DONE',  # F519: run-wide manual-update bookkeeping (IO_LOCK), pending_manual.json
     'LISTING690', 'DONE690',  # F690: run-wide listing facts for the library year pass / keys the per-book year step did (IO_LOCK)
+    '_LISTS951',  # F951: the library listings of this process (own lock _LISTS951_LOCK, forgotten at every write)
     'REVAL698', '_AUDCH698',  # F698: run-wide review re-check counts (queue build, one thread) / the chapter-list cache read once per process
 }
 

@@ -14,7 +14,7 @@ ABS-only maintenance task (no Audible/Goodreads requests):
 Called from abs_ratings.py at the end of a run (or alone with SERIES_ONLY=true).
 All writes go through ctx['abs_update'], so they are journaled and respect DRY_RUN.
 """
-import re, time, json, html, logging, difflib, os, unicodedata, functools
+import re, time, json, html, logging, difflib, os, unicodedata, functools, itertools
 from collections import defaultdict
 from datetime import datetime
 
@@ -1375,6 +1375,17 @@ def unesc668(s):
     return re.sub(r'\\x([0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})', dec_, s)
 
 
+def _text_cache950(f):
+    """F950: a pure function of ONE text answers a name it has seen from memory; every falsy value counts as '', long texts are not kept."""
+    g = functools.lru_cache(maxsize=65536)(f)
+    @functools.wraps(f)
+    def h(s):
+        s = str(s or '')
+        return g(s) if len(s) < 400 else f(s)
+    return h
+
+
+@_text_cache950
 def fold_accents(s):
     """'Kurmaić' -> 'Kurmaic' (F668: an escaped byte '\\xed' first decoded - both spellings of a name fold alike)"""
     return "".join(c for c in unicodedata.normalize("NFKD", unesc668(s).translate(_FOLD_EXTRA)) if not unicodedata.combining(c))
@@ -1474,6 +1485,7 @@ def plausible_same_person(a, b):
     if ta[-1] == tb[-1] or set(ta) == set(tb): return True
     return difflib.SequenceMatcher(None, ' '.join(ta), ' '.join(tb)).ratio() >= 0.85
 
+@_text_cache950
 def author_key(name):
     """'Chambers, Becky' / 'Becky Chambers' / 'J.M. Clarke' / 'JM Clarke' / 'Kurmaić' -> comparable key (accents ignored)."""
     n = fold_accents(name).lower().strip()
@@ -1536,29 +1548,49 @@ def name_relation(a, b):
     if not a.key or not b.key: return None
     if a.key == b.key: return 'exact'
     # Similar: only spelling differences, same number of words (no extra word = no sub-series)
-    if len(a.key.split()) == len(b.key.split()):
+    if _name950(a.key)[0] == _name950(b.key)[0]:
         # I16: the length bound first (same answers, no matcher for pairs that can never reach the ratio)
         la_, lb_ = len(a.key), len(b.key)
         if 2 * min(la_, lb_) / (la_ + lb_) < FUZZY_NAME_RATIO: return None
-        sm_ = difflib.SequenceMatcher(None, a.key, b.key)
-        if sm_.quick_ratio() >= FUZZY_NAME_RATIO and sm_.ratio() >= FUZZY_NAME_RATIO and not word_diff663(a.key, b.key): return 'similar'
+        if _quick950(a.key, b.key) >= FUZZY_NAME_RATIO and difflib.SequenceMatcher(None, a.key, b.key).ratio() >= FUZZY_NAME_RATIO and not word_diff663(a.key, b.key): return 'similar'
     return None
 
 
 LOOSE_NAME_RATIO = 0.8  # names this similar (or one inside the other) merge only with interleaving book numbers
 
 
+_BITS950, _NEXT950 = {}, itertools.count()  # (letter, how often it came before in the name) -> its bit
+
+
+@functools.lru_cache(maxsize=65536)
+def _name950(key):
+    """F950: (number of words, the words, the letters as bits) of a series key. The common bits of two names are the common letters SequenceMatcher.quick_ratio
+    counts - without a matcher for each of 650,000 pairs."""
+    n, b = defaultdict(int), 0
+    for c in key: b |= 1 << (_BITS950.get((c, n[c])) if (c, n[c]) in _BITS950 else _BITS950.setdefault((c, n[c]), next(_NEXT950))); n[c] += 1
+    w = key.split()
+    return len(w), frozenset(w), b
+
+
+def _quick950(a, b):
+    """= difflib.SequenceMatcher(None, a, b).quick_ratio()"""
+    return 2.0 * (_name950(a)[2] & _name950(b)[2]).bit_count() / (len(a) + len(b))
+
+
+@functools.lru_cache(maxsize=65536)
+def _web950(name): return bool(re.search(r'(?i)\(web(?: ?novel| version| serial)?\)\s*$', name))
+
+
 def loosely_similar(a, b):
     """'spelling' = names only loosely alike (ratio >= 0.8), 'contained' = all words of one inside the other (a sub-series like
     'Discworld: Witches' / 'Discworld' - normally never merged), None = not similar."""
     if not a.key or not b.key: return None
-    wa, wb = set(a.key.split()), set(b.key.split())
+    wa, wb = _name950(a.key)[1], _name950(b.key)[1]
     # improvement 2026-12-01 (I7): 218 000 pairs per series task - real_quick_ratio / quick_ratio are upper bounds of ratio(), so a pair
     # below the threshold there can never reach it: the same answers, the expensive ratio() only for the few close pairs (12 s of 36 s)
     la_, lb_ = len(a.key), len(b.key)
     if 2 * min(la_, lb_) / (la_ + lb_) >= LOOSE_NAME_RATIO:  # I16: = real_quick_ratio without building the matcher
-        sm = difflib.SequenceMatcher(None, a.key, b.key)
-        if sm.quick_ratio() >= LOOSE_NAME_RATIO and sm.ratio() >= LOOSE_NAME_RATIO and not word_diff663(a.key, b.key): return 'spelling'
+        if _quick950(a.key, b.key) >= LOOSE_NAME_RATIO and difflib.SequenceMatcher(None, a.key, b.key).ratio() >= LOOSE_NAME_RATIO and not word_diff663(a.key, b.key): return 'spelling'
     if (wa <= wb or wb <= wa) and max(len(w) for w in (wa & wb or {''})) >= 4: return 'contained'
     return None
 
@@ -1666,17 +1698,17 @@ def merge_check(group, cand, decisions=None):
     Your decisions from the web UI (merge / keep separate / undone) win over the rules."""
     target = group[0]
     rel = name_relation(target, cand)
-    dec = (decisions or {}).get(merge_id('series', getattr(cand, 'lib', ''), cand.name, target.name), {}).get('action')
+    dec = decisions.get(merge_id('series', getattr(cand, 'lib', ''), cand.name, target.name), {}).get('action') if decisions else None
     # F341 (parallel review round 9): your decisions against ANY series of the group - a decision names the target of its day, which can be a
     # member now (a bigger series appeared): 'The Foo' kept apart from 'Foo' was merged with it into 'Foo Saga'
     lib_ = getattr(cand, 'lib', '')
-    if dec in ('keep', 'undone') or any(kept_apart(decisions, 'series', lib_, cand.name, g.name) for g in group):
+    if decisions and (dec in ('keep', 'undone') or any(kept_apart(decisions, 'series', lib_, cand.name, g.name) for g in group)):
         return False, rel or 'manual', 'kept separate (your decision)'
     # F207 (parallel review round 2): a 'merge' decision saved the other way round (the bigger series swapped since) counts too
-    if dec == 'merge' or any((decisions or {}).get(merge_id('series', lib_, x, y), {}).get('action') == 'merge'
-                             for g in group for x, y in ((cand.name, g.name), (g.name, cand.name))):
+    if decisions and (dec == 'merge' or any((decisions or {}).get(merge_id('series', lib_, x, y), {}).get('action') == 'merge'
+                             for g in group for x, y in ((cand.name, g.name), (g.name, cand.name)))):
         return True, 'your decision', 'ok'
-    web_ = lambda s_: bool(re.search(r'(?i)\(web(?: ?novel| version| serial)?\)\s*$', str(s_.name or '')))
+    web_ = lambda s_: _web950(str(s_.name or ''))
     if any(web_(g) != web_(cand) for g in group): return False, None, 'the web version of the story is a series of its own'  # F861: 1-2, 5 and (Web) 3-4 would interleave
     loose = False
     if not rel:
@@ -1756,6 +1788,8 @@ def load_full_items(sess, url, items, workers=3):
 def collect_records(ctx):
     """Load every book of the configured libraries with full metadata (ABS only)."""
     sess, url = ctx['session'], ctx['abs_url']
+    # F951 review: never from a kept listing - a book deleted since then does not load below, and that stops the whole task
+    if callable(f_ := getattr(sess, 'lists_forget', None)): f_()
     records = []
     for lib in ctx['library_ids']:
         try:
@@ -1858,8 +1892,9 @@ def find_merges(records, decisions=None, preferred_names=None, aliases=None, kno
         groups = []  # list of [target, member, member ...]
         for ser in ordered:
             fits, related = [], []
+            dec950_ = decisions if any(str(ser.name) in str(k_) for k_ in decisions or ()) else None  # F950: every id looked up names this series - without one in the file nothing can be found
             for g in groups:
-                ok, rel, reason = merge_check(g, ser, decisions)
+                ok, rel, reason = merge_check(g, ser, dec950_)
                 if ok: fits.append((g, rel))
                 elif rel: related.append((g[0], reason))
             if len(fits) > 1 and any(r == 'your decision' for _, r in fits):  # your choice resolves ambiguity
@@ -3924,6 +3959,14 @@ AUDIBLE_COMMA_CATS664 = frozenset([
     'Words, Language & Grammar',])
 
 
+@functools.lru_cache(maxsize=1)
+def _known_genres950():
+    """The keys of all genre names of the tables (built for each of 47,000 calls before F950)."""
+    return frozenset(_GENRE_CANON) | set(_THEME_KEYS) | set(_GENRE_SYN_KEYS) | {genre_key(x) for x in UMBRELLA_NODES} \
+        | {genre_key(x) for pair_ in GENRE_CTX for x in pair_ if isinstance(x, str)} \
+        | {genre_key(x) for set_ in (MAIN_GENRES, FANTASY_SUBGENRES, SF_SUBGENRES, GENERIC_GENRES, BROAD_GENRES) for x in set_ if isinstance(x, str)}
+
+
 def glued_genres664(cur, ladders=None):
     """F664 (import check: 'Suspense, Family Life, Literature & Fiction' stayed beside the real genres Audible added - it is no Audible
     category name): a comma list in ONE genre entry that is no known genre name ('Adventurers, Explorers & Survival' is one) -> its parts
@@ -3931,9 +3974,8 @@ def glued_genres664(cur, ladders=None):
     book has other genres (normalize_genres' F499 rule, now also in the per-book rebuild - it kept the entry), else kept. Only a list with
     2+ known parts is glued: a name of the book's own ladders or one whose parts are no genres ('Revolutions, Uprisings & Rebellions',
     'Death, Grief & Loss') is Audible's."""
-    known_ = set(_GENRE_CANON) | set(_THEME_KEYS) | set(_GENRE_SYN_KEYS) | {genre_key(x) for x in UMBRELLA_NODES} \
-        | {genre_key(x) for pair_ in GENRE_CTX for x in pair_ if isinstance(x, str)} \
-        | {genre_key(x) for set_ in (MAIN_GENRES, FANTASY_SUBGENRES, SF_SUBGENRES, GENERIC_GENRES, BROAD_GENRES) for x in set_ if isinstance(x, str)}
+    if not any(isinstance(g, str) and ', ' in g for g in cur or []): return cur  # F950: nothing glued
+    known_ = _known_genres950()
     real_ = {genre_key(x) for x in AUDIBLE_COMMA_CATS664} | {genre_key(x) for l_ in ladders or [] for x in l_ or [] if isinstance(x, str)}
     out = []
     for g in cur or []:
@@ -4204,17 +4246,27 @@ def series_genre_fill(ctx, records):
         for x in r['series']:
             if x.get('name') and not RE_PUB_COLLECTION659.match(str(x['name'])):
                 by_series[(r['lib'], series_key(x['name']))].append(r); snames669[(id(r), series_key(x['name']))].add(_strict669(x['name']))
-    _auk669 = lambda r_: {author_key(a_) for a_ in r_.get('authors') or [] if isinstance(a_, str) and a_.strip()}
+    auk950_, old950_, big950_ = {}, {}, {}  # F950: asked 900,000 times - authors, dates and ladders do not change in here
+    def _auk669(r_):
+        if (v_ := auk950_.get(id(r_))) is None: v_ = auk950_[id(r_)] = {author_key(a_) for a_ in r_.get('authors') or [] if isinstance(a_, str) and a_.strip()}
+        return v_
+    def is_old950(r_):
+        try: return (time.time() - float(r_.get('added') or 0) / 1000) > float(ctx.get('new_book_days') or 30) * 86400
+        except (TypeError, ValueError): return True
     def sib_ok669(r_, o_, sk_):
         # gated (library check 2026-12-13: 1 existing book would lose a genre - The Awakened Kingdom 'Young Adult' from Paolini's
         # 'The Inheritance Cycle'): only books added within NEW_BOOK_DAYS - existing books keep the old fill until the user decides
         # (NEW_RULES_LIBRARY does not switch this one on)
-        try:
-            if (time.time() - float(r_.get('added') or 0) / 1000) > float(ctx.get('new_book_days') or 30) * 86400: return True
-        except (TypeError, ValueError): return True
+        if (old_ := old950_.get(id(r_))) is None: old_ = old950_[id(r_)] = is_old950(r_)
+        if old_: return True
         return bool(_auk669(r_) & _auk669(o_)) or bool(snames669.get((id(r_), sk_), set()) & snames669.get((id(o_), sk_), set()))
     changed, orig = 0, {id(r): list(r['genres']) if isinstance(r.get('genres'), list) else None for r in records}
     lads_all = ctx.get('genre_ladders') or {}
+    def named950(r_, big_):
+        """big_named of the book's ladders"""
+        k_ = (id(r_), big_)
+        if k_ not in big950_: big950_[k_] = big_named(lads_all[key_(r_)], big_)
+        return big950_[k_]
     # F667 (6): genres below a 'Language Learning' node of any ladder here (Slavic Languages, Hebrew, Danish ...) - never from the series
     _ll667 = ('Language Learning', 'Sprachen lernen', 'Fremdsprachen lernen')
     lang_keys667 = {genre_key(canonical_genre(str(n_).strip()) or str(n_).strip()) for v_ in (lads_all.values() if isinstance(lads_all, dict) else [])
@@ -4258,10 +4310,9 @@ def series_genre_fill(ctx, records):
                     if not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue
                     if key_(r) not in lads_all: continue  # 2026-11-17: Audible's ladders of this book unknown -> nothing removed (partial runs flipped books)
                     # only volumes Audible files under Fantasy or Science Fiction at all count (German Eragon: only the umbrella category)
-                    oth = [lads_all[key_(o)] for o in grp if o is not r and key_(o) in lads_all and sib_ok669(r, o, sk_)
-                           and (big_named(lads_all[key_(o)], 'fantasy') or big_named(lads_all[key_(o)], 'sciencefiction'))]
+                    oth = [o for o in grp if o is not r and key_(o) in lads_all and sib_ok669(r, o, sk_) and (named950(o, 'fantasy') or named950(o, 'sciencefiction'))]
                     lit_ = 'litrpg' in {genre_key(g) for g in r['genres'] if isinstance(g, str)}
-                    if len(oth) < 2 or sum(1 for l in oth if big_named(l, big)) / len(oth) > 1 / 3 or big_evidence(lads_all.get(key_(r)), big, lit_): continue
+                    if len(oth) < 2 or sum(1 for o in oth if named950(o, big)) / len(oth) > 1 / 3 or big_evidence(lads_all.get(key_(r)), big, lit_): continue
                     other_big = 'sciencefiction' if big == 'fantasy' else 'fantasy'
                     if other_big not in {genre_key(g) for g in r['genres'] if isinstance(g, str)} and big_named(lads_all.get(key_(r)), big):
                         # log check 2026-11-16: never the LAST of the two when Audible names it (Mitosis, Sword Art Online 9/10 had neither).
@@ -4384,6 +4435,7 @@ def series_genre_fill(ctx, records):
         r['genres'] = new_
         return True
 
+    reb950_ = {}  # F950: (book, its genres, its drops) -> what the rebuild makes of them; from the second round on nearly every book is as before
     for _round in range(5):  # 2) fill, 3) the book step's Audible rules on what changed - until nothing moves (all in ONE run)
         moved = False
         for r in records:
@@ -4394,10 +4446,14 @@ def series_genre_fill(ctx, records):
             # F176 (parallel review 2026-12-02): this loop rebuilt the genres of books with lock_genres / lock_all / lock_metadata too
             if o is None or k_ not in lads_all or (r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}): continue
             hc_ = (ctx.get('genre_hc') or {}).get(k_)
-            new_ = rebuild_genres(r['genres'], lads_all[k_], gmax, sdrops.get(k_), hc_)
-            if drops is not None:
-                dr_ = genres_from_audible(lads_all[k_], new_, hc_)[2]
-                if dr_: drops[k_] = sorted(set(drops.get(k_) or ()) | dr_)
+            sig_ = (id(r), tuple(r['genres']), frozenset(sdrops.get(k_) or ())) if all(isinstance(g, str) for g in r['genres']) else None
+            if sig_ and sig_ in reb950_: new_ = list(reb950_[sig_])  # its drops are noted already
+            else:
+                new_ = rebuild_genres(r['genres'], lads_all[k_], gmax, sdrops.get(k_), hc_)
+                if drops is not None:
+                    dr_ = genres_from_audible(lads_all[k_], new_, hc_)[2]
+                    if dr_: drops[k_] = sorted(set(drops.get(k_) or ()) | dr_)
+                if sig_: reb950_[sig_] = list(new_ or ())
             if new_ and new_ != r['genres']: r['genres'] = new_; moved = True  # F176: never an empty genre list
         if not moved: break
     # user 2026-11-30 (F87): 'Classics' only on books first published before 2000 - also for books without Audible ladders; remembered in
@@ -4415,6 +4471,9 @@ def series_genre_fill(ctx, records):
             r['genres'] = c681_  # F681
         if o is not None and r['genres'] != o and series_genre_bad674(o, r['genres'], lads_all.get(key_(r)) if isinstance(lads_all, dict) else None, r, ctx):
             r['genres'] = list(o); continue  # F674
+        if o is not None and r['genres'] != o and callable(ctx.get('genre_blocked')):
+            # F953: abs_update refuses these names (F756) - 'Undivided': +Difficult Discussions was reported in every run and never written
+            r['genres'] = [g for g in r['genres'] if g in o or not ctx['genre_blocked'](g, r.get('lib'))] or list(o)
         if o is not None and r['genres'] != o and r['genres'] and sorted(map(str, r['genres'])) != sorted(map(str, o)) and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'genres': r['genres']}, {'genres': o}, 'genre_series'):  # F362: not for the order alone
             changed += 1
             add_l, gone_l = [g for g in r['genres'] if g not in o], [g for g in o if g not in r['genres']]
@@ -4605,7 +4664,8 @@ def shared_descriptions(ctx, records):
         return bool(a) and len(t) >= 60 and t[:300] == a[:300]
     keys = sorted(f"{r['lib']}_{r['id']}" for lst in groups.values() if len({r.get('asin') for r in lst}) > 1 for r in lst if not own_(r))
     if ctx.get('shared_desc_file') and not ctx['dry_run']: _save(ctx['shared_desc_file'], keys)
-    if keys: logging.info(f"   📝 Descriptions shared by several books: {len(keys)} (each takes its own Audible summary in the next run)")
+    # (e-books have no Audible summary: the line promised it for the same 4 volumes of 'The Wandering Inn' in every run)
+    if keys: logging.info(f"   📝 Descriptions shared by several books: {len(keys)} ({'each takes its own Audible summary when it is checked next' if idx else 'e-books, the text stays'})")
     n_own = sum(1 for lst in groups.values() if len({r.get('asin') for r in lst}) > 1 for r in lst if own_(r))
     if n_own: logging.info(f"   ℹ️ {n_own} book(s) share a text that is Audible's own summary of their edition (Audible uses one text for several volumes): kept")
     return keys

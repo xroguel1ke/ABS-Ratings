@@ -2,7 +2,7 @@
 already prove. run() looks at the listing of all books in every run of the e-book task (quick mode: only the new books), asks nobody outside and writes only
 what stored evidence shows: Audible's record of this very recording (source_state.json), the folder, the other volumes. What it settled stands in
 main_fields924.json, and guard() keeps every source from turning it back - so audiobook, e-book and Audible never write against each other."""
-import collections, logging, os, re
+import collections, html, logging, os, re
 
 FILE = 'main_fields924.json'
 RE_ASIN = re.compile(r'B0[A-Z0-9]{8}')
@@ -189,6 +189,58 @@ def clean_title(title, sources, series, lang):
     return None
 
 
+_NO_WITNESS = frozenset("""about after against along among around because before behind being between book books beyond could every first from have into just last life like many more most much never novel only other over
+part roman some story stories such than that their them then there these they this those through true under volume what when where which while whose with within without world year years your eine einen einer eines nach oder ohne
+uber vom und unter wenn wird
+also been does each even here know made make must none onto some upon were well very both come goes take want ever story tale tales history novella thing things
+aber alle allem allen aller alles auch beim beide dann dass dein deine denen denn dich diese diesem diesen dieser dieses doch durch euch ganz gegen geschichte geschichten hatte haben ihre ihren ihrem ihrer immer jede jeder jedes
+kein keine leben mehr mein meine mich nicht noch nichts nur schon sein seine seinem seinen seiner sich sind uber viel viele waren warum welt werden wieder wird wurde zwei zwischen""".split())
+
+
+def sub_backed(sub, *texts):
+    """F972 (import 2026-12-23 'The Westing Game' with 'Stories of Faith and Doubt from Atlantic Canada', 'Third Girl' with 'Tercera Muchacha': Hardcover's record itself carries another book's
+    subtitle): a subtitle only Hardcover has needs one word of its own in the book's text, genres or series, or in the other edition's title. True = backed, or it has no word that could tell."""
+    from ebook_meta import fold
+    # the callers take the rating block off; links and tags are no text either, '&uuml;' is a letter
+    f = lambda t: [w[:5] for w in fold(re.sub(r'<[^>]+>|https?://\S+', ' ', html.unescape(str(t or '')))).split() if len(w) >= 4 and w not in _NO_WITNESS]
+    own = set(f(sub)); return not own or bool(own & {w for t in texts for w in f(t)})
+
+
+def folder_tail(E, path):
+    """The words of the book's own folder ('The Romanovs - The Final Chapter {Geoffrey Howard}'): named after the release, not by this tool."""
+    return (E.folder_key739(path) or ('',))[-1]
+
+
+def partners972(A, E, books, aud):
+    """F972: the two editions of one book. -> (keys(k, it, m), {key: texts of the e-books}, {key: subtitles of Hardcover their audiobook has lost}). Partners = the same folder, the same title
+    and author, or the same Hardcover book ('The Romanovs' / the e-book 'The Final Chapter' in a folder of its own)."""
+    def keys(k, it, m):
+        h = (A.HC_CACHE.get(k) or {}).get('id')
+        return [x for x in (E.folder_key739(it.get('path')), (E.core_title(m.get('title')), E.person_key871((E.author_list732(m.get('authorName')) or [''])[0])), h and ('hc', str(h))) if x]
+    texts, lost = {}, {}
+    for k, _, it, m, _ in books:
+        if k in aud:
+            j = A.journal_last(k, 'subtitle') or {}
+            x = j.get('new') if j.get('source') == 'hardcover_subtitle' else j.get('old') if j.get('source') == 'main_fields924' and not j.get('new') else ''
+            if x and not str(m.get('subtitle') or '').strip():
+                for q in keys(k, it, m): lost.setdefault(q, set()).add(E.fold(x))
+            continue
+        # its subtitle speaks only when it was not written by us (a copy of the audiobook's proves nothing); the title it had before ours, too
+        t = [m.get('title'), (A.journal_last(k, 'title') or {}).get('old'), folder_tail(E, it.get('path')), A.strip_rating_block(m.get('description')), *(m.get('genres') or []), '' if A.journal_last(k, 'subtitle') else m.get('subtitle')]
+        for q in keys(k, it, m): texts.setdefault(q, []).extend(t)
+    return keys, texts, lost
+
+
+def wrong_sub972(A, E, k, it, m, aud, keys, texts, lost):
+    """Hardcover's subtitle of another book: in the audiobook when nothing speaks for it (also when a scan has put the one we cleared back), in the e-book when it is the copy of one its
+    audiobook has lost. No description = nothing to judge by."""
+    sub = str(m.get('subtitle') or ''); j = A.journal_last(k, 'subtitle') or {}
+    if k not in aud: return j.get('source') in ('ebook_twin725', 'ebook_hc725', 'ebook_moved803') and j.get('new') == sub and any(E.fold(sub) in lost.get(q, ()) for q in keys(k, it, m))
+    if not (j.get('source') == 'hardcover_subtitle' and j.get('new') == sub or j.get('source') == 'main_fields924' and j.get('old') == sub and not j.get('new')): return False
+    d = A.strip_rating_block(m.get('description'))
+    return bool(d) and not sub_backed(sub, d, *(m.get('genres') or []), m.get('seriesName'), folder_tail(E, it.get('path')), *(t for q in keys(k, it, m) for t in texts.get(q, ())))
+
+
 def guard(A, key, up, old):
     """What run() settled for this book is not written back (guard867). -> updates"""
     from ebook_meta import fold, series_key732
@@ -235,6 +287,7 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     for _, _, _, m, ser in books:
         for n, _ in ser: held.setdefault(E.fold(n), set()).add(E.fold(m.get('title')))
     now = {k: E.fold(m.get('title')) for k, _, _, m, _ in books}
+    p972 = partners972(A, E, books, aud)  # F972
     new = {k: dict(e) for k, e in STATE.items() if k != 'no_number' and now.get(k, E.fold(e.get('t'))) == E.fold(e.get('t'))}  # a book that is not listed keeps its entry
     for e in new.values():
         if any(held.get(E.fold(n), set()) - {E.fold(e['t'])} for n in e.get('so', ())): e.pop('so')  # another volume has come: a real series
@@ -261,7 +314,9 @@ def run(A, E, ebooks, audio, dry, st, only=None):
             if (x := clean_title(t, [*cmp_[1:], hc.get('t'), re.sub(r'-', ' ', str(hc.get('slug') or ''))], [n for n, _ in ser], m.get('language'))) and not (E.fold(x) != E.fold(t) and editions[(l_, E.fold(x))] > 1): up['title'] = x; why.append('title as the sources have it')
             sub = str(m.get('subtitle') or '')
             if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t)) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub: up['subtitle'] = x; why.append('subtitle without label / repeat')
-            if up: put(A, E, Q, k, it, m, up, '; '.join(why), new, one.get(k), alone.get(k), dry, st)
+            if w972 := bool(sub) and 'subtitle' not in up and wrong_sub972(A, E, k, it, m, aud, *p972): up['subtitle'] = ''; why.append("Hardcover's subtitle of another book")
+            if up and put(A, E, Q, k, it, m, up, '; '.join(why), new, one.get(k), alone.get(k), dry, st) and w972 and k in aud:
+                for q in p972[0](k, it, m): p972[2].setdefault(q, set()).add(E.fold(sub))  # the e-books come behind the audiobooks: the copy goes in the same run
             g = next((u for u in link(k, m) if other_volume(u, t, ser, firsts)), ''); g_ = g and re.search(r'/show/(\d+)', g)[1]
             # once per page: when the search brings the same one back the pages' own check has let it pass - no search and no two writes in every run
             if g and (new.get(k) or {}).get('gr') != g_ and not held_(A, Q, k, it, 'description') and E.goodreads_step779(k, it, {}, {}, st, other=g.rsplit('/', 1)[-1]): new[k] = {**new.get(k, {}), 't': new.get(k, {}).get('t', t), 'gr': g_}
@@ -299,3 +354,4 @@ def put(A, E, Q, k, it, m, up, why, new, nar, so, dry, st):
         if 'series' in up and so: e['so'] = sorted({*e.get('so', []), so.lower()})
         if 'narrators' in up and nar: e['nar'] = {**e.get('nar', {}), **nar}
         if len(e) > 1: new[k] = e
+        return 'subtitle' in up
