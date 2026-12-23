@@ -301,6 +301,19 @@ def own_date1163(wd_cands, wy, oy, eds):
     return dy if n.get(dy, 0) >= 3 and n[dy] == max(n.values()) and not any(wy <= y < dy for y in n) else None
 
 
+def lone1211(hy, eds, ay=None):
+    """F1211 ('The Romanovs' 2016: Hardcover's editions 2012: 1, 2016: 13; Open Library repeats the 2012): one lone early edition is an advance entry when eight or more are of the most frequent later
+    year, none lies between and the recording came out in that very year. Measured on the stock 2026-12-23: 90 such books have a year at Wikidata, 88 times the later one, twice a short story's, never the
+    lone one's. Without the recording's witness the lone one was right 6 times of 203 ('The Lords of the North', 'Emperor Mage'), so then it stays; a first edition by the author himself with few
+    later ones ('Die Eherne Stadt' 2017: 1, 2020: 4) stays too. A book its author published first and a big publisher later has this very shape ('Spark of the Everflame' 2021: 1, 2023: 11): so decide() writes
+    neither year, the one that stands there stays. -> the later year or None"""
+    _, n = main840(eds)
+    if not n or (eds or {}).get('ln') or min(n) != hy or n[hy] != 1: return None
+    b = max(n, key=lambda y: n[y])
+    if b == hy or n[b] < 8 or sum(1 for v in n.values() if v == n[b]) > 1 or any(hy < y < b for y in n): return None
+    return b if b in {int(y) for y in (ay, *(eds.get('rec') or ())) if str(y or '').isdigit()} else None
+
+
 def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=None):
     """(year, source, why) by the F690 order, or (None, None, why) = the existing Hardcover / Audible logic decides, or (None, 'unclear840', why) =
     the sources contradict each other: the year that stands there stays (cur = that year).
@@ -334,6 +347,8 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=Non
             return hy, 'year_hc_ol', f"Hardcover and Open Library agree on {hy}, before Wikidata's {wy} ({wq})"
         return wy, 'year_wikidata', f"Wikidata {wq}: first publication {wy}"
     if agree:
+        if str(cur or '').strip() != str(hy) and (y1211 := lone1211(hy, eds, max_year)):
+            return None, 'unclear840', f"{main840(eds)[1][y1211]} of Hardcover's editions and the recording say {y1211}; {hy} is one lone entry (Open Library repeats it)"
         return hy, 'year_hc_ol', f"Hardcover's {hy} confirmed by Open Library"
     if hc_weak and 'edition / franchise label' in hc_weak and hy and oy and oy < hy <= hi and hy == m0 and min(main840(eds)[1]) == hy < max(main840(eds)[1]):
         # F1050 ('Dark Lord: Star Wars Legends', 11 editions of 2005, 2006, 2025; Open Library's 1998 is another book of this name): the label names a reprint, but the

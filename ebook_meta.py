@@ -9189,6 +9189,38 @@ def text_from942(cur, lang, ebook, sources, why='', taken=lambda t: False):
     return None, ''
 
 
+# F1210: a text that sells the production of the recording ('Harry Potter ... Full-Cast') belongs to this recording, whatever the volumes share
+RE_PRODUCTION1210 = re.compile(r'(?i)\bfull[- ]cast\b|\bdolby\b|\bsound design\b|\bstarring\b|\bperformed by\b|\bheadphones\b')
+RE_BUNDLE1210 = re.compile(r'(?i)\bincludes the (?:\w+[- ])?(?:novellas?|novels|stories|books)\b|\bpublished together\b|\bin one volume\b|\bomnibus\b|\bthree novels\b')
+
+
+def words1210(html): return re.findall(r'\w+', A._plain_text(html or '').lower())
+
+
+def common1210(a, b, run=6):
+    """The positions of the words of a that stand in b too, in runs of `run` words or more."""
+    return {i for m in __import__('difflib').SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks() if m.size >= run for i in range(m.a, m.a + m.size)}
+
+
+def series_text1210(cur, mates, cand, names=()):
+    """F1210 (2026-12-23; audiobooks 'Death's End', 'Shadows of Self', 'Of Kings and Killers', e-books 'A Hero's Choice', 'Crucible of Sundered Loyalties'): the publisher puts one text in front of (and
+    behind) the text of every volume. cand = the clean text of the other edition of this book, mates = the texts of other volumes that begin like cur, names = their titles. True when cand is better:
+    - it is what is left of cur without the shared part: 95 % of it stand in cur, and at most 10 % of cur stand neither in it nor in the other volume, or
+    - nearly half of cur (45 %) is the other volume's, and cand has at least 70 % as many words as the rest of cur. Only the same opening is not enough ('The Gryphon Chronicles': a quarter), nor is a
+      teaser of three lines ('The Queen of Attolia').
+    Never when cur sells the production of the recording, cand is a bundle's text or names another volume cur does not ('Legion': the e-book holds all three), or cand is a series text itself."""
+    a, c = words1210(cur), words1210(cand)
+    if not a or not c or RE_PRODUCTION1210.search(A._plain_text(cur)) or RE_BUNDLE1210.search(A._plain_text(cand)): return False
+    pc, pa = (' ' + ' '.join(x) + ' ' for x in (c, a))
+    if any((n := ' '.join(w for w in words1210(t) if w not in ('the', 'a', 'an'))) and len(n) >= 5 and f' {n} ' in pc and f' {n} ' not in pa for t in names): return False
+    with_, both = common1210(a, c, 4), common1210(c, a, 4)
+    for m in mates:
+        w = words1210(m); sh = common1210(a, w)
+        if len(sh) < 60 or len(common1210(c, w)) >= 0.45 * len(c): continue
+        if len(both) >= 0.95 * len(c) and len(a) - len(with_ | sh) <= 0.1 * len(a) or len(sh) >= 0.45 * len(a) and len(c) >= 0.7 * (len(a) - len(sh)): return True
+    return False
+
+
 def texts_memo940():
     """{book: fingerprint of everything its text was judged by} of the books texts_pass940 had nothing to do for (25 s -> a few seconds per run). Another code or month = all anew."""
     v_ = __import__('hashlib').sha1()
@@ -9222,6 +9254,11 @@ def texts_pass940(all_, state, dry=False, st=None, only=None, limit=400, memo=No
         if fk_ := folder_key739(i_.get('path')): tw_.setdefault((eb_(l_), fk_), []).append((key, i_))
         if (tk9_ := tkey(m_(i_)))[0]: tw_.setdefault((eb_(l_), tk9_), []).append((key, i_))
         note(key, l_, i_)
+    first_, md_, full0_ = {h: dict(v) for h, v in head_.items()}, {f"{l_}_{i_['id']}": m_(i_) for l_, i_ in all_}, dict(body)  # F1210: as the run found them - of two volumes with one text both are judged
+    nums_ = lambda k: {(re.sub(r'\s*\(web\)$', '', n_.lower()), str(q_)) for n_, q_ in A.split_series_name(md_[k].get('seriesName') or '', lib_series_names732(k.partition('_')[0])) if q_}
+    def mates1210(key, text):
+        t_ = norm(text); a_ = fold(str(md_[key].get('authorName') or '').split(',')[0])
+        return [q_ for q_, (_, t, _) in first_.get(t_[:260], {}).items() if q_ != key and other(md_[key].get('title') or '', t) and fold(str(md_[q_].get('authorName') or '').split(',')[0]) == a_ and not nums_(q_) & nums_(key)] if len(t_) >= 260 else []
     def vocab():
         if not voc_:
             c_ = __import__('collections').Counter(w for b in body.values() if '\ufffd' not in b for w in re.findall(r'\w*[^\W\d_a-zA-Z]\w*', b)); voc_.append({w for w, x in c_.items() if x >= 3})
@@ -9252,6 +9289,9 @@ def texts_pass940(all_, state, dry=False, st=None, only=None, limit=400, memo=No
                     # 'Taking listeners from the early eighteenth century to today' (The World as We Know It): the only word about a recording - the printed text says readers
                     r_ = A.RE_RATING_BLOCK.sub('', re.sub(r'\blisteners\b', 'readers', cur)) if e_ and not why and 'listeners' in cur and not A.fault942(cur, m.get('language')) else ''
                     new, w_ = (r_, 'audio') if r_ and audio_free755(r_) and not RE_SPOKEN942.search(A._plain_text(r_)) else text_from942(cur, m.get('language'), e_, src_, why, taken)
+                    if not new and not why and tk_ and (mt_ := [q_ for q_ in mates1210(key, cur) if eb_(q_.partition('_')[0]) == e_]) and not mates1210(key, body[tk_]):  # F1210
+                        s8_, _ = text_from942(cur, m.get('language'), e_, [A.desc_tidy940(body[tk_])], 'series', taken)
+                        if s8_ and series_text1210(cur, [full0_[q_] for q_ in mt_], s8_, [md_[q_].get('title') or '' for q_ in mt_]): new, w_ = s8_, 'series'
                     if not new and e_ and (a_ := RE_RIGHTS942P.sub('', A.RE_RATING_BLOCK.sub('', cur))) != cur and _letters755(a_) >= 150: new, w_ = a_, 'audio'  # '©2019 X (P)2019 Y' alone
                     if not new and e_ and (a_ := audio_sentences820(cur, m.get('language'))): new, w_ = a_, 'audio'
                     if not new and e_ and (a_ := note1165(cur)): new, w_ = a_, 'audio'
@@ -9271,6 +9311,9 @@ def texts_pass940(all_, state, dry=False, st=None, only=None, limit=400, memo=No
             nd_ = full_(new, em.get('description'))
             if letters_(nd_) == letters_(em.get('description')) or dry and not A.DRY_RUN or A.undone_before(key, 'description', nd_): continue
             if not A.abs_update(i_['id'], key, title, {'description': nd_}, em, 'desc_source942' if why else 'desc_tidy940'): continue
+            if (why == 'series' or not why and A.series_text1210(key, cur)) and not e_ and not A.DRY_RUN:  # tidied by a later rule it is still the e-book's text
+                f10_ = os.path.join(A.SCRIPT_DIR, 'series_text1210.json'); new_ = {**(A.rw_json(f10_, track=False) or {}), **A.SERIES_TEXT1210, key: A.text_mark1210(A.RE_RATING_BLOCK.sub('', nd_))}
+                A.SERIES_TEXT1210.update(new_); A.rw_json(f10_, new_)
             n += 1; m['description'] = nd_; head_.get(norm(cur)[:260], {}).pop(key, None); body[key] = A.RE_RATING_BLOCK.sub('', nd_); note(key, l_, i_)
             logging.info(f"   📝 '{title}': description " + (f"({why}) -> the text of the other edition / Hardcover" if why else 'tidied') + (' (DRY_RUN, not saved)' if A.DRY_RUN else ''))
         except Exception as e: logging.warning(f"   📝 '{m.get('title')}': description not checked ({type(e).__name__}: {e})")  # one unreadable item never stops the others

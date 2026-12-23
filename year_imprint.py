@@ -144,16 +144,38 @@ def answer(yr):
     return y, 'print' if y in U else 'both' if len(C) > 1 and max(C) in U else 'c' if s('c') else 'p'
 
 
+def editions1212(yr, cur, hc, c):
+    """F1212 ('Human Evolution: A Very Short Introduction' 2019 / 2021, really 2005: "First edition published 2005, Second edition published 2019", copyright 2019): the copyright line of a later edition
+    carries only its own year. The page names the older edition too and that one is Hardcover's year and its first edition -> (year, why) or None. The oldest 'edition' alone is no proof: quoted books and
+    history stand there as well ('Longitude' 1665, 'Under Heaven' 1965). An older year that stands here (cur) or at Hardcover stays: the page of a translation or a reprint names its own first edition."""
+    E, C = set(yr.get('e') or ()), set(yr.get('c') or ())
+    if yr.get('x') or any(yr.get(k) for k in 'foprt') or len(E) < 2 or not C: return None
+    y = min(E); return (y, 'the imprint: the first of its editions') if y < min(C) and C <= E and hc and c and y == min(hc) == min(c) and not any(v < y for v in cur) else None
+
+
+def stories1212(yr, cur, wd, ol, c, main=0):
+    """F1212 ('First Meetings', stories of 1977 - 2003: Hardcover dates 13 editions 1999, Wikidata and two editions say 2002): a book of several works. Wikidata's year is on the page and two editions
+    have it, the earlier one (that stands here or that most of Hardcover's editions have) is nowhere on the page. The proof are the stories: two of them, one of Wikidata's year, are younger than the
+    earlier year, so the book cannot be of that year. A novel with the rights of its song lines has 'x' too ('Lunapark' 2016, © 2013, 2017 of others): its page proves nothing. Not against an older
+    copyright of the author or an older year at Open Library. -> (year, why) or None"""
+    if not yr.get('x') or len(wd) != 1: return None
+    y = next(iter(wd)); page = {v for k in KINDS for v in yr.get(k) or ()}; S = set(yr.get('s') or ()); other = {v for v in (*cur, main) if v and v != y}; low = [v for v in other if v < y]
+    if not low or y not in S or len([v for v in S if max(low) < v <= y]) < 2 or min(S) >= min(low) or any(v < y for v in (*(yr.get('c') or ()), *ol)): return None
+    return (y, 'Wikidata and the imprint of the collection') if c[y] >= 2 and not other & page else None
+
+
 def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False):
     """The first publication when the imprint can choose between the years the sources name -> (year, why) or None. cur: the years of the editions here (0 = empty), wd / ol / hc: years Wikidata, Open Library
     and Hardcover state, ey: Hardcover's edition years, aud: Audible's release of the recording.
     A copyright line proves that the text was there, no more: the author may have published it himself years before the publisher's file ('Daemon' © 2009, really 2006), and a book of January carries the
     year before ('The Darkling Child' © 2014, 2015). So an older year needs less than a younger one, and one year apart needs a second witness."""
-    a = answer(yr)
-    if not a or omnibus: return None
-    y, grade = a; top = time.gmtime().tm_year; cur, wd, ol, hc = ({int(v) for v in q if v} for q in (cur, wd, ol, hc)); empty = not cur
+    if not yr or omnibus: return None
+    a = answer(yr); top = time.gmtime().tm_year; cur, wd, ol, hc = ({int(v) for v in q if v} for q in (cur, wd, ol, hc)); empty = not cur
     c = Counter(int(v) for v in ey or () if str(v).isdigit() and 1450 <= int(v) <= top); most = max(c.values(), default=0); best = [v for v in c if c[v] == most]
     main = best[0] if len(best) == 1 and most >= 3 and 2 * most >= sum(c.values()) else 0
+    if r := editions1212(yr, cur, hc, c) or stories1212(yr, cur, wd, ol, c, main): return r if not wd - {r[0]} and not (aud and r[0] > int(aud)) else None
+    if not a: return None
+    y, grade = a
     if y > top or aud and y > int(aud): return None   # a book is not younger than its recording
     back = lambda v: (v in wd) + (v in ol) + (v == main)
     if empty:

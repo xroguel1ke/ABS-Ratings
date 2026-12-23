@@ -2200,6 +2200,7 @@ import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN a
 import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
 CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
 YEAR_IMPRINT1107 = {}  # F1107: {library_item: {'y': year, 't': title, 'bad': the year it replaced, 'why'}} - decided with the imprint of the e-book
+SERIES_TEXT1210 = {}  # F1210: {library_item: fingerprint of the e-book's text the audiobook got in place of the publisher's series text}
 YEAR_PAIR877 = {}  # F877: {library_item: {'y': year, 'bad': the year it replaced}}
 SAME_TITLE867, SIDE_CREDIT868 = {}, {}  # F867 / F868: {library_item: ...}, filled by the last run's passes (ebook_meta)
 AUD_GENRES = set()  # genres mapped from Audible categories (all runs, AUD_GENRES_FILE)
@@ -12217,6 +12218,24 @@ def shop_text942(d):
 LONG940 = 20000  # no blurb (the longest of 9,977 has 13,576 characters): left alone, a broken text of this size would hold the run up
 
 
+# F1210 ('The Dark Forest': 'Read the award-winning, critically acclaimed, multi-million-copy-selling science-fiction phenomenon - now a Netflix Original Series from the creators of Game of Thrones.',
+# 'Sword Art Online': 'Read the novel that ignited the phenomenon!'): an opening sentence that is nothing but praise. It must begin with 'Read the' and every word of it is one of these; a sentence that names
+# the book, the author or the story ('Discover the gloriously inventive and funny fantasy novel ...', 'Now a major motion picture, Stephen King's ...') stays.
+_PRAISE1210 = r"(?:award[- ]winning|critically[- ]acclaimed|(?:multi-?)?(?:million|billion)[- ]copy(?:[- ](?:best)?selling)?|international(?:ly)?|(?:#1 )?new york times|global|(?:best|top)[- ]?selling|hit|original|epic)"
+_GENRE1210 = r'(?:science[- ]fiction|sci-?fi|fantasy|thriller|crime|horror|romance|light)'
+RE_LEAD1210 = re.compile(rf"(?i)read the (?:{_PRAISE1210},? (?:and )?)*(?:{_GENRE1210} )?(?:(?:novels?|books?|series|saga) that (?:ignited|inspired|started|launched) the (?:{_PRAISE1210} )*(?:phenomenon|sensation|movies?|films?|(?:tv |movie |netflix )?(?:series|sensation|show))"
+                         rf"|(?<!^read the )(?:phenomenon|sensation|bestseller))(?:,? ?[–—-]? ?now an? (?:(?:major|new|hit|original|netflix|hbo|amazon|tv|television|motion) )+(?:series|show|film|movie|picture)(?: from the creators of [\w' ]{{3,40}})?)?[.!]")
+
+
+def lead1210(d):
+    m = re.match(r'(?i)((?:\s|<(?:p|b|strong|i|em|br\s*/?)>)*)((?:[^<>.!?]|</?(?:i|em|b|strong)>){15,300}[.!])', d or '')
+    if not m or not RE_LEAD1210.fullmatch(re.sub(r'\s+', ' ', _plain_text(m[2])).strip()): return d
+    t = m[1] + ''.join(re.findall(r'<[^>]+>', m[2])) + d[m.end():]
+    while (n_ := re.sub(r'(?i)^((?:\s|<(?:p|b|strong|i|em)>)*)(?:<(p|b|strong|i|em)>\s*</\2>|<br\s*/?>)\s*', r'\1', t)) != t: t = n_
+    t = re.sub(r'(?i)^((?:<(?:p|b|strong|i|em)>)*)\s+', r'\1', t)
+    return t if len(_plain_text(t)) >= DESC_MIN_LEN else d
+
+
 def tidy940(d):
     """F940 - F943 for a description without the rating block (build_description: every write of a text goes through here)."""
     if not d or len(d) > LONG940: return d
@@ -12224,6 +12243,7 @@ def tidy940(d):
     for _ in range(3):  # what one step takes off can show the next ('... From the Hardcover edition. Review ...')
         if (n_ := shop_text942(marks940(t))) == t: break
         t = n_
+    t = lead1210(t)
     if re.search(r'(?i)</p>\s*</p>', t): t = close_p940(t)
     # F943 a lost character ('What Do You Care ...': 'Feynman\ufffds curiosity', 'Nobel Laureate \ufffd possessed'): only the two certain places
     if '\ufffd' in t: t = re.sub(r"(?<=[A-Za-z])\ufffd(?=(?:s|t|re|ve|ll|d|m)\b)", '’', re.sub(r'(?<=[\w.,!?] )\ufffd(?= \w)', '–', t))
@@ -12266,6 +12286,15 @@ def fault942(html, lang=None):
     if (p_ := shop_parts942(html)) and not any(k == 'blurb' and len(_plain_text(x)) >= 100 for k, _, x in p_) and any(k == 'press' for k, _, _ in p_): return 'press'
     if re.match(r'(?i)(?:please note that the following|about the authors?\b(?!:? the ))', t) or t.count('Delphi Classics') >= 2: return 'junk'
     return 'cut' if cut944(html) else ''
+
+
+def text_mark1210(html): return __import__('hashlib').sha1(_sum_norm(html).encode('utf-8', 'replace')).hexdigest()[:12]
+
+
+def series_text1210(key, own):
+    """F1210: the text that stands here is still the one the audiobook took from its e-book because Audible's is mostly the publisher's text for the whole series (texts_pass940): Audible's stays away.
+    Another text in ABS (yours, a new file) is judged as always."""
+    return bool(own and SERIES_TEXT1210.get(key) and SERIES_TEXT1210[key] == text_mark1210(own))
 
 
 def audible_broken944(summary, own, lang):
@@ -18876,6 +18905,8 @@ def process_queue(work_queue, history, failed, recheck):
                     if aud_good and audible_broken944((aud_data or {}).get('summary'), own_, b_lang):
                         # F944: Audible's own summary is cut / a page of trade reviews and the book has a whole text (its e-book's, texts_pass940): no flip back
                         aud_good = False; kept_f89_ = True; logging.info("        ℹ️ Description kept: Audible's summary is not a whole text")
+                    if summary and not ov.get('identity') and series_text1210(key, own_):
+                        aud_good = False; kept_f89_ = True; summary = None; logging.info("        ℹ️ Description kept: Audible's summary is mostly the text of the whole series, this one is the e-book's")
                     if aud_good and _sum_norm(own_) != _sum_norm(summary):  # text only: Audible's <p> vs ABS's <br> is no difference
                         # user 2026-11-16: Audible's text of the verified recording wins when it has a minimum length (lock_description keeps
                         # an own text); before, an existing long text was never replaced (274 books had texts of other editions / sources)
@@ -19443,6 +19474,7 @@ def main():
     NUMBER880.update(rw_json(os.path.join(SCRIPT_DIR, 'number880.json'), track=False) or {})
     CLEAN_TITLE879.update(rw_json(os.path.join(SCRIPT_DIR, 'clean_title879.json'), track=False) or {})
     MF.load(sys.modules[__name__])
+    SERIES_TEXT1210.update(rw_json(os.path.join(SCRIPT_DIR, 'series_text1210.json'), track=False) or {})
     YEAR_PAIR877.update(rw_json(os.path.join(SCRIPT_DIR, 'year_pair877.json'), track=False) or {})
     YEAR_IMPRINT1107.update(rw_json(os.path.join(SCRIPT_DIR, 'year_imprint1107.json'), track=False) or {})
     SAME_TITLE867.update(rw_json(os.path.join(SCRIPT_DIR, 'same_title867.json'), track=False) or {}); SIDE_CREDIT868.update(rw_json(os.path.join(SCRIPT_DIR, 'side_credit868.json'), track=False) or {})
