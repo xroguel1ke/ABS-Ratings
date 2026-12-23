@@ -7245,6 +7245,61 @@ def one_picture1061(pic, hits):
     return True
 
 
+# F1070 ('Red Rabbit' read by Scott Brick got the picture 'Read by Dennis Boutsikaris', 'Mostly Harmless' read by Douglas Adams Martin Freeman's, 'Orphans of the Sky'
+# Graham Halstead's): Apple had ONE entry, it named nobody, so it counted as ours. Audible names the reader of nearly every recording - it is asked first.
+READERS1070, KEEP1070, NEAR1070, WAIT1070 = 'audio_readers1070.json', 60 * 86400, 45, 3 * 86400  # its answers are kept for 60 days; days between two shops' dates of one recording; a book without a real cover waits so long for a silent Audible
+_HEARD1070 = {}  # 'host|title|author' -> {'t': epoch, 'p': [{'n' readers, 'a' authors, 'h' publisher, 'd' date, 'r' seconds}]}
+
+
+def recordings1070(b):
+    """Audible's recordings of this book in its language -> (answered, [as in _HEARD1070]). One request; a second one only when .com names no recording and .co.uk may."""
+    q = lambda t: str(t or '').replace('\u2019', "'").replace('\u2018', "'"); title = q(b['title']); out = []  # 'Jo\u2019s Boys' = 'Jo's Boys'
+    for host in AUDIO_HOSTS730.get(b['lang'], []):
+        k = f"{host}|{b['title']}|{b['authors'][0]}"; e = _HEARD1070.get(k)
+        if not isinstance(e, dict) or not isinstance(e.get('p'), list) or not all(isinstance(p, dict) and isinstance(p.get('n'), list) for p in e['p']) or not 0 <= time.time() - float(e.get('t') or 0) < KEEP1070:
+            if _DEAD853.get(host, 0) >= 2: return False, []
+            prods, code = audible_search1070(title, b['authors'][0], host, 50)  # 'Kidnapped' has 45: our reader may stand behind the first 20
+            if prods is None: _DEAD853[host] = 2 if code in (403, 429) else _DEAD853.get(host, 0) + (not 400 <= code < 500); return False, []  # 400 / 404: this question, not the shop
+            _DEAD853[host] = 0; prods = [{**p, 'title': q(p.get('title'))} for p in prods if isinstance(p, dict)]; names = lambda p, f: [str(x['name']) for x in p.get(f) or [] if isinstance(x, dict) and x.get('name')]
+            sure = {id(p) for p in catalog_books825(prods, title, b['authors'][0], b['lang'], b['sub'] or '', b['series'])}
+            # the title rule of Apple's entry counts too: what lets their picture in must let their reader in
+            hits = [p for p in prods if id(p) in sure or lang_of(p.get('language')) == b['lang'] and same_work853({**b, 'title': title}, p['title'], ', '.join(names(p, 'authors')))]
+            e = _HEARD1070[k] = {'t': int(time.time()), 'p': [{'n': names(p, 'narrators'), 'a': names(p, 'authors'), 'h': p.get('publisher_name'), 'd': p.get('release_date'), 'r': int(p.get('runtime_length_min') or 0) * 60} for p in hits]}
+        out = [p for p in e['p'] if A.narr_keys(p.get('n'))]
+        if out: break
+    return True, out
+
+
+def heard1070(b, xs):
+    """Apple's entries xs (one recording) name no reader: ours? -> (Audible answered, True ours / False another reader's / None it cannot be told).
+    Only our reader there, or nothing: ours - but not when no publisher fits and the dates are far apart ('Red Rabbit': two months). Other readers too: ours only when
+    publisher and date fit our recording better than theirs. Only others: ours when the entry is our publisher's and not theirs, or when the one other recording has our
+    length to 0.5 % and is this entry's: one reader under two names (Nadia May = Wanda McCaddon). Two readers of one text come that close in 2 - 3 % of the pairs."""
+    if not [n for n in b.get('narr') or [] if A.narr_keys([n]) and not A.names_no_person691([], [n], [b.get('pub')])]: return True, True  # we do not know our reader either
+    ok, recs = recordings1070(b)
+    if not ok: return False, None
+    text_ = {_house1061(a) for a in b['authors']}  # the author owns the text, not the recording
+    house = lambda p: frozenset() if _house1061(p) in text_ else frozenset(w for w in re.sub(r'^[\d ]*audio verlag\b', 'dav', _house1061(p)).split()  # 'Der Audio Verlag': nothing was left of it
+                                                                          if not w.isdigit() and w not in ('by', 'digital', *WORDS1061))
+    same = lambda x, y: bool(x and y) and (x <= y or y <= x)
+    labels = [house(re.sub(r'\b(?:19|20)\d\d\b', ' ', _label1061(x.get('copyright')))) for x in xs]
+    def day(d):
+        try: return time.mktime(time.strptime(str(d or '')[:10], '%Y-%m-%d')) / 86400
+        except (ValueError, OverflowError): return None
+    def apart(p): return min((abs(a - c) for x in xs if (a := day(x.get('releaseDate'))) is not None and (c := day(p.get('d'))) is not None), default=None)
+    near = lambda p: (d := apart(p)) is not None and d <= NEAR1070
+    fits = lambda ps: max((any(same(l, house(p.get('h'))) for l in labels) + near(p) for p in ps), default=0)
+    # another reader = no name in common, whatever the length (F882 compares names in every spelling the tool knows)
+    other = lambda p: A.foreign_recording882(1e6, b['narr'], {'narrators_raw': p['n'], 'authors_raw': p.get('a'), 'runtime_sec': 1, 'meta_raw': {'publisher': p.get('h')}}, b['authors'])
+    theirs = [p for p in recs if other(p)]; mine = [p for p in recs if not any(p is y for y in theirs)]
+    if not theirs: return True, None if mine and not fits(mine) and all(apart(p) is not None for p in mine) else True
+    if mine: return True, fits(mine) > fits(theirs)
+    pub = house(b.get('pub'))
+    if any(same(pub, l) for l in labels) and not any(same(pub, house(p.get('h'))) for p in theirs): return True, True
+    dur, one = float(b.get('dur') or 0), len({frozenset(A.narr_keys(p['n'])) for p in theirs}) == 1
+    return True, bool(one and dur and any(p.get('r') and abs(dur - p['r']) <= 0.005 * p['r'] and fits([p]) for p in theirs))
+
+
 def find_cover853(b, path, twins, bad=lambda d: False, bars=True):
     """-> (bytes or None, source, all sources answered). bad(data): not this picture (the present one, or not clearly better than it).
     bars: a small cover between two bars is taken when there is nothing else (never instead of a real cover)."""
@@ -7264,6 +7319,12 @@ def find_cover853(b, path, twins, bad=lambda d: False, bars=True):
             twice = [x for x in hits if whose(x) is None]
             if 1 < len(twice) <= 4 and whose(hits[0]) is None and one_picture1061(pic, twice): own = lambda x: whose(x) is not False  # one recording listed twice
             all_ok &= all(v[0] for v in got.values())
+            if by_ := [x for x in hits if own(x) is True and recording896(b, x) is None]:  # F1070: ours only because nothing speaks against it
+                ok_, ours = heard1070(b, by_)
+                if not ok_:
+                    b['mute'] = True
+                    if not (bars and b.get('waited')): return None, '', False  # not decided: the whole search again in the next run; after WAIT1070 it cannot be told (ours = None)
+                if ours is not True: was_ = own; own = lambda x: ours if any(x is y for y in by_) else was_(x)
         others = any(own(x) is not True for x in hits)
         for x in hits[:4]:
             other_ = own(x) is not True
@@ -7441,7 +7502,9 @@ def square_cover896(b, cur, no=()):
     for x in rest:
         ok_, d = pic(x); ok &= ok_
         if d and not any(d == y or same_picture763(d, y) for y in got): got.append(d)  # the same product is often listed twice
-    return (got[0] if ok and len(got) == 1 and good(got[0]) else None), ok
+    if not ok or len(got) != 1 or not good(got[0]): return None, ok
+    ok, ours = heard1070(b, rest)  # F1070
+    return (got[0] if ours is True else None), ok
 
 
 def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
@@ -7450,7 +7513,8 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
     A = mod
     if A.recorder.RECORD_DIR or A.recorder.REPLAY_DIR: return {}  # recordings know nothing of these requests
     if _img750(BLANK853) is None: logging.warning("   🖼️ Audiobook covers not checked: Pillow is missing"); return {}  # every cover would count as broken
-    _DEAD853.clear(); t0 = time.monotonic()
+    _DEAD853.clear(); t0 = time.monotonic(); heard_ = os.path.join(A.SCRIPT_DIR, READERS1070); kept_ = A.rw_json(heard_); _HEARD1070.clear()
+    _HEARD1070.update({k_: v_ for k_, v_ in (kept_ if isinstance(kept_, dict) else {}).items() if isinstance(v_, dict) and isinstance(v_.get('t'), (int, float)) and time.time() - v_['t'] < KEEP1070}); n_heard = dict(_HEARD1070)
     st, path_, list_ = {}, os.path.join(A.SCRIPT_DIR, STATE853), os.path.join(A.SCRIPT_DIR, COVER_CHECK763)
     state, listed, now = A.rw_json(path_) or {}, A.rw_json(list_) or {}, time.time()
     state = {k_: v_ for k_, v_ in state.items() if isinstance(v_, dict)} if isinstance(state, dict) else {}
@@ -7486,7 +7550,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
                 v_ = cover_verdict896(r.content) if r.status_code == 200 else 'broken'
                 if v_ not in ('broken', 'white bars', 'side bars'): state[iid] = {'a': tok, 'w': 2, 'ts': int(now), **no_}; continue
                 h = __import__('hashlib').md5(r.content).hexdigest()[:16]; same_ = v_ == 'broken' or s.get('h') == h
-                s = {'v': v_, 'ts': int(now), **{k_: s[k_] for k_ in ('t', 'n', 'q', 'm', 'cr') if same_ and k_ in s}}
+                s = {'v': v_, 'ts': int(now), **{k_: s[k_] for k_ in ('t', 'n', 'q', 'q0', 'm', 'cr') if same_ and k_ in s}}
                 # white bars: remembered with the picture (set by hand, undone, waiting for its next search) - else opened again in every run
                 if v_ in ('white bars', 'side bars'): s.update(a=tok, w=2, h=h, lm=r.headers.get('Last-Modified'))
             elif not s.get('v'): continue
@@ -7500,11 +7564,11 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             if s.get('h') != h or s.get('w') != 2 or s.get('v') == 'portrait' and not s.get('cp'):
                 o_, v_ = s, cover_verdict896(r.content) if h != 'none' else 'broken'
                 s = {'was': o_.get('h') if o_.get('h') != h else o_.get('was'), 'h': h, 'v': v_, 'lm': r.headers.get('Last-Modified'), **({'lh': o_['lh']} if o_.get('lh') else {})}
-                if o_.get('h') == h: s.update({k_: o_[k_] for k_ in ('m', 'cr', *(('t', 'n', 'q') if o_.get('v') == v_ else ())) if k_ in o_})
+                if o_.get('h') == h: s.update({k_: o_[k_] for k_ in ('m', 'cr', *(('t', 'n', 'q', 'q0') if o_.get('v') == v_ else ())) if k_ in o_})
             s.update(sig=sig_(it), ts=int(now), w=2, cp=1)
         s.pop('a', None) if not aud else None; s.update(no_)
         if key in listed and s.get('h'):  # the entry is about the picture of the first look: another one (yours, Audible's) is not judged by it
-            if 'lh' not in s: s.pop('t', None); s.pop('n', None); s.pop('q', None)  # F1032: a new entry is searched at once, not after the wait of the last search (q: nor as a repeat, F1047)
+            if 'lh' not in s: s.pop('t', None); s.pop('n', None); s.pop('q', None); s.pop('q0', None)  # F1032: a new entry is searched at once, not after the wait of the last search (q: nor as a repeat, F1047)
             if s.setdefault('lh', s['h']) != s['h']: unlist(key); s.pop('lh')
         else: s.pop('lh', None)
         state[iid] = s
@@ -7535,7 +7599,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         if has and not ent and (iid in writes[2] or 'lm' in s and by_hand853(it, s['lm'], writes[0], s.get('was'), s.get('h'))):
             s['m'] = 1; st['by hand'] = st.get('by hand', 0) + 1
             logging.info(f"   🖼️ '{m.get('title')}': cover {why}, but it was set by hand - it stays"); continue
-        b = {'title': str(m.get('title') or '').strip(), 'sub': m.get('subtitle'), 'authors': author_list732(m.get('authorName')), 'lang': lang_of(m.get('language')), 'narr': [n for n in re.split(r'\s*,\s*', str(m.get('narratorName') or '')) if n], 'pub': m.get('publisher'),
+        b = {'title': str(m.get('title') or '').strip(), 'sub': m.get('subtitle'), 'authors': author_list732(m.get('authorName')), 'lang': lang_of(m.get('language')), 'narr': [n for n in re.split(r'\s*,\s*', str(m.get('narratorName') or '')) if n], 'pub': m.get('publisher'), 'dur': md.get('duration'), 'waited': now - s.get('q0', now) >= WAIT1070,
              'aud': bool(m.get('asin') and str(A.COVER_STATE.get(iid) or '').split('@')[0] == m['asin']),
              'series': A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid))}
         if not b['title'] or not b['authors'] or not b['lang'] or has and A.BR.waits(A, key, COVER_SOURCE853, 'cover'): continue  # F922: no search for a cover that waits
@@ -7573,10 +7637,14 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             v_ = cover_verdict896(data); v_ = 'another reader' if src == OTHER1032 else v_ if v_ in ('portrait', 'tiny', 'side bars') else ''  # F1032: that one too
             no = [x for x in dict.fromkeys([*no, *([md5_1032(cur)] if ent and cur else [])]) if x != md5_1032(data)][-6:]
             state[iid] = {'h': __import__('hashlib').md5(data).hexdigest()[:16], 'v': v_, 'w': 2, 'ts': int(now), **({'no': no} if no else {}), **({'t': int(now), 'n': 1} if v_ else {}), **({'a': tok} if (s.get('v') in ('white bars', 'side bars') or v_ == 'another reader') and tok else {})}
-        elif not ok: s['q'] = int(now); st['no answer'] = st.get('no answer', 0) + 1  # again in the next run
+        elif not ok:  # again in the next run; q0: since when Audible has been silent for this book (F1070)
+            s['q'] = int(now); st['no answer'] = st.get('no answer', 0) + 1
+            if b.get('mute'): s.setdefault('q0', int(now))
+            else: s.pop('q0', None)
         else:
-            s.pop('q', None); s.update(t=int(now), n=int(s.get('n') or 0) + 1); none_.append(f"{b['title']} ({why})")
+            s.pop('q', None); s.pop('q0', None); s.update(t=int(now), n=int(s.get('n') or 0) + 1); none_.append(f"{b['title']} ({why})")
         if not dry: A.rw_json(path_, state)
+        if not dry and _HEARD1070 != n_heard: A.rw_json(heard_, _HEARD1070); n_heard = dict(_HEARD1070)
     if none_: st['not found'] = len(none_); logging.info(f"   🖼️ No better cover found, searched again later: {'; '.join(none_)}")
     if not dry:
         if not only:
@@ -8123,14 +8191,20 @@ def catalog_books825(prods, title, author, lang, subtitle='', series=()):
 def audible_books829(title, author, lang, host, subtitle='', series=()):
     """Audible's products of the SAME book (catalog_books825) -> (products, answered). answered False = no usable answer (network, 429, 5xx, no
     product list): asked again next run."""
+    prods, _ = audible_search1070(title, author, host)
+    return ([], False) if prods is None else (catalog_books825(prods, title, author, lang, subtitle, series), True)
+
+
+def audible_search1070(title, author, host, limit=20):
+    """Audible's catalogue search -> (products or None without a usable answer, HTTP code or 0)."""
     A.throttle('audible_api', host)
     try:
-        r = A.requests.get(f"https://{host}/1.0/catalog/products", params={'title': clean_search_title(title), 'author': author, 'num_results': 20, 'response_groups': A.AUDIBLE_API_GROUPS},
+        r = A.requests.get(f"https://{host}/1.0/catalog/products", params={'title': clean_search_title(title), 'author': author, 'num_results': limit, 'response_groups': A.AUDIBLE_API_GROUPS},
                            headers={'User-Agent': A.FIXED_USER_AGENT, 'Accept': 'application/json'}, timeout=20)
-        if r.status_code != 200: return [], False
+        if r.status_code != 200: return None, r.status_code
         prods = r.json().get('products')
-    except (A.requests.RequestException, ValueError, AttributeError): return [], False
-    return (catalog_books825(prods, title, author, lang, subtitle, series), True) if isinstance(prods, list) else ([], False)
+    except (A.requests.RequestException, ValueError, AttributeError): return None, 0
+    return (prods if isinstance(prods, list) else None), 200
 
 
 def audible_genres825(title, author, lang, host, domain, subtitle='', series=()):

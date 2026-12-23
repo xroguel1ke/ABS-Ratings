@@ -101,12 +101,14 @@ def world(monkeypatch, tmp_path):
         if 'itunes' in url:
             if 'apple' in W['silent']: raise requests.ConnectionError('down')
             return R(j={'results': W['apple'][params['entity']]})
+        if 'api.audible' in url: return R(j={'products': W['audible'].get(url.split('/')[2], [])}, code=503 if 'audible' in W['silent'] else 200)
         if 'search.json' in url: return R(j={'docs': W['ol']}, code=503 if 'ol' in W['silent'] else 200)
         return R(W['img'][url]) if url in W['img'] else R(code=404)
     monkeypatch.setattr(requests, 'get', get)
     E.A = A
     for n, v in (('abs_session', S()), ('SCRIPT_DIR', str(tmp_path)), ('CHANGES_FILE', str(tmp_path / 'changes.jsonl')), ('DRY_RUN', False), ('COVER_STATE', {}), ('COVER_STATE_FILE', str(tmp_path / 'cover_state.json')),
                  ('COVER_RETRY', {}), ('COVERS_SET', set()), ('LIB_SERIES_NAMES', {LIB: set(), EB: set()}), ('_UNDONE_VAL', {}), ('RUN_ID', 'r1')): monkeypatch.setattr(A, n, v)
+    W['audible'] = {}; monkeypatch.setattr(A, 'throttle', lambda *a: None); monkeypatch.setattr(E, '_HEARD1070', {})
     monkeypatch.setattr(A, '_undone_ids', lambda: W.get('undone', set()))
     monkeypatch.setattr(E, 'items', lambda l: W['items'] if l == LIB else W['ebooks'])
     monkeypatch.setattr(E, '_IMG853', {'live': 0, 'last': 0.0, 'stopped': None}); monkeypatch.setattr(E, 'APPLE_GAP', 0); monkeypatch.setattr(E, 'OL_GAP', 0); monkeypatch.setattr(E, '_APPLE853', {})
@@ -570,3 +572,135 @@ def test_f1061_guess_prefers_a_picture(world):
     shop('audiobook', 'Kidnapped', third_art(), desc=ENG + ' Read by Jim Weiss.', **KI)
     world['run'](); assert world['cov']['a1'] == real and world['state']()['a1']['v'] == 'another reader'
     for d in (8, 31, 91): world['age']('a1', d); world['run'](); assert not world['posts']
+
+
+# F1070: Apple has one recording and names no reader - Audible knows whose it is. The answers follow the real ones of 2026-12-23.
+def P(title, author, readers, pub, date, minutes, lang='english', **k):
+    return {'title': title, 'authors': [{'name': author}], 'narrators': [{'name': n} for n in readers], 'publisher_name': pub, 'release_date': date, 'runtime_length_min': minutes, 'language': lang, **k}
+
+
+def heard(monkeypatch, title, author, narr, entry, com=(), uk=(), pub=None, dur=36000, lang='english', authors=None):
+    """-> (answered, verdict, hosts asked). entry: (copyright, release date) of Apple's entry; com / uk None = no answer."""
+    asked, shops = [], {'api.audible.com': com, 'api.audible.co.uk': uk, 'api.audible.de': com}
+    def search(t, a, host, limit=20): asked.append(host[12:]); return (None, 503) if shops[host] is None else ([P(title, author, *x) if isinstance(x, tuple) else x for x in shops[host]], 200)
+    E.A = A; monkeypatch.setattr(E, 'audible_search1070', search); monkeypatch.setattr(E, '_HEARD1070', {}); monkeypatch.setattr(E, '_DEAD853', {})
+    b = {'title': title, 'sub': None, 'authors': authors or [author], 'series': [], 'lang': lang, 'narr': narr, 'pub': pub, 'dur': dur}
+    x = {'collectionName': title, 'artistName': author, 'copyright': entry[0], 'releaseDate': f'{entry[1]}T07:00:00Z'}
+    return (*E.heard1070(b, [x]), asked)
+
+
+@pytest.mark.parametrize('title, author, narr, pub, dur, entry, com, want', [
+    # another reader's picture was taken
+    ('Red Rabbit', 'Tom Clancy', 'Scott Brick', 'Random House Audio', 95322, (None, '2003-07-21'), [(['Scott Brick'], 'Random House Audio', '2003-09-25', 1580)], None),
+    ('Mostly Harmless', 'Douglas Adams', 'Douglas Adams', None, 20955, (None, '2006-10-03'), [(['Martin Freeman'], 'Random House Audio', '2006-10-03', 393)], False),
+    ('Orphans of the Sky', 'Robert A. Heinlein', 'Eric Michael Summerer', None, 16866, ('© 2017 by Blackstone Audio, Inc.', '2017-09-19'), [(['Graham Halstead'], 'Blackstone Publishing', '2017-09-19', 269)], False),
+    ('The Naked God', 'Peter F. Hamilton', 'Robbie McNab', None, 182169, ('© 2016 Tantor Media', '2016-07-26'), [(['John Lee'], 'Tantor Audio', '2016-07-21', 2917)], False),
+    # ours
+    ('Paladin of Souls', 'Lois McMaster Bujold', 'Kate Reading', 'Blackstone Audio, Inc.', 58659, ('© 2005 by Blackstone Audio, Inc.', '2005-06-26'), [(['Kate Reading'], 'Blackstone Audio, Inc.', '2005-03-25', 977)], True),
+    ('Jo\u2019s Boys', 'Louisa May Alcott', 'C. M. Hébert', 'Blackstone Publishing', 33449, ('© 1997 by Blackstone Audio, Inc.', '2006-01-01'),
+     [(['C. M. Hébert'], 'Blackstone Publishing', '2006-11-06', 557), P("Jo's Boys", 'Louisa May Alcott', ['Barbara Caruso'], 'Recorded Books', '2013-01-04', 600)], True),
+    ('The Boy in the Striped Pajamas', 'John Boyne', 'Michael Maloney', None, 16368, (None, '2006-09-26'), [(['Michael Maloney'], 'Listening Library', '2006-09-26', 297)], True),
+    ('Das Parfum', 'Patrick Süskind', 'Hans Korte', None, 33815, ('© 1994 Diogenes', '1994-01-01'), [(['Hans Korte'], 'Diogenes Verlag AG', '2007-10-01', 580, 'german')], True),
+    ('Taran Wanderer', 'Lloyd Alexander', 'James Langton', None, 23427, (None, '2004-11-23'), [(['James Langton'], 'Listening Library', '2004-12-26', 379)], True),
+    ('The Things They Carried', "Tim O'Brien", 'Bryan Cranston', 'Audible Studios', 28035, ('© 2013 Audible Studios', '2013-10-15'), [(['Bryan Cranston'], 'Audible Studios', '2013-10-15', 467)], True),
+    ('The Universe in a Nutshell', 'Stephen Hawking', 'Simon Prebble', 'Random House Audio', 12485, (None, '2001-11-06'), [(['Simon Prebble'], 'Random House Audio', '2001-11-09', 207)], True),
+    ('The Six Wives of Henry VIII', 'Alison Weir', 'Simon Prebble', 'Recorded Books', 80775, ('© 2002 Recorded Books', '2012-10-26'), [(['Simon Prebble'], 'Recorded Books', '2012-10-12', 1346)], True),
+    # the same reader under another name: the one other recording has our length and is this entry's
+    ('The Guns of August', 'Barbara W. Tuchman', 'Nadia May', None, 69256, ('© 2008 by Blackstone Publishing', '2008-10-01'), [(['Wanda McCaddon'], 'Blackstone Publishing', '2008-04-28', 1149)], True)])
+def test_f1070_the_books_of_the_trial(monkeypatch, title, author, narr, pub, dur, entry, com, want):
+    de = title == 'Das Parfum'
+    assert heard(monkeypatch, title, author, [narr], entry, com, None, pub, dur, 'german' if de else 'english') == (True, want, ['de' if de else 'com'])  # one request
+
+
+def test_f1070_whose_recording(monkeypatch):
+    E_ = ('© 2010 Tantor Media', '2010-05-04'); T = (['John Lee'], 'Tantor Audio', '2010-05-04', 600); O = (['Our Reader'], 'Naxos AudioBooks', '2015-02-01', 700)
+    f = lambda com=(), uk=(), entry=E_, narr=('Our Reader',), **k: heard(monkeypatch, 'Berlin', 'Antony Beevor', list(narr), entry, com, uk, **{'dur': 50000, **k})
+    assert f() == (True, True, ['com', 'co.uk'])                                                      # nothing found: as before
+    assert f([], [T]) == (True, False, ['com', 'co.uk']) and f([T], None) == (True, False, ['com'])
+    assert f(None, [T]) == (False, None, ['com']) and f([], None) == (False, None, ['com', 'co.uk'])  # no answer: not decided
+    assert f([T, O])[1] is False and f([T, O], entry=('© 2015 Naxos', '2015-02-03'))[1] is True      # publisher and date say whose it is
+    assert f([T, O], entry=(None, '2020-01-01'))[1] is False and f([T, O], entry=(None, '2015-02-20'))[1] is True
+    assert f([T, (['Our Reader'], 'Tantor Audio', '2010-05-01', 700)])[1] is False                    # fits both alike: a guess
+    assert f([(['Our Reader', 'Another One'], 'X', '2015-02-01', 700)], entry=(None, '2015-02-01'))[1] is True
+    # our publisher is known and the others are of other houses
+    assert f([T], entry=('© 2015 Naxos Audiobooks', '2015-02-01'), pub='Naxos AudioBooks')[1] is True and f([T], pub='Tantor Audio')[1] is False
+    assert f([T], entry=('© 2015 Antony Beevor', '2015-02-01'), pub='Antony Beevor')[1] is False
+    # a length alone, or one of several, proves no second name
+    assert f([T], dur=36100)[1] is True and f([T], dur=36300)[1] is False and f([T], dur=0)[1] is False and f([T], dur=36100, entry=(None, '2020-01-01'))[1] is False
+    assert f([T, (['Third One'], 'Naxos AudioBooks', '2001-01-01', 900)], dur=36100)[1] is False
+    # we know no reader: not asked. Another spelling is no other reader, a recording without a reader says nothing
+    for n in ([], ['Full Cast'], ['Unknown']): assert f([T], narr=n) == (True, True, [])
+    assert f([(['Our B. Reader'], 'Tantor Audio', '2010-05-04', 700)])[1] is True and f([([], 'Tantor Audio', '2010-05-04', 700)])[1:] == (True, ['com', 'co.uk'])
+    assert f([P('Berlin', 'Antony Beevor', ['John Lee'], 'Tantor Audio', '2010-05-04', 600, 'german'), P('Berlin', 'Someone Else', ['John Lee'], 'Tantor Audio', '2010-05-04', 600)])[1] is True
+
+
+BE = dict(author='Antony Beevor'); OUR = dict(narratorName='Our Reader')
+def lee(date='2010-05-04', reader='John Lee'): return P('Berlin', 'Antony Beevor', [reader], 'Tantor Audio', date, 600)
+def dated(world, date='2010-05-04', c='© 2010 Tantor Media'): world['apple']['audiobook'][-1].update(releaseDate=date + 'T07:00:00Z', copyright=c)
+def heard_calls(world): return sum('api.audible' in u for u in world['asked'])
+
+
+def test_f1070_book_cover_before_another_readers(world):
+    world['add']('a1', 'Berlin', None, **OUR); theirs = world['shop']('audiobook', 'Berlin', art(1000, 1000, 2)); dated(world); world['audible'] = {'api.audible.com': [lee()]}
+    world['run'](); assert world['cov']['a1'] == theirs and world['state']()['a1']['v'] == 'another reader' and heard_calls(world) == 1  # nothing else there: the last resort
+    world['add']('a2', 'Berlin', None, **OUR); book = world['shop']('ebook', 'Berlin', art(1000, 1500, 3)); world['run'](); assert world['cov']['a2'] == book and not heard_calls(world)  # the answer is kept
+    world['age']('a1', 8); world['run'](); assert world['cov']['a1'] == book and not heard_calls(world)
+    world['run'](); assert not world['posts'] and not world['asked']
+
+
+def test_f1070_our_recording_stays_and_silence_decides_nothing(world):
+    world['add']('a1', 'Berlin', None, **OUR); ours = world['shop']('audiobook', 'Berlin', art(1000, 1000, 2)); dated(world); world['shop']('ebook', 'Berlin', art(1000, 1500, 3))
+    world['audible'] = {'api.audible.com': [lee(reader='Our Reader')]}; world['silent'].add('audible')
+    assert world['run']() == {'no answer': 1} and 'a1' not in world['cov'] and 'n' not in world['state']()['a1'] and not (world['tmp'] / E.READERS1070).exists()
+    world['silent'].clear(); world['run'](); assert world['cov']['a1'] == ours and not world['state']()['a1']['v']
+
+
+def test_f1070_silent_audible_is_asked_twice_a_run(world):
+    for i in range(5): world['add'](f'a{i}', 'Berlin', None, **OUR)
+    world['shop']('audiobook', 'Berlin', art(1000, 1000, 2)); world['silent'].add('audible'); world['run'](); assert heard_calls(world) == 2
+
+
+def test_f1070_one_product_listed_twice(world):
+    world['add']('a1', 'Berlin', None, **OUR); book = world['shop']('ebook', 'Berlin', art(1000, 1500, 3))
+    for _ in range(2): world['shop']('audiobook', 'Berlin', art(1000, 1000, 2)); dated(world)
+    world['audible'] = {'api.audible.com': [lee()]}; world['run'](); assert world['cov']['a1'] == book and heard_calls(world) == 1
+
+
+@pytest.mark.parametrize('text', ['[1]', '{"x": 5}', '{"api.audible.com|Berlin|Antony Beevor": {"t": 1e99, "p": [1]}}', '{"api.audible.com|Berlin|Antony Beevor": {"t": NOW, "p": [7]}}', '{"a'])
+def test_f1070_damaged_answers(world, text):
+    (world['tmp'] / E.READERS1070).write_text(text.replace('NOW', str(int(time.time()))))
+    world['add']('a1', 'Berlin', None, **OUR); ours = world['shop']('audiobook', 'Berlin', art(1000, 1000, 2)); world['run'](); assert world['cov']['a1'] == ours
+
+
+def test_f1070_dry_run_keeps_no_answers(world):
+    world['add']('a1', 'Berlin', None, **OUR); world['shop']('audiobook', 'Berlin', art(1000, 1000, 2)); world['run'](dry=True); assert not (world['tmp'] / E.READERS1070).exists()
+
+
+def test_f1070_a_long_silence_ends_the_wait(world):
+    """Audible silent for days: a book without a cover gets the book's own cover, never the undecided picture before it; a book that has one waits on."""
+    world['add']('a1', 'Berlin', None, **OUR); theirs = world['shop']('audiobook', 'Berlin', art(1000, 1000, 2)); book = world['shop']('ebook', 'Berlin', art(1000, 1500, 3)); world['silent'].add('audible')
+    def back(days): s = world['state'](); s['a1']['q0'] -= days * 86400; json.dump(s, open(world['tmp'] / E.STATE853, 'w'))
+    assert world['run']() == {'no answer': 1}; back(2); assert world['run']() == {'no answer': 1} and 'a1' not in world['cov']
+    back(1.1); world['run'](); assert world['cov']['a1'] == book and 'q0' not in world['state']()['a1']
+    world['run'](); assert not world['posts']
+
+
+def test_f1070_a_long_silence_and_nothing_else(world):
+    world['add']('a1', 'Berlin', None, **OUR); theirs = world['shop']('audiobook', 'Berlin', art(1000, 1000, 2)); world['silent'].add('audible'); world['run']()
+    s = world['state'](); s['a1']['q0'] -= 4 * 86400; json.dump(s, open(world['tmp'] / E.STATE853, 'w')); world['run']()
+    assert world['cov']['a1'] == theirs and world['state']()['a1']['v'] == 'another reader'  # searched again after 7 days
+
+
+def test_f1070_a_refused_question_does_not_silence_the_shop(monkeypatch):
+    E.A = A; monkeypatch.setattr(E, '_HEARD1070', {}); dead = {}; monkeypatch.setattr(E, '_DEAD853', dead); code = [400]
+    monkeypatch.setattr(E, 'audible_search1070', lambda *a: (None, code[0])); b = {'title': 'Berlin', 'sub': None, 'authors': ['Antony Beevor'], 'series': [], 'lang': 'english'}
+    for _ in range(3): assert E.recordings1070(b) == (False, [])
+    assert dead['api.audible.com'] == 0
+    code[0] = 0; E.recordings1070(b); assert dead['api.audible.com'] == 1
+    code[0] = 429; E.recordings1070(b); assert dead['api.audible.com'] == 2
+
+
+def test_f1070_german_houses(monkeypatch):
+    """'Der Audio Verlag' is made of common words only: it is itself all the same, and not 'der Hörverlag'."""
+    f = lambda c, pub: heard(monkeypatch, 'Berlin', 'Antony Beevor', ['Our Reader'], (c, '2020-01-01'), [(['John Lee'], 'der Hörverlag', '2010-05-04', 600, 'german')], None, pub, 50000, 'german')[1]
+    assert f('© 2020 Der Audio Verlag', 'Der Audio Verlag') is True and f('℗ 2020 der Hörverlag', 'Der Audio Verlag') is False and f('℗ 2020 Random House', 'Der Audio Verlag') is False

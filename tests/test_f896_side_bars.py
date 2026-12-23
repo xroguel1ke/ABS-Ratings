@@ -56,12 +56,14 @@ def world(monkeypatch, tmp_path):
         if 'itunes' in url:
             if 'apple' in W['silent']: raise requests.ConnectionError('down')
             return R(j={'results': W['apple'][params['entity']]})
+        if 'api.audible' in url: return R(j={'products': W['audible'].get(url.split('/')[2], [])}, code=503 if 'audible' in W['silent'] else 200)
         if 'search.json' in url: return R(j={'docs': W['ol']}, code=503 if 'ol' in W['silent'] else 200)
         return R(W['img'][url]) if url in W['img'] else R(code=404)
     monkeypatch.setattr(requests, 'get', get)
     E.A = A
     for n, v in (('abs_session', S()), ('SCRIPT_DIR', str(tmp_path)), ('CHANGES_FILE', str(tmp_path / 'changes.jsonl')), ('DRY_RUN', False), ('COVER_STATE', {}), ('COVER_STATE_FILE', str(tmp_path / 'cover_state.json')),
                  ('COVER_RETRY', {}), ('COVERS_SET', set()), ('LIB_SERIES_NAMES', {LIB: set(), EB: set()}), ('_UNDONE_VAL', {}), ('RUN_ID', 'r1')): monkeypatch.setattr(A, n, v)
+    W['audible'] = {}; monkeypatch.setattr(A, 'throttle', lambda *a: None); monkeypatch.setattr(E, '_HEARD1070', {})
     monkeypatch.setattr(A, '_undone_ids', lambda: W.get('undone', set()))
     monkeypatch.setattr(E, 'items', lambda l: W['items'] if l == LIB else W['ebooks'])
     monkeypatch.setattr(E, '_IMG853', {'live': 0, 'last': 0.0, 'stopped': None}); monkeypatch.setattr(E, 'APPLE_GAP', 0); monkeypatch.setattr(E, 'OL_GAP', 0); monkeypatch.setattr(E, '_APPLE853', {})
@@ -324,3 +326,13 @@ def test_f913_missing_cover_takes_bars_for_now(world):
 def test_f913_kinds_of_pictures():
     for m in ('P', 'RGBA', 'L', 'CMYK'):
         o = io.BytesIO(); bars(bg=(20, 20, 30)).convert(m).save(o, 'JPEG' if m == 'CMYK' else 'PNG'); assert E.cover_verdict896(o.getvalue()) == 'side bars', m
+
+
+def test_f1070_square_cover_of_another_reader(world):
+    """Our edition is on Audible, Apple's one entry names nobody ('Red Rabbit': the picture says Dennis Boutsikaris): the dates tell."""
+    W = world; W['add']('a', 'Stalingrad', jpg(bars()), narratorName='Scott Brick'); aud(W, 'a'); W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 2)); old = W['cov']['a']
+    p = {'title': 'Stalingrad', 'authors': [{'name': 'Antony Beevor'}], 'narrators': [{'name': 'Scott Brick'}], 'publisher_name': 'Random House Audio', 'release_date': '2003-09-25', 'runtime_length_min': 1580, 'language': 'english'}
+    W['apple']['audiobook'][0].update(releaseDate='2003-07-21T07:00:00Z'); W['audible'] = {'api.audible.com': [p]}; b = dict(title='Stalingrad', sub=None, authors=['Antony Beevor'], series=[], lang='english', narr=['Scott Brick'], pub='Random House Audio', aud=True)
+    assert E.square_cover896(b, old) == (None, True)
+    W['apple']['audiobook'][0].update(releaseDate='2003-09-22T07:00:00Z'); E._APPLE853.clear(); d, ok = E.square_cover896(b, old); assert ok and d
+    W['silent'].add('audible'); E._HEARD1070.clear(); assert E.square_cover896(b, old) == (None, False)

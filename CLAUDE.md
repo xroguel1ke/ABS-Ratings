@@ -3245,3 +3245,10 @@ full run (test run first, apply selectively), done: merged into main 2026-11-09.
     Review: the publisher is compared with the ℗ part (the © part is the text's owner), never the author or a bare 'Audio'; up to 4 unnamed entries with one and the same real picture are one
     recording listed twice; a guess with a picture goes before lettering; `square_cover896` does not replace a real portrait cover by our lettering when there are other recordings.
     stock_check `hidden`: only below a book that is there itself (an entry left over after the loose file was moved hides nothing).
+  F1070 (2026-12-23, 'Mostly Harmless' read by Douglas Adams got Martin Freeman's cover, 'Orphans of the Sky' Graham Halstead's, 'Red Rabbit' Dennis Boutsikaris's): before an Apple entry that
+  names no reader counts as ours (`find_cover853`, `square_cover896`) `heard1070()` asks Audible who read this book: one search on .com / .de, .co.uk only when .com names no recording. Only our
+  reader or nothing there = ours; other readers too = ours only when publisher + date (45 days) fit our recording better; only others = another reader's (last resort, F1061), unless the entry is
+  our publisher's and not theirs, or the one other recording has our length to 0.5 % and is this entry's (Nadia May = Wanda McCaddon). Audible silent = nothing is written, the book is searched
+  again in the next run; after two failures it is not asked again in the run. After three days of silence ('q0' in audio_cover_state.json) a book without a real cover no longer waits: 'cannot be told'. Answers are kept 60 days in audio_readers1070.json.
+    'Red Rabbit': Audible has only our reader, the picture still names another: with only our reader there, no fitting publisher and dates more than 45 days apart it cannot be told = last resort. The
+    45 days rest on two books (Taran Wanderer 33 days: right, Red Rabbit 66: wrong). Covers set before F1070 are not looked at again. tests/test_f853_audiobook_cover.py, tests/test_f896_side_bars.py
