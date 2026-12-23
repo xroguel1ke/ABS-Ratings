@@ -95,7 +95,7 @@ def narr(calls):
 STAIN_AUD = ['Jeff Hays', 'Annie Ellicott', 'Dorrie Sacks', 'Laurie Catherine Winkel', 'Justin James', 'Will Watt', 'Gary Furlong',
              'Soundbooth Theater', 'full cast']
 STAIN_ABS = ['Jeff Hays', 'Annie Ellicott', 'Dorrie Sacks', 'Laurie Winkel', 'Justin James', 'Will Watt', 'Gary Furlong',
-             'Soundbooth Theater', 'Full Cast']
+             'Full Cast']  # F928: the studio Audible lists behind the cast is no narrator
 REAPER_AUD = ['Fiona Hardingham', 'Katharine Lee McEwan', 'Steve West', 'Maxwell Caulfield']
 REAPER_ABS = ['Fiona Hardingham', 'Katherine McEwan', 'Maxwell Caulfield', 'Steve West']
 

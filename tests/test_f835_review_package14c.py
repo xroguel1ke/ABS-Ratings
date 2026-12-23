@@ -49,7 +49,7 @@ def _hc_step(mp, lang='English'):
     mp.setattr(E, '_AUDIO_BY750', {(E.core_title('Reaper Man'), 'pratchett'): [aud]}); mp.setattr(E, '_CTX759', {}); mp.setattr(E, '_AUDIO_ITEM834', {})
     mp.setattr(E, 'full', lambda i: {'path': '/x/y', 'media': {'metadata': dict(em), 'tags': []}}); mp.setattr(A, 'HC_CACHE', {})
     mp.setattr(E, 'hc_match762', lambda *a: ({'id': 9, 'title': 'Reaper Man'}, True, 'sure match')); mp.setattr(E, 'review758', lambda *a: None)
-    mp.setattr(A, 'hc_subtitle_fill666', lambda *a: 'Le faucheur'); mp.setattr(A, 'build_description', lambda *a: ''); mp.setattr(E, 'year_step766', lambda *a: True)
+    mp.setattr(A, 'hc_subtitle_fill666', lambda *a: 'Le faucheur'); mp.setattr(A, 'build_description', lambda *a, **kw: ''); mp.setattr(E, 'year_step766', lambda *a: True)
     mp.setattr(A, 'abs_update', lambda i, k, t, up, *a, **kw: w.append(up) or True); E.hc_step('E', 'e', {}); return w
 
 

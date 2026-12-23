@@ -196,7 +196,7 @@ def test_setting_wiring():
     assert 'RATING_LINKS' in A.DEBUG_ENV_KEYS
     src = open(os.path.join(ROOT, 'abs_ratings.py'), encoding='utf-8').read()
     assert "RATING_LINKS = os.getenv('RATING_LINKS', 'true').lower() == 'true'" in src
-    assert src.count('cached_rating_urls(key, meta.get(') == 2 and 'links_ = cached_rating_urls(key, asin)' in src and 'build_description(base_desc, fresh_, old_blocks, links_)' in src
+    assert src.count('cached_rating_urls(key, meta.get(') == 2 and 'links_ = cached_rating_urls(key, asin)' in src and 'build_description(base_desc, fresh_, old_blocks, links_, tidy=not body_lock_)' in src
 
 
 def test_block_links_tool_plan():

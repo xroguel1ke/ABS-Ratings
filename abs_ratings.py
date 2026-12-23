@@ -2101,6 +2101,7 @@ AUTHOR_NOTES = []  # Author spelling differences between ABS and Audible (report
 SERIES_ALIASES, SERIES_INDEX = {}, {}  # Loaded in main()
 CO_AUTHORS889 = {}  # F889: {library_item: {'a': the co-authors added, 't': the title then}}
 NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the number it replaced}}
+import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN against the stored answers
 CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
 YEAR_PAIR877 = {}  # F877: {library_item: {'y': year, 'bad': the year it replaced}}
 SAME_TITLE867, SIDE_CREDIT868 = {}, {}  # F867 / F868: {library_item: ...}, filled by the last run's passes (ebook_meta)
@@ -3727,7 +3728,7 @@ def guard867(key, updates, old_meta, title=None, source=''):
         elif au_ and len(au_) != len(up['authors']):
             up['authors'] = au_
             if [nm_(a_) for a_ in au_] == [nm_(a_) for a_ in old_meta.get('authors') or []]: up.pop('authors')
-    return up
+    return MF.guard(sys.modules[__name__], key, up, old_meta)
 
 
 def brake922(key, title, changes, source):
@@ -3753,7 +3754,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         else: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'narrators'}
         if 'narrators' in updates and updates['narrators'] == list((old_meta or {}).get('narrators') or []): updates.pop('narrators')
         if not updates and tags is None: return True
-    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877', 'co_author889', 'side_credit868')) and (key in CO_AUTHORS889 or key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880):
+    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877', 'co_author889', 'side_credit868', 'main_fields924')) and (key in CO_AUTHORS889 or key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880 or key in MF.STATE or MF.NO_NUMBER and updates.get('series')):
         updates = guard867(key, updates, old_meta or {}, title, source)
         if not updates and tags is None: return True
     if isinstance(updates.get('genres'), list) and updates['genres'] and key and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):
@@ -3841,6 +3842,9 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             if _ss761(updates['subtitle'], [x_ for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)]):
                 updates = dict(updates, subtitle='') if (old_meta or {}).get('subtitle') else {k_: v_ for k_, v_ in updates.items() if k_ != 'subtitle'}
                 if not updates and tags is None: return True
+        if isinstance(updates.get('subtitle'), str) and updates['subtitle'] and (s936_ := MF.clean_subtitle(updates['subtitle'], '', [x_.get('name') for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)])) != updates['subtitle']:
+            updates = dict(updates, subtitle=s936_) if s936_ != (old_meta or {}).get('subtitle') else {k_: v_ for k_, v_ in updates.items() if k_ != 'subtitle'}  # F936
+            if not updates and tags is None: return True
         if ('publisher' in updates or 'narrators' in updates) and (m790_ := spell_map790()):  # F790: one spelling per publisher / narrator
             from abs_series import apply_spellings790 as _as790
             updates = _as790(updates, m790_)
@@ -7456,7 +7460,7 @@ NARR_NONPERSON647 = frozenset({'uncredited', 'anonymous', 'anonym', 'oldtimeradi
                                'unknown', 'unknownnarrator', 'notspecified',  # F661B (review300_g17 #246 narrator 'unknown' alone; 0 in the library)
                                # F662B (review300_g18 5.3, 0 in the library): HarperCollins' audio label on its German imprints (Dragonfly, Nagel &
                                # Kimche, Schneiderbuch, reverie - F651's publisher test only knew 'HarperCollins') and a pre-release placeholder
-                               'harperaudio', 'tobeconfirmed', 'tobeannounced', 'tbc', 'tba'})
+                               'harperaudio', 'tobeconfirmed', 'tobeannounced', 'tbc', 'tba'}) | {'soundbooththeater'}  # F928: the studio, Audible lists it behind the cast (Stain, Tol-Saroth)
 NARR_PLACEHOLDERS = frozenset({'fullcast', 'afullcast', 'thefullcastfamily', 'various', 'variousnarrators', 'multiplenarrators', 'variousreaders',
                                'libraryofcongressrecording', 'unknown', 'unknownnarrator'}) | NARR_NONPERSON647
 # F430 (shadow test 2026-12-03): the CAST placeholders among them - 'Unknown' / 'Library of Congress recording' stand for ONE unnamed reader.
@@ -11157,13 +11161,36 @@ _LANG_WORDS = {  # frequent short words per language (description check 2026-11-
     'Portuguese': ('os', 'uma', 'que', 'não', 'com', 'para', 'por', 'dos', 'das', 'ele', 'ela', 'seu'),
 }
 
+_LANG_MORE945 = {  # F945 ('Lieutenant Hornblower' with a Danish text): asked only when none of the languages above is clear
+    'Danish': ('og', 'er', 'det', 'af', 'ikke', 'på', 'til', 'han', 'hun', 'som', 'fra', 'ud', 'hvad', 'blev'),
+    'Norwegian': ('og', 'er', 'det', 'av', 'ikke', 'på', 'til', 'han', 'hun', 'som', 'fra', 'ut', 'hva', 'ble'),
+    'Swedish': ('och', 'är', 'det', 'av', 'inte', 'på', 'till', 'han', 'hon', 'som', 'från', 'att', 'ett', 'blev'),
+    'Finnish': ('ja', 'on', 'ei', 'se', 'hän', 'että', 'mutta', 'kun', 'oli', 'ovat', 'joka', 'hänen'),
+    'Polish': ('nie', 'się', 'jest', 'na', 'że', 'przez', 'jak', 'jego', 'który', 'po', 'do', 'od'),
+    'Czech': ('je', 'se', 'na', 'že', 'jako', 'který', 'ale', 'jeho', 'není', 'pro', 'když', 'jsou'),
+    'Hungarian': ('az', 'és', 'hogy', 'nem', 'egy', 'meg', 'csak', 'volt', 'mint', 'aki', 'ez', 'még'),
+    'Romanian': ('și', 'este', 'nu', 'din', 'pentru', 'care', 'mai', 'în', 'lui', 'cu', 'sunt', 'să'),
+    'Turkish': ('ve', 'bir', 'bu', 'için', 'ile', 'olan', 'daha', 'ama', 'gibi', 'çok', 'değil', 'kadar'),
+    'Catalan': ('els', 'amb', 'una', 'que', 'per', 'és', 'són', 'seva', 'del', 'més', 'però', 'dels'),
+}
+_SCRIPTS945 = (('Russian', r'[а-яё]'), ('Greek', r'[α-ω]'), ('Japanese', r'[ぁ-んァ-ン]'), ('Chinese', r'[一-鿿]'), ('Korean', r'[가-힣]'), ('Arabic', r'[ء-ي]'), ('Hebrew', r'[א-ת]'))
+
+
 def text_language(t):
     """The language a text is clearly written in (by its short function words), or None when unclear / too short."""
     ws = re.findall(r"[a-zäöüßàâçéèêëîïôûùüÿñáíóú]+", _plain_text(t).lower())
     if len(ws) < 8: return None
     sc = sorted(((sum(w in v for w in ws), k) for k, v in _LANG_WORDS.items()), reverse=True)
     (n1, l1), (n2, _) = sc[0], sc[1]
-    return l1 if n1 >= 3 and n1 >= 3 * max(n2, 0.67) else None
+    if n1 >= 3 and n1 >= 3 * max(n2, 0.67): return l1
+    # F945 ('Stranger in a Strange Land' with a Spanish text, 'Lieutenant Hornblower' with a Danish one: None): related languages share their short words
+    # and seven languages are not all - a text far from English AND German is the language it is nearest to
+    p_ = _plain_text(t).lower(); ws = re.findall(r'[^\W\d_]+', p_); n_ = max(1, len(''.join(ws)))
+    for l_, x_ in _SCRIPTS945:
+        if len(re.findall(x_, p_)) > 0.5 * n_: return l_
+    if len(ws) < 20: return None
+    all_ = {k: sum(w in v for w in ws) for k, v in {**_LANG_WORDS, **_LANG_MORE945}.items()}; l1 = max(all_, key=lambda k: (all_[k], k))
+    return l1 if l1 not in ('English', 'German') and all_[l1] >= max(6, 0.12 * len(ws), 3 * all_['English'], 1.5 * all_['German']) else None
 
 _DE_TITLE_WORDS680 = frozenset(('der', 'die', 'das', 'und', 'ein', 'eine', 'einer', 'eines', 'des', 'dem', 'den', 'im', 'vom', 'zum', 'zur', 'mit',
                                  'für', 'über', 'auf', 'nicht', 'ist', 'aus', 'wie', 'ich', 'nach', 'unter', 'bei', 'oder', 'kein', 'keine',
@@ -11212,7 +11239,7 @@ def hc_description_ok(hc, title, book_lang, authors=None):
     if not d or len(d) < DESC_MIN_LEN or text_language(d) != book_lang: return ''
     if not hc_sure_match(hc, title, authors): return ''
     if description_is_reviews(d) or description_junk(d): return ''
-    return '<p>' + '</p><p>'.join(html_lib.escape(x.strip()) for x in re.split(r'\n\s*\n', d) if x.strip()).replace('\n', '<br>') + '</p>'
+    return desc_tidy940('<p>' + '</p><p>'.join(html_lib.escape(x.strip()) for x in re.split(r'\n\s*\n', d) if x.strip()).replace('\n', '<br>') + '</p>')  # F940: a text that is HTML already was escaped
 
 HC_GENRE_TOP = int(os.getenv('HC_GENRE_TOP', 10))  # Hardcover genres only for books whose top genre has this many votes
 HC_GENRE_MIN = int(os.getenv('HC_GENRE_MIN', 5))   # ... and only genres with at least this many votes
@@ -11716,7 +11743,181 @@ def clean_marks793(d):
     return d
 
 
-def build_description(current_desc, fresh, old, links=None):
+# ---------------------------------------------------------------- F940 - F945: tidy descriptions (review of all 9,977 books 2026-12-23, funde.md section 5)
+_TAGS940 = r'p|i|b|u|br|em|strong|div|span|a|ul|ol|li|h[1-6]|blockquote'
+
+
+def close_p940(d):
+    """'<p><p>A</p></p>', '<p>A <p>B</p></p>' -> paragraphs side by side."""
+    out, open_ = [], False
+    for x in re.split(r'(?i)(</?p\b[^>]*>)', d):
+        if re.match(r'(?i)<p\b', x): out += ['</p>'] * open_ + [x]; open_ = True
+        elif re.match(r'(?i)</p', x): out += [x] * open_; open_ = False
+        else: out.append(x)
+    return re.sub(r'(?i)<p\b[^>]*>(?:\s|<br\s*/?>)*</p>', '', ''.join(out) + '</p>' * open_)
+
+
+def open_tags940(d):
+    """F940 ('The Martyr', 'Dream Druid', 12 books: the reader saw '<p>An undercover quest.</p>'): Hardcover's text was HTML already and was escaped once
+    more. Only real formatting tags are opened ('Innkeeper <3' and '>> Etwas' stay); a link that only says SOURCE goes."""
+    t = re.sub(rf'(?i)&lt;(/?(?:{_TAGS940})(?:\s(?:(?!&[lg]t;)[^<>])*)?/?)&gt;', lambda m: f'<{html_lib.unescape(m.group(1))}>', d)
+    if t == d: return d
+    return close_p940(re.sub(r'(?is)<a\b[^>]*>\s*source\s*</a>', '', t))
+
+
+_BR940 = r'(?:\s|<br\s*/?>)'
+
+
+def marks940(d):
+    """F941: what F793 left of Markdown / Open Library / shop notes. 'f***ing', '5 * 3', a footnote star and '*****' behind a quote (as five stars) stay."""
+    # Open Library ('The Library Policeman'): '([source][1]) ---------- Also contained in: - [Four Past Midnight][2] [1]: https://...'
+    if 'also contained in' in d.lower(): d = re.sub(rf'(?is){_BR940}*-{{5,}}{_BR940}*Also contained in:?.*$', lambda m: '</p>' if re.search(r'(?i)</p>\s*$', m.group(0)) else '', d)
+    if re.search(r'\]\s?[\[(]', d):
+        d = re.sub(rf'{_BR940}*\[\d+\]:\s*https?://[^\s<]+', '', d)
+        d = re.sub(rf'(?i){_BR940}*\(\[source\](?:\[\d+\]|\([^()\s]*\))\)', '', d)
+        d = re.sub(r'\[([^\[\]<>]{1,120})\](?:\[\d+\]|\(https?://[^()\s]*\))', r'\1', d)
+    # stars ('Wizard's First Rule': 'Sword of Truth**In the aftermath'; 'D-Day': 'Viking Books ****'; 'Arthur': "honour to read.’ ***** ‘Brilliant")
+    if '*' in d:
+        # three lines and more that begin with a star are a list ('1491', 'The Etymologicon'): bullets
+        if len(re.findall(rx_ := r'(?i)((?:^|<br\s*/?>|<p>)\s*)\*\s?(?=[^\s*<][^*<]*(?:<br|</p>|$))', d)) >= 3: d = re.sub(rx_, r'\1• ', d)
+        d = re.sub(r'(?:^|(?<=[\s>]))\*(?: \*){2,}(?=\s|<|$)\s*', '<br><br>', d)  # '* * * * *' between two paragraphs
+        d = re.sub(r"(?<=[’'”\"])(\s*)\*{5}(?=\s|<|$)", '\\1' + '★' * 5, d)
+        d = re.sub(r'(?<=[a-z.!?])\*\*(?=[A-Z])', '<br><br>', d)
+        d = re.sub(r'(?<!\w)\*{4,}|\*{4,}(?!\w)', '', d)
+        d = re.sub(r'((?:^|>)\s*)\*(?=\w)([^*<>]{3,60}?) \*(?=\w)', r'\1\2 ', d)  # '*Advance praise for *Lost Roses'
+        d = re.sub(r'(?<=[—–])(\s?)\*\s?(?=[A-Z][^*<]*(?:<|$))', r'\1', d)  # '"..."— *Time'
+        d = re.sub(r'(?<=\s)\*\s\*(?=\w)', '', d)
+        if len(re.findall(rx_ := r'(?<=[^\s*\d])\*(?!\*)|(?<!\*)\*(?=[^\W\d])', d)) >= 3: d = re.sub(rx_, '', d)  # stars left of broken pairs ('Parallel Worlds')
+    if '_' in d:  # '–_The New York Times_', a line of underscores ('A Deadly Education'); never inside a word or an address
+        d = re.sub(r'(?<![\w/@._])_(?=[^\s_<>])([^_<>]{1,90}?)(?<=\S)_(?![\w_])', r'\1', d)
+        d = re.sub(r'(?<=[—–])_(?=[A-Z])|(?<=[A-Za-z])_(?=\s*(?:<|$))|(?<=>)\s*_(?=\s*(?:<|$))', '', d)
+    # rules: a line of its own ('--- For more from James S. A. Corey'); ' --- ' inside a sentence is a dash
+    d = re.sub(rf'((?:<br\s*/?>|</p>|<p>|^)\s*)(?:-{{3,}}|_{{4,}})(?={_BR940}|</p>|$){_BR940}*', lambda m: m.group(1), d)
+    d = re.sub(r'(?<=[.!?…])\s+-{3,}\s+(?=[A-Z])', '<br><br>', d)
+    # labels and notes of a shop / a library catalogue
+    d = re.sub(r'^((?:\s|<(?:p|b|strong|i|br)\s*/?>)*)(?:EDITORIAL REVIEW|SUMMARY|Summary)\s*:\s*|^((?:<p>)?\s*)Overview(?=[A-Z][a-z])', r'\1', d)
+    d = re.sub(rf'(?i)^((?:<p>)?\s*)(?:hardcover|paperback|kindle edition|mass market paperback), \d+ pages{_BR940}+(?:published \d{{4}}[^.<]{{0,40}}?(?:\(\d{{4}}\)|<br\s*/?>){_BR940}*)?', r'\1', d)
+    d = re.sub(r'(?i)^((?:<p>)?\s*)[^.<>!?]*\bcover for this ISBN\b[^.<>]*\.\s*', r'\1', d)
+    d = re.sub(r'(?i)(?:\s|<br\s*/?>|<p>)*(?:(?:--|—)\s?(?:book )?jacket\.?|\((?:from )?(?:inside )?(?:dust )?jacket(?: flap)?\)|from the (?:trade |mass market )?(?:hardcover|paperback) edition\.)\s*(</p>)?\s*$', lambda m: m.group(1) or '', d)
+    d = re.sub(r'(?i)^((?:<p>)?\s*)\(from (?:the )?inside (?:dust )?jacket\)\s*', r'\1', d)
+    return re.sub(rf'(?i)^(?:<br\s*/?>|\s)+|(?:\s|<br\s*/?>)+$', '', re.sub(rf'(<p>){_BR940}+', r'\1', d)) if d else d
+
+
+_PRESS942 = r'Amazon\.com Review|From (?:Publishers Weekly|(?:School )?Library Journal|Booklist|Kirkus Reviews|Bookmarks Magazine|AudioFile|The New Yorker|The Washington Post)'
+_BLURB942 = r'Product Description|From the (?:Inside Flap|Back Cover|Publisher)'
+# a header is a line of its own, stands behind the end of a sentence, or is glued to the text ('From Publishers WeeklyMurders on ...'); 'Great fun. -From Booklist' is a source line
+_OPEN942 = r'(?:<(?:b|strong|i|em|br\s*/?|p)>\s*)*'
+RE_HEAD942 = re.compile(
+    rf'(?P<h>{_PRESS942}|{_BLURB942})(?=\s*(?:</(?:b|strong|i|em|p)>|<br)|\s*["“”\'‘]|\s*[A-Z])'
+    r'|(?:(?<=[.!?…"”’)] )|(?<=[.!?…"”’)])|(?<=<br>)|(?<=<br />)|(?<=<p>)|(?<=</p>)|(?<=<b>)|(?<=<strong>)|^)\s*(?P<r>Editorial Reviews?(?:Review)?|Reviews?)(?=["“‘\'][A-Z“\w]|[A-Z][a-z]|\s*(?:</(?:b|strong)>\s*)?<br)'
+    r'|(?:(?<=[.!?…"”’)] )|(?<=[.!?…"”’)>A-Z])|^)(?P<a>About the Authors?)(?=[A-Z]|\s+[A-Z]|\s*(?:</(?:b|strong)>\s*)?<br)'
+    r'|(?<=[.!?] )(?P<f>From)(?=(?:The|In|A|An|This|When)\b)')
+RE_RIGHTS942 = re.compile(r'(?i)\s*(?:Copyright|\(c\)|©)\s*(?:©|\(c\))?\s*(?:\d{4}\s+)?(?:Reed Business Information|American Library Association|Cahners Business Information|Kirkus Associates|Libri GmbH|Booklist)'
+                          r'(?:, a division of Reed Elsevier Inc\.|, Inc\.|, LP\.?|\.)?(?:\s*All rights reserved\.?)?')
+
+
+def shop_parts942(d):
+    """The text cut at its shop headers -> [(kind, header, text)]; kind: blurb / press / review / author."""
+    if not re.search(r'Review|Product Desc|About the A|From', d): return []
+    ms = [m for m in RE_HEAD942.finditer(d) if not re.search(r'[-–—]\s*(?:<[^>]+>)*$', d[:m.start()])]
+    out, pos, kind, head = [], 0, 'blurb', ''
+    for m in ms:
+        out.append((kind, head, d[pos:m.start()])); pos = m.end(); head = (m.group('h') or m.group('r') or m.group('a') or m.group('f')).strip()
+        kind = 'author' if m.group('a') else 'review' if m.group('r') else 'press' if m.group('f') or re.fullmatch(_PRESS942, head) else 'blurb'
+    return out + [(kind, head, d[pos:])] if ms else []
+
+
+def shop_text942(d):
+    """F942 ('Carrie', 'London', 'The City of Brass': 'From Publishers WeeklyMurders on ...', 45 books): the text of a shop page = blurb + reviews of the
+    trade press + about the author under glued headers. The first real blurb stays alone; without one the reviews stay, readable, without header and rights line."""
+    parts = shop_parts942(d)
+    if len(parts) == 2 and parts[1][0] == 'author' and re.match(r'\s', parts[1][2]): parts = []  # 'About the Author Rick Riordan ...' as a paragraph of its own under a clean text stays
+    if not parts:
+        t = RE_RIGHTS942.sub('', d)
+        return t if t == d or len(_plain_text(t)) >= 60 else d
+    plain = lambda t: _plain_text(t); own = lambda t: len(re.findall(r'\w', re.sub(r'["“][^"“”]*["”]|(?<!\w)[\'‘][^\'‘’]{30,}[\'’](?!\w)', ' ', plain(t))))  # letters outside quotes
+    def trim(t):
+        t = re.sub(rf'(?i)^(?:{_BR940}|</?(?:b|strong|i|em|p)>)+|(?:{_BR940}|<(?:b|strong|i|em|p)>|</p>)+$', '', RE_RIGHTS942.sub('', t))
+        for g in ('b', 'strong', 'i', 'em'):
+            n_ = len(re.findall(rf'(?i)<{g}>', t)) - len(re.findall(rf'(?i)</{g}>', t)); t = t + f'</{g}>' * n_ if n_ > 0 else f'<{g}>' * -n_ + t
+        return close_p940(f'<p>{t}</p>') if re.search(r'(?i)</?p\b', t) else t
+    # 'Arrows of the Queen': behind 'Review' stands the plot, no quote and no source
+    plot = lambda k, t: k == 'review' and own(t) >= 300 and not re.search(r'["“”]|(?:-|–|—)\s?[A-Z]', plain(t))
+    blurbs = [(h, t) for k, h, t in parts if (k == 'blurb' or plot(k, t)) and own(t) >= 90]
+    if blurbs:
+        first = trim(blurbs[0][1]); more = [trim(t) for h, t in blurbs[1:] if h.startswith('Review')]
+        # a short blurb says little ('UR': only who Stephen King is; 'The Wizard Hunters', 'The Willows in Winter'): the first trade review that tells the story stays
+        # behind it - up to the sentence that judges the recording ('listeners can easily follow Holter Graham's narration')
+        if not more and len(plain(first)) < 600:
+            for k, h, t in parts:
+                t = trim(re.split(r'(?<=[.!?])\s+(?=[A-Z][^.!?<]*\b(?:listeners?|audiobooks?)\b)|(?<=[a-z])Reviews?(?=[A-Z])', t)[0]) if k == 'press' else ''
+                if own(t) >= 200 and plain(t)[:60] != plain(first)[:60]: more = [f"{'From Amazon.com' if h.startswith('Amazon') else h}: {t}"]; break
+        return '<br><br>'.join([first] + more)
+    kept = [(h, trim(t)) for k, h, t in parts if k != 'author' and len(plain(t)) >= 40]
+    if not kept: return d if not (a_ := trim(parts[-1][2])) else re.sub(r'(About the Authors?)(?=[A-Z])', r'\1: ', d)
+    return '<br><br>'.join([kept[0][1]] + [f'{h}: {t}' if h.startswith('From ') else t for h, t in kept[1:]])
+
+
+LONG940 = 20000  # no blurb (the longest of 9,977 has 13,576 characters): left alone, a broken text of this size would hold the run up
+
+
+def tidy940(d):
+    """F940 - F943 for a description without the rating block (build_description: every write of a text goes through here)."""
+    if not d or len(d) > LONG940: return d
+    t = d
+    for _ in range(3):  # what one step takes off can show the next ('... From the Hardcover edition. Review ...')
+        if (n_ := shop_text942(marks940(t))) == t: break
+        t = n_
+    if re.search(r'(?i)</p>\s*</p>', t): t = close_p940(t)
+    # F943 a lost character ('What Do You Care ...': 'Feynman\ufffds curiosity', 'Nobel Laureate \ufffd possessed'): only the two certain places
+    if '\ufffd' in t: t = re.sub(r"(?<=[A-Za-z])\ufffd(?=(?:s|t|re|ve|ll|d|m)\b)", '’', re.sub(r'(?<=[\w.,!?] )\ufffd(?= \w)', '–', t))
+    a, b = _plain_text(d), _plain_text(t)
+    return t if a != b and len(b) >= min(40, len(a)) else d
+
+
+# words no sentence stops with, not even in front of three dots ('make the choice for her...', 'auf sich hat...' are cliffhangers)
+_CUT944 = frozenset("a an the and or but nor of to than from into their his its our your my as if because whose who which when you're they're we're "
+                    'der die das und oder ein eine einen einer eines dem den des von zu mit für als im zum zur vom dass sowie'.split())
+
+
+def cut944(html):
+    """F944 ('Fourth Wing': '... dragon riders. But when you're...'): the text was cut at a length limit, in the middle of a sentence."""
+    t = _plain_text(html); m = re.search(r"([\w’'-]+)([,;]?)(\s?(?:\.\s?\.\s?\.|…))?$", t[-80:])
+    if not m or len(t) < 150: return False
+    return bool(m.group(2) or m.group(1).replace('’', "'") in _CUT944)
+
+
+def continues944(cur, src):
+    """The source goes on inside the sentence the current text stops in: the proof that it is cut."""
+    t = _plain_text(cur); dots = re.search(r'\s?(?:\.\s?\.\s?\.|…)$', t); ws = re.findall(r'\w+', t)[-6:]
+    if len(ws) < 6 or not dots and re.search(r'[.!?…"”“»«’\')\]*★]$', t): return False
+    s = _plain_text(src); m = re.search(r'\W+'.join(map(re.escape, ws)) + r"(?!\w)", s)
+    return bool(m and re.match(r"[,;:]?\s*\w|['’]\w" if dots else r'[,;]?\s+[a-zäöüß]', s[m.end():]))
+
+
+def desc_tidy940(d):
+    """The whole tidying (F940 - F943) for a source's text before it is compared with the book's own one."""
+    return tidy940(clean_marks793(open_tags940(d))) if d and len(d) <= LONG940 else d
+
+
+def fault942(html, lang=None):
+    """Why a text is no good description although it is long: '' or 'cut' (F944) / 'language' (F945: clearly another language than the book's) /
+    'press' (F942: a shop page with trade reviews only) / 'junk' (a seller's or a publisher's note about itself instead of the book)."""
+    t = _plain_text(html)
+    if not t or len(html) > LONG940: return ''
+    l_ = map_language(lang) if lang else None; tl = text_language(t) if l_ in _LANG_WORDS else None
+    if tl and tl != l_: return 'language'
+    if (p_ := shop_parts942(html)) and not any(k == 'blurb' and len(_plain_text(x)) >= 100 for k, _, x in p_) and any(k == 'press' for k, _, _ in p_): return 'press'
+    if re.match(r'(?i)(?:please note that the following|about the authors?\b(?!:? the ))', t) or t.count('Delphi Classics') >= 2: return 'junk'
+    return 'cut' if cut944(html) else ''
+
+
+def audible_broken944(summary, own, lang):
+    """Audible's own summary is cut / only trade reviews / in another language and the book has a whole text (texts_pass940): that one stays."""
+    return bool(own and len(_plain_text(own)) >= DESC_MIN_LEN and not fault942(own, lang) and (fault942(summary, lang) or continues944(summary or '', own)))
+
+
+def build_description(current_desc, fresh, old, links=None, tidy=True):
     """fresh: {source: data from this run}, old: {source: text from the existing block} (kept if nothing new).
     Sources appear in RATING_ORDER. links (F637): {source: cached page URL} for recycled lines without a link (cached_rating_urls)."""
     lines = [f"{BLOCK_RULE} {LABELS.get(RATING_LABELS, LABELS['en'])['head']} {BLOCK_RULE}"]
@@ -11745,8 +11946,10 @@ def build_description(current_desc, fresh, old, links=None):
     # F366 (parallel review round 18): sentences glued at import ('Prince of Thorns.The boy', 'series.But in 1991', 39 books) - only in the
     # text between tags, never in a URL or an abbreviation ('U.S.A.', 'e.g.')
     clean_d = re.sub(r'(?<=>)([^<]+)|^([^<]+)', lambda m_: re.sub(r'(?<=[a-z]{2}[.!?])(?=[A-Z][a-z]{2})', ' ', m_.group(0)) if not re.search(r'https?:|www\.', m_.group(0)) else m_.group(0), clean_d)
+    if tidy and len(clean_d) <= LONG940: clean_d = open_tags940(clean_d)  # F940 (tidy=False: the text is locked)
     clean_d = re.sub(r'(?is)<a\b[^>]*>(.*?)</a>', r'\1', clean_d)  # F364
     clean_d = clean_marks793(clean_d)
+    if tidy: clean_d = tidy940(clean_d)  # F941 - F943
     clean_d = re.sub(r'(?<=>)([^<]+)|^([^<]+)', lambda m_: re.sub(r'""+', '"', m_.group(0)), clean_d)  # F377: CSV-doubled quotes (21 books) - text only, never an attribute (class=""): no links ('adrift. So' auto-linked to adrift.so - Nothing but Brew Skies)
     clean_d = re.sub(r'(?<=[a-z,;])\s*<br\s*/?>\s*(?=[a-z])', ' ', clean_d)  # F364: a hard-wrapped source line ('But to <br />do so he must')
     clean_d = re.sub(r'(?:<br\s*/?>\s*){3,}', '<br><br>', clean_d, flags=re.I)  # 2026-11-16: Audible's '<br /><br /><br />' = an empty line too many
@@ -12171,7 +12374,8 @@ def note_listing_item(lib_id, it):
         with IO_LOCK: FOLDER_SERIES.setdefault((lib_id, '/'.join(fp_)), []).append(
             {sn_.strip().lower() for sn_, _ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)) if sn_})
     for sn_, q_ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)):
-        if sn_ and not __import__('abs_series').umbrella_series692(sn_):  # F692: no missing volumes of a franchise umbrella
+        if sn_ and __import__('abs_series').umbrella_series692(sn_): MF.UMBRELLAS.setdefault(str(md_.get('title') or '').strip().lower(), set()).add(sn_)  # F934
+        elif sn_:  # F692: no missing volumes of a franchise umbrella
             SERIES_BOOKS.setdefault((lib_id, sn_.lower()), []).append({'num': q_, 'title': md_.get('title'), 'asin': md_.get('asin'), 'key': key, 'subtitle': md_.get('subtitle'),
                                                                      'lang': map_language(md_.get('language')), 'author': _first_author(md_.get('authorName')), 'name': sn_,
                                                                      'author_name': str(md_.get('authorName') or '').split(',')[0].strip(),
@@ -14146,7 +14350,7 @@ def rating_only_pass(item, key, idx, total):
         for src_ in [s_ for s_ in ('Goodreads', 'Hardcover') if rating_removed(key, s_)]: fresh_[src_] = None; old_.pop(src_, None)  # F237
         if locals().get('hc_drop_'): old_.pop('Hardcover', None)  # F277
         if locals().get('gr_gone_'): old_.pop('Goodreads', None)  # F274
-        final = build_description(cur, fresh_, old_, cached_rating_urls(key, meta.get('asin')))  # Audible line stays as it is (F637: its link form follows RATING_LINKS)
+        final = build_description(cur, fresh_, old_, cached_rating_urls(key, meta.get('asin')), tidy='lock_metadata' not in tags)  # Audible line stays as it is (F637: its link form follows RATING_LINKS)
         if normalize_desc(final) != normalize_desc(cur) and abs_update(iid, key, title, {'description': final}, meta, 'ratings'):
             logging.info(f"      -> ✅ {'WOULD UPDATE (DRY_RUN)' if DRY_RUN else 'SUCCESS'}: ratings block (+{', '.join(n for n, d in (('Goodreads', gr_data), ('Hardcover', hc_data)) if d)})")
             stats['success'] += 1
@@ -18235,6 +18439,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # code loop 2026-11-30 (F93): lock_metadata = 'only ratings' (README): the rating block is renewed, the text itself stays
                     body_lock_ = 'lock_metadata' in tags
                     summary = (aud_data or {}).get('summary') if not skip_meta and not body_lock_ else None
+                    summary = desc_tidy940(summary) if summary else summary  # F940
                     base_desc = cur_desc
                     # F352: a book imported without a language took no text at all (b_lang None rejected every English text): Audible's language
                     kept_f89_ = False
@@ -18258,6 +18463,9 @@ def process_queue(work_queue, history, failed, recheck):
                         # carries 'The Fall of Hyperion''s blurb, Bookworm P1V2 = V3's) - the book's own text stays
                         logging.info(f"        ℹ️ Description kept: Audible's summary is the text of '{dup_}' too")
                         aud_good = False; kept_f89_ = True  # F352: the own text stays - also against Hardcover / the junk rule
+                    if aud_good and audible_broken944((aud_data or {}).get('summary'), own_, b_lang):
+                        # F944: Audible's own summary is cut / a page of trade reviews and the book has a whole text (its e-book's, texts_pass940): no flip back
+                        aud_good = False; kept_f89_ = True; logging.info("        ℹ️ Description kept: Audible's summary is not a whole text")
                     if aud_good and _sum_norm(own_) != _sum_norm(summary):  # text only: Audible's <p> vs ABS's <br> is no difference
                         # user 2026-11-16: Audible's text of the verified recording wins when it has a minimum length (lock_description keeps
                         # an own text); before, an existing long text was never replaced (274 books had texts of other editions / sources)
@@ -18336,10 +18544,10 @@ def process_queue(work_queue, history, failed, recheck):
                     for src_ in [s_ for s_ in list(fresh_) if rating_removed(key, s_)]:  # F237: 'remove ratings' holds until the source is due again
                         fresh_[src_] = None; old_blocks.pop(src_, None)
                     links_ = cached_rating_urls(key, asin)  # F637: pages of recycled lines (caches; fresh lines carry their own)
-                    final_desc = build_description(base_desc, fresh_, old_blocks, links_)
+                    final_desc = build_description(base_desc, fresh_, old_blocks, links_, tidy=not body_lock_)
                     if base_desc != cur_desc and undone_before(key, 'description', final_desc):
                         logging.info("        ↩️ Description text kept: you undid this text before (only the rating block is renewed)")  # F236
-                        final_desc = build_description(cur_desc, fresh_, old_blocks, links_)
+                        final_desc = build_description(cur_desc, fresh_, old_blocks, links_, tidy=not body_lock_)
 
                     has_aud = bool(aud_data and int(aud_data.get('count', 0)) > 0)
                     has_gr = bool(gr_data)
@@ -18776,6 +18984,7 @@ def main():
     CO_AUTHORS889.update(rw_json(os.path.join(SCRIPT_DIR, 'co_authors889.json'), track=False) or {})
     NUMBER880.update(rw_json(os.path.join(SCRIPT_DIR, 'number880.json'), track=False) or {})
     CLEAN_TITLE879.update(rw_json(os.path.join(SCRIPT_DIR, 'clean_title879.json'), track=False) or {})
+    MF.load(sys.modules[__name__])
     YEAR_PAIR877.update(rw_json(os.path.join(SCRIPT_DIR, 'year_pair877.json'), track=False) or {})
     SAME_TITLE867.update(rw_json(os.path.join(SCRIPT_DIR, 'same_title867.json'), track=False) or {}); SIDE_CREDIT868.update(rw_json(os.path.join(SCRIPT_DIR, 'side_credit868.json'), track=False) or {})
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))
@@ -18913,6 +19122,7 @@ def main():
                 'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'aud_authors': {k_: v_['compare']['Autor'][1] for k_, v_ in list(RESULTS.items()) if isinstance(v_, dict) and isinstance(v_.get('compare'), dict) and isinstance(v_['compare'].get('Autor'), list) and len(v_['compare']['Autor']) > 1 and v_['compare']['Autor'][1]},  # F676: each book's Audible author list (remove_role_credits)
                 'journal': journal_change,
                 'audible_series_names': set(SERIES_ASINS),
+                'lead_editors': MF.lead_editors(sys.modules[__name__]),  # F924
                 'franchise_members': franchise_members692(),  # F692
                 'new_book_days': NEW_BOOK_DAYS,
                 'extra': {'author_notes': AUTHOR_NOTES, 'unmapped_genres': UNMAPPED_GENRES},
@@ -18952,11 +19162,17 @@ def main():
                     'genre_cleanup': False, 'book_languages': [], 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES),
                     'aud_authors': {}, 'journal': journal_change, 'author_seed': author_seed769(LIBRARY_IDS, 2),  # F769: the audiobooks' spelling counts double
                     'audible_series_names': set(SERIES_ASINS), 'franchise_members': franchise_members692(),
+                    'lead_editors': MF.lead_editors(sys.modules[__name__]), 'twin_umbrella': {t_: next(iter(u_)) for t_, u_ in MF.UMBRELLAS.items() if len(u_) == 1},  # F924 / F934
                     'genre_max': GENRE_MAX, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3), 'extra': {},
                 })
                 logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")
             except Exception as e:
                 logging.exception(f"E-book series task failed: {e}"); TASK_FAILED.add('e-book series task failed')
+    if ONLY_ITEMS and LIBRARY_IDS and not SERIES_ONLY and not stats['aborted_ratelimit']:  # F924-F937: a new audiobook before the embed (all others: in the e-book task)
+        try:
+            wait_for_abs_scan('the main fields')
+            MF.new_audio(sys.modules[__name__], ONLY_ITEMS)
+        except Exception as e: logging.warning(f"Main fields of the new books failed ({type(e).__name__}: {e})")
     if LIBRARY_IDS and not SERIES_ONLY and (FILL_COVERS or UPDATE_COVERS) and not stats['aborted_ratelimit']:  # F853: covers of the audiobooks without an Audible edition - before the embed (it takes the cover into the file)
         try:
             import ebook_meta, sys as sys_

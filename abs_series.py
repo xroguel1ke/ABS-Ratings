@@ -6121,6 +6121,7 @@ def remove_role_credits(ctx, records, known_roles=()):
         # THIS book's Audible record lists as a plain author (no role suffix) is never a cross-book role credit
         aud_ = str((ctx.get('aud_authors') or {}).get(f"{r.get('lib')}_{r.get('id')}") or '')
         plain_ = {author_key(x.strip()) for x in aud_.split(',') if x.strip() and not is_role_credit(x.strip())}
+        if ctx.get('lead_editors'): plain_ |= ctx['lead_editors'].get(__import__('ebook_meta').core_title(r['title'])) or set()  # F924: the editors of this very anthology are its authors
         drop = [a for i, a in enumerate(r['authors']) if is_role_credit(a) or (i > 0 and author_key(a) in roles and author_key(a) not in first
                                                                       and author_key(a) not in plain_)]
         keep = [a for a in r['authors'] if a not in drop]
@@ -6967,6 +6968,8 @@ def franchise_books692(ctx, records):
     for r, t, st, ser, notes in plans:
         tags = r['tags']
         upd = {}
+        # F934 ('Revenge of the Sith', 2005: Audible's numbered list says canon, the e-book without a source went by the year): the audiobook's umbrella counts
+        if (u_ := (ctx.get('twin_umbrella') or {}).get(_f692_clean(t).lower())) and len(ser) == 1 and umbrella_series692(ser[0]['name']) and franchise_series692(u_)[1] == franchise_series692(ser[0]['name'])[1]: ser = [dict(ser[0], name=u_)]
         if 'lock_series' not in tags and [(x['name'], x.get('sequence')) for x in ser] != [(x['name'], x.get('sequence')) for x in r['series']] \
                 and (ser := series_order842(ser, r['series'])) is not None:  # F842: another order alone is no change (reported in every run)
             upd['series'] = ser
