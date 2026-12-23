@@ -212,3 +212,16 @@ def test_f1167_whole_pass():
     drops = {}; ctx = {'abs_update': upd, 'dry_run': False, 'genre_max': 6, 'genre_ladders': {f'L_{i}': FAN for i in range(4)}, 'genre_votes984': {f'L_{i}': V2 for i in range(4)}, 'genre_votes1167': {f'L_{i}': V2 for i in range(4)}, 'genre_series_drops': drops}
     S.series_genre_fill(ctx, recs); assert [i for i, _ in out] == ['0', '1'] and all('Short Stories' not in x for _, x in out) and 'Short Stories' in recs[2]['genres'] and 'Short Stories' in recs[3]['genres']
     assert 'shortstories' in drops[S.LONE984_PREFIX + 'L_0']; out.clear(); S.series_genre_fill(ctx, recs); assert out == []
+
+
+def test_f1222_long_novels_without_enough_readers():
+    f = S.no_shorts1167; cross = [['Literature & Fiction', 'Anthologies & Short Stories']]; b = lambda **k: book(**{'duration': 70000, **k}); one = [{'name': 'Fionavar', 'sequence': '3'}]
+    assert f(b(), None, [['Fantasy', 2]]) and f(b(), FAN + cross, [['Fantasy', 2]])  # 'Dragonsteel Prime', 'Protector'
+    assert not f(b(), None, [['Fantasy', 1]]) and not f(b(), FAN + cross * 2, [['Fantasy', 4]]) and not f(b(), cross, [['Fantasy', 4]]) and not f(b(duration=50000), None, [['Fantasy', 4]])
+    assert not f(b(), FAN + [['Literature & Fiction', 'Short Stories']], [['Fantasy', 4]]) and not f(b(description='Ten stories.'), None, [['Fantasy', 4]])
+    assert not any(f(b(description=d), FAN + cross, [['Fantasy', 4]]) for d in ('An omnibus of three books.', 'Fourteen dark tales of the North.', 'The best short fiction of the author.')) and f(b(description='He heard the tales and collected his debts.'), FAN + cross, [['Fantasy', 4]])
+    assert not f(b(title='The Book of Lost Tales'), None, [['Fantasy', 7]]) and not f(b(title='The Best Horror of the Year'), FAN, [['Horror', 7]])
+    v = [['Fantasy', 15], ['Anthologies', 1]]; two = FAN + cross + [['Literature & Fiction', 'Anthologies']]
+    assert f(b(series=one), two, v) and not f(b(), two, v) and not f(b(series=one), two, [['Fantasy', 12], ['Anthologies', 2]]) and not f(b(series=[{'name': 'X', 'sequence': '0.5'}]), two, v)
+    assert f(book(description='His collection won a prize.'), FAN, [['Fantasy', 20]]) and not f(book(description='A collection.'), FAN, [['Fantasy', 19]]) and not f(book(title='Collected Stories'), FAN, [['Fantasy', 40]])
+    assert f(book(title='Fairy Tale'), FAN, V) and not f(book(title='The Canterbury Tales'), FAN, V)

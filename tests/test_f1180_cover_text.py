@@ -242,3 +242,36 @@ def test_works_outside_a_run(monkeypatch):
 
 def test_polish_homo_deus():
     assert CT.judge(rows(('WYDANIEZPRZEDMOWAAUTORA', 100, 30), ('HOMO', 300, 90), ('DEUS', 420, 90), ('Krotka historia jutra', 600, 40)), book('Homo Deus'))[0] == 'foreign'
+
+
+def test_f1220_small_name_of_another_volume_below_the_series_name():
+    """2026-12-23: Apple Books gave 'Die Seiten der Welt' (volume 1) the cover of volume 2: 'Nachtland' stands on it in a third of the height of the title (58 of 180)."""
+    b = lambda **k: book('Die Seiten der Welt', 'Kai Meyer', s=[('Die Seiten der Welt', '1')], lang='german', **k)
+    x = rows(('MEYER', 122, 86), ('DIE', 376, 69), ('SEITEN', 468, 102), ('DER', 561, 70), ('WELT', 691, 180), ('NACHTLAND', 838, 58), ('FJB', 945, 51))
+    assert CT.judge(x, b(sure={'Nachtland'}), ['Nachtland'])[0] == 'other book'
+    assert CT.judge(x, b(), ['Nachtland']) is None  # not in the library as a book of its own: not certain
+    small = rows(('DIE', 376, 69), ('SEITEN', 468, 102), ('WELT', 691, 180), ('NACHTLAND', 838, 30))
+    assert CT.judge(small, b(sure={'Nachtland'}), ['Nachtland']) is None  # a line about the author's other books
+
+
+def test_f1220_omnibus_and_list_of_volumes():
+    b = lambda q, *s: book('Die Seiten der Welt', 'Kai Meyer', s=[('Die Seiten der Welt', q)], lang='german', sure=set(s)); two = ['Nachtland', 'Blutbuch']
+    x = rows(('DIE SEITEN DER WELT', 300, 180), ('NACHTLAND', 700, 58), ('BLUTBUCH', 800, 58))
+    assert CT.judge(x, b('1', *two), two) is None and CT.judge(x[:2], b('1-3', *two), two) is None  # several volumes named; one book of three
+    v = ['Nachtland', 'Die Seiten der Welt: Nachtland', 'Blutbuch']; assert CT.judge(x[:2], b('1', *v), v)[0] == 'other book'  # one volume under two titles is one
+
+
+def test_f1221_film_poster_and_empty_form_of_the_publisher():
+    b = book('Gray Matter', 'Stephen King')
+    assert CT.judge(rows(('RED CLARK PRESENTS', 772, 37), ('GRAY MATTER', 856, 143), ('BASED ON A STORY BY', 948, 34), ('STEPHEN KING', 948, 37)), b)[0] == 'adaptation'
+    assert CT.judge(rows(('STEPHEN KING', 72, 80), ('GRAY MATTER', 856, 143)), b) is None
+    x = [['LARFSSEAROCTENNSGSH', 69, 430, 57, 36], ['IETH MARTIN', 76, 831, 57, 26], ['RED CLARK PRESENTS', 96, 502, 765, 34], ['GRAY MATTER', 94, 504, 846, 132], ['ASEDU', 80, 364, 933, 24]]
+    assert CT.judge(x, b)[0] == 'adaptation' and CT.judge(x, {**b, 'audio': True}) is None  # the same poster in another file, its small type not read
+    assert CT.judge(rows(('LUCASFILM PRESENTS', 50, 30), ('THE FORCE UNLEASHED', 300, 120), ('BASED ON A STORY BY HADEN BLACKMAN', 500, 30), ('SEAN WILLIAMS', 800, 70)), book('The Force Unleashed', 'Sean Williams')) is None  # the novel
+    assert CT.judge(rows(('RICHARD KADREY', 72, 80), ('HARPER VOYAGER PRESENTS', 200, 30), ('PRETTY KILLER', 500, 90)), book('Pretty Killer', 'Richard Kadrey')) is None
+    c = book('The Curious Incident of the Dog in the Night-Time', 'Mark Haddon'); x = rows(('VINTAGE', 40, 40), ('eBooks', 100, 25), ('THE CURIOUS INCIDENT OF', 510, 30), ('THE DOG IN THE NIGHT-TIME', 540, 30), ('MARK HADDON', 900, 30))
+    assert CT.judge(x, c)[0] == 'page'
+    assert CT.judge(rows(('THE CURIOUS INCIDENT', 300, 140), ('MARK HADDON', 800, 80), ('VINTAGE eBOOKS', 950, 18)), c) is None  # a cover with the mark in small type
+    assert CT.judge(rows(('VINTAGE', 940, 20), ('THE CURIOUS INCIDENT', 510, 90), ('MARK HADDON', 900, 30)), c) is None
+    x = [['INTAGE', 97, 500, 40, 44], ['eBooks', 97, 500, 100, 33], ['THECURIOUSINCIDENT OF', 97, 500, 360, 33], ['THE DOGIN THENIGHT-TIME', 97, 500, 385, 36], ['MARKHADDON', 97, 500, 630, 36]]  # as the reader gives the real picture
+    assert CT.judge(x, c)[0] == 'page'

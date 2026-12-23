@@ -321,6 +321,8 @@ RE_READ = re.compile(r'(?<!well)(?<![bdp])(?<!th)read\|?by(?!(?:the|over|more|ma
 RE_AUDIO = re.compile(r'(?:narrated|perf.r..d|perfor.e.)by|(?<!complete)(?<!completeand)unabridged(?!(?:edition|text|classic|original|republication))|audiobook|onlyfromaudible|gelesenvon|ungekurzt|horbuch|audiocassette|livereading')
 RE_PROOF = re.compile(r'uncorrected(?:proof|manuscript|page|text)|advance(?:d)?(?:reading|reader|readers|review|uncorrected)(?:copy|copies|edition|proof)|temporarycover|(?:isnot|not)theactual(?:book)?cover|covernotfinal|finalcovertocome|placeholdercover|covertocome')
 RE_STAGE = re.compile(r'adaptedforthestage|basedon(?:the|a|an)?(?:novel|story|book|shortstory|novella)by|basedona(?:short)?story|methuendrama|criticalscripts|teachingactivities|stageadaptation|playscript|abgcnotes|(?<!with)(?<!witha)(?<!includes)(?<!includesa)(?<!includinga)studyguide|sparknotes|cliffsnotes')
+RE_FILM = re.compile(r'^(?!.*(?:author|voyager|books|press|publish)).{4,30}presents$')
+RE_BLANK, BLANK_TALL = re.compile(r'intageebooks'), 75  # F1221: the publisher's empty form in the file: its mark, the title and the author in small type; a cover has its title in large letters
 RE_PROGRAM = re.compile(r'^(?:overdrive)?readerworks$|^booklassic$|^coverdesignedbycalibre|^(?:nocover|coverimage|imagenot|nocoverimage)(?:available)?$')
 CJK = re.compile(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]')
 # words of a cover that stand in one language only (no English or German one); two of them, or one publisher / one word for 'novel'
@@ -338,6 +340,16 @@ GERMAN = frozenset('der die das und nicht aus dem eine einer eines ist mit von f
 
 
 GENERIC = frozenset('book books buch band teil volume vol novel novels roman romane litrpg gamelit progression fantasy adventure adventures story stories tale tales series saga trilogy omnibus collection complete edition isekai cultivation part one two three four five six seven eight nine ten first second third last new light'.split())
+
+
+def alone1220(T, b, o, new, ours):
+    """F1220: o stands in the library, and is the only other volume named on the cover. An omnibus of the series' name (#1-3) or a list of the volumes names several."""
+    sure = b.get('sure') or (); new = {_k(w) for w in new}
+    if o not in sure or any(re.search(r'\d\s*[-–]\s*\d', str(q or '')) for _, q in b.get('s') or []): return False
+    for t in sure:
+        w = {_k(x): x for x in content(t) if len(x) >= 4 and _k(x) not in ours and not x.isdigit() and x not in GENERIC}
+        if w and not (w.keys() <= new or new <= w.keys()) and all(T.stands(x) for x in w.values()): return False
+    return True
 
 
 def other_book(T, b, others):
@@ -362,7 +374,7 @@ def other_book(T, b, others):
             low = min(max(r[4] for r in v) for v in got.values())  # the height of its smallest word
             if len(new) == 1 and low < 40: continue  # one word in small type: a blurb
             own = [w for w in content(title) if _k(w) not in ok and _k(w) not in known and not w.isdigit() and w not in GENERIC]
-            if first and (len(new) > 1 or len(new[0]) >= 6) and low >= max(40, 0.33 * T.tall): return o
+            if first and (len(new) > 1 or len(new[0]) >= 6) and low >= max(40, 0.2 * T.tall) and (low >= 0.33 * T.tall or alone1220(T, b, o0, new, mine | known)): return o  # F1220: 'Nachtland' small below 'Die Seiten der Welt'
             if own:  # 'Half a King' / 'Half the World': nothing of our own words may be there, not even roughly
                 if max(T.near(w) for w in own) >= 0.62 or T.murky(low): continue
                 shared = [w for w in ow if _k(w) in mine and not w.isdigit()]
@@ -426,7 +438,10 @@ def judge(x, b, others=(), titles=()):
     if (m := RE_STAGE.search(T.flat)) and not RE_STAGE.search(own):
         by = T.flat[m.end():]; ours = [w for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]
         if not m.group(0).startswith('basedon') or any(0 <= by.find(w) <= 2 for w in ours): return 'adaptation', m.group(0)  # 'based on a story by Haden Blackman': a novel to a game
+    if not b.get('audio') and (m := next((r for r in T.sure if RE_FILM.search(_plain(r[0]))), None)) and (ours := [_k(w) for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]) and max(_near(w, _k(T.flat)) for w in ours) < 0.7:
+        return 'adaptation', f'a film poster: {m[0]}'  # F1221: 'RED CLARK PRESENTS / GRAY MATTER' without our author; with him it may be the novel to the film
     if m := re.search(r'animprintof|isbn.*(?:newyork\d{5}|copyright|allrightsreserved)|(?:newyork\d{5}|copyright|allrightsreserved).*isbn', T.flat): return 'page', m.group(0)
+    if not b.get('audio') and T.tall <= BLANK_TALL and (m := RE_BLANK.search(T.flat)): return 'page', m.group(0)
     if w := foreign(T, b, titles): return 'foreign', w
     if w := other_book(T, b, others): return 'other book', w
     if not b.get('audio') and (m := RE_READ.search(T.plain) or RE_AUDIO.search(T.flat)) and not RE_READ.search(own) and not RE_AUDIO.search(own): return 'audio', m.group(0)
@@ -499,7 +514,7 @@ def refused(data, books):
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 1  # a new number: every kept lettering is judged once more (nothing is read again)
+RULES = 2  # a new number: every kept lettering is judged once more (nothing is read again)
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 

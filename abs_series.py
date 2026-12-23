@@ -4261,12 +4261,36 @@ def lone_genres984(r, others, lads, votes):
 RE_SHORT1167 = re.compile(r'(?i)short.?stor|antholog|collection|kurzgesch|erz(?:ä|ae)hlung|novella|stories|vignette')
 
 
+RE_TALES1222 = re.compile(r'(?i)\btales\b|\bof the year\b|\bm(?:ä|ae)rchen')
+
+RE_PIECES1222 = re.compile(r'(?i)\bomnibus|\bcollected\s+(?:works?|fiction|tales|writings)|\bshort(?:er)?\s+(?:fictions?|works?|pieces?)\b|\b(?:\d+|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty)\s+(?:\w+\s+)?tales\b')  # a collection told without the word 'stories'
+
+
+def long_novel1222(r, lads, votes, total):
+    """F1222 ('Dragonsteel Prime', 'The Way of Kings Prime', 'Cul-de-Sac Carnage', 'Pushing Ice', 'Protector', 'The Darkest Road', 'Blood of Elves' stayed 'Short Stories': under five readers, no categories, or Audible's
+    cross-listing 'Anthologies & Short Stories' beside the shelf of the novel). Two ways, each with nothing about stories in title, subtitle and text: fifteen hours and more, two or more readers, none of them names stories, and
+    at most the one cross-listing; or fifteen hours, one whole number in a series and ten readers or more of whom at most a tenth name any. And ten hours with twenty readers, none for stories, no such shelf ('collection' in the
+    text may then speak of the author's other books). 'The Best Horror of the Year, Volume 4' (two shelves) and 'The Book of Lost Tales' stay. -> bool"""
+    hours = (r.get('duration') or 0) / 3600; short = lambda x: bool(RE_SHORT1167.search(str(x)))
+    try: told = sum(int(v[1] or 0) for v in votes or [] if short(v[0]))
+    except (TypeError, ValueError, IndexError): return False
+    shelves = [l_ for l_ in lads or [] if isinstance(l_, list) and any(map(short, l_))]; name = f"{r.get('title')} {r.get('subtitle')}"
+    text = re.sub(r'<[^>]+>', ' ', f"{name} {r.get('description')}")
+    if short(name): return False
+    if hours >= 10 and total >= 20 and not told and lads and not shelves: return True
+    if hours < 15 or short(text) or RE_PIECES1222.search(text): return False
+    if total >= 2 and not told and (not shelves or len(shelves) == 1 and len(lads) > 1 and str(shelves[0][-1]).strip() == 'Anthologies & Short Stories'): return True
+    return total >= 10 and 10 * told <= total and any(re.fullmatch(r'[1-9]\d*', str(x.get('sequence') or '')) for x in r.get('series') or [])
+
+
 def no_shorts1167(r, lads, votes):
     """F1167 ('Extinction', 'Homeland', 'Elantris', 'The Great Hunt' were 'Short Stories', from the genres of their files): a book of ten hours and more is a novel when Audible files it, but under no shelf of stories, five or more of
     Hardcover's readers name genres and none of them stories, and neither its title, subtitle nor text speaks of any ('The Chronicles of Pern', 9 h, is a collection). All 10 hits among 114 audiobooks with this genre read. Judged without the genre
     itself: nothing flips. -> bool"""
     try: total = sum(int(v[1] or 0) for v in votes or [])
     except (TypeError, ValueError, IndexError): return False
+    if RE_TALES1222.search(f"{r.get('title')} {r.get('subtitle')}"): return False
+    if long_novel1222(r, lads, votes, total): return True
     if total < 5 or not lads or (r.get('duration') or 0) < 36000 or any(RE_SHORT1167.search(str(n)) for l_ in lads if isinstance(l_, list) for n in l_) or any(RE_SHORT1167.search(str(v[0])) for v in votes): return False
     return not RE_SHORT1167.search(re.sub(r'<[^>]+>', ' ', f"{r.get('title')} {r.get('subtitle')} {r.get('description')}"))
 
