@@ -3,7 +3,7 @@ The result of a new book's FIRST complete processing is kept (new_books.json) an
 'corrected later' = the tool itself had to change title, authors, series / number or narrators afterwards. Fields that are still empty after
 24 hours go to the review lists that exist already. Only reads the listings a run loads anyway (note) and the tool's own writes (wrote);
 never asks anybody, never changes metadata. main() calls begin() and finish(); the web UI reads summary()."""
-import difflib, html, json, logging, os, re, threading, time, unicodedata
+import difflib, html, json, logging, os, re, sys, threading, time, unicodedata
 from datetime import datetime, timezone
 
 FILE = 'new_books.json'
@@ -125,13 +125,19 @@ def _text(v):
     return bool(re.sub(r'<[^>]*>|&nbsp;|\s', '', str(v or '')))
 
 
+def _lost(iid):
+    """F1174: ABS names a cover file that does not exist."""
+    E = sys.modules.get('ebook_meta')
+    return bool(E and E.no_cover1174(iid, {'coverPath': 'x.jpg'}))
+
+
 def look(it):
     """The fields of a listing item that count here."""
     media = it.get('media') or {}; m = media.get('metadata') or {}
     return {'title': _joined('title', m.get('title')), 'subtitle': _joined('subtitle', m.get('subtitle')), 'authors': _joined('authors', m.get('authorName') or m.get('authors')),
             'series': _joined('series', m.get('seriesName') or m.get('series')), 'narrators': _joined('narrators', m.get('narratorName') or m.get('narrators')),
             'year': _joined('year', m.get('publishedYear')), 'publisher': _joined('publisher', m.get('publisher')), 'language': _joined('language', m.get('language')),
-            'cover': bool(media.get('coverPath')), 'description': _text(m.get('description')), 'genres': bool(m.get('genres')),
+            'cover': bool(media.get('coverPath')) and not _lost(it.get('id')), 'description': _text(m.get('description')), 'genres': bool(m.get('genres')),
             'asin': _joined('asin', m.get('asin')).upper(), 'dur': round(float(media.get('duration') or 0)), 'added': _ms(it.get('addedAt'))}
 
 

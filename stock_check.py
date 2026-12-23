@@ -34,7 +34,7 @@ def check(A, E, stock, audio_ids):
         md = it.get('media') or {}; m = md.get('metadata') or {}
         ser = [(n, str(q or '')) for n, q in A.split_series_name(m.get('seriesName') or '', E.lib_series_names732(lid))]
         plain = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', A.strip_rating_block(m.get('description') or '')))).strip()
-        B.append(dict(lid=lid, id=it['id'], path=str(it.get('path') or '').rstrip('/'), gone=bool(it.get('isMissing')), a=lid in audio_ids, t=m.get('title') or '', m=m, ser=ser, d=plain, cover=md.get('coverPath'),
+        B.append(dict(lid=lid, id=it['id'], path=str(it.get('path') or '').rstrip('/'), gone=bool(it.get('isMissing')), a=lid in audio_ids, t=m.get('title') or '', m=m, ser=ser, d=plain, cover=not E.no_cover1174(it['id'], md) and md.get('coverPath'),
                       au=[a for a in str(m.get('authorName') or '').split(', ') if a], nar=[a for a in str(m.get('narratorName') or '').split(', ') if a]))
     def add(kind, b, what=''): out[kind].append((b['lid'], b['id'], b['t'], str(what)[:160]))
     names, autho, pubs, isbns, asins, texts, nums, twice, aud = (defaultdict(lambda: defaultdict(list)) for _ in range(9))

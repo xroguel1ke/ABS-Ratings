@@ -380,7 +380,7 @@ def test_f1030_real_portraits_keep_their_wait(world, monkeypatch):
     for s in old.values(): s.pop('cp')
     old['q']['m'] = 1; json.dump(old, open(W['tmp'] / E.STATE853, 'w')); monkeypatch.setattr(E, 'LOOK853', 1)
     for _ in range(3): assert W['run']() == {} and not W['asked']           # looked at in portions, not searched again
-    new = W['state'](); assert all(new[k].get('cp') == 1 and (new[k]['t'], new[k]['n']) == (old[k]['t'], old[k]['n']) for k in 'pq') and new['q']['m'] == 1
+    new = W['state'](); assert all(new[k].get('cp') == 2 and (new[k]['t'], new[k]['n']) == (old[k]['t'], old[k]['n']) for k in 'pq') and new['q']['m'] == 1
     monkeypatch.setattr(E, 'LOOK853', 80); looks = []; get = A.abs_session.get
     monkeypatch.setattr(A.abs_session, 'get', lambda *a, **k: looks.append(1) or get(*a, **k), raising=False); W['run'](); assert not looks   # no endless look
 
@@ -423,7 +423,7 @@ def test_f1030_waiting_ebook_is_looked_at_once(ebook, monkeypatch):
     W = ebook; W['add']('r', 'Real', jpg(art(600, 800)), lib='ebooks'); W['add']('l', 'Locked', jpg(old_calibre()), lib='ebooks', tags=['lock_cover']); now = int(time.time())
     st = E._CVSTATE765; st.update({k: {'t': 1, 'cv': [now - 86400, 2]} for k in 'erl'}); rows = [(EB, i) for i in W['ebooks']]
     assert E.cover_step742(EB, W['it'], False, {}) is False and not W['posts']                                 # it waits for its format
-    assert E.again1030(rows, st) == 2 and E.cover_due765(st['e']) and st['r'] == {'t': 1, 'cv': [now - 86400, 2], 'cp': 1} and 'cp' not in st['l']
+    assert E.again1030(rows, st) == 2 and E.cover_due765(st['e']) and st['r'] == {'t': 1, 'cv': [now - 86400, 2], 'cp': 2} and 'cp' not in st['l']
     assert E.cover_step742(EB, W['it'], False, {}) is False and st['e']['cv'][1] == 1 and not E.cover_due765(st['e']) and E.again1030(rows, st) == 0
     st['e']['cv'] = [0, 1]; W['found'] = [jpg(art(1000, 1500))]
     assert E.cover_step742(EB, W['it'], False, {}) is True and W['cov']['e'] == W['found'][0] and 'cv' not in st['e']

@@ -2762,6 +2762,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     faulty_ = set(ff_) if listed == set(lib_ids) else set()
     st['due'] = len(due)
     if not new_only and not dry:
+        volumes1174(all_)
+        try: lost_covers1174([x for x in all_ if f"{x[0]}_{x[1]['id']}" not in faulty_], state, on_gone=lambda s_: s_.update(cv=[0, 1]))  # F1174
+        except Exception as e: logging.warning(f"   📕 Lost covers: check failed ({type(e).__name__}: {e})")
         try: again1030(all_, state, faulty_)
         except Exception as e: logging.warning(f"   📕 Waiting covers: check failed ({type(e).__name__}: {e})")
     # F732: books processed before the series fix get it once (pre-checked on the listing, only proposed changes read the item)
@@ -2895,7 +2898,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             m_ = (it_.get('media') or {}).get('metadata') or {}
             _CTX759['idx'].setdefault(hid_, set()).add((lang_of(m_.get('language')), core_title(m_.get('title'))))
     _CTX759['sib'] = sib_index762([*audio.values(), *all_]); _CTX759['last'] = last_index762([*audio.values(), *all_]); _SHELF762.clear()  # F762
-    _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title)  # F750: the audiobook artwork fallback
+    _AUDIO_BY750.clear(); _AUDIO_BY750.update(by_title); volumes1174(all_)  # F750: the audiobook artwork fallback; F1174: the volume a story stands in
     ctx732 = {'idx': audio_series_index732(list(audio.values())), 'by_title': by_title, 'names858': series_names858(all_, audio.values()),
               'only': only_names732(os.path.join(A.SCRIPT_DIR, 'ebook_only_series.json')),
               'eb_counts': Counter(series_key732(sn) for l_, it_ in all_ for sn, _ in A.split_series_name(((it_.get('media') or {}).get('metadata') or {}).get('seriesName'), lib_series_names732(l_)))}
@@ -2966,7 +2969,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': failed ({type(e).__name__}: {e}) - again next run"); continue
         st['done'] += 1; closed803.add(it['id'])
         if not dry:
-            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'cp', 'cl', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw', 'tg', 'a990', 'd1115') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'y840': 1, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
+            state[it['id']] = {**{k_: v_ for k_ in ('cv', 'cp', 'cf', 'cg', 'cl', 'ag', 'pb', 'ya', 'oa', 'at', 'ib', 'tw', 'tg', 'a990', 'd1115') if (v_ := (state.get(it['id']) or {}).get(k_))}, 't': int(time.time() * 1000) + 5000, 'y840': 1, 'sv': SERIES_VERSION732, 'hv': 0 if _HCF760['failed'] and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') else HC_VERSION740, **({'yp': True} if res == 'pending' else {}),
                                **({'iv': ISBN_VERSION755} if iv_ok else {'ivf': ivf_ + 1})}
             if sig885_: state[it['id']]['fm' if not fixed885_ or old885_.get('fr') == sig885_ else 'fr'] = sig885_  # F885: checked, nothing wrong; a repair that did not stick gets one more try
             if n % 25 == 0:
@@ -7100,7 +7103,7 @@ def text_like750(data):
 def cover_bad750(data):
     sz = image_size742(data)
     if not sz: return 'unreadable'
-    if sz[1] > sz[0] * 1.15 and cover_verdict853(data) == 'calibre placeholder': return 'calibre placeholder'  # F1030: a drawing, no cover - also a small one (a 'tiny' cover of the file may be taken)
+    if sz[1] > sz[0] * 1.15 and (v_ := cover_verdict853(data)) in PLACEHOLDER1170: return v_  # F1030 / F1170: a drawing, no cover - also a small one (a 'tiny' cover of the file may be taken)
     if max(sz) < COVER_MIN742: return 'tiny'
     if not sz[1] > sz[0] * 1.15: return 'not portrait'
     if text_like750(data): return 'text-like'
@@ -7237,6 +7240,7 @@ def portrait_from_square750(data):
     """The audiobook artwork as a 2:3 portrait: the picture in the middle, a blurred, darkened copy of it filling the backdrop -> jpg bytes."""
     im = _img750(data)
     if im is None or cover_verdict853(data, im) in WRONG853: return None  # F1030: a drawing or a page is no artwork
+    if im.height > im.width * 1.15: return None  # F1171: a book cover on an audiobook (often this e-book's own) is no artwork: its middle would be cut out of it
     from PIL import ImageFilter, ImageEnhance
     import io
     W, H = 1000, 1500
@@ -7267,7 +7271,9 @@ def set_cover_bytes750(iid, key, title, data, source, replace):
         r = A.abs_session.post(f"{A.ABS_URL}/api/items/{iid}/cover", files={'cover': ('cover.jpg', data, 'image/jpeg')}, headers={'Content-Type': None}, timeout=120)
         ok_ = r.status_code == 200 and bool((r.json() or {}).get('success'))
     except Exception: ok_ = False
-    if ok_: A.journal_change(iid, key, title, 'cover', old, f'(file {source})', source)
+    if ok_:
+        A.journal_change(iid, key, title, 'cover', old, f'(file {source})', source)
+        (_CVSTATE765.get(iid) or {}).pop('cg', None)  # F1174
     return ok_
 
 
@@ -7355,21 +7361,89 @@ def cover_due765(s_):
 
 def again1030(all_, state, faulty=(), cap=1500):
     """F1030: an e-book cover searched for its format ('cut off') waits up to 90 days, and nobody looks at the picture meanwhile - calibre's placeholder
-    (590 x 750) is one of them. Each waiting cover is looked at once ('cp'), a placeholder is due at once."""
+    (590 x 750) is one of them. Each waiting cover is looked at once ('cp': 2 since F1170), a placeholder is due at once."""
     n = 0; t0 = time.monotonic()
     for l_, i_ in all_:
         s_ = state.get(i_['id']) or {}; cv = s_.get('cv')
-        if not cv or not cv[1] or s_.get('cp') or cover_due765(s_) or f"{l_}_{i_['id']}" in faulty or not shown_cover857(i_.get('media')): continue
+        if cv and cv[1] and s_.get('cp') != 2 and not shown_cover857(i_.get('media')) and volume_of1174(l_, i_): s_.update(cp=2, cv=[0, 1]); continue  # F1174: the volume counts now: once at once
+        if not cv or not cv[1] or s_.get('cp') == 2 or cover_due765(s_) or f"{l_}_{i_['id']}" in faulty or not shown_cover857(i_.get('media')): continue
         if {'lock_all', 'lock_cover'} & __import__('abs_series').expand_locks(A.item_tags(i_)): continue
-        if n >= cap or time.monotonic() - t0 > 90: break  # once for the stock (1,383 on 2026-12-23), then only what waits newly
+        if s_.get('cp') and not str(i_['media'].get('coverPath')).startswith('/metadata/'): s_['cp'] = 2; continue  # in the book's folder: looked at before, no second read from the array
+        if n >= cap or time.monotonic() - t0 > WAIT_SECS1174: break  # once for the stock (1,383 on 2026-12-23), then only what waits newly
         n += 1
         try: r = A.abs_session.get(f"{A.ABS_URL}/api/items/{i_['id']}/cover", params={'raw': 1}, timeout=60)
         except Exception: continue
         if r.status_code != 200: continue
-        s_['cp'] = 1
-        if cover_bad750(r.content) == 'calibre placeholder': s_['cv'] = [0, 1]  # time 0: cover_step742 counts its tries from the start
+        s_['cp'] = 2
+        if cover_bad750(r.content) in PLACEHOLDER1170 or photo1172(r.content): s_['cv'] = [0, 1]  # time 0: cover_step742 counts its tries from the start
     if n > 20: logging.info(f"   📕 {n} waiting e-book covers looked at once more ({time.monotonic() - t0:.0f} s)")
     return n
+
+
+# F1174 (user 2026-12-23: 'Blood of the Fold', 'Soul of the Fire', 'Die Stadt der Träumenden Bücher', 'Eragon 2' show no picture): ABS names a cover.jpg at the import that it never
+# wrote (the item's folder is unchanged since then). It answers 404; every step took that for a failed request and left the book alone, and the path counted as 'has a cover'.
+LOST_DAYS1174, LOST_SECS1174, WAIT_SECS1174 = 7, 15, 25  # seconds a run spends on them: audiobooks and e-books 15 each, waiting covers 25 (1,361 after the deploy: spread over a few runs)
+
+
+def gone1174(r):
+    """ABS itself says 404 for a picture (plain text 'Not Found'). A page (text/html) comes from a proxy or an unknown route: no answer."""
+    return r.status_code == 404 and 'html' not in str((getattr(r, 'headers', None) or {}).get('Content-Type') or '').lower()
+
+
+def cover_file_gone1174(iid):
+    """ABS answers 404 for the picture: the file is not there. Any other answer or none: not known -> False. Only the head of the answer is read."""
+    r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60, stream=True)
+    try: return gone1174(r)
+    finally: getattr(r, 'close', lambda: None)()
+
+
+def lost_covers1174(rows, state, cap=1500, on_gone=None):
+    """Every cover ABS keeps itself (/metadata/..., never the array) is asked for once a week ('cf'; 'ts' = the last look at an audiobook's), one known to be lost ('cg') in every full run. A lost one is due at once. -> new ones."""
+    n, bad, t0, out, now = 0, 0, time.monotonic(), [], int(time.time())
+    todo = [(l_, i_) for l_, i_ in rows if isinstance(state.get(i_['id']), dict) and shown_cover857(i_.get('media')) and str(i_['media'].get('coverPath')).startswith('/metadata/')
+            and not i_.get('isMissing') and (state[i_['id']].get('cg') or now - max(state[i_['id']].get('cf') or 0, state[i_['id']].get('ts') or 0) >= LOST_DAYS1174 * 86400)]
+    for l_, i_ in sorted(todo, key=lambda x: (not state[x[1]['id']].get('cg'), state[x[1]['id']].get('cf') or 0)):
+        if n >= cap or bad >= 3 or time.monotonic() - t0 > LOST_SECS1174: break
+        s_ = state[i_['id']]; n += 1
+        try: gone = cover_file_gone1174(i_['id'])
+        except Exception: bad += 1; continue
+        bad = 0
+        if gone and not s_.get('cg'): out.append(i_); continue
+        s_['cf'] = now  # a lost one is searched already: its usual waits
+        if not gone: s_.pop('cg', None)
+    if len(out) > 10 and len(out) > 0.02 * n:  # the folder /metadata is not there (a mount, a restore): nothing is marked, asked again in the next run
+        logging.warning(f"   🖼️ ABS finds no file for {len(out)} of {n} covers - its /metadata folder seems to be missing, nothing is changed"); return []
+    for i_ in out:
+        s_ = state[i_['id']]; s_.update(cf=now, cg=1); logging.info(f"   🖼️ '{(i_['media'].get('metadata') or {}).get('title')}': ABS names a cover, but the file does not exist - a new one is searched")
+        on_gone(s_) if on_gone else None
+    return [i_['id'] for i_ in out]
+
+
+def no_cover1174(iid, media):
+    """Has the book no picture to show? (path empty, a file ABS cannot show, or the file is lost)"""
+    return not shown_cover857(media) or bool((_CVSTATE765.get(iid) or {}).get('cg') or (_ACSTATE1174.get(iid) or {}).get('v') in ('missing', 'broken'))
+
+
+_ACSTATE1174 = {}  # the audiobooks' cover state of this run (audio_covers853)
+_VOLUMES1174 = {}  # (series, author's surname, language) -> [(from, to, library id, item)]: the e-books that hold several numbers of a series
+
+
+def volumes1174(rows):
+    """'Four Past Midnight' #1-4."""
+    _VOLUMES1174.clear()
+    for l_, i_ in rows:
+        m = (i_.get('media') or {}).get('metadata') or {}
+        for sn, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)):
+            g = re.fullmatch(r'\s*(\d+)\s*[-–]\s*(\d+)\s*', str(q or ''))
+            if g and int(g.group(1)) < int(g.group(2)): _VOLUMES1174.setdefault((series_key732(sn), surname((author_list732(m.get('authorName')) or [''])[0]), lang_of(m.get('language'))), []).append((int(g.group(1)), int(g.group(2)), l_, i_))
+
+
+def volume_of1174(lid, it):
+    """The ONE e-book whose numbers hold this book's number in the same series (same author, same language) -> item or None: 'The Library Policeman' #3 -> 'Four Past Midnight' #1-4."""
+    m = (it.get('media') or {}).get('metadata') or {}; au = surname((author_list732(m.get('authorName')) or [''])[0]); la = lang_of(m.get('language')); out = {}
+    for sn, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid)) if au and la else ():
+        if re.fullmatch(r'\s*\d+(?:\.0+)?\s*', str(q or '')): out.update({v[3]['id']: v[3] for v in _VOLUMES1174.get((series_key732(sn), au, la), []) if v[0] <= float(q) <= v[1] and v[3]['id'] != it.get('id')})
+    return next(iter(out.values())) if len(out) == 1 else None
 
 
 def cover_format765(data):
@@ -7402,7 +7476,24 @@ def look_alike776(a, b):
     return n > 0 and sum(p * q for p, q in zip(*v)) / n >= 0.93
 
 
-def cover_good765(data): return bool(data) and not cover_format765(data) and not text_like750(data)
+def photo1172(data):
+    """F1172 (e-book 'Isaac Newton', 304 x 500: a photo of the book on a grey table): a full rectangle on an even ground, 7 % and more of it free on all four sides, and nothing
+    outside the rectangle - a designed cover has lettering or lines there ('Die Gefährten', 'The Nickel Boys'). 9,800 covers of the stock: this one only (full to 0.95, the next 0.88)."""
+    im = _img750(data)
+    if im is None or im.height <= im.width * 1.15: return False
+    W, H = 150, 200; px = im.resize((W, H), 4).load()  # 4 = box filter
+    ring = [px[x, y] for x in range(W) for y in (*range(12), *range(188, H))] + [px[x, y] for y in range(12, 188) for x in (*range(10), *range(140, W))]
+    bg = tuple(sorted(p[c] for p in ring)[len(ring) // 2] for c in range(3)); off = lambda p: max(abs(a - b) for a, b in zip(p, bg)) > 40
+    if sum(map(off, ring)) > 0.02 * len(ring): return False
+    on = [[off(px[x, y]) for x in range(W)] for y in range(H)]
+    ys, xs = [y for y in range(H) if sum(on[y]) > 30], [x for x in range(W) if sum(on[y][x] for y in range(H)) > 40]
+    if not ys or not xs: return False
+    inside = sum(on[y][x] for y in range(ys[0], ys[-1] + 1) for x in range(xs[0], xs[-1] + 1))
+    around = sum(on[y][x] for y in range(max(ys[0] - 2, 0), min(ys[-1] + 3, H)) for x in range(max(xs[0] - 2, 0), min(xs[-1] + 3, W)))
+    return inside >= 0.92 * (ys[-1] - ys[0] + 1) * (xs[-1] - xs[0] + 1) and sum(map(sum, on)) - around <= 5
+
+
+def cover_good765(data): return bool(data) and not cover_format765(data) and not text_like750(data) and cover_verdict853(data) not in PLACEHOLDER1170 and not photo1172(data)
 
 
 def amazon_cover765(asin):
@@ -7573,7 +7664,9 @@ def cover_check763(lid, it, dry, st, new=False):
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
     if {'lock_all', 'lock_cover'} & locks: return None
     has_ = shown_cover857(f_['media']); cur = _abs_cover763(iid) if has_ else None
-    if has_ and cur is None: return False
+    if has_ and cur is None:
+        if not cover_file_gone1174(iid): return False
+        has_ = False  # F1174: ABS names a file that is not there
     was_ = cover_was1121(key) if ent else None  # F1121
     if was_ and has_ and not same_picture763(cur, was_):  # another cover since (yours, or the cover step's): done
         if not dry: _COVERLIST763['d'].pop(key, None); _COVERLIST763['changed'] = True
@@ -7619,6 +7712,12 @@ def cover_check763(lid, it, dry, st, new=False):
 _CVSTATE765 = {}  # the run's e-book state (run_task): 'cv' = [last cover search, tries]
 
 
+def settled1174(key, had):
+    """The book has got a cover: no longer lost. An entry 'there is no picture' of ebook_cover_check.json (PLAIN / BROKEN) is answered when there was none before."""
+    (_CVSTATE765.get(key.split('_', 1)[-1]) or {}).pop('cg', None)
+    if not had and ((cover_list1121() or {}).get(key) or {}).get('code') in ('PLAIN', 'BROKEN'): _COVERLIST763['d'].pop(key); _COVERLIST763['changed'] = True; review758(key, 'cover', None)
+
+
 def cover_step742(lid, it, dry, st):
     """F742 / F745 / F750: a bad e-book cover -> a good portrait one. -> True when a cover was set."""
     iid = it['id']; key = f"{lid}_{iid}"
@@ -7629,9 +7728,14 @@ def cover_step742(lid, it, dry, st):
     if has_:
         try:
             rb = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
-            if rb.status_code != 200: return False
+            if gone1174(rb): has_ = False  # F1174: ABS names a file that is not there = no cover
+            elif rb.status_code != 200: return False
+        except Exception: return False
+        if not has_ and not dry: _CVSTATE765.setdefault(iid, {})['cg'] = 1
+    if has_:
+        try:
             sz_ = image_size742(rb.content) or (0, 0)
-            why_ = cover_bad750(rb.content) or cover_format765(rb.content) or ('audiobook artwork' if len(cv_) > 2 else '') or ('low resolution' if sz_[1] < LOWRES766 else '') or ('slightly cut off' if cover_ratio774(rb.content) < SQUAT774 else '')
+            why_ = cover_bad750(rb.content) or cover_format765(rb.content) or ('photo of a book' if photo1172(rb.content) else '') or ('audiobook artwork' if len(cv_) > 2 else '') or ('low resolution' if sz_[1] < LOWRES766 else '') or ('slightly cut off' if cover_ratio774(rb.content) < SQUAT774 else '')
             soft_ = why_ and not cover_bad750(rb.content)  # only the format / size is wrong: a found cover must be the right format; else it stays
             if not why_:
                 if not dry and cv_[1]: _CVSTATE765[iid].pop('cv', None)  # found meanwhile: else it is 'due again' in every run
@@ -7644,7 +7748,7 @@ def cover_step742(lid, it, dry, st):
     if ((cover_list1121() or {}).get(key) or {}).get('was'): return False  # F1121: cover_check763 searches it and knows the picture that must not come back
     if has_ and A.BR.waits(A, key, COVER_SOURCE742, 'cover'): return False  # F922: no search for a cover that waits ('cv' stays due: else asked in every run)
     got, src = None, ''
-    c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(has_ and (why_ in ('text-like', 'calibre placeholder') and same_picture763(d_, rb.content)
+    c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(has_ and (why_ in ('text-like', *PLACEHOLDER1170) and same_picture763(d_, rb.content)
                               or why_ in ('low resolution', 'tiny') and (image_size742(d_) or (0, 0))[1] < 1.3 * sz_[1]
                               # a slightly squat cover only gives way to one in the full book format that is about as large
                               or why_ == 'slightly cut off' and (cover_ratio774(d_) < SQUAT774 or (image_size742(d_) or (0, 0))[1] < 0.85 * sz_[1]))),
@@ -7652,7 +7756,7 @@ def cover_step742(lid, it, dry, st):
     if c_:
         logging.info(f"   📕 '{em.get('title')}': {why_} cover -> {src_} cover"); st['cover'] = st.get('cover', 0) + 1; st[f'cover {src_}'] = st.get(f'cover {src_}', 0) + 1
         ok_ = set_cover_bytes750(iid, key, em.get('title'), c_, COVER_SOURCE742, has_) and not dry
-        if ok_ and not dry: _CVSTATE765.setdefault(iid, {}).pop('cv', None)
+        if ok_ and not dry: _CVSTATE765.setdefault(iid, {}).pop('cv', None); settled1174(key, has_)
         return ok_
     if not dry and not _HCF760['failed']: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()) - (0 if soft_ or cv_[1] else 6 * 86400), cv_[1] + 1] + cv_[2:]  # F878: no real cover at all: once more tomorrow
     if soft_: return False
@@ -7675,12 +7779,26 @@ def cover_step742(lid, it, dry, st):
                     logging.info(f"   📕 '{em.get('title')}': {why_} cover -> the audiobook artwork as a portrait")
                     if not dry: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()), 1, 'artwork']
                     st['cover'] = st.get('cover', 0) + 1
-                    return set_cover_bytes750(iid, key, em.get('title'), pt, COVER_SOURCE742, has_) and not dry
+                    ok_ = set_cover_bytes750(iid, key, em.get('title'), pt, COVER_SOURCE742, has_) and not dry
+                    if ok_: settled1174(key, has_)
+                    return ok_
             except Exception: pass
+        if (not has_ or why_ in PLACEHOLDER1170) and (vo_ := volume_of1174(lid, it)):  # F1174: no audiobook of its own: the picture of the volume the story stands in, a real one is looked for later
+            try: d_ = _abs_cover763(vo_['id'])
+            except Exception: d_ = None
+            if d_ and cover_good765(d_) and not cover_bad750(d_) and len((_CVSTATE765.get(vo_['id']) or {}).get('cv') or ()) < 3:
+                logging.info(f"   📕 '{em.get('title')}': {why_} cover -> the cover of the volume '{vo_['media']['metadata'].get('title')}'")
+                if not dry: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()), 1, 'artwork']
+                st['cover'] = st.get('cover', 0) + 1
+                ok_ = set_cover_bytes750(iid, key, em.get('title'), d_, COVER_SOURCE742, has_) and not dry
+                if ok_: settled1174(key, has_)
+                return ok_
     if not got: return False
     logging.info(f"   📕 '{em.get('title')}': {why_} cover -> {src} cover")
     st['cover'] = st.get('cover', 0) + 1
-    return bool(A.abs_set_cover(iid, key, em.get('title'), got[0], COVER_SOURCE742, replace=has_)) and not dry
+    ok_ = bool(A.abs_set_cover(iid, key, em.get('title'), got[0], COVER_SOURCE742, replace=has_)) and not dry
+    if ok_: settled1174(key, has_)
+    return ok_
 
 
 # F853 (user 2026-12-22, 'Die Verwandlung' + a look at the 84 audiobooks without an Audible cover): a book imported without an Audible edition
@@ -7688,7 +7806,7 @@ def cover_step742(lid, it, dry, st):
 # a title page ('Emperor Mage'), calibre's placeholder ('Immortalis'), a video thumbnail ('Stalingrad'), 200 px ('Orphans of the Sky').
 # After every run the covers of the audiobooks are looked at, new books first, each picture once (its hash is remembered):
 #  - missing or no cover at all -> any sure cover of the work: the square audiobook cover from Apple (title AND author exact, same language),
-#    else Apple Books, the e-book in the same folder, Open Library (portrait);
+#    else Apple Books, the e-book of the same work, Open Library (portrait);
 #  - a real cover that is tiny or a small one on white borders -> the same sources, only when clearly better;
 #  - every other cover stays, square or portrait. Audible's cover of a verified edition stays (only a broken file is replaced) and still wins later;
 #  - 'ebook_cover_check.json' may name audiobooks too ('<lib>_<item>': {'code', 'why'}) - what no detector sees (another work's title page).
@@ -7709,13 +7827,30 @@ _DEAD853 = {}  # host -> failures in a row: after two it is not asked again in t
 _IMG853 = {'live': 0, 'last': 0.0, 'stopped': None}
 _APPLE853 = {}  # (entity, title, author, store) -> entries of this run
 RE_EDITION853 = re.compile(r'(?i)\s*[(\[](?:un)?(?:abridged|gek(?:ü|ue)rzt(?:e lesung|e fassung|e ausgabe)?)(?: edition)?[)\]]')
-WRONG853 = ('missing', 'broken', 'landscape', 'page of text', 'calibre placeholder')
+WRONG853 = ('missing', 'broken', 'landscape', 'page of text', 'calibre placeholder', 'default picture')
 
 
 # F1030 (user 2026-12-23, 'I, Claudius'): calibre before 0.8 drew other books (brown, teal, sand, blue); the colour rule below knows the later drawing
 # only, so the picture counted as a real 'portrait' and as a decent e-book cover. Its middle (without title and version line) as 16 x 16 grey values;
 # the nearest of 9,824 covers of the stock is 46 grey steps away on average, the limit is 14.
 CALIBRE1030 = '`i_*6@&Et-y?xF9|NsC0^DIw9-T(U3vYo~M|NsC0^D0b2uF1QFf04ZZ|NsC0@+3q#DsM@GdylsN|NZ~}^DA&fE^SYRcZQ?3kE;Lw^C@INENM-NbAFq1cbxzK^C@>gDrQQJaCE0}mz4JZ^Cx3KCt*gCZfdA-dX?M%^CVtACTT>LYGbH*m5;ms^CM+BBxFCFY-FE{jdr5{^CC<$B3(SDZ)udEdxC}h^B+$!AXGWAaBPyMdUkl=^ByxR9!xg7a&C#1jcIPT@)#;3978h3add^6pJHZ^?-(m28b>d;aCC8Yo>EeZ-iLm8Z*6U&mX(ZpteVO1'
+
+
+# F1170 (user 2026-12-23, 'Scarlett': the EPUB beside the m4b held the start picture of 'OverDrive ReaderWorks'; it passed as a real portrait cover, so only a SQUARE one was searched
+# and the e-book's good cover was never asked): the default pictures of programs that make e-books. The whole picture as 12 x 16 RGB values.
+# (height / width from, to; values; limit) - another picture is added here, after a look at the whole stock.
+DEFAULTS1170 = ((1.28, 1.39, '2oo;}7BUSRHW(y3DlI)GJx4ZBOe91&4l57~CkqWJ4GAI#3l}gA7&0s}Lq9!7R7z1?Y;|jQdwYeBVRL;HFB=LZ3J4+y93?qIL{mvhR6Q{{YGGt*S6OLPQE_TuZ*Xx^U}+5~5e_H~A0##^Co(fGI72f#WGyg)I3;6LBvE59bY53SOHvv$ED<dcS72~zY;{&sTvS3rY-UZBiaU;uQEZ4~OjtfyT3;|hLmD(1a(IHfy}+!jufW2<z`(T3%DASao1mYQp^Y)7rl*>opk8cV3Kc6287~waFCil@DJCH@H7g%7P!Atd6BZ{M9wZ7J8w(-}3>hpA8!!$WFclsz6&)%Q9wibSA`1~02n`Vl6dem86bvH_3>YX58Y&MPDi0ef5+5uN9v==F6bTU%0uL7k7#0m84GbX+5E~&89v~7SA{Qno7AGebB_I<X8W0*93>y^=9Sjd04G$d*7$6lMCle<y7%ev%H9#IXKp-nE7$P7NAs!MO8V?y44i*^@DJc&-I1xuf5mQeTURD=qQXN_^8A=)zL>(A87ZflS5+f21I57`QK@43`4r^Qwcw!QNQWbPA7-bz9SsEEl7#Bbm6)zMMJ~RzfMha+F40T})f@lziQxkkE7jGOGWEvV-8yiX&7d90YLN^RuP7H2a40>e@gl7(lRTO|N7<C^TYaJb47#U6%7CIFbJTnVYLkMJ132<8qd|(ZMOAdD<5@{0<UlkQp6%|Di5;71F', 14),)  # ReaderWorks 510 x 680
+PLACEHOLDER1170 = ('calibre placeholder', 'default picture')  # the verdicts that mean 'no cover at all' although there is a portrait picture
+
+
+def default_picture1170(im):
+    """The picture is the default one of a program, no cover of a book."""
+    w, h = im.size; b = None
+    for lo, hi, fp_, lim in DEFAULTS1170:
+        if not lo < h / max(w, 1) < hi: continue
+        b = b or im.convert('RGB').resize((12, 16), 4).tobytes()
+        if sum(abs(x - y) for x, y in zip(b, __import__('base64').b85decode(fp_))) / len(b) <= lim: return True
+    return False
 
 
 def calibre_old1030(im):
@@ -7735,6 +7870,7 @@ def cover_verdict853(data, im=None):
     w, h = im.size
     if w > h * 1.12: return 'landscape'  # a map, a video thumbnail, a double page
     if calibre_old1030(im): return 'calibre placeholder'
+    if default_picture1170(im): return 'default picture'
     s = im.resize((60, max(1, round(60 * h / w))), 4); px = list(s.getdata())  # 4 = box filter
     white = sum(min(p) >= 232 for p in px) / len(px)
     if h > w * 1.15 and white >= 0.7 and not any(max(p) - min(p) >= 36 for p in px): return 'page of text'  # black on white without one spot of colour
@@ -7846,11 +7982,27 @@ def apple_entries853(b, entity):
 
 
 def twin_cover853(b, path, twins):
-    """The cover of the e-book in the same folder when it is a good one -> bytes or None."""
-    t = (twins() or {}).get(folder_key739(path)); m = ((t or {}).get('media') or {}).get('metadata') or {}
-    if not t or not (t.get('media') or {}).get('coverPath') or core_title(m.get('title')) != core_title(b['title']) or lang_of(m.get('language')) != b['lang']: return None
+    """The cover of the e-book in the same folder (F1171: or of the same Hardcover book) -> bytes or None."""
+    t = (twins() or {}).get(folder_key739(path))
+    if not t and b.get('hid'):  # F1171: in another folder: the ONE e-book of the same Hardcover book, no other volume, no collection beside a single book
+        t = twins().get(('__hc__', b['hid'])) or None; o_ = str((((t or {}).get('media') or {}).get('metadata') or {}).get('title') or '')
+        if t and (not same_volume767(b['title'], o_) or bool(RE_OMNI759.search(b['title'])) != bool(RE_OMNI759.search(o_))): t = None
+    m = ((t or {}).get('media') or {}).get('metadata') or {}
+    if not t or t.get('__no1171') or not (t.get('media') or {}).get('coverPath') or core_title(m.get('title')) != core_title(b['title']) or lang_of(m.get('language')) != b['lang']: return None
     if not {_name853(a) for a in author_list732(m.get('authorName'))} & {_name853(a) for a in b['authors']}: return None
     return _abs_cover763(t['id'])
+
+
+SMALL1171 = 500  # an audiobook's book cover is small below this width
+
+
+def small_portrait1171(data, twin):
+    """F1171 (user 2026-12-23: 'rather 500 px that look like something than high-resolution rubbish'): the audiobook has only a book cover narrower than 500 px and no square one
+    was found: does the e-book show the SAME design, a good picture and 1.3 times as high? Another design never: its size proves nothing ('The Happy Return': 245 x 400 clean, the
+    e-book's 2870 x 4397 a skewed photo of a paperback). It stays portrait as it is - ABS puts the blurred picture at the sides itself (F896)."""
+    (w, h), im = image_size742(data) or (0, 0), _img750(twin) if twin else None
+    if im is None or not 0 < w < SMALL1171 or not cover_good765(twin) or cover_bad750(twin) or cover_verdict853(twin, im) or im.height < 1.3 * h: return False
+    return same_picture763(twin, data) or look_alike776(twin, data)
 
 
 def open_library853(b):
@@ -8000,7 +8152,7 @@ def find_cover853(b, path, twins, bad=lambda d: False, bars=True):
             plain = plain or d  # a plain design only when no entry has a picture
         if plain and (others or late): late = late or (plain, src); continue  # F1061: ours is lettering only and there are other recordings: a real book cover first, then ours, never theirs
         if plain: return plain, src, True
-    if portrait(d := twin_cover853(b, path, twins)): return d, 'the e-book in the same folder', True
+    if portrait(d := twin_cover853(b, path, twins)): return d, 'the e-book of the same work', True
     ok, d = open_library853(b)
     if portrait(d): return d, 'Open Library', True
     if late and all_ok and ok: return (*late, True)
@@ -8193,8 +8345,32 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
     rows = [(l_, i_) for l_, i_ in rows if isinstance(i_, dict) and i_.get('id') and not i_.get('isMissing')]
     lock_ = __import__('abs_series').expand_locks; todo, look, opened = [], 0, 0
     sig_ = lambda i_: f"{i_.get('updatedAt')}|{(i_.get('media') or {}).get('coverPath')}"
-    # new books first, then by the time of the last look: the stock comes in portions
-    rows.sort(key=lambda x: (x[1]['id'] in state, (state.get(x[1]['id']) or {}).get('ts', 0), -float(x[1].get('addedAt') or 0)))
+    twins_, est_ = {}, A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_state.json')) or {}
+    def twins():
+        """The e-books by folder and, F1171, by Hardcover book ('__hc__', id): None when two have it."""
+        if not twins_:
+            twins_[None] = None; ff_ = A.rw_json(A.EBOOK_FAULTS_FILE) or {}
+            for l_ in ebook_lib_ids:
+                try:
+                    for i_ in items(l_):
+                        k_ = f"{l_}_{i_['id']}"
+                        # no source for a cover: the audiobook's artwork as a portrait, a picture somebody complained about, the file of another book
+                        if len((est_.get(i_['id']) or {}).get('cv') or ()) > 2 or k_ in listed or k_ in ff_ or i_.get('isMissing'): i_ = {**i_, '__no1171': 1}
+                        if fk_ := folder_key739(i_.get('path')): twins_[fk_] = i_
+                        if hid_ := (A.HC_CACHE.get(k_) or {}).get('id'): twins_[('__hc__', str(hid_))] = None if ('__hc__', str(hid_)) in twins_ else i_
+                except Exception as e: logging.warning(f"   🖼️ E-book library {l_}: listing failed ({type(e).__name__})")
+        return twins_
+    def book_(lid, it):
+        m_ = (it.get('media') or {}).get('metadata') or {}
+        return {'title': str(m_.get('title') or '').strip(), 'authors': author_list732(m_.get('authorName')), 'lang': lang_of(m_.get('language')), 'hid': str((A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') or '')}
+    def twin1171(lid, it, data):
+        try: return small_portrait1171(data, twin_cover853(book_(lid, it), it.get('path'), twins))
+        except Exception: return False
+    if not only and not dry:  # F1174: a lost file is looked at (and then searched) at once
+        for i_ in lost_covers1174([x for x in rows if (state.get(x[1]['id']) or {}).get('v') not in ('missing', 'broken')], state): state[i_] = {k_: v_ for k_, v_ in state[i_].items() if k_ in ('no', 'cf', 'cg')}
+    # new books first, then the portraits a new rule wants to see (F1170: LOOK853 per run, 'Scarlett' stood last), then by the time of the last look: the stock comes in portions
+    again_1170 = lambda i: (state.get(i) or {}).get('v') == 'portrait' and state[i].get('cp') != 2
+    rows.sort(key=lambda x: (x[1]['id'] in state, not again_1170(x[1]['id']), (state.get(x[1]['id']) or {}).get('ts', 0), -float(x[1].get('addedAt') or 0)))
     for lid, it in rows:
         iid, key, md = it['id'], f"{lid}_{it['id']}", it.get('media') or {}; m = md.get('metadata') or {}; s = dict(state.get(iid) or {})
         if {'lock_all', 'lock_cover'} & lock_(A.item_tags(it)): continue
@@ -8207,26 +8383,28 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
                 opened += 1
                 try: r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
                 except Exception: continue
-                if r.status_code not in (200, 404): continue  # 404: ABS names a file that is gone
+                if r.status_code != 200 and not gone1174(r): continue  # 404: ABS names a file that is gone
                 v_ = cover_verdict896(r.content) if r.status_code == 200 else 'broken'
-                if v_ not in ('broken', 'white bars', 'side bars'): state[iid] = {'a': tok, 'w': 2, 'ts': int(now), **no_}; continue
+                if v_ not in ('broken', 'white bars', 'side bars', 'default picture'): state[iid] = {'a': tok, 'w': 2, 'ts': int(now), **no_}; continue
                 h = __import__('hashlib').md5(r.content).hexdigest()[:16]; same_ = v_ == 'broken' or s.get('h') == h
                 s = {'v': v_, 'ts': int(now), **{k_: s[k_] for k_ in ('t', 'n', 'q', 'q0', 'm', 'cr') if same_ and k_ in s}}
                 # white bars: remembered with the picture (set by hand, undone, waiting for its next search) - else opened again in every run
-                if v_ in ('white bars', 'side bars'): s.update(a=tok, w=2, h=h, lm=r.headers.get('Last-Modified'))
+                if v_ in ('white bars', 'side bars', 'default picture'): s.update(a=tok, w=2, h=h, lm=r.headers.get('Last-Modified'))
             elif not s.get('v'): continue
-        elif s.get('sig') != sig_(it) or 'v' not in s or s.get('w') != 2 or s['v'] == 'portrait' and not s.get('cp'):  # F1030: looked at once more
+        elif s.get('sig') != sig_(it) or 'v' not in s or s.get('w') != 2 or s['v'] == 'portrait' and s.get('cp') != 2:  # F1030 / F1170: looked at once more
             if look >= LOOK853: continue
             look += 1
             try: r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
             except Exception: continue
-            if r.status_code not in (200, 404): continue
+            if r.status_code != 200 and not gone1174(r): continue
             h = __import__('hashlib').md5(r.content).hexdigest()[:16] if r.status_code == 200 else 'none'
-            if s.get('h') != h or s.get('w') != 2 or s.get('v') == 'portrait' and not s.get('cp'):
+            if s.get('h') != h or s.get('w') != 2 or s.get('v') == 'portrait' and s.get('cp') != 2:
                 o_, v_ = s, cover_verdict896(r.content) if h != 'none' else 'broken'
                 s = {'was': o_.get('h') if o_.get('h') != h else o_.get('was'), 'h': h, 'v': v_, 'lm': r.headers.get('Last-Modified'), **({'lh': o_['lh']} if o_.get('lh') else {})}
                 if o_.get('h') == h: s.update({k_: o_[k_] for k_ in ('m', 'cr', *(('t', 'n', 'q', 'q0') if o_.get('v') == v_ else ())) if k_ in o_})
-            s.update(sig=sig_(it), ts=int(now), w=2, cp=1)
+                if v_ == 'portrait' and s.get('n') and o_.get('h') == h and o_.get('cp') != 2 and (image_size742(r.content) or (0, 0))[0] < SMALL1171 and twin1171(lid, it, r.content):
+                    s.pop('t', None); s.pop('n')  # F1171: searched before the e-book's cover counted: once more at once
+            s.update(sig=sig_(it), ts=int(now), w=2, cp=2)
         s.pop('a', None) if not aud else None; s.update(no_)
         if key in listed and s.get('h'):  # the entry is about the picture of the first look: another one (yours, Audible's) is not judged by it
             if 'lh' not in s: s.pop('t', None); s.pop('n', None); s.pop('q', None); s.pop('q0', None)  # F1032: a new entry is searched at once, not after the wait of the last search (q: nor as a repeat, F1047)
@@ -8234,14 +8412,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         else: s.pop('lh', None)
         state[iid] = s
         if (s.get('v') or key in listed) and not s.get('m'): todo.append((lid, it, s))
-    writes = None; twins_ = {}
-    def twins():
-        if not twins_:
-            twins_[None] = None
-            for l_ in ebook_lib_ids:
-                try: twins_.update({k_: i_ for i_ in items(l_) if (k_ := folder_key739(i_.get('path')))})
-                except Exception as e: logging.warning(f"   🖼️ E-book library {l_}: listing failed ({type(e).__name__})")
-        return twins_
+    writes = None
     due = lambda s: not s.get('n') or now - s.get('t', 0) >= CV_DAYS765[min(s['n'], len(CV_DAYS765)) - 1] * 86400
     todo = [x for x in todo if due(x[2])]
     # what has no cover at all goes before a small one; one that got no answer goes to the end
@@ -8261,7 +8432,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             s['m'] = 1; st['by hand'] = st.get('by hand', 0) + 1
             logging.info(f"   🖼️ '{m.get('title')}': cover {why}, but it was set by hand - it stays"); continue
         b = {'title': str(m.get('title') or '').strip(), 'sub': m.get('subtitle'), 'authors': author_list732(m.get('authorName')), 'lang': lang_of(m.get('language')), 'narr': [n for n in re.split(r'\s*,\s*', str(m.get('narratorName') or '')) if n], 'pub': m.get('publisher'), 'dur': md.get('duration'), 'waited': now - s.get('q0', now) >= WAIT1070,
-             'aud': bool(m.get('asin') and str(A.COVER_STATE.get(iid) or '').split('@')[0] == m['asin']),
+             'hid': str((A.HC_CACHE.get(key) or {}).get('id') or ''), 'aud': bool(m.get('asin') and str(A.COVER_STATE.get(iid) or '').split('@')[0] == m['asin']),
              'series': A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid))}
         if not b['title'] or not b['authors'] or not b['lang'] or has and A.BR.waits(A, key, COVER_SOURCE853, 'cover'): continue  # F922: no search for a cover that waits
         cur = None
@@ -8277,6 +8448,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             if not wrong and s.get('v') in ('portrait', 'white bars', 'white borders', 'side bars'):
                 data, ok = square_cover896(b, cur, no); src = 'Apple (audiobook)'
                 if not data and ok and s['v'] == 'white borders': data, src, ok = find_cover853(b, it.get('path'), twins, bad, bars=False)
+                if not data and ok and s['v'] == 'portrait' and cs[0] < SMALL1171 and small_portrait1171(cur, d_ := twin_cover853(b, it.get('path'), twins)) and md5_1032(d_) not in no: data, src = d_, 'the e-book of the same work'  # F1171
                 if not data and ok and s['v'] not in ('portrait', 'side bars'): data, src = dark_bars896(cur), 'the same picture with dark bars'
             else:
                 data, src, ok = find_cover853(b, it.get('path'), twins, bad, bars=wrong and (ent or {}).get('code') != 'READER')  # F1032: 'READER' = the book is right, only the reader is another's: no other reader's cover for it
@@ -8290,14 +8462,14 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             tok = str(A.COVER_STATE.get(iid) or '')
             with A.IO_LOCK:
                 A.COVERS_SET.add(iid); A.OUR_WRITTEN.add(key)  # cover.png -> cover.jpg is no 'manual update' in the next run
-                if s.get('v') in ('white bars', 'side bars') and b['aud'] and tok != A.cover_token(m['asin']):  # '@small' / a plain ASIN: Audible's own (white) picture came again and again
+                if s.get('v') in ('white bars', 'side bars', 'default picture') and b['aud'] and tok != A.cover_token(m['asin']):  # '@small' / a plain ASIN: Audible's own (white) picture came again and again
                     tok = A.COVER_STATE[iid] = A.cover_token(m['asin']); A.rw_json(A.COVER_STATE_FILE, A.COVER_STATE)
                 if s.get('v') == 'broken' and A.COVER_STATE.pop(iid, None): A.rw_json(A.COVER_STATE_FILE, A.COVER_STATE)  # Audible's comes again when the book is next processed
             if key in listed: unlist(key)
             # a portrait (Apple Books, Open Library) or tiny picture is only the second best: the square one is looked for again after 7, 30, 90 days
             v_ = cover_verdict896(data); v_ = 'another reader' if src == OTHER1032 else v_ if v_ in ('portrait', 'tiny', 'side bars') else ''  # F1032: that one too
             no = [x for x in dict.fromkeys([*no, *([md5_1032(cur)] if ent and cur else [])]) if x != md5_1032(data)][-6:]
-            state[iid] = {'h': __import__('hashlib').md5(data).hexdigest()[:16], 'v': v_, 'w': 2, 'ts': int(now), **({'no': no} if no else {}), **({'t': int(now), 'n': 1} if v_ else {}), **({'a': tok} if (s.get('v') in ('white bars', 'side bars') or v_ == 'another reader') and tok else {})}
+            state[iid] = {'h': __import__('hashlib').md5(data).hexdigest()[:16], 'v': v_, 'w': 2, 'cp': 2, 'ts': int(now), **({'no': no} if no else {}), **({'t': int(now), 'n': 1} if v_ else {}), **({'a': tok} if (s.get('v') in ('white bars', 'side bars', 'default picture') or v_ == 'another reader') and tok else {})}
         elif not ok:  # again in the next run; q0: since when Audible has been silent for this book (F1070)
             s['q'] = int(now); st['no answer'] = st.get('no answer', 0) + 1
             if b.get('mute'): s.setdefault('q0', int(now))
@@ -8312,6 +8484,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             live = {i_['id'] for _, i_ in rows}
             for k_ in [k_ for k_ in state if k_ not in live and now - (state[k_] or {}).get('ts', 0) > 30 * 86400]: state.pop(k_)
         A.rw_json(path_, state)
+    _ACSTATE1174.clear(); _ACSTATE1174.update(state)
     if st or look: logging.info(f"🖼️ Audiobook covers: {look} looked at{', ' + ', '.join(f'{k_} {v_}' for k_, v_ in st.items()) if st else ''}")
     return st
 
