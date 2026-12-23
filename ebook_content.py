@@ -12,7 +12,7 @@ import base64, difflib, hashlib, io, json, os, re, time, html, logging, posixpat
 from collections import Counter
 
 FILE = 'ebook_content.json'
-VERSION = 1            # of the judgement: books that were not 'right' are read again under a new one
+VERSION = 2            # of the judgement: books that were not 'right' are read again under a new one
 MODE = os.getenv('EBOOK_TEXT_CHECK', 'auto').strip().lower()  # auto = new files at once, the stock 02:00-05:00; all = the stock now; new = only new files; off
 PER_NIGHT = int(os.getenv('EBOOK_TEXT_PER_NIGHT', '1500') or 0)
 MAX_TRIES = 3          # that many different files with a wrong text in one folder: no further order, the owner looks
@@ -153,6 +153,7 @@ RE_GENERIC = re.compile(r"(?i)^\W*(?:unknown|unbekannt|untitled|no title|cover|t
                         r"epilog|book|volume|dedication|introduction|foreword|preface|afterword|start|about the author|begin reading|text|main|body|microsoft word.*|[\w-]*\d[\w-]*|new|document|ebook|e-book|calibre.*|converted.*|www\..*|.*\.(?:x?html?|docx?|rtf|txt|pdf|indd|epub|com|net|org)))\W*(?:\w{0,5}\W*)$")
 RE_OF = re.compile(r"(?i)\b(?:a |the )?(?:sequel|prequel|companion|author|creator|follow-?up|translator|writer|autor(?:in)?|fortsetzung|nachfolger|successor|foreword|introduction|world|universe)\s+(?:to|of|von|zu)\b.*")
 RE_OMNIBUS = re.compile(r"(?i)\b(?:omnibus|box(?:ed)?[ -]?set|collections?|collected|complete|trilogy|trilogie|tetralogy|quartet|duology|gesamtausgabe|sammelband|sammlung|anthology|(?:books?|volumes?|vol\.?|parts?|b[aä]nde?|teile?)\s*#?\d+\s*(?:-|–|to|bis|and|&|und)\s*\d+|\d in 1|novels|stories|tales|chronicles|saga|works|werke)\b")
+RE_RECORDING = re.compile(r'(?i)\s*\([^()]*(?:\bcast\b|\bnarrated\b|\bread by\b|\bgelesen\b)[^()]*\)\s*$')   # F1031: 'Harry Potter (Full-Cast Editions)' #1 'Sorcerer's Stone' = 'Harry Potter' #1 'Philosopher's Stone'
 STOP = set('the and for with from that this von und der die das des dem den ein eine einer eines mit aus auf für zum zur book volume novel roman series part teil band buch story stories tale tales mrs miss mister lord lady sir'.split())
 
 
@@ -223,6 +224,17 @@ def variants(b, sib=()):
     ser = {key(n) for n, _ in b['ser']} | {key(split_number(n)[0]) for n, _ in b['ser']}
     full = key(t)
     return [k for k in out if k == full or k not in ser and not any(k in s for s in sib)]   # 'Merle' of 'Merle. Das Gläserne Wort' is the name of the series
+
+
+def same_title(b, o):
+    """F1031: another title of the same book: one author, and without the words of the series, articles and genitive s the same words in the same order and the same numbers
+    ('The Early Cases of Hercule Poirot' = 'Poirot's Early Cases', which stand in the library as two volumes). Not 'Of Dawn and Darkness' (The Elder Empire: Sea #2) =
+    'Of Darkness and Dawn' (Shadow #2), nor a collection = one of its parts ('Nova Terra: Titan and Greymane', series The Titan #1-2)."""
+    if not surnames(b['au']) & surnames(o['au']) or omnibus(b) != omnibus(o): return False
+    ser = {fold(w) for x in (b, o) for n, _ in x['ser'] for w in RE_WORD.findall(n)}
+    core = lambda t: [w for x in RE_WORD.findall(plain_title(t)) if len(w := fold(x)) >= 3 and w not in STOP | ser]
+    nums = lambda t: set(re.findall(r'\d+', str(t))) | {str(NUM_WORDS[w]) for x in RE_WORD.findall(str(t)) if (w := fold(x)) in NUM_WORDS}
+    a = core(b['t']); return len(a) >= 2 and a == core(o['t']) and nums(b['t']) == nums(o['t'])
 
 
 def split_only_label(x): return bool(re.fullmatch(rf'(?i)\W*{_L}?\W*{_N}\W*', str(x or '')))
@@ -362,15 +374,16 @@ def judge(d, b, lib):
     """F1001 / F1002 -> {'v': right / wrong / unclear, 'why', 'ev': what was counted}. The order: a title, number or ISBN of its own at the beginning; another volume; the
     names; only then another book. In doubt 'unclear'."""
     others = lib.others(b); full = key(plain_title(b['t'])); root, num = split_number(b['t']); aw = {fold(w) for a in b['au'] for w in RE_WORD.findall(a)}
-    ser = {key(n) for n, _ in b['ser']}; pos = {(key(n), number(q)) for n, q in b['ser'] if number(q) is not None}
+    ser = {key(n) for n, _ in b['ser']}; at = lambda x: {(key(RE_RECORDING.sub('', n)), number(q)) for n, q in x['ser']}; pos = {x for x in at(b) if x[1] is not None}
     if num is not None and not (key(root) in ser or any(q == num for _, q in pos)): root, num = b['t'], None   # 'Catch-22', 'Fahrenheit 451'
     sib, names_ = {}, ser | {key(n) for o in others for n, _ in o['ser']}   # 'Space Team', 'Thrawn': a volume called like its series - on a title page that is the series
     for o in others:
-        if pos & {(key(n), number(q)) for n, q in o['ser']} or omnibus(o): continue   # the same volume under another title; a collection it may be part of
+        if pos & at(o) or omnibus(o): continue   # the same volume under another title; a collection it may be part of
         for i, x in enumerate(title_parts(o['t'])):   # 'Merle. Das Gläserne Wort': the title page has only the second half
             k = key(x)
             if len(k) >= (8 if i else 5) and k not in full and not any(k in n for n in names_) and not split_only_label(x): sib.setdefault(k, o)
-    mine = variants(b, [k for k, o in sib.items() if k == key(plain_title(o['t']))]); sib = {k: o for k, o in sib.items() if k not in mine}
+    mine = variants(b, [k for k, o in sib.items() if k == key(plain_title(o['t']))])
+    mine = [*mine, *(k for o in others if same_title(b, o) and (k := key(plain_title(o['t']))) not in mine)]; sib = {k: o for k, o in sib.items() if k not in mine}
     lists = list_pages(d, set(sib) | set(mine)); ger = b.get('lang') == 'German'
     nm = lib.names(' '.join(filter(None, (b.get('d'), b.get('sub'), b.get('tw')))), aw, ger)
     need = 1 if d['n'] < 20000 else 2
@@ -416,7 +429,7 @@ def judge(d, b, lib):
             if r == 'line' and o.get('lang') != b.get('lang'): return res('unclear', f"names '{o['t']}' - perhaps its original title")
             ev['other'] = o['t']; ev['own names'] = f'{sh(n1 - n2):.2f} of {len(n1 - n2)} / other {sh(n2 - n1):.2f} of {len(n2 - n1)}'
             if n1 and len(n1 & n2) >= 0.7 * max(len(n1), len(n2)): return res('unclear', f"names itself '{o['t']}', but both descriptions are alike")
-            if not any(a == key(n) and number(q) not in (None, c) for a, c in pos for n, q in o['ser']) and (len(n1 - n2) < 2 or sh(n1 - n2) > 0.34 or len(nm) >= 4 and len(hit) >= 0.5 * len(nm)):
+            if not any(a == n and q not in (None, c) for a, c in pos for n, q in at(o)) and (len(n1 - n2) < 2 or sh(n1 - n2) > 0.34 or len(nm) >= 4 and len(hit) >= 0.5 * len(nm)):
                 return res('unclear', f"names itself '{o['t']}' - perhaps another title of this book")   # not two numbers of one series: only missing names prove another book
             if len(n1 - n2) >= 3 and len(n2 - n1) >= 3 and sh(n1 - n2) >= 0.5 and sh(n2 - n1) <= 0.34: return res('unclear', f"names itself '{o['t']}', but the names are this book's")
             return res('wrong', f"the file names itself '{o['t']}' ({'title of its pages' if r == 'title' else 'title page'})")
@@ -605,7 +618,7 @@ class Check:
         for k in [k for k in self.books if k not in self.items]:
             if k.split('_', 1)[0] in self.A.EBOOK_LIBRARY_IDS: del self.books[k]; self.changed = True
         keys = [k for k, (_, it) in self.items.items() if self.due(k) and (self.recent(it) or (self.books.get(k) or {}).get('v') in ('wrong', 'unreadable'))]
-        swapped = {k for k in keys if (self.books.get(k) or {}).get('v') in ('right', 'unclear')}
+        swapped = {k for k in keys if (self.books.get(k) or {}).get('v') in ('right', 'unclear') and self.due(k) == 'changed'}   # a new VERSION touched no file
         if len(swapped) > 10: keys = [k for k in keys if k not in swapped]   # not swapped but written to, all of them (metadata put into the files): the night's work
         self.loop(sorted(keys, key=lambda k: ((self.books.get(k) or {}).get('v') != 'wrong', -(self.items[k][1].get('addedAt') or 0))), NEW_MAX, time.time() + NEW_SEC)
         end = time.time() + NEW_SEC

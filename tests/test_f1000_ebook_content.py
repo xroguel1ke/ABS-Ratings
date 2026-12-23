@@ -256,3 +256,38 @@ def test_run_no_endless_orders(w):
 
 
 def test_shipped(): assert ' ebook_content.py ' in open('Dockerfile').read() and ' ebook_content.py ' in open('.github/workflows/docker.yml').read()
+
+
+def test_f1031_same_book_under_another_title():
+    a = book('q1', 'The Early Cases of Inspector Quorn', 'Ada Quill', [('Inspector Quorn', '43')], 'Quorn, Ilvane, Torrick and Bessamy.'); b = book('q2', "Quorn’s Early Cases", 'Ada Quill', [('Inspector Quorn', '38')], 'Eighteen stories.')
+    assert C.same_title(a, b) and C.same_title(b, a)
+    lib = C.Library([a, b]); r = C.judge(C.read(epub("Quorn’s Early Cases", 'Ada Quill', ['Smith'])), a, lib); assert r['v'] == 'right', r
+    for t, au in (("Quorn's Late Cases", 'Ada Quill'), ("Quorn's Early Cases 2", 'Ada Quill'), ('Early Cases Two', 'Ada Quill'), ("Quorn's Early Cases", 'Bo Lion'), ('Quorn', 'Ada Quill'), ("Quorn's Cases", 'Ada Quill')):
+        assert not C.same_title(a, book('x', t, au, [('Inspector Quorn', '1')])), t
+
+
+def test_f1031_different_books_with_the_same_words():
+    """Read in the stock: two parallel series, and a collection with one of its parts."""
+    s = lambda a, ta, sa, b, tb, sb: C.same_title(book('x1', ta, a, sa), book('x2', tb, b, sb))
+    assert not s('Ada Quill', 'Of Dawn and Darkness', [('The Old Empire: Sea', '2')], 'Ada Quill', 'Of Darkness and Dawn', [('The Old Empire: Shade', '2')])
+    assert not s('Ada Quill', 'Nova Orbis: Greycoat', [('The Colossus', '2')], 'Ada Quill', 'Nova Orbis: Colossus and Greycoat', [('The Colossus', '1-2')])
+
+
+def test_f1031_recording_label_is_no_other_series():
+    a = book('h1', "Quorn and the Philosopher's Lamp", 'Ada Quill', [('Quorn', '1')], 'Quorn, Ilvane, Torrick and Bessamy.')
+    b = book('h2', "Quorn and the Sorcerer's Lamp", 'Ada Quill', [('Quorn (Full-Cast Editions)', '1')], 'Ulgrath, Pellmore and Zandrake.')
+    assert C.judge(C.read(epub("Quorn and the Sorcerer's Lamp", 'Ada Quill', ['Smith'])), a, C.Library([a, b]))['v'] != 'wrong'
+
+
+def test_f1031_a_new_version_takes_a_false_order_back(w):
+    """'wrong' is read again at once whatever its age, fresh 'unclear' ones too (12: no wave of written files); an old 'unclear' waits for the night, a 'right' one stays."""
+    w.go(); x = w.its['new']; s = w.json(C.FILE); w.its['new'].update(mtimeMs=NOW - 10 * 86400000, addedAt=NOW - 10 * 86400000)
+    s['books']['L_new'] = {'s': C.Check.sig(x), 'p': [1, 1], 'ver': C.VERSION - 1, 'v': 'wrong', 'm': 'x:1', 'why': 'names itself otherwise'}; s['tries'][x['path']] = [[1, 1]]
+    s['books']['L_old'] = {'s': C.Check.sig(w.its['old']), 'p': [1, 1], 'ver': C.VERSION - 1, 'v': 'unclear'}
+    for i in range(12):
+        y = w.its[f'n{i}'] = {**x, 'id': f'n{i}', 'path': x['path'] + str(i), 'mtimeMs': NOW, 'addedAt': NOW}; w.abs.files[f'n{i}'] = w.abs.files['new']
+        s['books'][f'L_n{i}'] = {'s': C.Check.sig(y), 'p': [1, 1], 'ver': C.VERSION - 1, 'v': 'unclear' if i else 'right'}
+    A.rw_json(str(w.tmp / C.FILE), s); A.rw_json(str(w.tmp / 'faults.json'), {**w.json('faults.json'), 'L_new': {'kind': 'ebook_wrong_file', 'since': '2026-12-23'}})
+    w.go(); s = w.json(C.FILE); assert set(w.read()) == {'new', *(f'n{i}' for i in range(1, 12))} and s['books']['L_new']['v'] == 'right' and x['path'] not in s['tries']
+    assert list(w.json('faults.json')) == ['L_bad'] and 'L_new|text' not in w.json('ebook_review.json')
+    w.go(); assert not w.read()

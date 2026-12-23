@@ -430,3 +430,78 @@ def test_f1030_waiting_ebook_is_looked_at_once(ebook, monkeypatch):
 
 def test_f1030_small_placeholder():
     assert E.cover_bad750(jpg(old_calibre().resize((354, 450)))) == 'calibre placeholder' and E.cover_bad750(jpg(art(300, 450))) == 'tiny'
+
+
+def test_f1032_no_radio_play_cover_on_a_reading(world):
+    b = lambda n: {'title': 'I, Claudius', 'sub': '', 'authors': ['Robert Graves'], 'narr': n}
+    x = {'collectionName': 'I, Claudius', 'description': 'A BBC Radio 4 full-cast dramatisation of the novel.'}
+    assert E.drama1032(b(['Nelson Runger']), x) and not E.drama1032(b(['Full Cast']), x) and not E.drama1032(b([]), {'collectionName': 'I, Claudius', 'description': 'Read by Derek Jacobi.'})
+    world['add']('a1', 'I, Claudius', None, author='Robert Graves', narratorName='Nelson Runger')
+    world['shop']('audiobook', 'I, Claudius', art(1000, 1000), author='Robert Graves', desc=ENG + ' A full-cast dramatisation.')
+    world['run'](); assert not world['posts']
+    world['shop']('audiobook', 'I, Claudius', art(1000, 1000, 2), author='Robert Graves', desc=ENG + ' Read by Derek Jacobi.')
+    good = world['shop']('ebook', 'I, Claudius', art(1000, 1500, 3), author='Robert Graves'); world['age']('a1', 200)
+    world['run'](); assert world['cov']['a1'] == good  # the book's own cover before another reader's
+
+
+def test_f1032_another_reader_is_the_last_resort(world):
+    world['add']('a1', 'I, Claudius', None, author='Robert Graves', narratorName='Nelson Runger')
+    im = world['shop']('audiobook', 'I, Claudius', art(1000, 1000, 2), author='Robert Graves', desc=ENG + ' Read by Derek Jacobi.')
+    world['run'](); assert world['cov']['a1'] == im
+
+
+def listed(world, **e): (world['tmp'] / E.COVER_CHECK763).write_text(json.dumps({f'{LIB}_{k}': {'code': c, 'why': 'other reader'} for k, c in e.items()}))
+def on_list(world): return json.loads((world['tmp'] / E.COVER_CHECK763).read_text())
+
+
+def third_art(): return art(1000, 1000, 5).rotate(90).point(lambda v: 255 - v)   # unlike every art()
+
+
+CL = dict(author='Robert Graves', narratorName='Nelson Runger')
+JA = dict(author='Robert Graves', desc=ENG + ' Read by Derek Jacobi.')
+
+
+def test_f1032_our_reader_first_and_drama_is_one_way(world):
+    b = {'title': 'I, Claudius', 'sub': '', 'authors': ['Robert Graves'], 'narr': ['Nelson Runger']}
+    assert not E.drama1032(b, {'collectionName': 'I, Claudius', 'description': 'Read by Nelson Runger. Dramatised by the BBC in 1976.'})
+    assert not E.drama1032({**b, 'narr': ['Full Cast']}, {'collectionName': 'I, Claudius', 'description': ENG}) and not E.drama1032({**b, 'narr': None}, {'collectionName': 'I, Claudius', 'description': ENG})
+    world['add']('a1', 'I, Claudius', None, **CL)
+    for i in range(4): world['shop']('audiobook', 'I, Claudius', art(1000, 1000, 2 + i), **JA)
+    world['shop']('audiobook', 'I, Claudius', art(1000, 1000, 8), author='Robert Graves')
+    own = world['shop']('audiobook', 'I, Claudius', art(1000, 1000, 9), author='Robert Graves', desc=ENG + ' Read by Nelson Runger.')
+    world['run'](); assert world['cov']['a1'] == own and not world['state']()['a1']['v']
+
+
+def test_f1032_another_reader_is_replaced_later_and_nothing_flips(world):
+    world['add']('a1', 'I, Claudius', None, **CL); other = world['shop']('audiobook', 'I, Claudius', art(1000, 1000, 2), **JA)
+    world['run'](); assert world['cov']['a1'] == other and world['state']()['a1']['v'] == 'another reader'
+    world['shop']('audiobook', 'I, Claudius', art(1000, 1000, 5), **{**JA, 'desc': ENG + ' Read by Frederick Davidson.'})
+    world['run'](); assert not world['posts'] and not world['asked']            # waits 7 days
+    world['age']('a1', 8); world['run'](); assert world['asked'] and not world['posts'] and world['state']()['a1']['n'] == 2   # no third reader's
+    own = world['shop']('audiobook', 'I, Claudius', art(700, 700, 9), author='Robert Graves', desc=ENG + ' Read by Nelson Runger.')   # smaller, but ours
+    world['age']('a1', 31); world['run'](); assert world['cov']['a1'] == own and not world['state']()['a1']['v']
+    world['run'](); assert not world['posts']
+
+
+def test_f1032_silent_source_no_other_reader_yet(world):
+    world['add']('a1', 'I, Claudius', None, **CL); world['shop']('audiobook', 'I, Claudius', art(1000, 1000, 2), **JA); world['silent'].add('ol')
+    world['run'](); assert not world['posts']
+    world['silent'].clear(); world['run'](); assert world['posts'] == ['a1']
+
+
+def test_f1032_listed_reader(world):
+    """Nothing better: the picture and the entry stay. The e-book's cover replaces it, and the rejected picture never comes back."""
+    now = art(1000, 1000, 2); world['add']('a1', 'I, Claudius', jpg(now), **CL); world['shop']('audiobook', 'I, Claudius', now, author='Robert Graves')   # Apple's entry names no reader
+    world['shop']('audiobook', 'I, Claudius', third_art(), **JA)
+    world['run'](); s = world['state'](); s['a1'].update(t=int(time.time()), n=1); json.dump(s, open(world['tmp'] / E.STATE853, 'w'))   # searched today
+    listed(world, a1='READER'); world['run'](); assert world['asked'] and not world['posts'] and on_list(world)
+    world['run'](); assert not world['asked']
+    good = world['shop']('ebook', 'I, Claudius', art(1000, 1500, 3), author='Robert Graves'); world['age']('a1', 8)
+    world['run'](); assert world['cov']['a1'] == good and not on_list(world)
+    for d in (8, 31, 91): world['age']('a1', d); world['run'](); assert world['asked'] and not world['posts']
+
+
+def test_f1032_listed_wrong_takes_another_reader_once(world):
+    world['add']('a1', 'I, Claudius', jpg(art(1000, 1000, 2)), **CL); third = world['shop']('audiobook', 'I, Claudius', third_art(), **JA)
+    listed(world, a1='WRONG'); world['run'](); assert world['cov']['a1'] == third and not on_list(world)
+    for d in (8, 31): world['age']('a1', d); world['run'](); assert not world['posts']

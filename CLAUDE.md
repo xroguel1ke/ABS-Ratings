@@ -3215,3 +3215,12 @@ full run (test run first, apply selectively), done: merged into main 2026-11-09.
   decent for e-books. `ebook_meta.calibre_old1030()` = 16 x 16 grey fingerprint of its middle (limit 14, nearest of 9,824 stock covers 46); `cover_verdict853` and `cover_bad750` both say
   'calibre placeholder' (also for the later drawing and small ones), so the wide search runs; `again1030()` looks once ('cp' in the e-book state) at every e-book cover whose format search waits (up to 90 days), a placeholder is due at once; `portrait_from_square750` makes no artwork of a WRONG853 picture; audiobook covers judged 'portrait'
   before ('cp' missing in audio_cover_state.json) are looked at once more. tests/test_f853_audiobook_cover.py
+  F1031 (2026-12-23, false order: 'The Early Cases of Hercule Poirot' (#43) names itself 'Poirot's Early Cases', which the library has as #38): `ebook_content.same_title()` = one author and, without
+  the words of the series, articles and genitive s, the same words in the same ORDER and the same numbers, never collection = part ('Of Dawn and Darkness' / 'Of Darkness and Dawn' and 'Nova Terra:
+  Greymane' / 'Titan and Greymane' are different books; all 154,175 pairs of one author: only the Poirot pair is left). Such a title counts as the book's own. The recording label of a series
+  ('Harry Potter (Full-Cast Editions)') does not count when volumes are compared. VERSION 2: 'wrong' and files < 48 h old are read again at once, older 'unclear' ones at night. tests/test_f1000_ebook_content.py
+  F1032 (2026-12-23: 'I, Claudius', read by Nelson Runger, had the cover of the BBC radio play): `find_cover853` takes our reader's entry first, then one that names nobody; a radio play's cover never
+  stands on a reading (`drama1032`); another reader's / an abridged one only when Apple Books, the e-book twin and Open Library all answered and have nothing - state 'another reader', searched
+  again after 7 / 30 / 90 days, any fitting cover replaces it. ebook_cover_check.json, code 'READER' = the cover names another reader: searched at once, the present picture stays when there is
+  nothing better (code 'WRONG': a third reader's cover may come). A picture rejected by an entry is remembered ('no' in audio_cover_state.json) and never taken again.
+  `again1030()` looks at up to 1,500 waiting e-book covers, at most 90 s of a run. tests/test_f853_audiobook_cover.py
