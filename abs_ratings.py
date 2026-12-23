@@ -10035,6 +10035,7 @@ def hc_audible_crosscheck(hc, aud):
     t_gate_ = t_full_ if tails_differ_ else t
     a = match_author(aud.get('authors_raw') or [], ', '.join(hc.get('authors') or [])) if (aud.get('authors_raw') and hc.get('authors')) else None
     if a is False and (non_latin_script(', '.join(aud.get('authors_raw') or [])) or non_latin_script(', '.join(hc.get('authors') or []))): a = None  # '理不尽な孫の手' = Rifujin na Magonote
+    if a is False and doubled1096(aud.get('authors_raw'), hc.get('authors')) and len(normalize_title_text(ht_).split()) >= 2 and normalize_title_text(ht_) == normalize_title_text(at_): a = True  # F1096
     why = f"title {t:.2f}, author {'?' if a is None else '✓' if a else '✗'}"
     hw, aw = set(normalize_title_text(hc.get('title') or '').split()), set(normalize_title_text(aud.get('title_raw') or '').split())
     contained = bool(hw and aw and (hw <= aw or aw <= hw) and min(len(hw), len(aw)) >= 2)  # 'Ascendant Insanity' in 'An Outcast in Another World: Ascendant Insanity'
@@ -10370,7 +10371,7 @@ def hc_result(book, source):
 
 def hc_agrees_number(key, series_name, number):
     """Hardcover's featured series of the book (bulk prefetch) is this series with this number."""
-    b = HC_PREFETCH.get((HC_CACHE.get(key) or {}).get('id'))
+    b = HC_PREFETCH.get(hc_facts(key).get('id'))
     fs = (b or {}).get('featured_series') or (b or {}).get('cached_featured_series') or {}
     name, pos = re.sub(r'\s*\([^)]*\)\s*$', '', ((fs.get('series') or {}).get('name') or '')), fs.get('position')
     try: same_n = pos is not None and float(pos) == float(number)
@@ -10403,9 +10404,9 @@ def is_role_name(name):
     t = toks(name)
     return bool(t) and any(toks(n) == t for n in tuple(ROLE_NAMES))
 
-def hc_prefetch(keys):
+def hc_prefetch(keys, more=()):
     """Refresh all cached books of this run in bulk (100 per request) instead of one request per book."""
-    ids = sorted({HC_CACHE[k]['id'] for k in keys if HC_CACHE.get(k, {}).get('id')})
+    ids = sorted({HC_CACHE[k]['id'] for k in keys if HC_CACHE.get(k, {}).get('id')} | set(more))
     for i in range(0, len(ids), 100):
         try: data = hc_query(f"query($ids:[Int!]){{ books(where:{{id:{{_in:$ids}}}}){{ {HC_BOOK_FIELDS} }} }}", {'ids': ids[i:i + 100]})
         except SourceBlockedException: break
@@ -10455,11 +10456,18 @@ def hc_series849(b):
     return [n_, float(fs['position'])] if n_ and num849(fs.get('position')) is not None else None
 
 
+def hc_facts(key):
+    """The cache entry as a source of FACTS (title, series, numbers, years, genres, names, text). {} for an entry that gives its rating only (F1095 'ro'): its id would lead to
+    everything that is not taken from it - the bulk answer, the kept answers and the e-book's entry are all found by the id."""
+    e = HC_CACHE.get(key) or {}
+    return {} if e.get('ro') else e
+
+
 def note849(books):
     """The title ('t') and the series position ('sp') of every book of a bulk answer into the cache entries: the check over the stock asks nothing."""
     if DRY_RUN: return
     for e in list(HC_CACHE.values()):
-        b = books.get(e.get('id')) if isinstance(e, dict) else None
+        b = books.get(e.get('id')) if isinstance(e, dict) and not e.get('ro') else None  # F1095 'ro': a match for the rating only
         if not b or not b.get('title'): continue
         e['t'] = b['title']; sp_ = hc_series849(b)
         if sp_: e['sp'] = sp_
@@ -10477,6 +10485,7 @@ def hc_title849(e):
 def place849(e, libpos=None):
     """{series: number} of a cached Hardcover book: its position there; libpos (stock pass): the number of the library's volume with exactly
     Hardcover's title in ANOTHER series ('Philosopher's Stone' #1 of the English edition says where the German volumes' book stands)."""
+    if e.get('ro'): return {}  # F1095
     b = HC_PREFETCH.get(e.get('id')); sp_ = hc_series849(b) if b else e.get('sp')
     return {**((libpos or {}).get(str(e.get('id'))) or {}), **({'hc:' + str(sp_[0]): float(sp_[1])} if sp_ else {})}
 
@@ -10671,12 +10680,34 @@ def hc_veto762(targets, book, abs_series=(), extra_names=()):
     if ser_ok_ is not True and hc_title_score(targets, book, extra_names) < 0.95 and all(swapped811(t, ht_) for t in targets or [] if str(t or '').strip()): return f"'{ht_}' has another key word than our title"
     return ''
 
+def doubled1096(ours, theirs):
+    """One of our author names is one of theirs but for ONE doubled letter ('Phill Kelly' / 'Phil Kelly', 'Herman' / 'Hermann Hesse')."""
+    w_ = lambda n: re.findall(r'[^\W\d_]+', fold_accents(str(n or '')).lower())
+    def one(a, b):
+        a, b = w_(a), w_(b); d_ = [(x, y) for x, y in zip(a, b) if x != y]
+        if len(a) != len(b) or len(a) < 2 or len(d_) != 1: return False
+        l, k = sorted(d_[0], key=len, reverse=True)
+        return len(l) == len(k) + 1 and any(l[i] == l[i - 1] and l[:i] + l[i + 1:] == k for i in range(1, len(l)))
+    return any(one(a, b) for a in ours or [] for b in theirs or [])
+
+
+def hc_doubled1096(targets, authors, book, abs_series=()):
+    """F1096 ('War of Secrets': Audible writes 'Phill Kelly'): the author differs by one doubled letter only, the title is exactly ours (two words of three letters and
+    more) and the series with its number or the year agrees - the same book. Counted over 106,896 recorded author names: 127 such pairs, among them other people ('John Man' /
+    'John Mann', 'Timothy Ferris' / 'Ferriss', 'Thomas More' / 'Moore'); the 12 pairs that share a title are one person each. The author field is not touched."""
+    t_ = normalize_title_text(html_lib.unescape(str(book.get('title') or '')))
+    if len([w for w in t_.split() if len(w) > 2 and not w.isdigit()]) < 2 or t_ not in {normalize_title_text(t) for t in targets or [] if t}: return False
+    if not doubled1096(authors, [a for a in hc_authors(book) if a]): return False
+    y_, hy_ = str(HC_CTX.get('year') or '')[:4], str(book.get('release_year') or '')[:4]
+    return hc_series_check(book, abs_series) is True or bool(y_.isdigit() and y_ == hy_)
+
+
 def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=(), pure=False):
     """Same strict rules as the other sources. Returns (ok, score, reason).
     pure=True is the title search: stricter, because the hit is not tied to our ASIN/ISBN."""
     if why849_ := hc_other849(book, targets, abs_series): return False, 0, why849_  # F849
     # A Hardcover book without any author entry cannot contradict us; for ASIN/ISBN-tied hits (not a title search) the identifier decides.
-    if authors and (hc_authors(book) or pure) and not match_author(authors, ', '.join(a for a in hc_authors(book) if a)):
+    if authors and (hc_authors(book) or pure) and not match_author(authors, ', '.join(a for a in hc_authors(book) if a)) and not hc_doubled1096(targets, authors, book, abs_series):
         return False, 0, f"author {hc_authors(book)[:3]}"
     series_ok = hc_series_check(book, abs_series)
     fs = book.get('featured_series') or book.get('cached_featured_series') or {}
@@ -10802,7 +10833,7 @@ def hc_other_work(targets, book, abs_series=()):
     return ''
 
 
-def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False):
+def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False, twin=None, year=None):
     """Returns (data, status) with status in 'found', 'not_found', 'blocked', 'disabled'.
     recent: the book was added within NEW_BOOK_DAYS (F668: a rated Hardcover entry beats an unrated duplicate / stub, hc_thin668)."""
     HC_CTX['lang'] = map_language(lang) if lang else None
@@ -10810,6 +10841,8 @@ def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_c
     HC_CTX['title'] = abs_title
     HC_CTX['key'] = key; HC_CTX['wrong849'] = wrong849(key, [*(targets or []), abs_title], abs_series)  # F849
     HC_CTX['ebook'] = bool(ebook)  # F759: the e-book step (ebook_meta.hc_step) - hc_acceptable also reads the volume of Hardcover's MAIN title
+    HC_CTX['year'] = year  # F1096
+    HC_CTX['eb1095'] = twin; HC_CTX['gone1095'] = False  # F1095: ebook_match.plan() - the Hardcover book of the audiobook's e-book
     HC_CTX['kin'] = set()  # Hardcover books the F72 rule proved to be another book (the caller removes their old rating line)
     # audit 2026-11-28 (Relict Pyramid: the search asked 'The Mysteries of the Relict Pyramid Andrew Schmitt - translator'): role credits
     # are no authors for the search and the author check - the real authors only (unchanged when there are none)
@@ -10826,7 +10859,7 @@ def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_c
             if d:
                 logging.info(f"        ✅ Hardcover via {d['source']}: '{d.get('title')}' (Count: {d['count']}, Rating: {round(safe_float(d.get('val')), 2)}) {d['url']}")
                 return d, 'found'
-            return None, ('blocked' if HC_STATE['disabled'] else 'not_found')
+            return None, ('blocked' if HC_STATE['disabled'] else 'fresh' if (HC_CTX.get('eb1095') or {}).get('only') else 'not_found')
         except SourceBlockedException as e:
             with IO_LOCK:  # parallel books: a 429 seen by several workers at once is ONE cool-down, not several
                 fresh = time.monotonic() - HC_STATE.get('cool_ts', -1e9) > 60
@@ -10858,6 +10891,10 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
         if not book:
             data = hc_query(f"query($id:Int!){{ books(where:{{id:{{_eq:$id}}}}, limit:1){{ {HC_BOOK_FIELDS} }} }}", {'id': cached['id']})
             book = ((data or {}).get('books') or [None])[0]
+        if book and cached.get('eb') and not HC_CTX.get('ebook'):  # F1095: taken from the e-book - it has to fit the audiobook of today
+            if d_ := __import__('ebook_match').again(key, cached, book, HC_CTX.get('eb1095'), targets, authors, abs_series): return d_
+            HC_CTX['kin'] = {book.get('id')}; HC_CTX['gone1095'] = True; book = None
+            if not DRY_RUN: HC_CACHE.pop(key, None)
         # F364 (parallel review round 17): a cached EDITION without ratings ('The Hidden Kingdom: Special Edition', 0) was kept for good -
         # such a cache entry is searched again (the main book has the ratings)
         if book and (why849_ := hc_other849(book, targets, abs_series)):
@@ -10886,6 +10923,10 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
         elif book: return hc_result(book, 'cache')
         else: logging.info("        ↪️ Cached Hardcover book not found anymore, searching again...")
 
+    eb1095_ = HC_CTX.get('eb1095')
+    if eb1095_ and eb1095_.get('first') and use_cache:  # F1095: the search has come back empty before, the e-book's book was not looked at yet
+        if d_ := __import__('ebook_match').take(key, eb1095_, targets, authors, abs_series): return d_
+        if eb1095_.get('only'): return None  # the search itself is not due
     # An ID hit still has to fit (ISBNs in ABS are sometimes wrong).
     conds = []
     if asin and re.fullmatch(r'[A-Z0-9]{10}', asin): conds.append({'asin': {'_eq': asin}})
@@ -11024,7 +11065,7 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
             d['alts'] = list(dict.fromkeys([*d['alts'], best[1]]))  # the edition title IS a title of this book (cross-check)
             logging.info(f"        🔍 Hardcover edition '{best[1]}' -> book '{best[0].get('title')}' accepted")
             return d
-    return None
+    return __import__('ebook_match').take(key, eb1095_, targets, authors, abs_series) if eb1095_ else None  # F1095
 
 def stub_old_year689(hy, aud_year):
     """F689: an unrated stub's year (hc_stub668) lies 20+ years before Audible's release of this recording - the original's date."""
@@ -11074,7 +11115,7 @@ UNCLEAR840 = set()  # keys whose sources contradict each other: no Hardcover yea
 def eds840(key, title, genres, language, contributions=None):
     """F840: Hardcover's edition years of this book (its own, else those of the other copy with the same Hardcover id, else of a copy with
     the same title and author under another Hardcover id: Nerilka's Story, an empty entry beside the one with 11 editions) for YS.veto840."""
-    h = HC_CACHE.get(key) or {}; hid = str(h.get('id') or ''); sig_ = 's:' + str(YS.cached(key).get('sig') or '')
+    h = hc_facts(key); hid = str(h.get('id') or ''); sig_ = 's:' + str(YS.cached(key).get('sig') or '')
     if not HC_CACHE: return None
     with IO_LOCK:
         if not _EY840:
@@ -11476,7 +11517,7 @@ def known_genre_keys():
 def hc_sure_match(hc, title, authors=None):
     """The Hardcover book is surely this book: matched by ASIN / ISBN / manual link, or a close title (a title search can land on another
     book listing this title as an alternative - 2026-11-15 year check)."""
-    if not hc: return False
+    if not hc or hc.get('rate1095'): return False  # F1095: nothing but its rating is taken
     if hc.get('source') == 'manual link' or hc.get('_cc_ok'): return True
     # F357 (parallel review round 13): an ASIN / ISBN link alone at a title score of 0.6 ('The Fellowship of the Ring' with the ASIN of
     # 'The Return of the King' got book 3's series, description, genres) - the title must fit too
@@ -12140,7 +12181,7 @@ def compare_view(title, authors, meta, abs_dur, aud, hc=None):
     fmt_min = lambda s: f"{round(s / 60)} min" if s else ''
     ser = lambda xs: '; '.join(f"{x.get('name') or x.get('title')}{' #' + str(x.get('sequence') or x.get('part')) if (x.get('sequence') or x.get('part')) else ''}" for x in xs or [] if (x.get('name') or x.get('title')))
     return {
-        'Titel': [title or '', aud.get('title_raw') or '', hc.get('title') or ''],
+        'Titel': [title or '', aud.get('title_raw') or '', '' if hc.get('rate1095') else hc.get('title') or ''],  # F1095: read as a source of the title (main_fields)
         'Autor': [', '.join(authors or []), ', '.join(aud.get('authors_raw') or []), ', '.join(hc.get('authors') or [])],
         'Sprecher': [', '.join(meta.get('narrators') or []), ', '.join(aud.get('narrators_raw') or []), ''],
         'Laufzeit': [fmt_min(abs_dur), fmt_min(aud.get('runtime_sec')), ''],
@@ -12761,9 +12802,11 @@ def build_queue(lib_id, history, recheck):
             # REFRESH_DAYS is 100): a book on the review list is checked again after REVIEW_RECHECK_DAYS, so done entries leave the list
             item['_recheck'] = True
             work_queue.append(item); count_recheck += 1
-        elif due := [s_ for s_ in SST.due_sources(SOURCE_STATE, key, enabled_sources(), REFRESH_DAYS, new_release=NEW_RELEASE) if s_ != 'audible']:
-            item['_rating_only'] = due  # Audible is fresh: only the missing rating sources are asked
-            work_queue.append(item); count_rating += 1
+        elif due := [s_ for s_ in SST.due_sources(SOURCE_STATE, key, enabled_sources(), REFRESH_DAYS, new_release=NEW_RELEASE) if s_ != 'audible'] + (['hardcover'] if hc_ebook1095(key, item) else []):
+            due = list(dict.fromkeys(due))
+            if item.get('_hc_eb') and item.get('_hc_full'): item['_recheck'] = True; count_recheck += 1  # F1095: no kept Audible product to compare with - the full pass
+            else: item['_rating_only'] = due; count_rating += 1  # Audible is fresh: only the missing rating sources are asked
+            work_queue.append(item)
 
     count_fresh = len(items) - count_locked - len(work_queue)
     if fp_skipped: logging.info(f"   {fp_skipped} book(s) with a newer ABS time stamp but unchanged metadata (scan / file move): no manual update")
@@ -14400,6 +14443,8 @@ def hc_cache_entry(key, hc_data):
     rating-only pass dropped them: the next run's genre step lost the LitRPG / Fantasy votes for ~90 days)."""
     old = HC_CACHE.get(key) or {}
     e = {'id': hc_data['id'], 'slug': hc_data.get('slug')}
+    if hc_data.get('eb1095'): e['eb'] = hc_data['eb1095']  # F1095: from the e-book - no witness for it
+    if hc_data.get('rate1095'): return {**e, 'ro': 1}  # nothing else, not from an earlier full entry of the same book either
     if old.get('gv') and old.get('id') == hc_data['id']: e['gv'] = old['gv']
     # F649 (6, data only): Hardcover's full genre vote list (top 15, [name, count]) of every fetch - kept for a later measurement of a
     # 'Hardcover must support single cross-listing genres' rule. Since F984 / F985 it is read: as a veto and for e-books without a genre; an answer without votes
@@ -14456,6 +14501,17 @@ def hc_confirmed_genres666b(genres, votes):
         if m_: ok_.add(_gk(_cg(m_) or m_))
     return [g_ for g_ in genres or [] if isinstance(g_, str) and (_gk(g_) in ok_ or _gk(_cg(g_) or g_) in ok_)]
 
+def hc_ebook1095(key, item):
+    """F1095: the Hardcover book of this audiobook's e-book is to be looked at now although Hardcover itself is not due (item['_hc_eb'] = its id, for the bulk request)."""
+    try: p_ = __import__('ebook_match').plan(key, (item.get('media') or {}).get('metadata'), item.get('path'), (SOURCE_STATE.get(key) or {}).get('aud'), due=False)
+    except Exception as e: logging.info(f"   ⚠️ e-book's Hardcover book not looked up for '{key}' ({type(e).__name__}: {e})"); return False
+    if p_: item['_hc_tw'] = 1
+    if p_ and p_['first']:
+        item['_hc_eb'] = p_['c'][0]; a_ = p_['aud']
+        item['_hc_full'] = not a_.get('title_raw') or str(a_.get('asin') or '') != str(p_['am'].get('asin') or '') and (RESULTS.get(key) or {}).get('status') != 'other_edition'
+    return bool(p_)
+
+
 def rating_only_pass(item, key, idx, total):
     """Audible is fresh for this book, only some rating sources are due (user rule): no Audible request, no metadata change -
     just the missing ratings, added to the existing rating block. Returns True if a source was asked."""
@@ -14486,8 +14542,14 @@ def rating_only_pass(item, key, idx, total):
     hc_drop_ = gr_gone_ = False
     if 'hardcover' in due:
         targets = hc_target_titles(aud, title, title, meta.get('subtitle'))
-        hc_data, hc_status = get_hardcover_data(key, targets, list(dict.fromkeys([*authors, *(aud.get('authors_raw') or [])])), meta.get('asin'), meta.get('isbn'),
-                                                ov.get('hardcover'), use_cache=True, abs_series=[(x.get('name'), x.get('sequence')) for x in (meta.get('series') or [])], lang=meta.get('language'), abs_title=title)
+        own_due_ = 'hardcover' in SST.due_sources(SOURCE_STATE, key, ['hardcover'], REFRESH_DAYS, new_release=NEW_RELEASE)
+        tw1095_ = __import__('ebook_match').plan(key, meta, item_data.get('path'), aud, due=own_due_)
+        # F1095: queued only for its e-book's book, and that is no candidate any more: no search instead (it would come back every day)
+        if item.get('_hc_tw') and not own_due_ and not tw1095_: hc_data, hc_status = None, 'fresh'
+        else: hc_data, hc_status = get_hardcover_data(key, targets, list(dict.fromkeys([*authors, *(aud.get('authors_raw') or [])])), meta.get('asin'), meta.get('isbn'),
+                                                ov.get('hardcover'), use_cache=True, abs_series=[(x.get('name'), x.get('sequence')) for x in (meta.get('series') or [])], lang=meta.get('language'), abs_title=title,
+                                                year=meta.get('publishedYear'), twin=tw1095_)
+        hc_drop_ = hc_status != 'fresh' and bool(HC_CTX.get('gone1095'))  # F1095
         if hc_data and aud.get('title_raw'):  # the same cross-check as in a full pass, against the remembered Audible product
             cc_ok, cc_why = hc_audible_crosscheck(hc_data, aud)
             if cc_ok and hc_rejected(key, hc_data.get('url')): cc_ok, cc_why = False, 'you discarded this Hardcover book on the review list'  # F276
@@ -14662,7 +14724,7 @@ def urgent_order844(urgent, history, failed):
 
 def process_queue(work_queue, history, failed, recheck):
     total = len(work_queue)
-    if HARDCOVER_ENABLED: hc_prefetch([f"{it['_lib']}_{it['id']}" for it in work_queue])
+    if HARDCOVER_ENABLED: hc_prefetch([f"{it['_lib']}_{it['id']}" for it in work_queue], *([m_] if (m_ := [it['_hc_eb'] for it in work_queue if it.get('_hc_eb')]) else []))
     if USE_AUDIBLE_API and 'audible' not in SOURCE_DOWN: aud_prefetch([it for it in work_queue if not it.get('_rating_only')])
     consecutive_rl = 0
 
@@ -17993,11 +18055,12 @@ def process_queue(work_queue, history, failed, recheck):
                 hc_targets = hc_target_titles(aud_data if not skip_meta else None, search_title, title, meta.get('subtitle'), meta.get('series'))
                 hc_wrong = False  # a cached / linked Hardcover book turned out to be another book (its old rating line must go)
                 hc_kin_ = False
-                if 'hardcover' in src_due or not HARDCOVER_ENABLED:
+                tw1095_ = __import__('ebook_match').plan(key, meta, item_data.get('path'), aud_data if aud_data and not aud_data.get('related_edition') and not skip_meta else None, due='hardcover' in src_due)  # F1095
+                if 'hardcover' in src_due or not HARDCOVER_ENABLED or tw1095_:
                     hc_data, hc_status = get_hardcover_data(key, hc_targets, list(dict.fromkeys([*authors, *((aud_data or {}).get('authors_raw') or [])])),  # ABS and Audible authors (ABS sometimes lists the translator)
                                                              None if locals().get('aud_other_book_') else asin, meta.get('isbn'), ov.get('hardcover'),  # F357: an ASIN proven wrong this run
                                                             use_cache=not item.get('_manual_trigger'),
-                                                            abs_series=hc_series(meta, aud_data), lang=lang, abs_title=search_title, recent=recent_)
+                                                            abs_series=hc_series(meta, aud_data), lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'))
                     hc_kin_ = bool(HC_CTX.get('kin'))  # F72: the only Hardcover candidate was proven another book (Dragon's Kin for Dragonsblood)
                 else:
                     hc_data, hc_status = None, 'fresh'
@@ -18020,7 +18083,7 @@ def process_queue(work_queue, history, failed, recheck):
                         HC_CACHE.pop(key, None); hc_wrong = True
                         hc_data, hc_status = get_hardcover_data(key, hc_targets, list(dict.fromkeys([*authors, *((aud_data or {}).get('authors_raw') or [])])), asin, meta.get('isbn'),
                                                                 ov.get('hardcover'), use_cache=False, abs_series=hc_series(meta, aud_data),
-                                                                lang=lang, abs_title=search_title, recent=recent_)
+                                                                lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'))
                         if hc_data and hc_data.get('id') and not DRY_RUN: HC_CACHE[key] = hc_cache_entry(key, hc_data)
                         cc_ok, cc_why = hc_audible_crosscheck(hc_data, aud_data) if hc_data else (True, '')
                     if hc_data and not cc_ok and hc_data.get('source') in ('ASIN', 'ISBN') and not ov.get('hardcover'):
@@ -18030,12 +18093,12 @@ def process_queue(work_queue, history, failed, recheck):
                         HC_CACHE.pop(key, None)
                         hc_data, hc_status = get_hardcover_data(key, hc_targets, list(dict.fromkeys([*authors, *((aud_data or {}).get('authors_raw') or [])])), None, None,
                                                                 None, use_cache=False, abs_series=hc_series(meta, aud_data),
-                                                                lang=lang, abs_title=search_title, recent=recent_)
+                                                                lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'))
                         if hc_data and hc_data.get('id') and not DRY_RUN: HC_CACHE[key] = hc_cache_entry(key, hc_data)
                         cc_ok, cc_why = hc_audible_crosscheck(hc_data, aud_data) if hc_data else (True, '')
                     if hc_data and cc_ok and hc_rejected(key, hc_data.get('url')):
                         cc_ok, cc_why = False, 'you discarded this Hardcover book on the review list'  # F276 (parallel review round 5): the decision was ignored
-                    if hc_data and cc_ok: hc_data['_cc_ok'] = True  # F357: passed the Audible cross-check
+                    if hc_data and cc_ok: hc_data['_cc_ok'] = not hc_data.get('rate1095')  # F357: passed the Audible cross-check (F1095: a match for the rating only)
                     if hc_data and not cc_ok:
                         # F630: '[^\s,]' - '\S+' took 'author ✓,' when more followed (', other number of the same series'), so another
                         # volume of the series (Death: Genesis 12 -> #7, Five Ways -> Four Ways to Forgiveness) landed on the review list
@@ -18356,7 +18419,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # F666 A + follow-up: the subtitle Audible's verified edition lacks stays only when the cross-checked Hardcover entry has it
                     # F669: the Hardcover subtitle fill (above, only for an EMPTY subtitle) would give exactly this subtitle back -> kept too
                     hs669_ = (hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
-                              or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) if hc_data else None
+                              or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) if hc_data and not hc_data.get('rate1095') else None
                     # F703 (live 'The Time Paradox' kept Hardcover's 'Time Paradox, The'): a subtitle that only repeats the title is never kept
                     if not sub_repeats667(sub666_pending_, meta.get('title') or title) and not RE_PART_HEAD704.match(sub666_pending_) and not hc_sub_bad705(sub666_pending_, authors) and (hc_has_subtitle666(sub666_pending_, hc_data)
                                                                                             or (hs669_ and normalize_title_text(hs669_) == normalize_title_text(sub666_pending_))):
@@ -18465,7 +18528,7 @@ def process_queue(work_queue, history, failed, recheck):
                         and (ord_ := main_author_first(list(authors), aud_data.get('authors_raw'))) \
                         and abs_author_order(iid, key, title, list(authors), ord_, 'author_order'):
                     logging.info(f"        👥 Author order: {list(authors)} -> {ord_} (Audible's first author first){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
-                if hc_data and (not aud_data or aud_data.get('related_edition')) and 'lock_asin' not in tags:
+                if hc_data and not hc_data.get('rate1095') and (not aud_data or aud_data.get('related_edition')) and 'lock_asin' not in tags:
                     via = hc_audio_asin(hc_data, abs_dur, authors, hc_targets, meta.get('narrators') or [], lang)
                     if via and via[0] != asin:
                         logging.info(f"        ✨ NEW ASIN via Hardcover edition: {via[0]} (evidence: {', '.join(via[1])})")

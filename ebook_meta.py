@@ -657,6 +657,7 @@ def twin_hc759(em, path):
     if not tw: return None
     alid, ait = tw; akey = f"{alid}_{ait['id']}"
     hid = (A.HC_CACHE.get(akey) or {}).get('id')
+    if (A.HC_CACHE.get(akey) or {}).get('eb'): return None  # F1095: the audiobook has it from an e-book - no proof for one
     if not hid or (A.RESULTS.get(akey) or {}).get('status') != 'ok': return None
     am = (ait.get('media') or {}).get('metadata') or {}
     ab = {'title': am.get('title'), 'language': am.get('language'), 'authors': [{'name': a} for a in author_list732(am.get('authorName'))],
@@ -800,7 +801,7 @@ def verify_matches771(all_, state, dry, st):
         m = it['media']['metadata']; names = [a for a in str(m.get('authorName') or '').split(', ') if a]
         try: goodreads_step779(k, it, books.get(A.HC_CACHE[k]['id']), by_gr_, st)
         except Exception as e: logging.info(f"   📕 '{m.get('title')}': Goodreads check failed ({type(e).__name__}: {e})")
-        if len(names) > 1 and (b_ := books.get(A.HC_CACHE[k]['id'])): roles_step783(it['id'], k, m.get('title'), names, it['media'].get('tags'), b_.get('contributions'), st, known_)
+        if len(names) > 1 and (b_ := books.get(A.hc_facts(k).get('id'))): roles_step783(it['id'], k, m.get('title'), names, it['media'].get('tags'), b_.get('contributions'), st, known_)
     st['hc_verified'], st['hc_dropped'] = len(mine), len(bad); save_hc760(); A.rw_json(vf_, {'t': int(time.time()), 'v': HC_VERSION740})
 
 
@@ -1414,6 +1415,7 @@ def index_hc833(pairs):
     _AUDIO_HC833.clear(); _AUDIO_ITEM834.clear(); two_, n_ = set(), {}
     for l_, a_ in pairs:
         am_, h_ = (a_.get('media') or {}).get('metadata') or {}, str((A.HC_CACHE.get(f"{l_}_{a_['id']}") or {}).get('id') or '')
+        if (A.HC_CACHE.get(f"{l_}_{a_['id']}") or {}).get('eb'): continue  # F1095
         if h_: _AUDIO_ITEM834[h_] = (l_, a_); n_[h_] = n_.get(h_, 0) + 1
         if not h_ or lang_of(am_.get('language')) != 'english': continue
         if h_ in _AUDIO_HC833 and _AUDIO_HC833[h_].get('publishedYear') != am_.get('publishedYear'): two_.add(h_)
@@ -1462,6 +1464,7 @@ def year_step766(iid, key, em, tags, path, hc=None):
         # F847: Hardcover's single edition does not raise the year again that its series put right
         if src_ == 'year_hc767' and cur_.isdigit() and int(y_) > int(cur_) and any(e_.get('source') == 'year_series847' and str(e_.get('new')) == cur_ for e_ in year_writes847(key)): return False
         if A.user_year666(key, cur_, False): return False
+        if src_ == 'year_wikidata' and cur_.isdigit() and int(y_) == int(cur_) + 1 and (j_ := A.journal_last(key, 'publishedYear') or {}) and str(j_.get('source') or '').startswith('year_hc') and str(j_.get('new')) == cur_: return True  # F1106: also when the book is due
         if not A.abs_update(iid, key, em.get('title'), {'publishedYear': y_}, em, src_): return A.BR.held(key, src_)  # F922: held = decided, no other source writes over it
         logging.info(f"   📕 '{em.get('title')}': year '{cur_}' -> '{y_}' (first publication: {why_})"); em['publishedYear'] = y_
     return True
@@ -1888,7 +1891,7 @@ def sib_index762(items_):
     for l_, it_ in items_:
         hid = (A.HC_CACHE.get(f"{l_}_{it_['id']}") or {}).get('id')
         m_ = (it_.get('media') or {}).get('metadata') or {}
-        if not hid or not m_.get('seriesName'): continue
+        if not hid or not m_.get('seriesName') or (A.HC_CACHE.get(f"{l_}_{it_['id']}") or {}).get('eb'): continue  # F1095: the e-book itself is the witness
         surs = {surname(a) for a in author_list732(m_.get('authorName'))}
         for n_, q_ in A.split_series_name(m_.get('seriesName'), lib_series_names732(l_)):
             if n_ and q_: out.setdefault(series_key732(n_), set()).update((s_, hid, num(q_), lang_of(m_.get('language'))) for s_ in surs if s_)
@@ -5432,7 +5435,7 @@ def year_pair_pass877(books, dry, st):
         rows.append((k, bool((it.get('media') or {}).get('duration')), m.get('title'), (author_list732(m.get('authorName')) or [''])[0], m.get('publishedYear'), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)), folder_key739(it.get('path'))))
     new = {k: e for k, e in kept.items() if k in by and str(by[k]['media']['metadata'].get('publishedYear')) == str(e.get('y'))}
     def ev892(k):
-        c_, j_ = A.HC_CACHE.get(k) or {}, A.journal_last(k, 'publishedYear') or {}; v_ = [*(((A.RESULTS.get(k) or {}).get('compare') or {}).get('Jahr') or ()), '', ''][1]
+        c_, j_ = A.hc_facts(k), A.journal_last(k, 'publishedYear') or {}; v_ = [*(((A.RESULTS.get(k) or {}).get('compare') or {}).get('Jahr') or ()), '', ''][1]
         y_ = A.YS.vol840(A.YS.cached(k)); return c_.get('ey') or [], (A.YS.wd_year(y_.get('wd'))[0], (y_.get('ol') or {}).get('y')), v_, (str(j_.get('source') or ''), str(j_.get('new') or ''))
     plan, adv = year_pair_plan877(rows), {}; as_ = lambda p_: [(*r[:4], p_[r[0]][0], *r[5:]) if r[0] in p_ else r for r in rows]  # the rows as a plan leaves them: never both editions at once (they would swap)
     locked_ = lambda i_: {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'} & Q.expand_locks({x.strip() for x in i_['media'].get('tags') or [] if isinstance(x, str)})
@@ -5454,7 +5457,7 @@ def year_pair_pass877(books, dry, st):
             ids_[''] = set()
             for h_ in list(A.HC_CACHE.values()):
                 if isinstance(h_, dict) and h_.get('id'): ids_.setdefault(str(h_['id']), set()).update(y_ for y_ in (h_.get('y'), h_.get('yr')) if y_)
-        m_, c_, s_ = by[k]['media']['metadata'], A.HC_CACHE.get(k) or {}, (A.SOURCE_STATE.get(k) or {}).get('aud') or {}; _, *rest = ev892(k); e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
+        m_, c_, s_ = by[k]['media']['metadata'], A.hc_facts(k), (A.SOURCE_STATE.get(k) or {}).get('aud') or {}; _, *rest = ev892(k); e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
         tr_ = lang_of(m_.get('language')) not in ('', 'english') or bool(e_.get('tr')) or any('translat' in str(a_).lower() for a_ in s_.get('authors_raw') or ())
         return c_.get('ey') or e_.get('ey') or [], *rest, {'hc': ids_.get(str(c_.get('id') or ''), ()), 'wd': 'wd' in A.YS.cached(k), 'tr': tr_}
     try:
@@ -5476,7 +5479,7 @@ def year_pair_pass877(books, dry, st):
         # a German book's entry often names no translator: only an author who writes German
         for k in [k for k, v in p919.items() if v[2] == 'empty' and (l_ := A.map_language(md_(k).get('language')) or 'English') != 'English' and A.YS.author_lang723((author_list732(md_(k).get('authorName')) or [''])[0], live=A.YS.budget_left() > 0) != l_]: del p919[k]
         # who translated it: one request for all of them, once in 30 days (no answer: tomorrow); the books of 2005 and later are asked for by F827
-        tr_ = lambda k: (ev919(k)[4]['eds'] or {}).get('tr'); ask_ = [k for k, v in p919.items() if v[2] in ('empty', 'lone') and tr_(k) is None and (h_ := A.HC_CACHE.get(k) or {}).get('id') and time.time() - h_.get('tq', 0) > 30 * 86400
+        tr_ = lambda k: (ev919(k)[4]['eds'] or {}).get('tr'); ask_ = [k for k, v in p919.items() if v[2] in ('empty', 'lone') and tr_(k) is None and (h_ := A.hc_facts(k)).get('id') and time.time() - h_.get('tq', 0) > 30 * 86400
                                                                      and (v[2] == 'lone' or by[k]['media'].get('duration') or not hc_year827(k, md_(k), ask=False))]
         if ask_ and A.HARDCOVER_ENABLED and not A.HC_STATE.get('disabled'):
             A.hc_prefetch(ask_)
@@ -5490,7 +5493,7 @@ def year_pair_pass877(books, dry, st):
             old919[k] = next((z for z in (str((A.HC_CACHE.get(k) or {}).get('y') or ''), str(min(ev919(k)[0] or [''])),) if z and z != y_), '')  # what the book's own steps would write into an empty one
     except Exception as e: logging.warning(f"   📅 Years against two witnesses not checked ({type(e).__name__}: {e})")
     def ev960(k):
-        m_ = by[k]['media']['metadata']; _, *rest = ev892(k); y_ = str(m_.get('publishedYear') or ''); c_, q_ = A.HC_CACHE.get(k) or {}, A.YS.vol840(A.YS.cached(k)); e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
+        m_ = by[k]['media']['metadata']; _, *rest = ev892(k); y_ = str(m_.get('publishedYear') or ''); c_, q_ = A.hc_facts(k), A.YS.vol840(A.YS.cached(k)); e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
         wy_, id_ = A.YS.wd_year(q_.get('wd')); mine_ = 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or A.user_year666(k, y_, False) or rest[2][0].startswith('manual') and rest[2][1] == y_
         return {'ey': e_.get('ey') or [], 'hc': [c_.get('y'), c_.get('yr')], 'wd': wy_ if any(w_.get('q') == id_ and wy_ in (w_.get('y') or []) for w_ in q_.get('wd') or [] if isinstance(w_, dict)) else None, 'ol': rest[0][1],
                 'aud': rest[1], 'last': rest[2], 'file': lambda: next((str(w_.get('old') or '')[:4] for w_ in year_writes847(k)), y_), 'hid': str(c_.get('id') or ''), 'lang': A.map_language(m_.get('language')) or 'English', 'mine': mine_, 'no': A._UNDONE_VAL.get((k, 'publishedYear'), ()),
@@ -5636,7 +5639,7 @@ def publisher_authors_pass904(books, dry, st):
             if folder_person904(it.get('path'), pubs): cand.append((l_, it, au))  # (else nothing to ask Hardcover for)
         elif fk_ := folder_key739(it.get('path')): side[(l_ in A.LIBRARY_IDS, fk_)] = au
     if not cand: return
-    ids = {it['id']: int(h) for l_, it, _ in cand if str(h := (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id') or '').isdigit()}
+    ids = {it['id']: int(h) for l_, it, _ in cand if str(h := A.hc_facts(f"{l_}_{it['id']}").get('id') or '').isdigit()}
     hc = hc_books871(ids.values())[0] if ids else {}
     for l_, it, au in cand:
         k = f"{l_}_{it['id']}"; new = publisher_author904(au, folder_person904(it.get('path'), pubs), [(hc.get(ids.get(it['id'])) or ['', []])[1], side.get((l_ not in A.LIBRARY_IDS, folder_key739(it.get('path'))))])
@@ -5658,7 +5661,7 @@ def clean_titles_pass879(books, dry, st):
     for k, l_, m, _ in rows:
         if fk_ := folder_key739(by[k].get('path')): side_.setdefault(fk_, {})[l_ in A.LIBRARY_IDS] = m.get('title')
     for k, l_, m, ser in rows:
-        hc = A.HC_CACHE.get(k) or {}
+        hc = A.hc_facts(k)
         try: t_ = clean_title879(m.get('title'), ser, author_list732(m.get('authorName')), folder_title854(by[k]), hc.get('t'), lambda: (file_opf871(by[k]) or {}).get('t') if l_ not in A.LIBRARY_IDS else '',
                                  m.get('language'), max([len(oth.get((l_, series_key732(n))) or ()) for n, _ in ser] or [0]), hc.get('slug'),
                                  (side_.get(folder_key739(by[k].get('path'))) or {}).get(l_ not in A.LIBRARY_IDS) or '')
@@ -5668,7 +5671,7 @@ def clean_titles_pass879(books, dry, st):
     t890_ = {}
     try: hc_ = hc_books871(ids_.values())[0]  # kept answers of people_pass871; HC_CACHE holds the title of an edition
     except Exception: hc_ = {}
-    for k, t_ in series_titles890([(k, l_, m.get('title'), ser, (hc_.get(ids_.get(k)) or [''])[0] or (A.HC_CACHE.get(k) or {}).get('t')) for k, l_, m, ser in rows]).items():
+    for k, t_ in series_titles890([(k, l_, m.get('title'), ser, (hc_.get(ids_.get(k)) or [''])[0] or A.hc_facts(k).get('t')) for k, l_, m, ser in rows]).items():
         if not (A.SAME_TITLE867.get(k) or {}).get('s'): plan[k] = t_; t890_[k] = t_
     who_ = lambda m: (fold(m.get('title')), surname((author_list732(m.get('authorName')) or [''])[0]))
     # F890: the audiobook of the same title goes with its e-book ('The Great Cleric' 7, 9-11 have no Hardcover book of their own, only 6 and 8 would have changed)
@@ -5804,7 +5807,7 @@ def number_pass880(books, dry, st):
         if m and series_key732(c[:m.start()]) in ser: return re.sub(r'\s*–\s*|\s+-\s*|-\s+', '-', m[1])
         if len(sp) > 1 and sp[1] and series_key732(sp[0]) in ser: return str(sp[1])
         if not own: return ''
-        c = str(((answer_get855(key863((A.HC_CACHE.get(k) or {}).get('id'))) or {}).get('b') or ['', ''])[-1]); m = re.search(r'#(\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?)\s*$', re.sub(r'\s*[-–]\s*(?=\d+(?:\.\d+)?\s*$)', '-', c))  # kept answer only, no request
+        c = str(((answer_get855(key863(A.hc_facts(k).get('id'))) or {}).get('b') or ['', ''])[-1]); m = re.search(r'#(\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?)\s*$', re.sub(r'\s*[-–]\s*(?=\d+(?:\.\d+)?\s*$)', '-', c))  # kept answer only, no request
         return m[1] if m and series_key732(c[:m.start()]) in ser else ''
     for l_, it in books:
         m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it; e_ = kept.get(k) or {}
@@ -8431,7 +8434,7 @@ RE_REC829 = re.compile(r"(?i)\s*[^.!?<>]*\b(?:concludes?|includes?|included|feat
 # other edition in the same folder had the right one. Every full run looks at all texts of the listings; no request but for a book that gets a text.
 def hc_kept942(key):
     """Hardcover's text of the matched book from the kept answers (F855) - never a request. -> HTML or ''."""
-    hid = (A.HC_CACHE.get(key) or {}).get('id'); d_ = answer_get855(eds_key855(hid)) if hid else None
+    hid = A.hc_facts(key).get('id'); d_ = answer_get855(eds_key855(hid)) if hid else None
     t = str(((d_ or {}).get('books_by_pk') or {}).get('description') or '').strip()
     if not t: return ''
     return (t if re.search(r'(?i)<(?:p|br)\b', t) else '<p>' + '</p><p>'.join(__import__('html').escape(x.strip(), quote=False) for x in re.split(r'\n\s*\n', t) if x.strip()).replace('\n', '<br>') + '</p>')

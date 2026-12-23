@@ -228,3 +228,12 @@ def test_hardcovers_year_one_before_the_audiobooks_stays(monkeypatch):
     assert go() is None
     last['source'] = 'ebook_fields733'; assert go() == '2012'
     last['source'] = 'year_hc767'; year['y'] = '2013'; assert go() == '2013'
+
+
+def test_hardcovers_year_stays_when_the_ebook_is_due_too(monkeypatch):
+    """F1106 review: the due e-book takes the audiobook's Wikidata year through year_step766, not through the twin step."""
+    last, w = {'source': 'year_hc767', 'new': '2011'}, []; monkeypatch.setattr(E, 'A', A); monkeypatch.setattr(A, 'journal_last', lambda k, f: last if f == 'publishedYear' else None)
+    monkeypatch.setattr(A, 'MANUAL_FIELDS', {}); monkeypatch.setattr(A, 'origin_year851', lambda *a: ''); monkeypatch.setattr(A, 'user_year666', lambda *a: False)
+    monkeypatch.setattr(E, 'twin_year766', lambda *a: ('2012', 'year_wikidata', 'x')); monkeypatch.setattr(A, 'abs_update', lambda i, k, t, up, *a, **kw: w.append(up) or True)
+    assert E.year_step766('e', 'k', {'title': 'Blood Song', 'publishedYear': '2011'}, set(), '/x') and not w
+    last['source'] = 'ebook_fields733'; assert E.year_step766('e', 'k', {'title': 'Blood Song', 'publishedYear': '2011'}, set(), '/x') and w == [{'publishedYear': '2012'}]

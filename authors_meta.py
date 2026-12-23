@@ -524,7 +524,7 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400):
             for n in re.split(r',\s+', m.get('authorName') or ''):
                 if key_of(n) in keys:
                     books[l, key_of(n)].append({'id': it['id'], 'title': m.get('title') or '', 'series': m.get('seriesName') or '', 'asin': m.get('asin') if l in A.LIBRARY_IDS else '',
-                                                'lang': m.get('language'), 'genres': m.get('genres') or [], 'nf': not A.library_fiction756(l), 'hc': (A.HC_CACHE.get(f"{l}_{it['id']}") or {}).get('id')})
+                                                'lang': m.get('language'), 'genres': m.get('genres') or [], 'nf': not A.library_fiction756(l), 'hc': A.hc_facts(f"{l}_{it['id']}").get('id')})
     for l, as_ in libs.items():
         for a in as_:
             if key_of(a['name']) in keys and a.get('numBooks'): objs.append({'lib': l, 'a': a, 'books': books[l, key_of(a['name'])]})

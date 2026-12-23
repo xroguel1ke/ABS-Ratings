@@ -42,7 +42,7 @@ def plain_names994(names, here, writers=(), mc=True):
 def hc_pairs991(A, E, k):
     """Every series with number the stored Hardcover data holds for this book: [(name, number)]; no request. A range ('#1-4', 'Four Past Midnight') is no volume, and then no other number
     of that book counts either; nor does 0."""
-    h = A.HC_CACHE.get(k) or {}; out = set(); sp = h.get('sp')
+    h = A.hc_facts(k); out = set(); sp = h.get('sp')
     if isinstance(sp, (list, tuple)) and len(sp) > 1 and sp[1] is not None: out.add((E.fold(sp[0]), E.num(sp[1])))
     txt = [str((((A.RESULTS.get(k) or {}).get('compare') or {}).get('Reihe') or ['', '', ''])[-1])]
     if h.get('id') and not re.search(r'#\d', txt[0]): txt.append(str(((E.answer_get855(E.key863(h['id'])) or {}).get('b') or ['', ''])[-1]))
@@ -313,7 +313,7 @@ def stored_subtitle(A, k, it, m, title, ser):
     """F973: the subtitle in the title of the book's stored Hardcover entry ('Freakonomics: A Rogue Economist Explores the Hidden Side of Everything') under the checks of the
     new-book fill, for a book whose own subtitle said nothing. No request. -> subtitle or ''"""
     d, g, lang = A.strip_rating_block(m.get('description')), m.get('genres') or [], m.get('language'); s = [{'name': n, 'sequence': q} for n, q in ser]
-    hs = d and A.hc_title_tail((A.HC_CACHE.get(k) or {}).get('t'), title, s, lang)
+    hs = d and A.hc_title_tail(A.hc_facts(k).get('t'), title, s, lang)
     hs = hs and A.hc_sub_ok697(hs, {'series': s, 'genres': g, 'description': d}, {'summary': d}, lang, title, [x for x in str(m.get('authorName') or '').split(', ') if x], it.get('path'))
     return hs if hs and not A.sub_repeats667(hs, title) and not A.sub_dropped672(k, hs) else ''
 
@@ -358,7 +358,7 @@ def partners972(A, E, books, aud):
     """F972: the two editions of one book. -> (keys(k, it, m), {key: texts of the e-books}, {key: subtitles of Hardcover their audiobook has lost}). Partners = the same folder, the same title
     and author, or the same Hardcover book ('The Romanovs' / the e-book 'The Final Chapter' in a folder of its own)."""
     def keys(k, it, m):
-        h = (A.HC_CACHE.get(k) or {}).get('id')
+        h = A.hc_facts(k).get('id')
         return [x for x in (E.folder_key739(it.get('path')), (E.core_title(m.get('title')), E.person_key871((E.author_list732(m.get('authorName')) or [''])[0])), h and ('hc', str(h))) if x]
     texts, lost = {}, {}
     for k, _, it, m, _ in books:
@@ -451,7 +451,7 @@ def stock1082(A, E, books, aud):
     held = {}
     for k, l_, it, m, ser in books:
         t = str(m.get('title') or ''); c = ((A.RESULTS.get(k) or {}).get('compare') or {}) if k in aud else {}; a = (A.SOURCE_STATE.get(k) or {}).get('aud') or {} if k in aud else {}
-        ok = bool(k in aud and (A.RESULTS.get(k) or {}).get('status') == 'ok' and a.get('asin') and a['asin'] == m.get('asin')); h = A.HC_CACHE.get(k) or {}
+        ok = bool(k in aud and (A.RESULTS.get(k) or {}).get('status') == 'ok' and a.get('asin') and a['asin'] == m.get('asin')); h = A.hc_facts(k)
         last = lambda f: str((c.get(f) or [''])[-1] or '')
         info[k] = dict(t=t, a=a if ok else {}, h=h, hct=str(h.get('t') or last('Titel')), hca=last('Autor'), hcs=last('Reihe'), w=(E.fold(t), first(m)))
         by.setdefault(info[k]['w'], []).append(k); by.setdefault(('head', head(t), first(m)), []).append(k)
@@ -577,7 +577,7 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     now = {k: E.fold(m.get('title')) for k, _, _, m, _ in books}
     vol = {k: (m, it) for k, _, it, m, _ in books}
     def doubt991(k, n, p):  # what another volume proves counts for the series, not for this title: a part, a translation and another order stay a doubt; a book called like its series is its #1
-        m, it = vol[k]; fo = E.folder_number858(it); c = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Reihe') or []; h = A.HC_CACHE.get(k) or {}
+        m, it = vol[k]; fo = E.folder_number858(it); c = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Reihe') or []; h = A.hc_facts(k)
         return E.number_doubt915(n, p, m.get('title'), m.get('subtitle'), fo, str(h.get('t') or m.get('title')), '', E.source_series859(c[1]) if len(c) > 1 else (), int(p == '1' and E.fold(n) == E.fold(m.get('title'))))
     def box991(k):
         t, sub = (str(vol[k][0].get(f) or '') for f in ('title', 'subtitle')); return ' / ' in t or bool(A.is_boxset_title(t) or E.RE_OMNI759.search(t) or A.is_boxset_subtitle(sub))
@@ -616,7 +616,7 @@ def run(A, E, ebooks, audio, dry, st, only=None):
             ser0, ser = ser, no991.get(k, ser)  # F991
             s2 = [(n, None if q and E.series_key732(n) in NO_NUMBER else q) for n, q in ser if k not in alone]
             if s2 != ser0: up['series'] = [{'name': n, 'sequence': q} for n, q in s2]; why.append('only its own title' if k in alone else 'a collection without an order' if s2 != ser else "Hardcover's number, its series counts like ours")
-            cmp_ = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Titel') or []; hc = A.HC_CACHE.get(k) or {}
+            cmp_ = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Titel') or []; hc = A.hc_facts(k)
             if (x := clean_title(t, [*cmp_[1:], hc.get('t'), re.sub(r'-', ' ', str(hc.get('slug') or ''))], [n for n, _ in ser], m.get('language'))) and not (E.fold(x) != E.fold(t) and editions[(l_, E.fold(x))] > 1): up['title'] = x; why.append('title as the sources have it')
             if (x := no_credit1089(up.get('title', t), False)) != up.get('title', t): up['title'] = x; why.append('without the credit of the file')  # F1089
             sub = str(m.get('subtitle') or ''); p, more = p1082.get(k) or {}, {}
@@ -845,7 +845,7 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
         if pub and (own or r.get('status') == 'other_edition' and not m.get('asin')) and not A.placeholder_publisher(pub) and not none(m)(pub):
             sib = {i: p for s in ser(l_, m) for i, p in by.get((s, frozenset(names(m))), {}).items()}
             if (p := audible_house1010(own, pub, names(m), {sk(n) for n in a.get('narrators_raw') or []}, dur, a.get('runtime_sec') or 0, list(sib.values()), moved)) and write(l_, it, {'publisher': p}, SRC_PUB, f"Audible {a.get('asin')}, the same narrators, {(a['runtime_sec'] - dur) / dur * 100:+.1f} % length"): continue
-        hid = (A.HC_CACHE.get(k) or {}).get('id')
+        hid = A.hc_facts(k).get('id')
         if hid and due1012(state, k, f"{hid}|{m.get('asin') or ''}", now): ask_a.append((k, l_, it, int(hid), None if moved else m.get('asin'), a.get('runtime_sec') if m.get('asin') and m.get('asin') == a.get('asin') else None))
     left = [(l_, it, i) for l_, it in ebooks if (only is None or it['id'] in only) and empty(md(it)) and (i := E.isbn13_755(md(it).get('isbn'))) and not held_(A, Q, f"{l_}_{it['id']}", it, 'publisher')]
     if left:
