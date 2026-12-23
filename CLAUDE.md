@@ -3278,3 +3278,25 @@ full run (test run first, apply selectively), done: merged into main 2026-11-09.
   ('Even If This Love Disappears Tonight') - a young book keeps its series, and the series comes off the block as soon as a source names it for either edition (before: only when a second volume was here).
   F1082 by the name alone (another folder) the audiobook's subtitle has to begin like the e-book's ('Sapiens: A Graphic History' is not 'Sapiens'), Hardcover's bare address counts only for the one
   book of that name, never for a volume. F1084 'Legacy', 'Season One', 'Homecoming' stand behind two series each and are no worlds. F1087 not for '[Dramatized Adaptation]' / GraphicAudio.
+  F1092 (2026-12-23, 134 genre lists, 27 subtitles, 5 years and some author orders of e-books behind their audiobook): the twin step ran only for an e-book that was due itself (new, changed in ABS, 90 days);
+  a change of the audiobook made nobody due, F926 asks for title / authors / series only. `twin_pass1092()` compares every pair in every full run from the listings (after the steps that write audiobooks,
+  before genre_pass985; 0.3 - 1 s, no book read when nothing differs) and lets `twin_step` write where it would; a run for single books does it for the e-books of its audiobooks (`twins_now1092`).
+  One decision for both: `twin_of1092` + `twin_up1092` (title_rules755 is answered from memory). ebook_state 'tg' = the difference dealt with (old and new values), not after an ABS error and not while the
+  brake holds it; 'ebook_twin725' is in EVERY_RUN. New guards, also for a due e-book: your own values (MANUAL_FIELDS); a name our run took off the audiobook (F917: Sharon Gelman); genres the audiobook
+  has from this very e-book (F812, `genres_from_ebook1092`) never take one away - 'History' on 'D-Day', 'Stalingrad', 'The Right Stuff': normalize_genres drops it where Audible has no record (F646);
+  the order of the same authors stays when Hardcover gave it (F889), or the series / their other books have it (`order_kept1092`: 'Threat Vector', 'Black Holes'); 'Star Wars Canon' is no genre.
+  tests/test_f1092_editions_in_line.py
+    Review: a right value of the e-book is not lost to a poorer one of the audiobook. `genres_kept1092()` keeps a main genre / 'LitRPG' the e-book's file names when half of the other volumes' audiobooks
+    have it ('Invasion'), what Audible said about the e-book (F825: 'The Scarlet Pimpernel'; not 'Classics', not Fantasy against Science Fiction), in non-fiction History / Science / Humorous of the file
+    ('Assassination Vacation') and what every other volume has ('Frederick Douglass'); never what the library's rules or you took off the audiobook. A shelf below Science Fiction that only the series
+    lent an audiobook without Science Fiction is not taken ('Die Spur der Bücher': Dystopian). The provenance comes from the journal (`genre_history1092`). Order of the authors: the e-book's stays, too, when
+    Audible's or Hardcover's list has it and neither has the audiobook's ('Why Nobody Understands Quantum Physics'). Years follow the audiobook, also 'Blood Song' 2012 and 'Der nasse Fisch' 2008: of the
+    29 stock books whose Hardcover main year is 1 before Wikidata's, Wikidata is right in nearly all ('Treasure Island' 1882 with 60 of 60 editions), so Hardcover's many editions prove nothing there.
+    `twins_waiting1092()`: a run with nothing due asks with the real year journal (a changed year alone was not seen). After 5 errors in a row the pass stops (ABS gone), the rest comes next run.
+  F1093 (2026-12-23, audiobook 'Roots of Darkness' without a number, its e-book 'Ashen' #2.5): Hardcover's number between two volumes counted only when the folder says it. `twin_number1093()`: the other
+  edition of the book (same folder, else the only one with title and author) holding exactly this number in the same series is as good - at the import and in number_pass859; all other guards stay (another
+  number in the folder, another book of the library with it). Stock: this one book. tests/test_f1092_editions_in_line.py
+  F1106 (2026-12-23): a year Hardcover gave the e-book stays when the audiobook's is exactly one later ('Blood Song', 'Der nasse Fisch': the imprint proves the e-book; 'The Hidden Kingdom':
+  the audiobook is right) - to be settled by the imprint page later. Same test file.
+  F1094 (2026-12-23, 'Mile 81', 'Catch-22'): `hc_acceptable()` reads the number of Hardcover's MAIN title for audiobooks too when its subtitle hid it (F759 did so for e-books); only when each
+  of our TITLES carries exactly that number (a number of our subtitle confirms nothing), so it adds matches and refuses none. tests/test_f1094_number_before_subtitle.py

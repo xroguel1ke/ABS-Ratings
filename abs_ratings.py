@@ -1250,6 +1250,35 @@ def stale_coauthor688(cur, last, narrators, aud_asin=None, hc=None):
     return x_ if x_ and len(x_) < len(cur_) else []
 
 
+def genres_from_ebook1092(key):
+    """F1092: this audiobook's genres are a copy of its e-book's (F812) - no witness against them."""
+    journal_last(key, 'genres')  # loads the journal once (fills _GENRES_EB1092)
+    return key in _GENRES_EB1092
+
+
+def genre_history1092(key):
+    """F1092 review: where this book's genres came from -> {'file': its own file named them, 'audible': Audible did (e-book, F825), 'given': copied or guessed by our steps,
+    'off': taken off by the library's own steps or by you, 'lent': only the series lent them} - sets of genre keys, from the whole journal."""
+    journal_last(key, 'genres')  # loads the journal once (fills _GENRES_SRC1092)
+    return _GENRES_SRC1092.get(key) or {}
+
+
+def _genre_source1092(e):
+    """One journal line of the field genres (journal_last)."""
+    from abs_series import genre_key as gk_
+    k_ = lambda v_: {gk_(re.sub(r'(?i)audiobooks', 'Books', str(g_))) for g_ in v_ if isinstance(g_, str)} if isinstance(v_, list) else set()
+    old_, new_, src_ = k_(e.get('old')), k_(e.get('new')), str(e.get('source') or ''); eb_ = src_.startswith('ebook_') and src_ != 'ebook_fill812'
+    s_ = _GENRES_SRC1092.setdefault(e.get('key'), {x_: set() for x_ in ('file', 'audible', 'given', 'off', 'lent')})
+    if eb_: s_['file'] |= old_ - s_['given'] - s_['audible']  # what stood there before any of our steps wrote it
+    if src_ == 'ebook_genres825': s_['audible'] |= new_
+    elif src_ in ('ebook_fields733', 'ebook_opf731'): s_['file'] |= new_ - s_['given'] - s_['audible']
+    elif src_ != 'ebook_moved803': s_['given'] |= new_ - old_
+    s_['off'] -= new_ - old_
+    if src_.startswith(('genre_', *_TOOL_SRC_DENY689)): s_['off'] |= old_ - new_
+    if src_ == 'genre_series': s_['lent'] |= new_ - old_
+    else: s_['lent'] -= new_ if src_ == 'audible_meta' else set()
+
+
 def authors_off917(key):
     """The name keys of the authors our own runs took off this book."""
     journal_last(key, 'authors')  # loads the journal once (fills _AUTHORS_OFF917)
@@ -1351,12 +1380,12 @@ def numbers_note915(key, series, only_free=False):
         for k_ in () if only_free else have_: NUM_TAKEN915.setdefault(k_, key)
 
 
-def hc_number915(series, hc, title, subtitle, lib_id, key, aud_series=(), path=''):
+def hc_number915(series, hc, title, subtitle, lib_id, key, aud_series=(), path='', authors=(), language=''):
     """F915 ('Starfighters of Adumar' 2026-12-23: Audible lists X-Wing without a number, Hardcover has #9, the number came a run later): the missing number of a new
     book's series from the cross-checked Hardcover book. The same series only, no umbrella, no box set or range, no number another book of the library holds, and a
     series whose other books have numbers here. Review: nothing guessed - the other volumes are counted like Hardcover counts (hc_counting915); Audible, the folder
     and the title name no other number; a part of a split volume ('Die Furcht des Weisen 1'), another order ('Pern (Chronological Order)'), a translation and a
-    book named like its series ('Four Past Midnight') only when another volume here confirms Hardcover's counting, #2.5 only when the folder says it too; never over your own decision. -> the new series list or None"""
+    book named like its series ('Four Past Midnight') only when another volume here confirms Hardcover's counting, #2.5 only when the folder or the book's other edition (F1093) says it too; never over your own decision. -> the new series list or None"""
     import ebook_meta as E; from abs_series import umbrella_series692
     if E.A is None: E.A = sys.modules[__name__]
     if not hc_own910(hc) or is_boxset_title(title) or is_boxset_subtitle(subtitle) or ' / ' in str(title or ''): return None
@@ -1373,7 +1402,7 @@ def hc_number915(series, hc, title, subtitle, lib_id, key, aud_series=(), path='
         if b_ in oth_ or len(oth_) >= 2 and 2 * sum(bool(x_) for x_ in oth_) < len(oth_): continue
         seen_, clash_ = hc_counting915(n_, lib_id, key)
         aud_ = [(x_.get('name'), x_.get('sequence') or x_.get('part')) for x_ in aud_series or [] if isinstance(x_, dict)]
-        if clash_ or E.number_doubt915(n_, b_, title, subtitle, fo_, str(hc.get('title') or ''), str(hc.get('series_raw') or ''), aud_, seen_) or not number_take915(lib_id, n_, b_, key): continue
+        if clash_ or E.number_doubt915(n_, b_, title, subtitle, fo_, str(hc.get('title') or ''), str(hc.get('series_raw') or ''), aud_, seen_, lambda: E.twin_number1093(lib_id, path, title, authors, language, n_, b_)) or not number_take915(lib_id, n_, b_, key): continue
         s_['sequence'] = b_; hit = True
     return new if hit else None
 
@@ -10676,6 +10705,13 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
         # Fantasy', 'Dungeon Life 2: An Isekai LitRPG'): the shop tagline after the number hid the volume - 'no volume number on Hardcover'.
         # E-books only (no ASIN to fall back on): the volume of the main title / of its part before ':' counts too (also for the volume veto)
         theirs = extract_volume(book.get('title') or '') | extract_volume(str(book.get('title') or '').split(':')[0])
+    if not theirs and not HC_CTX.get('ebook'):
+        # F1094 (live import 2026-12-23 'Mile 81', 'Catch-22'; 'Mage Tank 4: A LitRPG Adventure'): the same for audiobooks, but it can only confirm a book, never refuse
+        # one that was accepted before. Review: each of our TITLES must carry exactly Hardcover's number - 'ours' also holds the numbers of our subtitle
+        # ('Sherlock Holmes und die gestohlenen Pokale - Teil 1' + '..., Band 3' would have taken a Hardcover '... Pokale 3: Roman')
+        nums_ = lambda t: extract_volume(t or '') | extract_volume(str(t or '').split(':')[0])
+        mains_ = [t for t in [*targets, HC_CTX.get('title')] if t and nums_(t) and not any(o_ and str(t).startswith(f'{o_}: ') for o_ in targets)]
+        if (h_ := nums_(book.get('title'))) and mains_ and all(nums_(t) == h_ for t in mains_): theirs = h_ & ours
     if ours and theirs and not ours & theirs and not series_ok: return False, score, f"volume {sorted(theirs)} vs {sorted(ours)}"
     # Library check 2026-11-05 (Phase C): number contradictions the title score did not see
     abs_nums = set()
@@ -13893,6 +13929,8 @@ def label_subtitle_keep(sub):
     return first[0].strip() if len(first) == 2 and RE_DESC_HEAD.match(first[0]) else s
 
 _AUTHORS_OFF917 = {}  # F917: key -> name keys of the authors our own runs ('audible_meta') took off the book (filled with _JOURNAL_LAST, read once per run)
+_GENRES_EB1092 = set()  # F1092: keys of the audiobooks whose genres came from their e-book (F812) and from no source of their own since (filled with _JOURNAL_LAST, read once per run)
+_GENRES_SRC1092 = {}  # F1092: key -> genre_history1092 (filled with _JOURNAL_LAST, read once per run)
 _SUB_DROPPED672 = {}  # F672: key -> normalised subtitles an earlier run of ours removed (filled with _JOURNAL_LAST, read once per run)
 
 
@@ -13962,6 +14000,10 @@ def journal_last(key, field):
                         nk_, off_ = (lambda v_: {name_key(x_.get('name') if isinstance(x_, dict) else x_) for x_ in v_ or [] if x_} - {''}), _AUTHORS_OFF917.setdefault(e.get('key'), set())
                         if e.get('source') == 'audible_meta': off_ |= nk_(e['old'] if isinstance(e.get('old'), list) else []) - nk_(e['new'])
                         else: off_ -= nk_(e['new']) - nk_(e['old'] if isinstance(e.get('old'), list) else [])  # you / the co-author rule put the name back
+                    if e.get('field') == 'genres' and not off1044_:  # F1092; the library's own steps (series, cleanup, LitRPG) are no source
+                        _genre_source1092(e)
+                        if e.get('source') == 'ebook_fill812': _GENRES_EB1092.add(e.get('key'))
+                        elif str(e.get('source') or '').startswith(('audible_meta', 'hardcover_meta', *_TOOL_SRC_DENY689)): _GENRES_EB1092.discard(e.get('key'))
                     if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language', 'isbn'): continue  # F689: + subtitle (own_write_refused689); F691: + year / publisher / language (tag_origin691)  # genres / chapters: who decided them last (F59)
                     if 'undo' in str(e.get('source') or ''): _JOURNAL_LAST.pop((e.get('key'), e['field']), None); continue
                     if off1044_: continue  # F226: an undone write does not count
@@ -18178,7 +18220,7 @@ def process_queue(work_queue, history, failed, recheck):
                             # F693: no High Republic / film tie-in series outside the fixed lists; a fixed-list book gets its own number
                             if fc692_: upd_['series'] = __import__('abs_series').franchise_fixed_series693(title, authors, meta.get('publishedYear'), upd_['series'], [])
                             if not upd_['series']: upd_.pop('series'); hcok666_ = False  # no review entry for it either
-                    elif new_book and meta.get('series') and 'lock_series' not in tags and (n915_ := hc_number915(meta['series'], hc_data, meta.get('title') or title, meta.get('subtitle'), lib_id, key, ((aud_data or {}).get('meta_raw') or {}).get('series') or (aud_data or {}).get('series'), item_data.get('path') or item_data.get('relPath') or '')):
+                    elif new_book and meta.get('series') and 'lock_series' not in tags and (n915_ := hc_number915(meta['series'], hc_data, meta.get('title') or title, meta.get('subtitle'), lib_id, key, ((aud_data or {}).get('meta_raw') or {}).get('series') or (aud_data or {}).get('series'), item_data.get('path') or item_data.get('relPath') or '', meta.get('authors') or (), meta.get('language') or lang)):
                         upd_['series'] = n915_
                     elif len(meta.get('series') or []) == 1 and str((meta['series'][0] or {}).get('name') or '') == 'Very Short Introductions' \
                             and not str(meta['series'][0].get('sequence') or '').strip() and hs_pos is not None and 'lock_series' not in tags \
@@ -19335,6 +19377,12 @@ def main():
             wait_for_abs_scan('the cover check')
             ebook_meta.audio_covers853(sys_.modules[__name__], LIBRARY_IDS, EBOOK_LIBRARY_IDS, DRY_RUN, ONLY_ITEMS)
         except Exception as e: logging.warning(f"Audiobook cover check failed ({type(e).__name__}: {e})")
+    if ONLY_ITEMS and not FOLLOW_UP_TASKS and LIBRARY_IDS and EBOOK_LIBRARY_IDS and not SERIES_ONLY and not stats['aborted_ratelimit']:  # F1092: the e-book of this audiobook at once (all others: in the e-book task)
+        try:
+            import ebook_meta, sys as sys_
+            wait_for_abs_scan('the e-books of these audiobooks')
+            keep_own_writes(lambda: ebook_meta.twins_now1092(sys_.modules[__name__], ONLY_ITEMS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), DRY_RUN))
+        except Exception as e: logging.warning(f"E-books of these audiobooks failed ({type(e).__name__}: {e})")
     if series_due_ and not series_done_:  # F550: not final - quick mode starts another run for the book (within 24 h)
         if embed_on(): logging.info("   🏷️ Metadata not embedded: the series & library task did not finish in this run (it may still change series / authors) - tried again at the next quick-mode poll")
     else:

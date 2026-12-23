@@ -933,8 +933,8 @@ def test_f759_match_flow(monkeypatch):
 def test_f759_hc_acceptable_volume_in_main_title(monkeypatch):
     book = {'id': 3, 'title': 'Mark of the Fool 5', 'subtitle': 'A Progression Fantasy Epic', 'contributions': [{'author': {'name': 'J.M. Clarke'}}]}
     monkeypatch.setattr(A, 'HC_CTX', {'lang': 'English', 'title': 'Mark of the Fool 5'})
-    ok, _, why = A.hc_acceptable(['Mark of the Fool 5'], ['J.M. Clarke'], book, 0.85, (), pure=True)
-    assert not ok and 'no volume number' in why                                                       # the audiobook search: unchanged
+    assert A.hc_acceptable(['Mark of the Fool 5'], ['J.M. Clarke'], book, 0.85, (), pure=True)[0]      # the audiobook search too since F1094
+    assert not A.hc_acceptable(['Mark of the Fool 6'], ['J.M. Clarke'], book, 0.85, (), pure=True)[0]
     A.HC_CTX['ebook'] = True
     assert A.hc_acceptable(['Mark of the Fool 5'], ['J.M. Clarke'], book, 0.85, (), pure=True)[0]
     assert not A.hc_acceptable(['Mark of the Fool 6'], ['J.M. Clarke'], book, 0.85, (), pure=True)[0]  # another volume stays out

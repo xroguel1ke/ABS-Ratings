@@ -15,6 +15,8 @@ KNOWN = {
     'YEAR_PAIR877', 'CO_AUTHORS889', 'NUMBER880', 'CLEAN_TITLE879', 'SAME_TITLE867', 'SIDE_CREDIT868',  # F867 / F868: what the passes after a run settled (loaded in main, written by the e-book task only)
     'NUM_TAKEN915',  # F915: run-wide (library, series, number) -> the book that got it in this run (IO_LOCK)
     '_AUTHORS_OFF917',  # F917: filled with _JOURNAL_LAST (IO_LOCK), read once per run
+    '_GENRES_SRC1092',  # F1092: the same
+    '_GENRES_EB1092',  # F1092: filled with _JOURNAL_LAST (IO_LOCK), read once per run
     'USER_ALIAS870',  # F870: constant
     'HC_ISBN_FAILED',  # F490: run-wide set of ASINs whose print-ISBN query failed
     'HC_WRONG849', 'SIB849',  # F849: hc_wrong849.json (IO_LOCK) / run-wide listing rows per series (filled before the e-book task, read only)

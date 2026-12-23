@@ -68,10 +68,10 @@ def test_your_own_subtitle_stays(monkeypatch):
     monkeypatch.setattr(A, 'MANUAL_FIELDS', {}); run(); assert w == [{'subtitle': ''}]
 
 
-def _run(mp, tmp_path, status='ok', twin=None, sub='Le faucheur', year=lambda *a, **k: None):
-    """run_task over one known e-book beside its audiobook -> (state entry, twin_step calls, year steps)."""
+def _run(mp, tmp_path, status='ok', twin=None, sub='Le faucheur', year=lambda *a, **k: None, late=False):
+    """run_task over one known e-book beside its audiobook -> (state entry, twin_step calls, year steps). late: with F1092's pass at the end of the run, the audiobook has a genre more; else only the look at the start."""
     md = lambda **k: {'title': 'Reaper Man', 'authorName': 'Terry Pratchett', 'authors': [{'name': 'Terry Pratchett'}], 'language': 'English', 'genres': ['Fantasy'], 'publishedYear': '2008', **k}
-    lib = {'A': [{'id': 'a', 'path': '/m/audiobooks/Terry Pratchett/Reaper Man', 'media': {'metadata': md(), 'tags': []}}], 'E': [{'id': 'e', 'path': '/m/ebooks/Terry Pratchett/Reaper Man', 'media': {'metadata': md(subtitle=sub), 'tags': []}}]}
+    lib = {'A': [{'id': 'a', 'path': '/m/audiobooks/Terry Pratchett/Reaper Man', 'media': {'metadata': md(**({'genres': ['Fantasy', 'LitRPG']} if late else {})), 'tags': []}}], 'E': [{'id': 'e', 'path': '/m/ebooks/Terry Pratchett/Reaper Man', 'media': {'metadata': md(subtitle=sub), 'tags': []}}]}
     sf = tmp_path / 'state.json'; calls, ys = [], []
     if not sf.exists(): sf.write_text(json.dumps({'e': {'t': int(time.time() * 1000) + 10 ** 8, 'sv': E.SERIES_VERSION732, 'iv': E.ISBN_VERSION755, 'hv': E.HC_VERSION740}}))
     for k, v in {'LIBRARY_IDS': ['A'], 'EBOOK_LIBRARY_IDS': ['E'], 'SCRIPT_DIR': str(tmp_path), 'EBOOK_FAULTS_FILE': str(tmp_path / 'f.json'), 'CHANGES_FILE': str(tmp_path / 'c.jsonl'), 'RESULTS': {'A_a': {'status': status}},
@@ -80,6 +80,7 @@ def _run(mp, tmp_path, status='ok', twin=None, sub='Le faucheur', year=lambda *a
     mp.setattr(E, 'items', lambda l: lib[l]); mp.setattr(E, 'full', lambda i: next(x for v in lib.values() for x in v if x['id'] == i)); mp.setattr(E, 'audio_waiting799', lambda: False)
     for n in 'snapshot803 genre_audible825 text_audible829 fill_audio812 verify_matches771 cover_check763 cover_step742 series_spelling788 spelling_pass790 hidden_swap738 genre_step761 tags_step752 fields_step733 series_step732 file_faults folder_faults758 own_authors826'.split():
         mp.setattr(E, n, lambda *a, _n=n, **k: {} if 'faults' in _n else [] if _n == 'own_authors826' else None)
+    if not late: mp.setattr(E, 'twin_pass1092', lambda *a, **k: 0); mp.setattr(E, 'twin_due1092', lambda *a, **k: '')
     mp.setattr(E, 'cover_due765', lambda *a: False); mp.setattr(E, 'folder_mismatch', lambda *a: ''); mp.setattr(E, 'twin_hc_year833', year)
     mp.setattr(E, 'year_step766', lambda *a, **k: ys.append(1) or True)
     mp.setattr(E, 'twin_step', twin or (lambda *a, **k: calls.append(1))); E.run_task(A, ['E'], str(sf), max_books=5)
@@ -91,6 +92,10 @@ def test_noted_only_when_the_step_ran(monkeypatch, tmp_path):
     assert 'tw' not in _run(monkeypatch, tmp_path, twin=down)[0]  # was noted before: never looked at again
     s, c, _ = _run(monkeypatch, tmp_path); assert s.get('tw') and len(c) == 1
     assert not _run(monkeypatch, tmp_path)[1]  # once
+
+
+def test_f1092_a_full_run_with_nothing_else_to_do_brings_it_in_line(monkeypatch, tmp_path):
+    s, c, _ = _run(monkeypatch, tmp_path, sub=None, late=True); assert len(c) == 1 and 'tg' not in s and 'tw' not in s  # a test run notes nothing
 
 
 def test_audiobook_without_result_is_not_noted(monkeypatch, tmp_path):
