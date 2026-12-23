@@ -656,7 +656,7 @@ def brake_notify(s):
     sent = _load_json(BRAKE_SENT, {}); new = [x for x in open_queue() if x.get('kind') == 'brake' and x['id'] not in sent]
     c = lambda x, k: (x.get('ctx') or {}).get(k)
     if new and notify(s, 'ABS Ratings: mass change stopped', '\n'.join(f"🛑 The rule '{c(x, 'source')}' wants to change the field '{c(x, 'field')}' of {c(x, 'n')} more books ({c(x, 'limit')} are changed already). "
-                                                                      "Please decide on the review list." for x in new), force=True):
+                                                                      "Without your decision on the review list these changes are dropped after 7 days." for x in new), force=True):
         _save_json(BRAKE_SENT, {**sent, **{x['id']: datetime.now().isoformat(timespec='seconds') for x in new}})
 
 
@@ -1045,7 +1045,7 @@ def chapter_auto_keys(s, listing=None):
     ref_ = _load_json(os.path.join(CONFIG_DIR, 'cache', 'chapter_refine.json'), {})
     keys += [k for k in (ref_ if isinstance(ref_, dict) else {}) if k]
     prints = _load_json(CHAPTER_FILES, {})
-    emb, upd = EN.load(EN.embedded_file(CONFIG_DIR)), {}  # F633
+    emb, sus_, upd = EN.load(EN.embedded_file(CONFIG_DIR)), [], {}  # F633; sus_: another print in the listing
     ipaths = _load_json(os.path.join(CONFIG_DIR, 'item_paths.json'), {})
     ipaths = ipaths if isinstance(ipaths, dict) else {}
     # F714 (user 2026-12-18: 'die Kapitel für ALLE Bücher so gut wie möglich'): Audible's chapter lists were cached only by the one library-wide
@@ -1057,6 +1057,7 @@ def chapter_auto_keys(s, listing=None):
     try: roll_max_ = max(0, int(os.getenv('CHAPTER_ROLL_MAX', '300') or 300))
     except ValueError: roll_max_ = 300
     now_, roll_ = time.time(), []
+    listed = {}  # F1140
     for lib in [l.strip() for l in (s.get('LIBRARY_IDS') or '').replace(';', ',').split(',') if l.strip()]:
         try: items = (listing or {}).get(lib) if listing is not None else (abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or [])
         except (requests.RequestException, ValueError): continue  # the review entries still go
@@ -1068,14 +1069,19 @@ def chapter_auto_keys(s, listing=None):
                 if not isinstance(e_, dict) or age_ > 30 * 86400 or (not e_.get('aud') and age_ > 86400):
                     roll_.append((-age_, f"{lib}_{it.get('id')}"))
             k, fp = f"{lib}_{it.get('id')}", file_print(it)
-            if not fp or not isinstance(prints, dict) or k not in prints or prints[k] == fp: continue
-            if EN.embed_only_change(k, prints[k], fp, emb): upd[k] = fp; continue  # F633: our embed (same length), no replaced file
+            if fp: listed[k] = it
+            if not fp or not isinstance(prints, dict) or k not in prints or EN.same_print(prints[k], fp): continue
+            if EN.embed_only_change(k, prints[k], fp, emb):  # F633: our embed (same length), no replaced file; the look below stores its print
+                if not it.get('updatedAt'): upd[k] = fp  # no look without it
+                continue
             old_p = (ipaths.get(k) or [None])[0]
             if old_p and it.get('path') and old_p != it.get('path'): continue  # F318: another folder behind the entry - no in-place swap
-            keys.append(k)
-    if upd:  # F633: the embedded file's print is stored - no chapter run for it
-        try: cur_ = _load_json(CHAPTER_FILES, {}); cur_ = cur_ if isinstance(cur_, dict) else {}; cur_.update(upd); _save_json(CHAPTER_FILES, cur_)
-        except (OSError, RuntimeError): pass
+            sus_.append(k)
+    prints = prints if isinstance(prints, dict) else {}
+    keep_, deep_, seen_ = look1140(s, listed, prints, emb, 20000, first=sus_)  # F1140; F633: the print of an embedded file is stored - no chapter run for it
+    if save_prints1140(prints, {**upd, **keep_}): looked1140(seen_, listed)
+    keys += [k for k in sus_ if k not in keep_]
+    keys += [k for k, _ in deep_ if not ((old_p := (ipaths.get(k) or [None])[0]) and listed[k].get('path') and old_p != listed[k].get('path'))]
     keys += [k for _, k in sorted(roll_)[:roll_max_]]  # F714: never-compared (missing list) first, then the oldest lists
     return list(dict.fromkeys(keys))
 
@@ -1120,11 +1126,67 @@ _quick = {'t': 0, 'tried': {}, 'cover': {}, 'dry_new': set(), 'embed': {}, 'embe
 
 def file_print(item):
     """= chapter_audio.file_print (the web UI does not import the script modules; tests/test_chapter_files.py keeps both equal)."""
-    m = (item or {}).get('media') or {}
-    try: size, dur = int(m.get('size') or 0), float(m.get('duration') or 0)
-    except (TypeError, ValueError): return None
-    return f"{size}|{round(dur)}" if size and dur else None
+    return EN.file_print(item)
 CHAPTER_FILES = os.path.join(CONFIG_DIR, 'cache', 'chapter_files.json')  # written by chapter_check.py (FILES_FILE)
+FILES_SEEN = 'chapter_files_seen.json'  # F1140, beside CHAPTER_FILES: {key: ABS's updatedAt of the item when its files were looked at; [updatedAt] = something is open there}
+
+
+MASS1140 = 100  # so many files with only a new file time in one look: a restored backup or a copied share, not the chain
+
+
+def look1140(s, listed, prints, emb, most, first=(), skip=()):
+    """F1140 ('Wolves of the Calla': the chain put the parts of the file in the right order, same size, same length - the listing shows no difference): the file times
+    and the chapters stand only in the full item. Asked for the items whose updatedAt (ABS sets it at every change it finds in a folder) is not the one of the last
+    look, 500 at once, at most `most` in one go; books with something open are looked at every time.
+    listed: {key: listing item}; first: looked at in any case, before the others; skip: nothing to ask again. -> ({key: print to keep quietly}, [(key, print)] another file / chapters past the end of the file, {key: seen})."""
+    seen = _load_json(os.path.join(os.path.dirname(CHAPTER_FILES), FILES_SEEN), {}); seen = seen if isinstance(seen, dict) else {}
+    due = sorted((k for k, it in listed.items() if it.get('updatedAt') and file_print(it) and (seen.get(k) != it['updatedAt'] or k in first) and not (k in skip and seen.get(k) == [it['updatedAt']])),
+                 key=lambda k: (k not in first, not isinstance(seen.get(k), list), listed[k]['updatedAt']))[:most]
+    keep, changed, new, timed = {}, [], {}, []
+    for i in range(0, len(due), 500):
+        part = {listed[k]['id']: k for k in due[i:i + 500]}
+        try:
+            r = requests.post(f"{s['ABS_URL'].rstrip('/')}/api/items/batch/get", json={'libraryItemIds': list(part)}, headers={'Authorization': f"Bearer {s['API_TOKEN']}"}, timeout=120)
+            got = r.json().get('libraryItems') if r.status_code == 200 else None
+        except (requests.RequestException, ValueError, AttributeError): got = None
+        if not got: break  # the next look asks again
+        for d in got:
+            k = part.get(d.get('id')) if isinstance(d, dict) else None; fp = file_print(d) if k else None
+            if not fp: continue
+            at, old = listed[k]['updatedAt'], prints.get(k)
+            if EN.past_end(d) and not EN.chapters_locked(d): changed.append((k, fp)); new[k] = [at]
+            elif not old or EN.same_audio(old, d) or EN.embed_only_change(k, old, fp, emb):
+                new[k] = at
+                if old != fp: keep[k] = fp  # a print from before F1140 gets its file time without a check
+            else:
+                changed.append((k, fp)); new[k] = [at]
+                if str(old).split('|')[:2] == fp.split('|')[:2]: timed.append((k, fp, at))
+    if len(timed) > MASS1140:
+        import logging; logging.getLogger('webui').warning(f"{len(timed)} audio files have a new file time at the same size and length: a restored backup or a copied share - their chapters stay, no check (F1140)")
+        for k, fp, at in timed: keep[k], new[k] = fp, at
+        changed = [c for c in changed if c[0] not in keep]
+    return keep, changed, new
+
+
+def looked1140(new, listed=()):
+    """Kept only when something is new; books that left a listed library go."""
+    p = os.path.join(os.path.dirname(CHAPTER_FILES), FILES_SEEN)
+    try:
+        cur = _load_json(p, {}); cur = cur if isinstance(cur, dict) else {}; libs = {k.partition('_')[0] for k in listed}
+        out = {k: v for k, v in {**cur, **new}.items() if k in listed or k.partition('_')[0] not in libs}
+        if out != cur: os.makedirs(os.path.dirname(p), exist_ok=True); _save_json(p, out)
+    except (OSError, RuntimeError): pass
+
+
+def save_prints1140(read, new):
+    """The prints of `new`, but never over one that another process stored since `read` was loaded (the look takes seconds). False = not saved."""
+    if not new: return True
+    try:
+        os.makedirs(os.path.dirname(CHAPTER_FILES), exist_ok=True); cur = _load_json(CHAPTER_FILES, {}); cur = cur if isinstance(cur, dict) else {}
+        cur.update({k: v for k, v in new.items() if cur.get(k) == read.get(k)}); _save_json(CHAPTER_FILES, cur); return True
+    except (OSError, RuntimeError): return False  # (never in the way of the new books - F157: also a save F134 refuses)
+
+
 def quick_poll(s):
     """Quick mode: every QUICK_MODE_MINUTES look for books that were never checked and process them at once (1 ABS listing request)."""
     every = int(s.get('QUICK_MODE_MINUTES') or 0)
@@ -1139,6 +1201,7 @@ def quick_poll(s):
     ipaths = _load_json(os.path.join(CONFIG_DIR, 'item_paths.json'), {})
     ipaths = ipaths if isinstance(ipaths, dict) else {}
     new, changed, add, cover_due = [], [], {}, []
+    listed, deep = {}, bool(s.get('MATCH_CHAPTERS')) and not s.get('DRY_RUN')  # F1140; deep: what the listing does not show is looked up
     retry = _load_json(os.path.join(CONFIG_DIR, 'cover_retry.json'), {})
     retry = retry if isinstance(retry, dict) else {}
     # user decision 2026-12-06 (EMBED_NEW_BOOKS): a checked new book whose embed had to wait (no ASIN yet, open review entry, ABS busy,
@@ -1169,9 +1232,12 @@ def quick_poll(s):
                         import logging; logging.getLogger('webui').info(f"Quick mode: {k} not embedded - {why_[0]}")
                 fp = file_print(it)
                 if not fp: continue
+                listed[k] = it
                 if k not in prints: add[k] = fp  # first sight: the file the book has now
-                elif prints[k] != fp and EN.embed_only_change(k, prints[k], fp, emb_all): add[k] = fp  # F633: our embed (only the size), no swap
-                elif prints[k] != fp and _quick['tried'].get(k) != fp:
+                elif EN.same_print(prints[k], fp): pass
+                elif EN.embed_only_change(k, prints[k], fp, emb_all):  # F633: our embed (only the size), no swap
+                    if not deep or not it.get('updatedAt'): add[k] = fp  # else the look below decides and stores the print with the file time
+                elif not EN.same_print(_quick['tried'].get(k), fp):
                     # F318 (parallel review round 7): ANOTHER folder behind the entry (ABS handed it to a new import) is no in-place swap - the
                     # full run's moved-item guard decides; a chapter check would compare the new audio with the old book's chapters
                     old_p = (ipaths.get(k) or [None])[0]
@@ -1179,6 +1245,14 @@ def quick_poll(s):
                     changed.append((k, fp))
         except (requests.RequestException, ValueError) as e_:
             _quick_state('listing failed', error=f"{type(e_).__name__}: {e_}"[:200]); return
+    keep_, deep_, seen_ = look1140(s, listed, {**prints, **add}, emb_all, 1000, first={c[0] for c in changed}, skip=_quick['tried']) if deep else ({}, [], {})  # F1140
+    if save_prints1140(prints, {**add, **keep_}) and deep: looked1140(seen_, listed)
+    if deep:
+        full_ = dict(deep_); changed = [(k, full_.get(k, fp)) for k, fp in changed if k not in keep_]  # with the file time: a second swap at the same size is another file
+        for k, fp in deep_:
+            old_p = (ipaths.get(k) or [None])[0]
+            if k in {c[0] for c in changed} or k not in hist or EN.same_print(_quick['tried'].get(k), fp) or old_p and listed[k].get('path') and old_p != listed[k].get('path'): continue  # F318
+            changed.append((k, fp))
     if embed_due and changed:  # F503 (round 51): a swapped file gets its chapter check first - never ABS's old chapters into the new file
         ch_k_ = {c[0] for c in changed}; embed_due = [k for k in embed_due if k not in ch_k_]
     if embed_due and EN.lock_state() == 'present': embed_due = []  # m4b catch-up converts files: next poll
@@ -1196,10 +1270,6 @@ def quick_poll(s):
                     if it.get('id') not in est_ and f"{lib}_{it.get('id')}" not in (flt_ or {}) and 'lock_all' not in ((it.get('media') or {}).get('tags') or []): new_eb += 1
         except (requests.RequestException, ValueError, AttributeError): new_eb = 0
     _quick_state('checked', new=len(new), changed=len(changed), cover=len(cover_due), embed=len(embed_due), new_ebooks=new_eb)
-    if add:
-        prints.update(add)
-        try: os.makedirs(os.path.dirname(CHAPTER_FILES), exist_ok=True); _save_json(CHAPTER_FILES, prints)
-        except (OSError, RuntimeError): pass  # (never in the way of the new books - F157: also a save F134 refuses)
     def _emb_started(res_, keys_):  # embed retries counted per started run (never a run every poll for a book that cannot be embedded)
         if not (isinstance(res_, tuple) and len(res_) > 1 and res_[1]):
             for k_ in keys_: _quick['embed'][k_] = _quick['embed'].get(k_, 0) + 1

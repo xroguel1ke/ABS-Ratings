@@ -198,6 +198,58 @@ def settled(key):
             A.rw_json(A.REVIEW_FILE, q); logging.info("      -> 🧹 the chapters fit the file again (removed from the review list)")
 
 
+def past_settled1140(key, only=None):
+    """F1140: the chapters end with the file now, or another file came (only = the candidate that still holds): the 'past the end' entries go."""
+    SETTLED.setdefault(key, set()).add(RL.PAST_END)
+    if A.DRY_RUN: return
+    with A.IO_LOCK:
+        q = A.rw_json(A.REVIEW_FILE) or []
+        hit = [x for x in q if isinstance(x, dict) and x.get('key') == key and x.get('kind') == 'chapters' and str(x.get('candidate') or '').startswith(RL.PAST_END)
+               and x.get('candidate') != only and x.get('status', 'open') == 'open']
+        for x in hit: x['status'], x['obsolete_run'] = 'obsolete', A.RUN_ID
+        if hit: A.rw_json(A.REVIEW_FILE, q)
+
+
+def proved1140(key, dur):
+    """The chain has read the whole text of the book in this very file (F1120): its length is the book's, whatever Audible's edition has."""
+    st_ = (A.rw_json(A.REDOWNLOAD_STATUS_FILE, track=False) or {}).get(key)
+    return any(isinstance(x, dict) and x.get('key') == key and RL.proven_complete(x, dur, st_, [x.get('proved')]) for x in A.rw_json(A.REVIEW_FILE) or [])
+
+
+def cut_end1140(chs, dur, sil):
+    """The own marks sit at the file's pauses, all start inside it, only the last one ends after it: it ends with the file. None = no such case."""
+    if len(chs or []) < 4 or CA.on_pause_share(chs, sil) < 0.6 or any(float(c.get('start') or 0) >= dur - 1 for c in chs): return None
+    return [dict(c, end=min(float(c.get('end') or 0), dur)) for c in chs]
+
+
+def past_list1140(d, chs0, dur, sil):
+    """F1140: chapters that run past the end of their file, without a list of Audible's: (new list or None, reason). Only what the file's pauses prove: the
+    file's own named list (F721), the book's list moved onto the pauses (as strict as Audible's; 'Heir of Fire': 64 % at the pauses as it is, 69 of 70 moved), or
+    the list as it is with its last chapter cut."""
+    afs = (d.get('media') or {}).get('audioFiles') or []
+    if len(afs) == 1 and (own := file_own721(afs[0].get('chapters'), chs0, dur, sil)): return own, f"the file's own {len(own)} named chapters, on its pauses"
+    new, why = CA.realign_own(chs0, dur, sil)
+    if not new and (cut := cut_end1140(chs0, dur, sil)): return cut, "they sit at the file's pauses, only the last one ended after it: cut there"
+    return new, why
+
+
+def past_decide1140(d, key, title, chs0, dur, ordered=False):
+    """F1140 ('Wolves of the Calla': 29 chapters up to 94,837 s on a file of 92,884 s): nothing could be written. A standing order for another file is a decision
+    (the chain goes on looking), unless the chain has proved this very file complete; else the book stands on the review list. The entry carries the time of the file, so
+    an old 'discarded' about the file before it (review_decisions.json hides it, also from add_review) counts for that file only."""
+    if (ordered or key in (A.rw_json(A.REDOWNLOAD_FILE) or {})) and not proved1140(key, dur): return
+    fp = str(CA.file_print(d) or '').split('|'); t_ = fp[2] if len(fp) > 2 else ''
+    cand = f"{RL.PAST_END} {datetime.fromtimestamp(int(t_)).strftime('%Y-%m-%d %H:%M') if t_.isdigit() else t_ or fp[0]}"
+    if 'replaced_file' in open_chapter_entries().get(key, ()) and not decided1140(key, 'replaced_file'): return  # asked already
+    over = round(max(float(c.get('end') or 0) for c in chs0) - dur)
+    logging.info(f"{title}: ⚠️ its chapters run {over} s past the end of the file and nothing fits it for certain - review list (F1140)")
+    past_settled1140(key, only=cand)
+    A.add_review(key, title, 'chapters', cand, f"the {len(chs0)} chapters run {over} s past the end of the audio file, they were made for another one - neither Audible's list nor the file's own marks fit its pauses for certain")
+
+
+def decided1140(key, cand): return f"chapters|{key}|{cand}" in (A.rw_json(os.path.join(A.SCRIPT_DIR, 'review_decisions.json'), track=False) or {})
+
+
 def loose(d, chs0, dur, aud, sil, key):
     """CA.loose_chapters for a recording verified like abs_ratings verifies a cover (narrator + runtime +-2 min, abs_ratings.same_recording);
     the Audible product is only asked when the length already fits (a handful of books). (new, why) or None."""
@@ -234,12 +286,14 @@ def main():
         for it, d, err in load_full_items(A.abs_session, A.ABS_URL, items):
             if isinstance(d, dict): books.append((lib, d))
     logging.info(f"{len(books)} books loaded")
+    ordered = set()  # keys handed to the chain in this run (a test run writes no order)
     def flag(key, d, kind, reason, pre, **kw):
+        ordered.add(key)
         logging.info(f"{pre}: 🔁 {'would be handed' if A.DRY_RUN else 'handed'} to the audiobook chain for a redownload ({kind}: {reason})")
         A.redownload_flag(key, d, kind, reason, **kw)
 
     st = {'redownload': 0, 'checked': 0, 'no_asin': 0, 'locked': 0, 'no_audible': 0, 'ok': 0, 'written': 0, 'kept': 0, 'not_aligned': 0, 'unreadable': 0}
-    todo = []
+    todo, past = [], set()  # past (F1140): books whose chapters run past the end of the file
     prints, seen = A.rw_json(FILES_FILE) or {}, {}
     embedded = EN.load(EMBEDDED_FILE)  # F633
     replaced = set()  # keys of this run whose audio file changed
@@ -259,7 +313,11 @@ def main():
             asin, dur, chs0 = md.get('asin'), float(media.get('duration') or 0), media.get('chapters') or []
             title = md.get('title') or '?'
             fp = CA.file_print(d)
-            changed = force or bool(fp and prints.get(key) and prints[key] != fp)
+            changed = force or bool(fp and prints.get(key) and not EN.same_audio(prints[key], d))
+            over_ = EN.past_end(d) and 'lock_chapters' not in tags_of(d)
+            if not over_ and any(c.startswith(RL.PAST_END) for c in open_ch.get(key, ())): past_settled1140(key)
+            if over_ and dur and not asin:  # F1140: nobody else looks at it; no print is stored (F538)
+                past.add(key); st['checked'] += 1; todo.append((key, d, title, chs0, dur, None, 'no ASIN; ' + A.chapters_poor(chs0, dur))); continue
             if not asin or not dur: st['no_asin'] += 1; continue  # F538: no print - with an ASIN later, a file swapped meanwhile is still 'changed'
             if 'lock_chapters' in tags_of(d):
                 # F538 (round 74): a locked book keeps the print of its current file - the check never acts on it, so a missing print would make
@@ -276,7 +334,8 @@ def main():
             # while the book had no ASIN or a doubled listing was never checked as replaced). Stored at the end of a real run: once, not every check
             if fp: seen[key] = fp
             st['checked'] += 1
-            if changed and not force and EN.embed_only_change(key, prints.get(key), fp, embedded):
+            if over_: past.add(key); replaced.add(key)  # F1140: whatever the print says, the chapters are another file's
+            elif changed and not force and EN.embed_only_change(key, prints.get(key), fp, embedded):
                 # F633 (2026-12-08): ABS's embed changed only the size - the same recording; its chapters are never moved for that (165 books
                 # had them shifted by seconds up to 25 min). An open chapter entry still gets its F631 attempt as an unchanged book
                 changed = False
@@ -291,6 +350,7 @@ def main():
             aud = c.get('aud')
             if not aud or not aud[0]:
                 st['no_audible'] += 1
+                if over_: todo.append((key, d, title, chs0, dur, None, 'no list at Audible; ' + A.chapters_poor(chs0, dur))); continue  # F1140
                 if changed: seen.pop(key, None)  # F180: a replaced file that was not checked keeps its old print (checked again)
                 continue
             if (po := parts_out_of_order(chs0, aud)):
@@ -306,10 +366,12 @@ def main():
             # 14 % in the 11-29/11-30 logs too) are checked like an unchanged book
             fit0 = what == 'ok' or "marks at Audible's starts, some missing" in why
             p0_, p1_ = str(prints.get(key) or '').split('|'), str(fp or '').split('|')
-            try: dmv = len(p0_) == 2 and len(p1_) == 2 and abs(float(p0_[1]) - float(p1_[1])) > 2
+            try: dmv = len(p0_) > 1 and len(p1_) > 1 and abs(float(p0_[1]) - float(p1_[1])) > 2
             except ValueError: dmv = False
             if what == 'ok' and changed: what, why = 'audio', f"{CHANGED} ({why})"
+            new_order_ = changed and p0_[:2] == p1_[:2] and len(p0_) > 2 and len(p1_) > 2 and p0_[2] != p1_[2]  # F1140: written anew at the same size and length, not by the embed
             if changed and (fit0 or dmv): replaced.add(key)
+            if new_order_: replaced.add(key)
             if 'replaced_file' in open_ch.get(key, ()):
                 # F631: the entry's file is still the replaced one - its old chapters are laid on its pauses in every check (King of Duels,
                 # the Redwall books: compared once at the swap, then 'ok' by the fast path for good)
@@ -341,6 +403,7 @@ def main():
         try:
             sil = CA.book_silences(d, A.SILENCE_CACHE_DIR)
             if sil is None: return job, None, None, 'the audio cannot be read here'
+            if aud is None: return job, sil, *past_list1140(d, chs0, dur, sil)  # F1140
             new, why = CA.decide(chs0, dur, aud, sil)
             if not new and ('do not line up' in why or 'too few measurable pauses' in why) and (lc := loose(d, chs0, dur, aud, sil, key)):
                 new, why = lc  # 2026-11-26: same master without telling pauses - Audible's chapters as listed (verified recording only)
@@ -356,11 +419,17 @@ def main():
         for job, sil, new, why in ex.map(work, todo):
             try:  # code loop 2026-12-01 (F141): one ABS timeout while writing (chapters, review list) stopped the whole check - fingerprints unsaved
                 key, d, title, chs0, dur, aud, why0 = job
-                done += 1
+                done += 1; was_ = st['written'], st['unreadable'], st.get('failed', 0)
                 pre = f"({done}/{len(todo)}) {title} [{len(chs0)} chapters, {why0}]"
                 if sil is None:
                     # F180 (parallel review 2026-12-02): the new file's print was saved although its audio was never read - never checked again
                     st['unreadable'] += 1; seen.pop(key, None); logging.info(f"{pre}: ⚠️ {why}"); continue
+                if aud is None:  # F1140: no list of Audible's to compare with
+                    w_ = A.abs_set_chapters(d['id'], key, title, new, chs0, 'chapter_check') if new else None
+                    if w_: st['written'] += 1; chapters_present(key, len(new)); settled(key)
+                    else: st['not_aligned'] += 1
+                    if w_ is False: seen.pop(key, None); st['failed'] = st.get('failed', 0) + 1  # F537
+                    logging.info(f"{pre}: " + (f"📑 {'would set' if A.DRY_RUN else 'set'} {len(new)} chapters ({why})" if w_ else f"ℹ️ {why}")); continue
                 if key in refine_: A.refine_update712(drop=[key])  # F712: the pauses were read - decided (aligned, or Audible's list stays)
                 # (0.5 s, not 3 s - loop 2026-11-29: The Bare Hunt's list 1.3 s off the pauses was kept; a start 1-3 s late cuts the chapter's
                 # first words. Only the 'moved' list below uses 3 s: it moves the old chapters by the file's own marks, which sit at no pause)
@@ -370,7 +439,7 @@ def main():
                     # acceptance as Audible's list (>= 80 % hits, chance < 1e-12, no rival offset / piecewise / prop / drift); else Audible's
                     o_new, o_why = CA.realign_own(chs0, dur, sil)
                     if o_new: new, why, own_first = o_new, o_why, True
-                if new and A.same_chapters(new, chs0):
+                if new and key not in past and A.same_chapters(new, chs0):  # (same_chapters compares no ends: F1140)
                     # night run 2026-11-29 (Excalibur, Eulalia!): the aligned list is the book's list already - fine, nothing written
                     st['ok'] += 1; logging.info(f"{pre}: ℹ️ the book's chapters are Audible's on the file's pauses already")
                     clear_ok(key, dur, aud); complete(key, dur, aud); settled(key); continue  # F215: also an 'incomplete' order when the file is full length
@@ -400,7 +469,7 @@ def main():
                             logging.info(f"{pre}: 📑 {'would take' if A.DRY_RUN else 'took'} the new file's own {len(n721_)} marks (numbers, on its pauses - the old chapters sat at only {sh:.0%}) (F721)")
                             flag(key, d, 'chapters', "the new file's marks are only numbers; Audible's chapters do not line up with its pauses", pre, full=True); st['redownload'] += 1
                             continue
-                        if moved and A.same_chapters(moved, chs0, tol=3.0):
+                        if moved and key not in past and A.same_chapters(moved, chs0, tol=3.0):
                             # 564 dry run 2026-11-29 (Catching Fire, Mockingjay, Syl: Catalysis): the old chapters moved by a steady 0-3 s are the
                             # book's list - nothing to write (settled like a write: the replaced file's check is done)
                             st['ok'] += 1; st['kept' if 'kept' in why or 'no names either' in why else 'not_aligned'] -= 1  # (counted as fine)
@@ -414,6 +483,14 @@ def main():
                         if moved and w_ is False: seen.pop(key, None)  # F537: a failed write keeps the old print (checked again; None = rule skip)
                     # F338 (parallel review round 8): also when only Audible's EXTRA chapters (preview, credits) make the difference - Servant of the
                     # Shard / Legends & Lattes fell through to a download order for complete files
+                    own_, owhy_ = CA.realign_own(chs0, dur, sil) if key in past else (None, '')  # F1140: 'kept' says nothing about a list that runs past the end
+                    if key in past and not own_ and proved1140(key, dur): own_, owhy_ = cut_end1140(chs0, dur, sil), "only the last one ended after the file, which is complete: cut there"
+                    if own_:
+                        if (w_ := A.abs_set_chapters(d['id'], key, title, own_, chs0, 'chapter_check')):
+                            st['written'] += 1; st['kept' if 'kept' in why or 'no names either' in why else 'not_aligned'] -= 1; clear_ok(key, dur, aud); complete(key, dur, aud); settled(key); chapters_present(key, len(own_))
+                            logging.info(f"{pre}: 📑 {'would set' if A.DRY_RUN else 'set'} the book's own {len(own_)} chapters on this file ({owhy_})")
+                        elif w_ is False: seen.pop(key, None); st['failed'] = st.get('failed', 0) + 1
+                        continue
                     if poor == 'chapters run past the end of the file' and ('kept' in why or sh >= 0.6 or ('few pauses' in why and key not in replaced)) and (abs(tot - dur) <= 300 or abs(core_len(aud) - dur) <= 300):  # F340: F338's new wording
                         # the own marks sit at the file's pauses, only the last one ends after the (complete) file: its end is cut to the file's
                         # end (2026-11-26 'Stardust': the chain's better file is 1.6 min shorter than the old one - no redownload for that)
@@ -473,6 +550,12 @@ def main():
             except Exception as e_:
                 seen.pop(job[0], None)  # F180
                 st['failed'] = st.get('failed', 0) + 1; logging.exception(f"   {job[2]}: chapter check failed while writing ({type(e_).__name__})")
+            finally:  # F1140: read, but nothing written: never without a decision
+                if job[0] in past:
+                    try:
+                        if st['written'] > was_[0]: past_settled1140(job[0])
+                        elif (st['unreadable'], st.get('failed', 0)) == was_[1:]: past_decide1140(job[1], job[0], job[2], job[3], job[4], job[0] in ordered)
+                    except Exception as e_: logging.warning(f"   {job[2]}: not noted on the review list ({type(e_).__name__}: {e_})")
     if not A.DRY_RUN and seen:
         cur = A.rw_json(FILES_FILE) or {}; cur.update(seen); A.rw_json(FILES_FILE, cur)
     logging.info('-' * 60)
@@ -481,7 +564,7 @@ def main():
                  f"{st['no_audible']} without Audible chapters, {st['locked']} locked, {st['no_asin']} without ASIN, "
                  f"{st['redownload']} for a redownload (redownload.json)" + (f", {st['failed']} failed (see the log)" if st.get('failed') else ''))
     if open_ch:  # F631: what the automatic alignment did with the review list
-        done_ = sorted(k for k in auto if open_ch[k] & SETTLED.get(k, set()))
+        done_ = sorted(k for k in auto if {RL.PAST_END if c.startswith(RL.PAST_END) else c for c in open_ch[k]} & SETTLED.get(k, set()))
         logging.info(f"Automatic chapter alignment (F631): {len(open_ch)} open chapter review entr{'y' if len(open_ch) == 1 else 'ies'}, {len(auto)} checked, "
                      f"{len(done_)} {'would be ' if A.DRY_RUN else ''}aligned and closed, {len(auto) - len(done_)} stay on the review list"
                      + (f", {len(open_ch) - len(auto)} not checked (not in this run / no ASIN / locked)" if len(open_ch) > len(auto) else ''))

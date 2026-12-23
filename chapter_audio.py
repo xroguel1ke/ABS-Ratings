@@ -121,11 +121,9 @@ def duplicate_audio(item):
 def file_print(item):
     """Fingerprint of a book's audio (size of its audio files + length) from an ABS item, listing or full: another value = the file was
     replaced since its chapters were checked (2026-11-26: the chain's in-place swaps left the OLD chapter times in ABS, up to 6 min off
-    the new file). None while ABS has not scanned the file yet."""
-    m = (item or {}).get('media') or {}
-    try: size, dur = int(m.get('size') or 0), float(m.get('duration') or 0)
-    except (TypeError, ValueError): return None
-    return f"{size}|{round(dur)}" if size and dur else None
+    the new file). None while ABS has not scanned the file yet. F1140: with the file time, one function for all (embed_new.file_print)."""
+    import embed_new as EN
+    return EN.file_print(item)
 
 
 def available():

@@ -6,7 +6,10 @@ Measured on the journal of 11-04 to 12-23: on ordinary days (up to 471 imports) 
 most 73 in the other fields (69 of them once authors: missing co-authors); above LIMITS were only the first runs after an update and one damage.
 abs_update / abs_set_cover / abs_author_order / set_cover_bytes750 ask hold(). A write is held as a whole (never the title without its subtitle, the ASIN
 without its title). A held rule stays held in every later run until the user applies its entry on the review list (brake.json; then RELEASE_DAYS free)
-or starts a run with BRAKE=false; a discarded one is counted anew after REJECT_DAYS. The books it left out are processed once more after the release,
+or starts a run with BRAKE=false; a discarded one is counted anew after REJECT_DAYS.
+F1142 (2026-12-23: the user never looks at that list): a hold without an answer is dropped after HOLD_DAYS (one warning, `dropped` in brake.json counts it). Its books keep
+their values for REJECT_DAYS, as after a discard (`frozen`; else a wrong rule wrote limit() more of them every week); the rule itself is free for every other book. Then counted anew. Another spelling of the same publishing house (same_house1142) loses nothing: such changes go on in every run, at most
+limit() books in 24 hours together with the other changes of the rule; the rest waits in `later`, without an entry on the review list, and is due again a day later. The books it left out are processed once more after the release,
 whatever the state files say (reopen) - except for the steps that look at every book in every run anyway (EVERY_RUN).
 An error in here never stops a run and never blocks a write: it is logged once and the write goes through (_safe)."""
 import functools, logging, os, re, time
@@ -14,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 FILE, KIND = 'brake.json', 'brake'
 ON = os.getenv('BRAKE', 'true').lower() == 'true'  # false = this run is a wave somebody started on purpose: nothing counts, nothing is held; a run over the library ends the open holds
-WINDOW_H, NEW_H, RELEASE_DAYS, REJECT_DAYS = 24, 48, 7, 30
+WINDOW_H, NEW_H, RELEASE_DAYS, REJECT_DAYS, HOLD_DAYS = 24, 48, 7, 30, 7
 LIMITS = {f: (40, 0.005) for f in ('title', 'series', 'narrators', 'asin', '*')}  # books: (at least, share of the listed library)
 OTHER = (100, 0.01)
 YOURS = ('applied:', 'manual', 'review', 'series_page', 'book_page', 'user_alias870', 'ratings_removed')  # your own decisions and tasks
@@ -36,6 +39,8 @@ class _Run:
     def reset(self):
         self.held, self.reopen, self.loaded = {}, [], False  # held: {'source|field': {'wave', 'since', 'limit', 'ex', 'keys'} or {'until'}}
         self.seen, self.mine, self.out = {}, {}, {}  # rule -> {book: time} of the last 24 h, rule -> books of this run; rule -> books left out in this run
+        self.frozen = {}  # F1142 review: rule -> {'until', 'keys'}: the books of a dropped hold
+        self.later, self.dropped = {}, {}  # F1142: rule -> books whose new spelling waits for the next day; rule -> how often its hold ended without an answer
         self.added, self.libs, self.taken, self.saved, self.broken = {}, {}, set(), 0, set()
 
 
@@ -82,6 +87,14 @@ def loses(A, field, old, new):
     return A.listing_value(field, old) != A.listing_value(field, new)
 
 
+def same_house1142(field, old, new):
+    """F1142: two spellings of ONE publishing house: the same letters, or both are names of the same house of F980. No parent house, no guess."""
+    if field != 'publisher' or not isinstance(old, str) or not isinstance(new, str): return False
+    from abs_series import HOUSES980, spell_key790
+    a, b = spell_key790(old), spell_key790(new)
+    return bool(a and b) and (a == b or a in HOUSES980 and HOUSES980[a] == HOUSES980.get(b))
+
+
 def limit(field, books=None):
     least, share = LIMITS.get(field, OTHER)
     return max(least, int(share * (sum(RUN.libs.values()) if books is None else books)))
@@ -109,7 +122,7 @@ def counted(key, source, field):
 
 
 def held(key, source):
-    """The brake left out a write of this source on this book in this run."""
+    """The brake left out a write of this source on this book in this run (F1142: also a spelling that waits for its day)."""
     return any(key in v for r, v in RUN.out.items() if r.startswith(f'{source}|'))
 
 
@@ -125,18 +138,24 @@ def begin(A):
     with A.IO_LOCK:
         if RUN.loaded: return
         RUN.loaded = True
-        RUN.held, RUN.reopen = _load(A)
+        RUN.held, RUN.reopen = _load(A); _load1142(A)
         dec, change = A.rw_json(os.path.join(A.SCRIPT_DIR, 'review_decisions.json'), track=False), False
         dec = dec if isinstance(dec, dict) else {}
         for k, v in list(RUN.held.items()):
             name = k.replace('|', ' / ')
             if 'wave' in v:
+                try: age = _now() - datetime.fromisoformat(str(v.get('since')))
+                except ValueError: v['since'] = _now().isoformat(sep=' ', timespec='minutes'); age, change = timedelta(0), True  # a damaged date: the days count from today
                 x = dec.get(f"{KIND}|{entry_key(k)}|{v['wave']}"); x = x if isinstance(x, dict) else {}
                 try: ts = datetime.fromisoformat(str(x.get('ts'))).replace(tzinfo=None)
                 except ValueError: ts = _now()
                 if x.get('action') == 'reject' and _now() - ts > timedelta(days=REJECT_DAYS):
                     del RUN.held[k]; change = True
                     logging.info(f"🛑 Brake: '{name}' was discarded {REJECT_DAYS} days ago - counted anew, it stops again when it is still wrong"); continue
+                if not x and age > timedelta(days=HOLD_DAYS) and (ON or A.ONLY_ITEMS):  # F1142
+                    del RUN.held[k]; change = True; RUN.dropped[k] = RUN.dropped.get(k, 0) + 1
+                    logging.warning(f"🛑 Brake: '{name}' was held for {HOLD_DAYS} days without an answer: {len(v.get('keys') or [])} changes dropped (time no. {RUN.dropped[k]} for this rule) - these books keep their values for {REJECT_DAYS} days, the rule is free for all others")
+                    RUN.frozen[k] = {'until': (_now() + timedelta(days=REJECT_DAYS)).isoformat(timespec='seconds'), 'keys': {*(RUN.frozen.get(k) or {}).get('keys', ()), *(b for b in v.get('keys') or [] if isinstance(b, str))}}; continue
                 if x.get('action') != 'accept' and (ON or A.ONLY_ITEMS):
                     logging.info(f"🛑 Brake: '{name}' is held since {v.get('since')} ({'you discarded it' if x else 'waits for you on the review list'})"); continue
                 again = [] if k.split('|', 1)[0] in EVERY_RUN else [b for b in v.get('keys') or [] if isinstance(b, str)]
@@ -145,18 +164,37 @@ def begin(A):
                 RUN.held[k] = {'until': (ts + timedelta(days=RELEASE_DAYS) if ON else _now() + timedelta(hours=WINDOW_H)).isoformat(timespec='seconds')}
                 logging.info(f"🛑 Brake: '{name}' released" + (f", {len(again)} books are due again" if again else ''))
             if str(RUN.held[k].get('until') or '') < _now().isoformat(): del RUN.held[k]; change = True
+        for k, v in list(RUN.frozen.items()):
+            if v['until'] < _now().isoformat() or not ON and not A.ONLY_ITEMS or 'until' in (RUN.held.get(k) or {}): del RUN.frozen[k]; change = True
+        for k, v in list(RUN.later.items()):  # F1142: yesterday's rest; what is over the limit again comes back here
+            if (v.get('day') or '') >= _now().date().isoformat() or A.ONLY_ITEMS: continue
+            now_, rest = ([], []) if k.split('|', 1)[0] in EVERY_RUN else (v['keys'][:limit(k.split('|', 1)[1])], v['keys'][limit(k.split('|', 1)[1]):])
+            RUN.reopen = sorted({*RUN.reopen, *now_}); change = True
+            if rest: RUN.later[k] = {'day': _now().date().isoformat(), 'keys': rest}  # no look-up for a book that has to wait again anyway
+            else: del RUN.later[k]
         if change and not A.DRY_RUN: _save(A, True)
+
+
+def _load1142(A):
+    d = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); d = d if isinstance(d, dict) else {}
+    lt, dr, fr = d.get('later'), d.get('dropped'), d.get('frozen')
+    RUN.frozen = {k: {'until': str(v.get('until') or ''), 'keys': {x for x in v.get('keys') or [] if isinstance(x, str)}} for k, v in (fr.items() if isinstance(fr, dict) else ()) if isinstance(v, dict) and '|' in k}
+    RUN.later = {k: {'day': str(v.get('day') or ''), 'keys': [x for x in v.get('keys') or [] if isinstance(x, str)]} for k, v in (lt.items() if isinstance(lt, dict) else ()) if isinstance(v, dict) and '|' in k}
+    RUN.dropped = {k: v for k, v in (dr.items() if isinstance(dr, dict) else ()) if isinstance(v, int)}
 
 
 def _save(A, own=False):
     """own: this process ends holds (begin). Else the holds another process (Goodreads background) added meanwhile stay."""
     p, rules, again = os.path.join(A.SCRIPT_DIR, FILE), RUN.held, RUN.reopen
     if not own:
+        mine = RUN.later, RUN.dropped; _load1142(A)
+        for k, v in mine[0].items(): RUN.later[k] = {'day': v['day'], 'keys': sorted({*v['keys'], *(RUN.later.get(k) or {}).get('keys', ())})}
         disk, again = _load(A); again = [k for k in again if k not in RUN.taken]
         for k, v in disk.items():
             if k not in rules or 'until' in v: rules[k] = v
             elif 'wave' in v and 'wave' in rules[k]: rules[k] = {**v, **rules[k], 'wave': v['wave'], 'since': v.get('since'), 'keys': sorted({*(v.get('keys') or []), *(rules[k].get('keys') or [])})}
-    A.rw_json(p, {'rules': rules, 'reopen': again})
+    A.rw_json(p, {'rules': rules, 'reopen': again, **({'later': RUN.later} if RUN.later else {}), **({'dropped': RUN.dropped} if RUN.dropped else {}),
+                **({'frozen': {k: {'until': v['until'], 'keys': sorted(v['keys'])} for k, v in RUN.frozen.items()}} if RUN.frozen else {})})
 
 
 def entry_key(rule): return 'brake_' + rule.replace('|', ' / ')
@@ -193,15 +231,31 @@ def hold(A, key, title, changes, source):
     begin(A); last = {f: A.journal_last(key, f) or {} for f in lost}  # the first call reads the journal: past()
     if back: lost = {f: v for f, v in lost.items() if last[f].get('source') and not str(last[f]['source']).startswith(RESTORE) and A.listing_value(f, last[f].get('new')) == A.listing_value(f, v[0])}
     with A.IO_LOCK:
-        count, stop = set(), {}
+        count, stop, wait, ice = set(), {}, set(), set()
         for f in lost:
             rule = rule_of(src, f); h = RUN.held.get(rule) or {}
             # key in mine: the second half of a change this run began (a series merge takes the old name off first)
             if 'until' in h or key in RUN.mine.get(rule, ()): continue
             seen, most = RUN.seen.get(rule) or {}, limit(rule.split('|', 1)[1])
             if 'wave' not in h and len(seen) >= most: seen = RUN.seen[rule] = {k: t for k, t in seen.items() if t >= time.time() - WINDOW_H * 3600}  # a run may last longer than a day
-            if 'wave' in h or key not in seen and len(seen) >= most: stop.setdefault(rule, f)
+            # (a spelling that takes back the last write: two rules flip it - no harmless spelling, it counts like any other change)
+            flip = last[f].get('source') and A.listing_value(f, last[f].get('old')) == A.listing_value(f, lost[f][1]) and A.listing_value(f, last[f].get('new')) == A.listing_value(f, lost[f][0])
+            if same_house1142(f, *lost[f]) and not flip:  # F1142: also while the rule is held
+                if 'wave' in h and len(seen) >= most: seen = RUN.seen[rule] = {k: t for k, t in seen.items() if t >= time.time() - WINDOW_H * 3600}
+                if key in seen or len(seen) < most: count.add(rule)
+                else: wait.add(rule)
+            elif key in (RUN.frozen.get(rule) or {}).get('keys', ()): ice.add(rule)
+            elif 'wave' in h or key not in seen and len(seen) >= most: stop.setdefault(rule, f)
             else: count.add(rule)
+        if ice and not stop:
+            for rule in ice: RUN.out.setdefault(rule, set()).add(key)
+            return True
+        if wait and not stop:
+            for rule in wait:
+                RUN.out.setdefault(rule, set()).add(key); v = RUN.later.setdefault(rule, {'day': '', 'keys': []}); v['day'] = _now().date().isoformat()
+                if key not in v['keys']: v['keys'].append(key)
+            if not A.DRY_RUN and time.monotonic() - RUN.saved > 5: RUN.saved = time.monotonic(); _save(A)
+            return True
         if not stop:
             for rule in count: RUN.mine.setdefault(rule, set()).add(key); RUN.seen.setdefault(rule, {})[key] = time.time()
             return False
@@ -220,6 +274,7 @@ def waits(A, key, source, field):
     if not ON or A.DRY_RUN or _new(key): return False
     begin(A); rule = rule_of(source, field)
     with A.IO_LOCK:
+        if key in (RUN.frozen.get(rule) or {}).get('keys', ()) and 'until' not in (RUN.held.get(rule) or {}): RUN.out.setdefault(rule, set()).add(key); return True
         if 'wave' not in (RUN.held.get(rule) or {}): return False
         _leave(A, rule, key); return True
 
@@ -253,7 +308,11 @@ def taken(A, keys):
 def finish(A):
     """End of a run: numbers and state. The holds themselves are saved while they grow."""
     with A.IO_LOCK:
+        for rule in RUN.out:
+            if n := len((RUN.later.get(rule) or {}).get('keys') or ()): logging.info(f"🛑 Brake: '{rule.replace('|', ' / ')}': {n} books get the other spelling of the same publisher on the next days (at most {limit(rule.split('|', 1)[1])} a day)")
+        if RUN.later and not A.DRY_RUN: _save(A)
         for rule, keys in RUN.out.items():
+            if n := len(keys & (RUN.frozen.get(rule) or {}).get('keys', set())): logging.info(f"🛑 Brake: '{rule.replace('|', ' / ')}': {n} books keep their value (their hold was dropped without an answer, counted anew after {RUN.frozen[rule]['until'][:10]})")
             if 'wave' not in (h := RUN.held.get(rule) or {}): continue
             logging.warning(f"🛑 Brake: '{rule.replace('|', ' / ')}': {len(keys)} books {'would be left' if A.DRY_RUN else 'left'} as they are, e.g. {'; '.join(h.get('ex') or [])}")
             _review(A, rule, h)

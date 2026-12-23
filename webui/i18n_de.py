@@ -42,8 +42,8 @@ add({
     'The changes stay held back.': 'Die Änderungen bleiben zurückgehalten.', 'all fields': 'alle Felder',
     'The rule "%(r)s" wants to change the field "%(f)s" of %(n)s more books (%(l)s were changed already, stopped %(s)s).': 'Die Regel "%(r)s" will das Feld "%(f)s" bei weiteren %(n)s Büchern ändern (%(l)s sind schon geändert, gestoppt am %(s)s).',
     'That is far more than usual, so the rest was stopped: a source may deliver nonsense or a rule may be wrong. Examples: %(e)s': 'Das sind viel mehr als üblich, deshalb wurde der Rest gestoppt: Vielleicht liefert eine Quelle Unsinn oder eine Regel ist falsch. Beispiele: %(e)s',
-    'Apply: the changes are right - the next scans write them. Discard: they stay held back for 30 days; the ones already written can be undone in the history.':
-        'Übernehmen: Die Änderungen sind richtig, die nächsten Scans schreiben sie. Verwerfen: Sie bleiben 30 Tage zurückgehalten; schon geschriebene lassen sich im Verlauf rückgängig machen.',
+    'Apply: the changes are right - the next scans write them. Discard: they stay held back for 30 days; the ones already written can be undone in the history. Without an answer they are dropped after 7 days.':
+        'Übernehmen: Die Änderungen sind richtig, die nächsten Scans schreiben sie. Verwerfen: Sie bleiben 30 Tage zurückgehalten; schon geschriebene lassen sich im Verlauf rückgängig machen. Ohne Antwort werden sie nach 7 Tagen verworfen.',
     'ABS backup before real scans': 'ABS-Backup vor echten Scans',
     'Creates an ABS backup before a scan without DRY_RUN (at most one per 24 h); if it fails nothing is written': 'Legt vor einem Scan ohne DRY_RUN ein ABS-Backup an (höchstens eins pro 24 h); schlägt es fehl, wird nichts geschrieben',
     'Extra pause between books (s)': 'Zusätzliche Pause zwischen Büchern (s)',
@@ -504,6 +504,8 @@ add({  # page tour 2026-11-08
     'Remove illustrators, translators etc. from the author field (if a real author remains)': 'Illustratoren, Übersetzer usw. aus dem Autorfeld entfernen (wenn ein echter Autor bleibt)',
     'No findings': 'Ohne Befund',
     'This book has no chapters.': 'Dieses Buch hat keine Kapitel.',
+    'The chapters of this book run past the end of its audio file.': 'Die Kapitel dieses Buchs laufen über das Ende der Audiodatei hinaus.',
+    "They were made for another file. Neither Audible's list nor the file's own marks fit its pauses, so nothing was changed automatically. In ABS: Edit > Chapters.": 'Sie gehören zu einer anderen Datei. Weder die Liste von Audible noch die Marken der Datei selbst passen zu ihren Sprechpausen, deshalb wurde nichts automatisch geändert. In ABS: Bearbeiten > Kapitel.',
     'The audio file was replaced; its %(n)s chapters no longer fit the new file (only %(p)s %% sit on its pauses).': 'Die Audiodatei wurde ersetzt; ihre %(n)s Kapitel passen nicht mehr zur neuen Datei (nur %(p)s %% liegen auf ihren Pausen).',
     "The chapters still belong to the old file, so they now start in the middle of sentences. Audible's chapter list does not fit the new file either, so nothing was changed automatically. In ABS: Edit > Chapters - shift or set the chapters to the new file and check them.": 'Die Kapitel gehören noch zur alten Datei und beginnen jetzt mitten im Satz. Audibles Kapitelliste passt auch nicht zur neuen Datei, deshalb wurde nichts automatisch geändert. In ABS: Bearbeiten > Kapitel - die Kapitel an die neue Datei anpassen oder neu setzen und prüfen.',
     "Audible's chapters could not be matched to the file reliably, so none were set. In ABS: Edit > Chapters > look up chapters, and check them.": 'Audibles Kapitel ließen sich der Datei nicht zuverlässig zuordnen, deshalb wurden keine gesetzt. In ABS: Bearbeiten > Kapitel > Kapitel suchen, und prüfen.',
@@ -669,7 +671,7 @@ add({'Closed automatically': 'Automatisch erledigt',  # F698
      "refused: Hardcover's book is another volume of the series": 'abgelehnt: Das Hardcover-Buch ist ein anderer Band der Reihe',
      'the same title behind the series name, the same author: taken with the next Hardcover answer': 'gleicher Titel hinter dem Reihennamen, gleicher Autor: wird mit der nächsten Hardcover-Antwort übernommen',
      'the file is complete: the whole text of the book is read in it (checked by the audiobook chain)': 'die Datei ist vollständig: der ganze Text des Buchs wird darin gelesen (von der Hörbuch-Kette geprüft)',
-     'the hold has ended: these changes are free or written': 'die Sperre ist beendet: diese Änderungen sind freigegeben oder geschrieben',
+     'the hold has ended: these changes are free, written, or dropped after 7 days (these books keep their values for 30 days)': 'die Sperre ist beendet: diese Änderungen sind freigegeben, geschrieben oder nach 7 Tagen verworfen (diese Bücher behalten ihre Werte 30 Tage lang)',
      'nothing to decide': 'nichts zu entscheiden', 'nothing better yet, the search goes on': 'noch nichts Besseres, die Suche läuft weiter',  # F1118
      'done': 'erledigt', 'merged': 'zusammengeführt', 'accepted': 'akzeptiert'})
 

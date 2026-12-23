@@ -8,7 +8,7 @@ ABS does the writing itself (POST /api/tools/item/<id>/embed-metadata?forceEmbed
 copy on the main cache disk; ABS writes a temp file next to the original and swaps it in), then the book is rescanned. Dependency-free (no abs_ratings import): abs_ratings.py runs it at the end
 of a quick-mode run, the web UI (webui/core.py quick_poll) uses the same checks to start a retry run for a book that had to wait.
 """
-import json, os, re, sys, time
+import json, os, re, sys, time, zlib
 from datetime import datetime, timezone
 
 # review 2026-12-06: EVERY open review entry blocks (chapters / replaced_file, incomplete, too_long, tmpfile, duplicate_file, nested, moved,
@@ -286,11 +286,47 @@ def embed_book(session, abs_url, iid, sleep=None, monotonic=None, wait_sec=None)
 
 
 def file_print(item):
-    """= chapter_audio.file_print / webui.core.file_print (tests keep them equal): size|length of the book's audio, None before a scan."""
+    """The print of a book's audio (chapter_audio.file_print / webui.core.file_print = this one): 'size|length', from a full item 'size|length|file time'; None before
+    a scan. F1140: the file time (ABS: metadata.mtimeMs, seconds; several files: a checksum of all) changes when the chain puts a file's parts in another order at the
+    same size and length ('Wolves of the Calla', 2026-12-23), not when the mover carries it to the array. A LISTING names no files: compare with same_print()."""
     m = (item or {}).get('media') or {}
     try: size, dur = int(m.get('size') or 0), float(m.get('duration') or 0)
     except (TypeError, ValueError): return None
-    return f"{size}|{round(dur)}" if size and dur else None
+    if not size or not dur: return None
+    try: ts = sorted(int(float(a['metadata']['mtimeMs']) // 1000) for a in m.get('audioFiles') or [])
+    except (TypeError, ValueError, KeyError): ts = []
+    return f"{size}|{round(dur)}" + ('' if not ts or not ts[0] else f"|{ts[0]}" if len(ts) == 1 else f"|x{zlib.crc32(repr(ts).encode()):08x}")
+
+
+def same_print(a, b):
+    """F1140: the same audio as far as both prints tell; one without the file time (a listing, a print from before F1140) says nothing about it."""
+    p, q = str(a or '').split('|'), str(b or '').split('|')
+    return len(p) > 1 and p[:2] == q[:2] and (len(p) < 3 or len(q) < 3 or p[2] == q[2])
+
+
+def same_audio(old, item):
+    """F1140 review: the stored print and a FULL item are the same audio. ABS adds the size of an e-book beside the audio ('Das Parfum': 15 books got theirs on 2026-12-22 /
+    23 and went into a chapter check after every start of the web UI and in every night): the same length and the same file time, or a print from before F1140 that
+    is exactly the audio files' size."""
+    new = file_print(item)
+    if same_print(old, new): return True
+    p, q = str(old or '').split('|'), str(new or '').split('|')
+    if len(p) < 2 or len(q) < 2 or p[1] != q[1]: return False
+    if len(p) > 2 and len(q) > 2: return p[2] == q[2]
+    try: return p[0] == str(sum(int(a['metadata']['size']) for a in item['media'].get('audioFiles') or []))
+    except (TypeError, ValueError, KeyError): return False
+
+
+CHAPTER_LOCKS = {'lock_chapters', 'lock_metadata', 'lock_all'}  # abs_series.expand_locks for the chapters (this file imports nothing of abs_ratings)
+def chapters_locked(item): return bool(CHAPTER_LOCKS & {str(t).strip() for t in ((item or {}).get('media') or {}).get('tags') or []})
+
+
+def past_end(item):
+    """F1140: the book's chapters run past the end of its file (30 s, as chapters_poor): they belong to another file. False also when ABS gives no chapters (a listing)
+    or lists a file twice (its length is not the file's)."""
+    m = (item or {}).get('media') or {}
+    try: return bool(float(m.get('duration') or 0)) and max((float(c.get('end') or 0) for c in m.get('chapters') or []), default=0) > float(m['duration']) + 30
+    except (TypeError, ValueError, AttributeError): return False
 
 
 def chapter_files_path(data_dir): return os.path.join(data_dir, 'cache', 'chapter_files.json')  # = chapter_check.FILES_FILE
@@ -299,15 +335,31 @@ def chapter_files_path(data_dir): return os.path.join(data_dir, 'cache', 'chapte
 def same_length_print(old, new):
     """F633: two file prints ('size|length') with the same rounded length and another size - the same recording, only re-tagged."""
     p0, p1 = str(old or '').split('|'), str(new or '').split('|')
-    return len(p0) == 2 and len(p1) == 2 and bool(p0[1]) and p0[1] == p1[1] and p0[0] != p1[0]
+    return len(p0) > 1 and len(p1) > 1 and bool(p0[1]) and p0[1] == p1[1] and p0[0] != p1[0]
+
+
+def embed_time1140(new, ts):
+    """F1140: the file was written by the embed noted at ts (ABS writes it at most TASK_WAIT_SEC before; one file only: several have no single time)."""
+    try: return -300 <= datetime.fromisoformat(str(ts)).timestamp() - int(str(new).split('|')[2]) <= TASK_WAIT_SEC + 1800
+    except (ValueError, IndexError): return False
+
+
+def after_embed1140(old, new, ts):
+    """Both prints carry a file time and the new file was written after the embed noted at ts: that was somebody else (a listing or several files: not known)."""
+    try: return len(str(old).split('|')) > 2 and int(str(new).split('|')[2]) > datetime.fromisoformat(str(ts)).timestamp() + 300
+    except (ValueError, IndexError): return False
 
 
 def embed_only_change(key, old, new, embedded):
     """F633 (2026-12-08: quick mode took 165 embedded books for replaced files and moved their chapters on the SAME recording by seconds
     up to 25 min): ABS's embed rewrites the tags - the file SIZE changes, its length does not. A print change of a book abs_ratings
     embedded (embedded.json) with the same rounded length is that embed, no file the chain replaced (a chain swap changes the length).
-    (embedded.json holds only the embed time, chapter_files.json no time - so the rule is: embedded + same length.)"""
-    return bool(old and new and old != new and key in (embedded or {}) and same_length_print(old, new))
+    (embedded.json holds only the embed time, chapter_files.json no time - so the rule is: embedded + same length.)
+    F1140: the same size AND length but another file time is a swap (the parts in another order) unless the file was written at the time of the embed.
+    Review: another size at the same length is no embed either when the file was written after the last one (4,713 of 4,952 books are embedded: a new order that
+    changes the size by some bytes was taken for it)."""
+    if not old or not new or key not in (embedded or {}) or same_print(old, new): return False
+    return same_length_print(old, new) and not after_embed1140(old, new, embedded[key]) or str(old).split('|')[:2] == str(new).split('|')[:2] and embed_time1140(new, embedded[key])
 
 
 def refresh_chapter_fingerprints(session, abs_url, data_dir, keys, dry=False, log=print):

@@ -9,6 +9,7 @@ import unicodedata
 NOTED = 'noted'
 SETTLED_FILE = 'ebook_review_settled.json'
 TAKEN_OFF = 'the wrong picture was taken off'  # F1121
+PAST_END = 'past the end'  # F1140: candidate of a 'chapters' entry, with the time of the file: a decision about an older file does not hide it
 SAME_LIST_S = 3    # chapter starts of the book and of Audible's list (constant)
 FEW_CHAPTERS = 5   # with so few starts the share at the pauses proves nothing; a long list that misses the pauses stays a question (F122)
 SAME_LENGTH_S = 15  # file and Audible's list: a chapter can be off by that at most (constant)

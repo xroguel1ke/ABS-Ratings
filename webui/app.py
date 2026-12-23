@@ -588,6 +588,9 @@ def explain_entry(x, res_all):
         what = T('The audio file was replaced; its %(n)s chapters no longer fit the new file (only %(p)s %% sit on its pauses).',
                  n=m_.group(1) if m_ else '?', p=m_.group(2) if m_ else '?')
         why = T("The chapters still belong to the old file, so they now start in the middle of sentences. Audible's chapter list does not fit the new file either, so nothing was changed automatically. In ABS: Edit > Chapters - shift or set the chapters to the new file and check them.")
+    elif kind == 'chapters' and cand.startswith('past the end'):  # F1140
+        what = T('The chapters of this book run past the end of its audio file.')
+        why = T("They were made for another file. Neither Audible's list nor the file's own marks fit its pauses, so nothing was changed automatically. In ABS: Edit > Chapters.")
     elif kind == 'chapters':
         what = T('This book has no chapters.')
         why = T("Audible's chapters could not be matched to the file reliably, so none were set. In ABS: Edit > Chapters > look up chapters, and check them.")
@@ -640,7 +643,7 @@ def explain_entry(x, res_all):
             'hardcover': T('Apply: this Hardcover page is used for the rating right away. Discard: no Hardcover rating for this book.'),
             'title': T('Apply: the title is written right away (can be undone). Discard: the title stays.'),
             'isbn': T('Apply: the ISBN is written right away (can be undone). Discard: the ISBN stays.'),
-            'brake': T('Apply: the changes are right - the next scans write them. Discard: they stay held back for 30 days; the ones already written can be undone in the history.'),
+            'brake': T('Apply: the changes are right - the next scans write them. Discard: they stay held back for 30 days; the ones already written can be undone in the history. Without an answer they are dropped after 7 days.'),
             'authors': T("Apply: Audible's authors are written right away (can be undone). Discard: the authors stay.")}.get(kind, T('Discard: the book stays as it is.'))
     return {'what': what, 'why': why, 'does': does}
 

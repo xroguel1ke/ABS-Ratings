@@ -207,7 +207,7 @@ def test_nicety_caches_never_break_book_page_or_quick_mode():
     """F157: the book page's Audible cache and quick mode's fingerprint save could raise RuntimeError (F134) - both are niceties."""
     import inspect
     assert "except (OSError, RuntimeError): pass  # F157" in inspect.getsource(C.book_detail)
-    assert "except (OSError, RuntimeError): pass  # (never in the way of the new books" in inspect.getsource(C.quick_poll)
+    assert "except (OSError, RuntimeError): return False  # (never in the way of the new books" in inspect.getsource(C.save_prints1140) and 'save_prints1140(' in inspect.getsource(C.quick_poll)
 
 
 def test_quick_mode_retries_a_failed_cover(monkeypatch, tmp_path):

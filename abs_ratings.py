@@ -4145,7 +4145,8 @@ def embed_why_not(key, item, asin=None):
         with open(OVERRIDES_FILE, encoding='utf-8') as f_: ov_now_ = (json.load(f_) or {}).get(key)
     except (OSError, ValueError): ov_now_ = OVERRIDES.get(key)
     if (ov_now_ or {}) != (OVERRIDES.get(key) or {}): return ('your book-page change waits for its run', False)
-    if fp_old_ and EN.file_print(item) and fp_old_ != EN.file_print(item): return ('the audio file changed: chapter check first', False)
+    if EN.past_end(item): return ('the chapters run past the end of the file: chapter check first', False)  # F1140: they would be written into the file
+    if fp_old_ and EN.file_print(item) and not EN.same_audio(fp_old_, item): return ('the audio file changed: chapter check first', False)
     return EN.why_not(key, item, EN.load(EN.embedded_file(SCRIPT_DIR)), EN.load(EN.tries_file(SCRIPT_DIR)), queue_, decisions=dec_, journal=CHANGES_FILE,
                      merge_review=mrv_, merge_decisions=mdec_)
 
@@ -4219,8 +4220,9 @@ def embed_new_books():
                 cur_ = rw_json(files_) or {}
                 # F633: only the same recording (length unchanged since fp_old) - a length change is a swap the chapter check must see;
                 # a stored print of an earlier tag state of the same recording is replaced too (else quick mode took the embed for a swap)
-                if fp_new and fp_new != fp_old and EN.same_length_print(fp_old, fp_new) \
-                        and (cur_.get(key) in (None, fp_old) or EN.same_length_print(cur_.get(key), fp_new)):
+                # F1140: the embed also moves the file time; it may leave the size as it was
+                if fp_new and fp_old and fp_new != fp_old and fp_new.split('|')[1] == fp_old.split('|')[1] \
+                        and (cur_.get(key) is None or EN.same_print(cur_.get(key), fp_old) or EN.same_length_print(cur_.get(key), fp_new)):
                     cur_[key] = fp_new; rw_json(files_, cur_)
                 elif key in cur_ and (err or fp_new == fp_old):  # F506 (round 53): ABS has not rescanned yet - no stale print, the next one is first sight
                     cur_.pop(key, None); rw_json(files_, cur_)
@@ -4936,7 +4938,7 @@ def download_kind698(x, r):
     An entry you marked 'fix': 'user' is never a download order."""
     if x.get('fix') == 'user' or not (r or {}).get('asin'): return None
     kind, cand, why = x.get('kind'), str(x.get('candidate') or ''), str(x.get('reason') or '')
-    if kind in FIX_BY_DOWNLOAD: return None if cand == 'replaced_file' else kind
+    if kind in FIX_BY_DOWNLOAD: return None if cand == 'replaced_file' or cand.startswith(RL.PAST_END) else kind  # F1140
     if kind not in ('too_long', 'wrong_file') or r.get('status') != 'ok': return None
     if kind == 'wrong_file' or 'in the file twice' in why: return kind
     m_ = re.search(r"(\d+) min longer than Audible's edition of (\d+) min", why)
@@ -8636,7 +8638,7 @@ def _add_review(key, title, kind, candidate, reason, evidence=None, ctx=None):
     if f"{kind}|{key}|{candidate}" in decided: return  # user already decided (accepted or rejected)
     q = rw_json(REVIEW_FILE) or []
     if not isinstance(q, list): q = []
-    if kind == 'chapters' and any(isinstance(x, dict) and x.get('key') == key and x.get('kind') == 'chapters' and x.get('status') == 'accepted' for x in q):
+    if kind == 'chapters' and not str(candidate).startswith(RL.PAST_END) and any(isinstance(x, dict) and x.get('key') == key and x.get('kind') == 'chapters' and x.get('status') == 'accepted' for x in q):
         return  # F698 (4): a short single story whose one chapter was accepted - no chapter entry again
     same_ = [x for x in q if isinstance(x, dict) and x.get('key') == key and x.get('kind') == kind and x.get('candidate') == candidate]
     # F698: an OPEN match first (an older closed twin of the same entry used to decide: reopened a second copy)
@@ -8913,7 +8915,7 @@ def review_revalidate698(lib_id, items):
         for x in open_:
             if x.get('proved'): known_.setdefault(x['key'], []).append(x['proved'])
         REVAL698['checked'] += len(open_)
-        groups_, closed_, rd_drop_ = {}, [(x, 'resolved', 'an e-book: nothing for the list of the audiobooks') for x in eb_] + [(x, 'resolved', 'the hold has ended: these changes are free or written') for x in br_], set()
+        groups_, closed_, rd_drop_ = {}, [(x, 'resolved', 'an e-book: nothing for the list of the audiobooks') for x in eb_] + [(x, 'resolved', 'the hold has ended: these changes are free, written, or dropped after 7 days (these books keep their values for 30 days)') for x in br_], set()
         opened_, ask_ = [], []  # F1111 / F1112
         open_ids_ = {id(x) for x in open_} - {id(x) for x in noted_}
         for i_, x in enumerate(q):

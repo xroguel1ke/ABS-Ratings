@@ -65,8 +65,9 @@ def test_no_name_leads_to_two_houses():
     for n, vs in S._HOUSES980.items():
         for v in (n, *vs): ks.setdefault(S.spell_key790(v), set()).add(n)
     assert not {k: v for k, v in ks.items() if len(v) > 1}
-    for v in ('Pan Macmillan', 'Crown Publishing Group', 'Titan Comics', 'Orbital Press', 'Dell Magazines', 'Ace Atkins', 'Argon Books', 'Norton Young Readers', 'Orion Publishing Group', 'Little, Brown and Company', 'Little, Brown Book Group'):
+    for v in ('Pan Macmillan', 'Crown Publishing Group', 'Titan Comics', 'Orbital Press', 'Dell Magazines', 'Ace Atkins', 'Argon Books', 'Norton Young Readers', 'Orion Publishing Group', 'Little, Brown', 'Little, Brown Book Group'):
         assert S.house980(v) == v
+    assert S.house980('Little, Brown and Company') == 'Little, Brown & Company'  # F1142 review: the US house under its one spelling
 
 
 @pytest.mark.parametrize('src,stays', [('manual', True), ('applied:book-20261223-080000-1', True), ('applied:20261223-080000', False), ('audible_meta', False)])
