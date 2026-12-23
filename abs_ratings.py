@@ -3849,9 +3849,15 @@ def guard867(key, updates, old_meta, title=None, source=''):
     return MF.guard(sys.modules[__name__], key, up, old_meta)
 
 
+ONLY1105 = None  # F1105: the keys of the new e-books (and their audiobooks) while the closing steps run for them alone; None = every book
+
+def kept_out1105(key, source):
+    """F1105: the stock serves for comparison only. A renamed or joined series is written on all its books: half of it would leave them under two names."""
+    return ONLY1105 is not None and bool(key) and key not in ONLY1105 and not str(source).startswith((*BR.WHOLE, 'series_merge'))
+
 def brake922(key, title, changes, source):
     """F922: this write {field: (old, new)} waits for the user (brake.py). A test run only counts and reports, its plan stays complete."""
-    return BR.hold(sys.modules[__name__], key, title, changes, source) and not DRY_RUN
+    return kept_out1105(key, source) or BR.hold(sys.modules[__name__], key, title, changes, source) and not DRY_RUN
 
 def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=None, extra=None, written=None):
     # written: optional dict - filled with the fields really written (after the undo filters) (F201)
@@ -19250,6 +19256,45 @@ def tune_process1042():
     if isinstance(getattr(re, '_MAXCACHE', None), int): re._MAXCACHE = max(re._MAXCACHE, 16384)
 
 
+def ebook_series_task754(update, kinds):
+    """F754: the series & author library task on the e-book libraries (update: the write function; kinds: F1081, None = the audiobooks could not be read)."""
+    import abs_series
+    wait_for_abs_scan('the e-book series & author task')
+    eb_res_ = abs_series.run({
+        'session': abs_session, 'abs_url': ABS_URL, 'library_ids': EBOOK_LIBRARY_IDS, 'dry_run': DRY_RUN,
+        'abs_update': update, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': False,
+        'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
+        'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': os.path.join(SCRIPT_DIR, 'ebook_series_index.json'),
+        'decisions_file': os.path.join(SCRIPT_DIR, 'ebook_merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'ebook_merges.json'),
+        'review_file': os.path.join(SCRIPT_DIR, 'ebook_merge_review.json'), 'shared_desc_file': os.path.join(SCRIPT_DIR, 'ebook_shared_descriptions.json'),
+        'summary_index': {}, 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
+        'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS,
+        'genre_cleanup': False, 'book_languages': [], 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES),
+        'aud_authors': {}, 'journal': journal_change, 'author_seed': author_seed769(LIBRARY_IDS, 2),  # F769: the audiobooks' spelling counts double
+        'audible_series_names': set(SERIES_ASINS), 'franchise_members': franchise_members692(),
+        'lead_editors': MF.lead_editors(sys.modules[__name__]), 'twin_kinds': kinds,  # F924 / F1081
+        'genre_max': GENRE_MAX, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3), 'extra': {},
+    })
+    logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")
+
+
+def closing_task1105():
+    """F1105: the series & author task once more for the new e-books of this run, between their own steps and the passes over the stock (ebook_meta.run_task calls it; ONLY1105 keeps it
+    to these books). It works on what the book steps have just written; before them it saw the raw import, and in quick mode it did not run at all."""
+    if not SERIES_MERGE: return
+    import abs_series, ebook_meta
+    try: kinds = abs_series.kinds_of1105([{'series': [{'name': n} for n, _ in split_series_name(m.get('seriesName'), ebook_meta.lib_series_names732(l_))], 'path': i_.get('relPath'), 'title': m.get('title'),
+                                           'authors': ebook_meta.author_list732(m.get('authorName'))} for l_ in LIBRARY_IDS for i_ in ebook_meta.items(l_) for m in [(i_.get('media') or {}).get('metadata') or {}]])
+    except Exception as e: kinds = None; logging.warning(f"   📕 Kinds of the audiobooks not read ({type(e).__name__}) - an e-book keeps its own")
+    def update(iid, key, *a, **kw):
+        scan_gate()
+        try: return abs_update(iid, key, *a, **kw)
+        except requests.exceptions.RequestException as e: logging.warning(f"        ⚠️ ABS write for '{a[0] if a else key}' failed ({type(e).__name__}) - skipped, the next run tries again"); return False
+    try: ebook_series_task754(update, kinds)
+    except Exception as e: logging.exception(f"E-book series task failed: {e}"); TASK_FAILED.add('e-book series task failed')
+    for l_ in EBOOK_LIBRARY_IDS: LIB_SERIES_NAMES.pop(l_, None)  # the series it has just given these books
+
+
 def main():
     start_time = datetime.now(); tune_process1042()
     log_file = setup_logging()
@@ -19336,15 +19381,21 @@ def main():
     import sys as sys_
     NB.begin(sys_.modules[__name__])  # F900
     BR.begin(sys_.modules[__name__])  # F922
-    if EBOOK_ONLY:  # F744: quick mode, new e-books (the chain wrote their metadata.json from the audiobook): only the e-book task
+    if EBOOK_ONLY:  # F744: quick mode, new e-books (the chain wrote their metadata.json from the audiobook): the e-book task, with the closing steps for these books (F1105)
         if EBOOK_LIBRARY_IDS:
+            eb_st_ = {}
             try:
                 import ebook_meta
                 wait_for_abs_scan('the e-book task')
-                ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), min(EBOOK_PER_RUN, 50), REFRESH_DAYS, DRY_RUN, new_only=True)
+                eb_st_ = keep_own_writes(lambda: ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), min(EBOOK_PER_RUN, 50), REFRESH_DAYS, DRY_RUN, new_only=True, closing=closing_task1105))
                 save_source_caches(force=True); YS.save()
-                NB.finish(sys_.modules[__name__], NB.processed(sys_.modules[__name__], history, failed))  # F900
-            except Exception as e: logging.exception(f"E-book task failed: {e}")
+            except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
+            if AUTHOR_META and (eb_st_ or {}).get('keys1105'):  # F773 / F1105: photo + biography of their authors
+                try:
+                    import authors_meta
+                    authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN, only=eb_st_['keys1105'])
+                except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
+            NB.finish(sys_.modules[__name__], NB.processed(sys_.modules[__name__], history, failed))  # F900: after the last step that writes metadata
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
     if ABS_BACKUP and not DRY_RUN and not create_abs_backup():
@@ -19450,24 +19501,7 @@ def main():
         # so the audiobook review lists, index and report stay untouched
         if EBOOK_LIBRARY_IDS and SERIES_MERGE:
             try:
-                import abs_series
-                wait_for_abs_scan('the e-book series & author task')
-                eb_res_ = abs_series.run({
-                    'session': abs_session, 'abs_url': ABS_URL, 'library_ids': EBOOK_LIBRARY_IDS, 'dry_run': DRY_RUN,
-                    'abs_update': lib_update, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': False,
-                    'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
-                    'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': os.path.join(SCRIPT_DIR, 'ebook_series_index.json'),
-                    'decisions_file': os.path.join(SCRIPT_DIR, 'ebook_merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'ebook_merges.json'),
-                    'review_file': os.path.join(SCRIPT_DIR, 'ebook_merge_review.json'), 'shared_desc_file': os.path.join(SCRIPT_DIR, 'ebook_shared_descriptions.json'),
-                    'summary_index': {}, 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
-                    'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS,
-                    'genre_cleanup': False, 'book_languages': [], 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES),
-                    'aud_authors': {}, 'journal': journal_change, 'author_seed': author_seed769(LIBRARY_IDS, 2),  # F769: the audiobooks' spelling counts double
-                    'audible_series_names': set(SERIES_ASINS), 'franchise_members': franchise_members692(),
-                    'lead_editors': MF.lead_editors(sys.modules[__name__]), 'twin_kinds': kinds1081_ if kinds_done1081_ else None,  # F924 / F1081
-                    'genre_max': GENRE_MAX, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3), 'extra': {},
-                })
-                logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")
+                ebook_series_task754(lib_update, kinds1081_ if kinds_done1081_ else None)
             except Exception as e:
                 logging.exception(f"E-book series task failed: {e}"); TASK_FAILED.add('e-book series task failed')
     if ONLY_ITEMS and LIBRARY_IDS and not SERIES_ONLY and not stats['aborted_ratelimit']:  # F924-F937: a new audiobook before the embed (all others: in the e-book task)
@@ -19511,7 +19545,7 @@ def main():
         try:
             import ebook_meta, sys as sys_
             wait_for_abs_scan('the e-book task')
-            keep_own_writes(lambda: ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), EBOOK_PER_RUN, REFRESH_DAYS, DRY_RUN))
+            keep_own_writes(lambda: ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), EBOOK_PER_RUN, REFRESH_DAYS, DRY_RUN, closing=closing_task1105))
             save_source_caches(force=True); YS.save()
         except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
     if YO.ENABLED and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F851: the last year step - audiobooks and e-books together, after every step that reads a year

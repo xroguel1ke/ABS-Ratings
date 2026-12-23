@@ -254,3 +254,12 @@ def test_undo():
     assert U.undo_author(s, 'http://abs', e('author_image', None, 'http://p'))[0] == 'ok' and s.find('a1')['imagePath'] is None
     assert U.undo_author(s, 'http://abs', e('author_image', 'http://old', 'http://p'))[0] == 'ok' and s.writes[-1] == ('post', 'a1', {'url': 'http://old'})
     assert U.undo_author(s, 'http://abs', dict(e('author_asin', None, 'x'), item='author:zz'))[0] == 'gone'
+
+
+def test_a_quick_run_looks_up_the_authors_of_its_new_books_only(env, monkeypatch):
+    """F1105 review: the first quick run of the day would have taken every author that is due again (up to 40 minutes, Hardcover's daily limit)."""
+    au = {LIB: [author('a1', 'Jane Doe'), author('a2', 'John Roe')], EB: [author('e1', 'Jane Doe', EB)]}; its = {LIB: [item('i1', 'One', 'Jane Doe'), item('i2', 'Two', 'John Roe')], EB: [item('i3', 'One', 'Jane Doe')]}
+    s = Abs(au, its); monkeypatch.setattr(A, 'abs_session', s); monkeypatch.setattr(M, 'hc_load', lambda *a: True); st = lambda: json.loads(env.dir.joinpath(M.STATE).read_text())
+    assert M.run_task(A, [LIB, EB], only=[f'{EB}_nix'])['due'] == 0
+    assert M.run_task(A, [LIB, EB], only=[f'{EB}_i3'])['due'] == 2 and set(st()) == {'a1', 'e1'}
+    assert M.run_task(A, [LIB, EB])['due'] == 1 and set(st()) == {'a1', 'e1', 'a2'}

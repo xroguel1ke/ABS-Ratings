@@ -7141,6 +7141,15 @@ def work_keys1081(r):
     return [k for k in ((len(p) > 1 and ('folder', '/'.join(p))), (a and ('title', _f692_clean(r.get('title')).lower(), a))) if k]
 
 
+def kinds_of1105(records):
+    """F1081 / F1105: {work key: what the audiobooks stand in} for the e-books' pass ('twin_kinds')."""
+    out = {}
+    for r in records:
+        if says_ := decided_kinds1081(r['series']):
+            for k_ in work_keys1081(r): out.setdefault(k_, set()).update(says_)
+    return out
+
+
 def franchise_books692(ctx, records):
     """F692 library pass (series task, every run): the books of a listed franchise get title / subtitle / series as franchise_fix692
     says, Audible's sub-series from the cached series lists (ctx 'franchise_members': ASIN -> [{'name', 'sequence'}]). Journal source
@@ -7210,10 +7219,7 @@ def franchise_books692(ctx, records):
                 [n for n in notes if (n.split(' ', 1)[0] in upd if n.startswith(('title', 'subtitle')) else 'series' in upd or n.startswith('kind:'))]))
             r.update(upd)
     if isinstance(out_ := ctx.get('kinds_out'), dict):  # F1081: as they stand now, a locked one too
-        out_.clear()
-        for r in records:
-            if says_ := decided_kinds1081(r['series']):
-                for k_ in work_keys1081(r): out_.setdefault(k_, set()).update(says_)
+        out_.clear(); out_.update(kinds_of1105(records))
         ctx['kinds_done'].append(True)
     return changed
 

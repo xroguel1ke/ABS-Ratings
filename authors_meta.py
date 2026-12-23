@@ -498,8 +498,9 @@ def due(a, s, now, proven=()):
     return now - s['t'] > RETRY_DAYS[n - 1] * 86400
 
 
-def run_task(mod, lib_ids, dry=False, max_seconds=2400):
-    """Photo + biography for the due authors of these libraries. State per ABS author id, answers cached: a stopped run goes on where it was."""
+def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None):
+    """Photo + biography for the due authors of these libraries. State per ABS author id, answers cached: a stopped run goes on where it was.
+    only (F1105): the keys of the new books of a quick run - only their authors, the others wait for the full run."""
     global A, E
     import ebook_meta
     A, E = mod, ebook_meta
@@ -514,6 +515,9 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400):
     links = defaultdict(set)
     for n, s in list(A.AUTHOR_LINKS.items()): links[key_of(n)] |= set(s)
     todo = {a['id'] for as_ in libs.values() for a in as_ if a.get('numBooks') and not RE_NOT_PERSON.search(a['name']) and due(a, state.get(a['id']), now, links.get(key_of(a['name']), ()))}
+    if todo and only is not None:
+        here = {key_of(n) for l in libs for it in E.items(l) if f"{l}_{it['id']}" in only for n in re.split(r',\s+', it['media']['metadata'].get('authorName') or '')}
+        todo = {a['id'] for as_ in libs.values() for a in as_ if a['id'] in todo and key_of(a['name']) in here}
     st['due'] = len(todo)
     if not todo: return dict(st)
     keys = {key_of(a['name']) for as_ in libs.values() for a in as_ if a['id'] in todo}

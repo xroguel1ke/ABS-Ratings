@@ -189,12 +189,6 @@ def test_f992_a_title_made_of_volumes(title, no, want):
     r = E.omnibus992([*V, ('o', title, '', [('Guns of Navarone', no)])]); assert set(r) <= {'o'} and (r['o'][1] if r else 'stays') == want
 
 
-def test_f992_a_new_omnibus_in_the_quick_run(lib):
-    for k, t, _, s in V: lib.add(EB, k, t, ['Alistair MacLean'], series=s)
-    o = lib.add(EB, 'o', 'The Guns of Navarone/Force 10 from Navarone', ['Alistair MacLean'], series=[('Guns of Navarone', '0')]); f = lambda *k: E.new_omnibus992(lib.list(EB), set(k))
-    assert f(o) and not f(f'{EB}_v1') and not f(f'{EB}_v5') and not f(); lib.md(o)['series'] = [{'name': 'Guns of Navarone', 'sequence': '1-2'}]; lib.sync('o'); assert not f(o)
-
-
 def test_f992_through_the_pass(lib):
     for k, t, _, s in V: lib.add(EB, k, t, ['Alistair MacLean'], series=s)
     o = lib.add(EB, 'o', 'The Guns of Navarone/Force 10 from Navarone', ['Alistair MacLean'], series=[('Guns of Navarone', '0')]); st = {}

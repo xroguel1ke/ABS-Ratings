@@ -917,7 +917,7 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   #5, 'The Ballad of Songbirds and Snakes' #4 = #0); or one + the other edition's number; or nobody has a number, the series is called like Hardcover's #1 and Hardcover numbers all of them 1..n ('Sapiens', 'Homo Deus').
   Then number_doubt915 / left_alone915; never a book of several volumes. Kept in main_fields924.json ('num'): guard() does not let Audible's list without a number take it off. Measured by hiding every number of the stock, also with
   only 1-3 other volumes: 0 wrong (the first version: up to 19 of 5,400). Stays open: Elric Saga (counts otherwise), The Goblin Emperor (#1 is taken), Solar Cycle / Riyria Universe / Great Lives.
-  F992: `omnibus992()` in number_pass880: a title made of volume titles of its series ('A/B', 'A, B and C') = their range; with a gap between them only a #0 goes. A real prequel #0 stays. In a quick run only when a new book is one.
+  F992: `omnibus992()` in number_pass880: a title made of volume titles of its series ('A/B', 'A, B and C') = their range; with a gap between them only a #0 goes. A real prequel #0 stays.
   F993: `MF.blurb993()` in clean_subtitle (= every write), new_book_subtitle and the stock: a subtitle that is only a quoted line of praise ("'An excellent short study'") or a quote + its paper is none; '"The Music
   Room"' and '"Dead End" - BOOK ONE' stay. A file tag: cleared once, as F973.
   F994: `mc_name994` / `plain_names994`: 'Mcenroe' -> 'McEnroe' (narrators only: ABS finds AUTHORS case-blind, the write would come back in every run; never a first name, 'Mchunu'), 'Dr' goes when the person stands without
@@ -3355,3 +3355,19 @@ full run (test run first, apply selectively), done: merged into main 2026-11-09.
   F1108 (2026-12-23, 'My Bondage and My Freedom'): 'Biographical Fiction' is blocked in a library that is surely non-fiction (genre_blocked756); one book in the stock. tests/test_f1100_four_small_rules.py
   F1109 (2026-12-23, user: the content check by day as an exception): run setting EBOOK_TEXT_NOW = files, one full run only (webui/core.py): EBOOK_TEXT_CHECK=all, that many files for the day, what was read since 00:00 included
   (state 'night'), at most 30 minutes a run. Only trigger 'manual', without a selection; also from pending_items.json. tests/test_behaviour_r134.py
+  F1105 (2026-12-23, trial of 99 new e-books: 20 differed after their first run from what the next full run made of them - titles, series, authors; of 196 new audiobooks 3): quick mode (EBOOK_ONLY) had only the
+  book's own steps, the closing steps waited for the next full run. A new e-book (no 't' in ebook_state.json before) now gets all of them in the same run: own steps -> `closing_task1105()` = the series & author
+  task on the e-book libraries (`ebook_series_task754`, the call that stood in main(); kinds canon / Legends from the audiobooks' listing, `abs_series.kinds_of1105`) -> Hardcover once more for a title cleaned
+  there ('Shadows of the Empire') -> the passes over the stock in their order -> years of the originals -> F803 (state) -> author photos -> NB.finish. The full run does the same between the own steps and its
+  passes: there the series task had seen the raw import.
+  `A.ONLY1105` = the keys of the new e-books and their audiobooks. While it is set, `brake922()` (every write of a value asks it) keeps all other books out: the stock serves for comparison only. Exceptions:
+  'series_merge' and BR.WHOLE - a series renamed for half of its books would be two; series_spelling788 passes over a series no new book stands in. `_ungated1105` opens the gate however run_task ends. A new
+  pass in the block `if not new_only or fresh_:` runs in quick mode too: it must write through abs_update / abs_set_cover / abs_author_order and take a refused write for not done.
+  Measured without a network: 20 -> 7 e-books, a full run right after changes no title, author, series of the 99, the closing steps of a quick run write nothing on the stock (fill_audio812 before them does, as ever); 14 to 27 s for 20 books, up to 7 requests.
+  The 7 need the e-book's own file ('Escape from Valo', 'I Am Malala', 'Freakonomics', 'The Dragon's Blade' = 'The Last Guardian') or an audiobook that arrived later ('The Path to Power', 'Parting the Waters'); 'The Romanovs': below.
+  Review (2026-12-23): while the gate is set, `ebook_meta.out1105(key)` also spares the stock every request and every opened file (own OPF, title pages, Wikidata / Hardcover of the two-witnesses check, the originals'
+  series); the author task of a quick run gets only=`st['keys1105']` (it took every author that was due again: up to 40 minutes); an e-book of the stock that is newer than its state stays due (`later1105`: the end of
+  a quick run noted it as done, your change in ABS was never looked at).
+  'The Romanovs: The Final Chapter' (Massie, #4): in a non-fiction library (`library_nonfiction1103`) own_titles852 takes the series name in front of a colon for a label only when two volumes carry it; a volume above #1
+  called only like its series ('The Romanovs' + 'The Final Chapter', Audible) gets title + subtitle in same_title_plan867 when Hardcover's own book is called by both. guard867 keeps it over Audible's.
+  tests/test_f1105_new_ebook_complete.py
