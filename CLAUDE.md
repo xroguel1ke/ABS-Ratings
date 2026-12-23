@@ -3238,3 +3238,10 @@ full run (test run first, apply selectively), done: merged into main 2026-11-09.
   F1050 (2026-12-23, 'Dark Lord' got 1998 from Open Library, another book of this name, instead of 2005): an edition / franchise label ('...: Star Wars Legends') does not make Hardcover's
   year weak when it is the earliest AND the clear main year of its editions (`main840`: 3+ and half of all; 11 x 2005, 2006, 2025) - written as 'year_hc_ed840'. A reprint's entry (2011, 2012) stays
   weak. `year_backfill690` judges a year last written as 'year_ol697' against such an entry again (full runs), so the book corrects itself. tests/test_f1050_label_year.py
+  F1060 (2026-12-23, 'Die Seiten der Welt': one e-book lay loose in its series folder, ABS then showed three other volumes as missing): stock_check.py counts `hidden` (a listed book
+  inside the folder of another listed book: the files are there, NEVER delete the entry, move the loose file) and `missing` (entry without files). tests/test_f796_stock_check.py
+  F1061 (2026-12-23, 'Kidnapped' read by Mark Smith got Jim Weiss's, then Nicholas Rowe's cover): `ours1061()` - an Apple audiobook that names no reader is ours only as the one recording
+  that can be ours or the one of our publisher; with several it is another reader's (last resort, searched again). Ours as mere lettering comes after a real book cover. tests/test_f853_audiobook_cover.py
+    Review: the publisher is compared with the ℗ part (the © part is the text's owner), never the author or a bare 'Audio'; up to 4 unnamed entries with one and the same real picture are one
+    recording listed twice; a guess with a picture goes before lettering; `square_cover896` does not replace a real portrait cover by our lettering when there are other recordings.
+    stock_check `hidden`: only below a book that is there itself (an entry left over after the loose file was moved hides nothing).

@@ -15,7 +15,8 @@ KINDS = {'title_junk': 'file junk in the title', 'title_caps': 'title in capital
          'text_empty': 'no description', 'text_marks': 'markup / broken characters in the description', 'text_double': 'one description on two books',
          'text_language': 'description in another language', 'text_audio': 'e-book description speaks of the audiobook', 'genre_empty': 'no genre', 'year_empty': 'no year',
          'publisher_empty': 'no publisher', 'isbn_empty': 'no ISBN', 'cover_empty': 'no cover', 'pair_year': 'audiobook and e-book: other year', 'year_order': 'year does not fit between the neighbouring volumes',
-         'pair_authors': 'audiobook and e-book: other authors', 'pair_series': 'audiobook and e-book: other series', 'book_double': 'one book twice in a library'}
+         'pair_authors': 'audiobook and e-book: other authors', 'pair_series': 'audiobook and e-book: other series', 'book_double': 'one book twice in a library',
+         'hidden': 'book inside the folder of another book (ABS shows it as missing, its files are there)', 'missing': 'entry without files'}
 
 
 def isbn_ok(x):
@@ -33,7 +34,7 @@ def check(A, E, stock, audio_ids):
         md = it.get('media') or {}; m = md.get('metadata') or {}
         ser = [(n, str(q or '')) for n, q in A.split_series_name(m.get('seriesName') or '', E.lib_series_names732(lid))]
         plain = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', A.strip_rating_block(m.get('description') or '')))).strip()
-        B.append(dict(lid=lid, id=it['id'], a=lid in audio_ids, t=m.get('title') or '', m=m, ser=ser, d=plain, cover=md.get('coverPath'),
+        B.append(dict(lid=lid, id=it['id'], path=str(it.get('path') or '').rstrip('/'), gone=bool(it.get('isMissing')), a=lid in audio_ids, t=m.get('title') or '', m=m, ser=ser, d=plain, cover=md.get('coverPath'),
                       au=[a for a in str(m.get('authorName') or '').split(', ') if a], nar=[a for a in str(m.get('narratorName') or '').split(', ') if a]))
     def add(kind, b, what=''): out[kind].append((b['lid'], b['id'], b['t'], str(what)[:160]))
     names, autho, pubs, isbns, asins, texts, nums, twice, aud = (defaultdict(lambda: defaultdict(list)) for _ in range(9))
@@ -85,6 +86,14 @@ def check(A, E, stock, audio_ids):
                      for i, b in enumerate(bs) if re.fullmatch(r'\d{4}', y := str(b['m'].get('publishedYear') or '')))
         for (_, y1, _, _), (q, y2, _, b), (_, y3, _, _) in zip(row, row[1:], row[2:]):
             if y1 <= y3 and not y1 - 1 <= y2 <= y3 + 1: add('year_order', b, f'{n} #{q:g}: {y1} [{y2}] {y3}')
+    # F1060 ('Die Seiten der Welt.epub' lay loose in the folder of its series, 2026-12-23: ABS took the whole folder for one book and showed volumes 2, 3 and a
+    # side volume as missing): such an entry must never be cleaned up as empty. Only the paths ABS lists are compared, no disk is read
+    at = {(b['lid'], b['path']): b for b in B if b['path'] and not b['gone']}  # a host that is gone itself (the loose file was moved away) hides nothing
+    for b in B:
+        up = b['path']; host = None
+        while host is None and '/' in up.strip('/'): up = up.rsplit('/', 1)[0]; host = at.get((b['lid'], up))
+        if host: add('hidden', b, f"in the folder of '{host['t']}': {b['path']}")
+        elif b['gone']: add('missing', b, b['path'])
     for v in twice.values():
         if len(v['x']) > 1: add('book_double', v['x'][0], len(v['x']))
     for e in B:

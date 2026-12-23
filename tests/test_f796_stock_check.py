@@ -49,3 +49,18 @@ def test_f850_same_number_twice_and_odd_numbers(monkeypatch):
     b = [book('1', 'Red', seriesName='Tower #1', publishedYear='1990'), book('2', 'Blue', seriesName='Tower #1', publishedYear='1990'), book('3', 'Green', seriesName='Tower #1-3', publishedYear='2020'),
          book('4', 'Grey', seriesName='Tower', publishedYear='1950'), book('5', 'Gold', seriesName='Tower #2', publishedYear='')]
     assert 'year_order' not in _check(monkeypatch, [], b)
+
+
+def test_f1060_hidden_and_missing(monkeypatch):
+    at = lambda i, t, path, **k: {**book(i, t), 'path': path, **k}
+    R = '/books/Kai Meyer/Die Seiten der Welt'
+    r = _check(monkeypatch, [], [at('1', 'Die Seiten der Welt', R), at('2', 'Nachtland', R + '/02 - Nachtland', isMissing=True), at('3', 'Blutbuch', R + '/03 - Blutbuch'),
+                                 at('4', 'Die Seiten der Welt Extra', R + ' Extra'), at('5', 'Gone', '/books/X/Gone', isMissing=True), at('6', 'Whole', '/books/X/Whole')])
+    assert sorted(r['hidden']) == ['Blutbuch', 'Nachtland'] and r['missing'] == ['Gone']
+    r = _check(monkeypatch, [at('1', 'Red Tower', R, narratorName='Bo Ray')], [at('2', 'Silent', R + '/02')])  # another library
+    assert 'hidden' not in r and 'missing' not in r
+    assert 'hidden' not in _check(monkeypatch, [], [book('1', 'Red Tower'), book('2', 'Silent')])  # no path
+    r = _check(monkeypatch, [], [at('1', 'Die Seiten der Welt', R, isMissing=True), at('2', 'Nachtland', R + '/02 - Nachtland/')])  # the loose file was moved: only its old entry is left over
+    assert r['missing'] == ['Die Seiten der Welt'] and 'hidden' not in r
+    r = _check(monkeypatch, [], [at('1', 'Red Tower', '/books/Red Tower.epub'), at('2', 'Silent', '/books/Silent'), at('3', 'Stars', '')])  # loose in the library root
+    assert 'hidden' not in r and 'missing' not in r

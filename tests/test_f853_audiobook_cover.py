@@ -505,3 +505,68 @@ def test_f1032_listed_wrong_takes_another_reader_once(world):
     world['add']('a1', 'I, Claudius', jpg(art(1000, 1000, 2)), **CL); third = world['shop']('audiobook', 'I, Claudius', third_art(), **JA)
     listed(world, a1='WRONG'); world['run'](); assert world['cov']['a1'] == third and not on_list(world)
     for d in (8, 31): world['age']('a1', d); world['run'](); assert not world['posts']
+
+
+def test_f1061_several_recordings_without_a_name(world):
+    KI = dict(author='R. L. Stevenson'); shop = world['shop']
+    world['add']('a1', 'Kidnapped', None, narratorName='Mark Smith', **KI)
+    first = shop('audiobook', 'Kidnapped', art(1000, 1000, 2), desc=ENG, **KI); shop('audiobook', 'Kidnapped', third_art(), desc=ENG, **KI)
+    world['run'](); assert world['cov']['a1'] == first and world['state']()['a1']['v'] == 'another reader'  # nothing else there: kept for now, searched again
+    world['add']('a2', 'Kidnapped', None, narratorName='Mark Smith', **KI)
+    good = shop('ebook', 'Kidnapped', art(1000, 1500, 3), **KI)
+    world['run'](); assert world['cov']['a2'] == good  # the book's own cover before a guess
+
+
+def test_f1061_whose_recording():
+    b = {'title': 'Kidnapped', 'sub': '', 'authors': ['R. L. Stevenson'], 'narr': ['Mark Smith'], 'pub': 'Naxos Audiobooks'}
+    x = lambda d='', c='': {'collectionName': 'Kidnapped', 'description': ENG + d, 'copyright': c}
+    def whose(*hits, **k): f = E.ours1061({**b, **k}, list(hits)); return [f(h) for h in hits]
+    assert whose(x()) == [True] and whose(x(), x()) == [None, None]
+    assert whose(x(), x(' Read by Jim Weiss.')) == [True, False]
+    assert whose(x(), x(' Read by Mark Smith.')) == [None, True]
+    assert whose(x(c='© 2016 Naxos Audiobooks'), x(c='© 2015 Recorded Books')) == [True, None]
+    assert whose(x(c='© 2016 Naxos Audiobooks'), x(c='© 2017 Naxos Audiobooks')) == [None, None]
+    assert whose(x(c='© 2016 Naxos Audiobooks'), x(), pub=None) == [None, None]
+    assert whose(x(c='© 1950 Naxos Audiobooks ℗ 2010 Recorded Books'), x()) == [None, None]  # only the text is theirs
+    assert whose(x(c='℗© 2010 Naxos Audio Books Ltd.'), x()) == [True, None] and whose(x(c='© 1950 Penguin (P)2010 Naxos Audiobooks'), x()) == [True, None]
+    for p in ('R. L. Stevenson', 'Audio', 'Public Domain', '', '***'): assert whose(x(c='© 2010 R. L. Stevenson Audio, Public Domain'), x(), pub=p) == [None, None]
+    assert whose(x(), narr=[]) == [True] and whose(x(), x(), narr=[]) == [None, None]
+
+
+def lettering(seed=0):
+    im = Image.new('RGB', (1000, 1000), (20, 60, 120)); ImageDraw.Draw(im).rectangle([200, 300 + seed, 800, 360 + seed], fill='white'); return im
+
+
+KI = dict(author='R. L. Stevenson'); MS = dict(narratorName='Mark Smith', **KI)
+
+
+def test_f1061_one_recording_listed_twice(world):
+    shop = world['shop']; world['add']('a1', 'Kidnapped', None, **MS); world['add']('a2', 'Kidnapped', jpg(art(200, 280, 3).rotate(90, expand=False)), **MS)
+    one = shop('audiobook', 'Kidnapped', art(1000, 1000, 2), **KI); shop('audiobook', 'Kidnapped', art(900, 900, 2), **KI); shop('ebook', 'Kidnapped', third_art().resize((1000, 1500)), **KI)
+    world['run'](); assert world['cov']['a1'] == one and world['cov']['a2'] == one and not world['state']()['a1']['v']
+    world['run'](); assert not world['posts'] and not world['asked']
+
+
+def test_f1061_no_answer_for_the_second_picture(world, monkeypatch):
+    world['add']('a1', 'Kidnapped', jpg(art(200, 280)), **MS); real = E._ask853
+    for s in (2, 3): world['shop']('audiobook', 'Kidnapped', art(1000, 1000, s), **KI)
+    monkeypatch.setattr(E, '_ask853', lambda u, *a: (False, None) if '/1/' in u else real(u, *a))
+    world['run'](); assert not world['posts'] and 'n' not in world['state']()['a1']  # asked again in the next run, not after 7 days
+
+
+def test_f1061_our_lettering_comes_after_a_book_cover(world):
+    shop = world['shop']; world['add']('a1', 'Kidnapped', None, **MS); ours = shop('audiobook', 'Kidnapped', lettering(), desc=ENG + ' Read by Mark Smith.', **KI)
+    shop('audiobook', 'Kidnapped', third_art(), desc=ENG + ' Read by Jim Weiss.', **KI); shop('ebook', 'Kidnapped', lettering(300).resize((1000, 1500)), **KI)
+    world['run'](); assert world['cov']['a1'] == ours and not world['state']()['a1']['v']  # ours, not the e-book's lettering, never Jim Weiss's
+    world['add']('a2', 'Kidnapped', None, **MS); good = shop('ebook', 'Kidnapped', art(1000, 1500, 3), **KI)
+    world['run'](); assert world['cov']['a2'] == good and world['state']()['a2']['v'] == 'portrait'
+    for d in (8, 31, 91): world['age']('a2', d); world['run'](); assert world['cov']['a2'] == good and not world['posts']  # the later search for a square one does not bring the lettering
+    world['add']('a3', 'Kidnapped', jpg(third_art()), **MS); listed(world, a3='READER')
+    world['run'](); assert world['cov']['a3'] == good
+
+
+def test_f1061_guess_prefers_a_picture(world):
+    shop = world['shop']; world['add']('a1', 'Kidnapped', None, **MS); shop('audiobook', 'Kidnapped', lettering(), **KI); real = shop('audiobook', 'Kidnapped', art(1000, 1000, 2), **KI)
+    shop('audiobook', 'Kidnapped', third_art(), desc=ENG + ' Read by Jim Weiss.', **KI)
+    world['run'](); assert world['cov']['a1'] == real and world['state']()['a1']['v'] == 'another reader'
+    for d in (8, 31, 91): world['age']('a1', d); world['run'](); assert not world['posts']

@@ -7209,34 +7209,81 @@ def open_library853(b):
     return True, None
 
 
+WORDS1061 = frozenset('audio audiobook audiobooks book books publishing publisher publishers publications press media studio studios group verlag independently published public domain unabridged unknown none and'.split())
+
+
+def _house1061(p):
+    """'Naxos Audio Books Ltd.' = 'Naxos AudioBooks', 'Simon and Schuster' = 'Simon & Schuster'."""
+    p = re.sub(r'\baudio book', 'audiobook', re.sub(r'\band\b', ' ', fold(p)))
+    return ' '.join(re.sub(r'\b(?:inc|llc|ltd|limited|gmbh|corp|corporation)\b', ' ', p).split())
+
+
+def _label1061(c):
+    """Whose recording it is: '© 1950 HarperCollins ℗ 2010 Naxos' -> ' 2010 Naxos' (the © part is the text's owner, the same for every recording). Without ℗ the whole line."""
+    m = re.search(r'(?i)(?:℗|\(p\))\s*(?:(?:©|\(c\))\s*)?((?:(?!©|\(c\)).)+)', str(c or ''))
+    return m.group(1) if m else str(c or '')
+
+
+def ours1061(b, hits):
+    """F1061 ('Kidnapped', read by Mark Smith: 20 recordings at Apple, one names him - its picture is lettering only, so the next entry's was taken: Nicholas Rowe's face):
+    -> f(x): True = our recording, False = another one, None = it cannot be told. An entry that names no reader is taken for ours only when it is the one recording that
+    can be ours, or the one of our publisher; with several it is a guess."""
+    said = {id(x): recording896(b, x) for x in hits}; open_ = [x for x in hits if said[id(x)] is None]; pub = _house1061(b.get('pub'))
+    if pub in {_house1061(a) for a in b['authors']} or len(pub) < 3 or not set(pub.split()) - WORDS1061: pub = ''  # the author owns the text of every recording; 'Audio' is no name
+    own = [x for x in open_ if pub and f' {pub} ' in f" {_house1061(_label1061(x.get('copyright')))} "]
+    sure = open_ if len(open_) == 1 and True not in said.values() else own if len(own) == 1 and True not in said.values() else []
+    return lambda x: True if said[id(x)] or any(x is y for y in sure) else said[id(x)]
+
+
+def one_picture1061(pic, hits):
+    """Entries that name no reader show one and the same real picture: one product listed twice (as in square_cover896). Lettering proves nothing."""
+    first = None
+    for x in hits:
+        ok, d = pic(x)
+        if not ok or not d or _img750(d) is None or text_like750(d) or first and not (d == first or same_picture763(first, d) and look_alike776(first, d)): return False
+        first = first or d
+    return True
+
+
 def find_cover853(b, path, twins, bad=lambda d: False, bars=True):
     """-> (bytes or None, source, all sources answered). bad(data): not this picture (the present one, or not clearly better than it).
     bars: a small cover between two bars is taken when there is nothing else (never instead of a real cover)."""
     fine = lambda d: bool(d) and not cover_verdict853(d) and not bad(d)
     portrait = lambda d: fine(d) and not cover_format765(d) and not cover_bad750(d)
-    all_ok, last, strange = True, None, None
+    all_ok, last, strange, late, got = True, None, [], None, {}
+    def pic(x):
+        """-> (answered, bytes or None); each picture is asked for once."""
+        u = re.sub(r'/\d+x\d+bb\.(?:jpg|png)$', '/2400x2400bb.jpg', str(x.get('artworkUrl100') or ''))
+        if not u or re.search(r'(?i)/coverArt\.', u): return True, None  # Apple's own generated placeholder
+        if u not in got: ok_, r_ = _ask853(u, None, _IMG853, 0, 200); got[u] = ok_, r_.content if r_ is not None else None  # 404: Apple has no such picture - an answer, else the book is asked again in every run
+        return got[u]
     for entity, good, src in (('audiobook', lambda d: fine(d) and 0.9 <= cover_ratio774(d) <= 1.1, 'Apple (audiobook)'), ('ebook', portrait, 'Apple Books')):
-        ok, hits = apple_entries853(b, entity); all_ok &= ok; plain = None
-        if entity == 'audiobook' and b.get('narr') is not None: hits = sorted((x for x in hits if not drama1032(b, x)), key=lambda x: {True: 0, None: 1}.get(recording896(b, x), 2))  # F1032: our reader first, a radio play never
+        ok, hits = apple_entries853(b, entity); all_ok &= ok; plain = None; own = lambda x: True
+        if entity == 'audiobook' and b.get('narr') is not None:
+            hits = [x for x in hits if not drama1032(b, x)]; whose = own = ours1061(b, hits); hits.sort(key=lambda x: {True: 0, None: 1}.get(whose(x), 2))  # F1032: our reader first, a radio play never
+            twice = [x for x in hits if whose(x) is None]
+            if 1 < len(twice) <= 4 and whose(hits[0]) is None and one_picture1061(pic, twice): own = lambda x: whose(x) is not False  # one recording listed twice
+            all_ok &= all(v[0] for v in got.values())
+        others = any(own(x) is not True for x in hits)
         for x in hits[:4]:
-            u = re.sub(r'/\d+x\d+bb\.(?:jpg|png)$', '/2400x2400bb.jpg', str(x.get('artworkUrl100') or ''))
-            if not u or re.search(r'(?i)/coverArt\.', u): continue  # Apple's own generated placeholder
-            other_ = entity == 'audiobook' and b.get('narr') is not None and recording896(b, x) is False
+            other_ = own(x) is not True
             if other_ and not bars: continue  # F896: a real cover is not replaced by another recording's
-            ok, r = _ask853(u, None, _IMG853, 0, 200)
+            ok, d = pic(x)
             if not ok: all_ok = False
-            if r is None: continue  # 404: Apple has no such picture - an answer, else the book is asked again in every run
-            if good(r.content):
-                if other_: strange = strange or r.content; continue  # F1032: another reader's cover only when nothing else is found
-                if white_borders853(_img750(r.content), True): last = last or (r.content, src); continue
-                if not text_like750(r.content): return r.content, src, True
-                plain = plain or r.content  # a plain design only when no entry has a picture
+            if d is None or not good(d): continue
+            poor = white_borders853(_img750(d), True)
+            if other_: strange.append((own(x) is False, poor or text_like750(d), len(strange), d)); continue  # F1032: another reader's cover only when nothing else is found
+            if poor: last = last or (d, src); continue
+            if not text_like750(d): return d, src, True
+            plain = plain or d  # a plain design only when no entry has a picture
+        if plain and (others or late): late = late or (plain, src); continue  # F1061: ours is lettering only and there are other recordings: a real book cover first, then ours, never theirs
         if plain: return plain, src, True
     if portrait(d := twin_cover853(b, path, twins)): return d, 'the e-book in the same folder', True
     ok, d = open_library853(b)
     if portrait(d): return d, 'Open Library', True
+    if late and all_ok and ok: return (*late, True)
     if last and bars and all_ok and ok: return (*last, True)
-    return (strange, OTHER1032, True) if strange and all_ok and ok else (None, '', all_ok and ok)
+    return (min(strange)[3], OTHER1032, True) if strange and all_ok and ok else (None, '', all_ok and ok)  # one that names nobody before one that names another, a picture before lettering
 
 
 def cover_writes853():
@@ -7388,6 +7435,7 @@ def square_cover896(b, cur, no=()):
         if d and good(d):
             if not text_like750(d): return d, True
             plain = plain or d  # a plain design only when no other entry has a picture
+    if plain and cur and cover_verdict896(cur) == 'portrait' and not text_like750(cur) and any(recording896(b, x) is not True and not drama1032(b, x) for x in hits): plain = None  # F1061: the book's real cover stays before our lettering, as in find_cover853
     if plain or own or not ok or len(rest) > 4 or b['narr'] and not b.get('aud'): return (plain if ok else None), ok
     got = []
     for x in rest:
@@ -7487,7 +7535,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         if has and not ent and (iid in writes[2] or 'lm' in s and by_hand853(it, s['lm'], writes[0], s.get('was'), s.get('h'))):
             s['m'] = 1; st['by hand'] = st.get('by hand', 0) + 1
             logging.info(f"   🖼️ '{m.get('title')}': cover {why}, but it was set by hand - it stays"); continue
-        b = {'title': str(m.get('title') or '').strip(), 'sub': m.get('subtitle'), 'authors': author_list732(m.get('authorName')), 'lang': lang_of(m.get('language')), 'narr': [n for n in re.split(r'\s*,\s*', str(m.get('narratorName') or '')) if n],
+        b = {'title': str(m.get('title') or '').strip(), 'sub': m.get('subtitle'), 'authors': author_list732(m.get('authorName')), 'lang': lang_of(m.get('language')), 'narr': [n for n in re.split(r'\s*,\s*', str(m.get('narratorName') or '')) if n], 'pub': m.get('publisher'),
              'aud': bool(m.get('asin') and str(A.COVER_STATE.get(iid) or '').split('@')[0] == m['asin']),
              'series': A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid))}
         if not b['title'] or not b['authors'] or not b['lang'] or has and A.BR.waits(A, key, COVER_SOURCE853, 'cover'): continue  # F922: no search for a cover that waits
