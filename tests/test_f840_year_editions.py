@@ -30,7 +30,8 @@ def test_31_december_is_a_real_day():
 
 def test_unclear_stays():
     d = lambda cur, wy, ey, ol, **k: YS.decide(wd(wy), None, {'y': ol}, eds=eds(ey, **k), cur=cur)[:2]; M = {1990: 8, 2009: 1, 2010: 1}
-    assert d('1990', 1991, M, 1990) == (None, 'unclear840')                                          # Magic's Price
+    assert all(d(c, 1991, M, 1990) == (1990, 'year_hc_ed840') for c in ('1990', '1991', '2013', ''))  # Magic's Price: decided since F919 (no edition is of 1991)
+    M = {**M, 1991: 1}; assert d('1990', 1991, M, 1990) == (None, 'unclear840')                      # one edition of Wikidata's year
     assert d('1991', 1991, M, 1990)[0] == 1991 and d('2013', 1991, M, 1990)[0] == 1991 and d('', 1991, M, 1990)[0] == 1991
     assert d('1990', 1991, M, 1991)[0] == 1991 and d('1990', 1991, M, None)[0] == 1991               # Open Library does not say 1990
     n = {1997: 5, 1998: 17, 1999: 38}
@@ -80,7 +81,7 @@ def test_shared_index_and_volume(monkeypatch):
 
 def test_eds_of_the_other_copy(monkeypatch):
     monkeypatch.setattr(A, '_EY840', {}); monkeypatch.setattr(A, 'HC_CACHE', {'a': {'id': 7}, 'e': {'id': 7, 'ey': [2015] * 4}, 'x': {}}); monkeypatch.setattr(A, 'HC_PREFETCH', {7: {'contributions': [{'contribution': 'Translator'}]}})
-    assert A.eds840('a', 'T', ['Fantasy'], 'English') == {'ey': [2015] * 4, 'tr': True, 'ln': False, 'en': True} and A.eds840('x', 'T', [], None) is None
+    assert A.eds840('a', 'T', ['Fantasy'], 'English') == {'ey': [2015] * 4, 'tr': True, 'ln': False, 'en': True, 'all': {2015}, 'rec': set()} and A.eds840('x', 'T', [], None) is None
 
 
 def test_recheck_once_and_lies_sleeping(monkeypatch):
@@ -89,3 +90,11 @@ def test_recheck_once_and_lies_sleeping(monkeypatch):
     it = lambda y: {'id': 'i', 'media': {'metadata': {'title': "Ender's Game", 'publishedYear': y, 'genres': ['Science Fiction'], 'language': 'English'}}}
     assert E.veto_due840('L', it('1977')) and not E.veto_due840('L', it('1985')) and not E.veto_due840('L', it(None))
     assert YS.decide(wd(2018), 2016, {'y': 2016}, eds=eds({2016: 1, 2018: 9}))[0] == 2018 and YS.decide(wd(2000), 1998, {'y': 1998}, eds=eds({1998: 3, 2000: 2}))[0] == 1998
+
+
+def test_f919_every_entry_and_recording(monkeypatch):
+    """The years of every Hardcover entry and Audible's releases of the same title + author."""
+    S = {'a': {'sig': 't | x'}, 'e': {'sig': 't | x'}, 'o': {'sig': 'u | x'}}; monkeypatch.setattr(YS, 'cached', lambda k: S.get(k, {})); monkeypatch.setattr(A, 'HC_PREFETCH', {}); monkeypatch.setattr(A, '_EY840', {})
+    monkeypatch.setattr(A, 'HC_CACHE', {'a': {'id': 7, 'ey': [2013]}, 'e': {'id': 8, 'ey': [2012] * 7}, 'o': {'id': 9, 'ey': [1999]}}); monkeypatch.setattr(A, 'RESULTS', {'a': {'compare': {'Jahr': ['2013', '2014']}}, 'o': {'compare': {'Jahr': ['', '1990']}}, 'e': {}, 'q': None})
+    e = A.eds840('e', 'T', [], 'English'); assert e['ey'] == [2012] * 7 and e['all'] == {2012, 2013} and e['rec'] == {2014}
+    assert YS.contradicted919(2013, e, 2012) is None and YS.contradicted919(2014, e, 2012) is None and YS.contradicted919(2015, e, 2012) == 2012

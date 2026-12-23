@@ -7680,7 +7680,7 @@ def audible_placeholder(p):
 
 def placeholder_publisher(name):
     """A publisher value that is Audible's placeholder text ('ZZZ – Series Advisor Placeholder')."""
-    return bool(re.search(r'(?i)\bplaceholder\b|^\s*zzz\b', str(name or '')))
+    return bool(re.search(r'(?i)\bplaceholder\b|^\s*zzz\b|^\s*#prb\.', str(name or '')))  # F921: '#PrB.rating#0.0' of a file converter
 
 # F624 (publisher loop round 1, 2026-12-08): the publisher of a foreign-market or comic edition on an ENGLISH recording - the 2026-11-15 word
 # list plus clear foreign-market names ('Hayabusa' = German manga imprint, 'Panini España', Spanish / Portuguese / Italian / Dutch / Swedish
@@ -10928,11 +10928,15 @@ def eds840(key, title, genres, language, contributions=None):
                 if not isinstance(v, dict) or not v.get('id') or not v.get('ey'): continue
                 for i_ in (str(v['id']), 's:' + str(YS.cached(k_).get('sig') or '')):
                     if i_ != 's:' and len(v['ey']) > len(_EY840.get(i_) or []): _EY840[i_] = v['ey']
+                    if i_ != 's:': _EY840.setdefault('all' + i_, set()).update(int(y_) for y_ in v['ey'] if str(y_).isdigit())  # F919: of every entry
+            for k_, v in list(RESULTS.items()):  # F919: Audible's release years of the book's recordings
+                if len(c_ := ((v or {}).get('compare') or {}).get('Jahr') or ()) > 1 and str(c_[1] or '').isdigit() and (s_ := YS.cached(k_).get('sig')): _EY840.setdefault('recs:' + s_, set()).add(int(c_[1]))
     if contributions is None and (b := HC_PREFETCH.get(h.get('id'))) is not None: contributions = b.get('contributions') or []
     tr = None if contributions is None else any('translat' in str((c or {}).get('contribution') or '').lower() for c in contributions if isinstance(c, dict))
     ey_ = h.get('ey') or hid and _EY840.get(hid) or _EY840.get(sig_) or []
     if not hid and not ey_: return None
-    return {'ey': ey_, 'tr': tr, 'ln': is_light_novel(genres or [], titles=(title,)), 'en': (map_language(language) or 'English') == 'English'}
+    return {'ey': ey_, 'tr': tr, 'ln': is_light_novel(genres or [], titles=(title,)), 'en': (map_language(language) or 'English') == 'English',
+            'all': (_EY840.get('all' + hid) or set() if hid else set()) | (_EY840.get('all' + sig_) or set()), 'rec': _EY840.get('rec' + sig_) or set()}
 
 
 def origin_year851(key, title, cur=None):
