@@ -3189,3 +3189,7 @@ full run (test run first, apply selectively), done: merged into main 2026-11-09.
   (Space 1969; the only glued entry of that kind in the library) into umbrella (dropped) + Humorous.
   new_book_title_ok 2026-11-27: Audible's appended words without a number are the title (not marketing) when the folder names exactly
   them ('Space Team (Unabridged)' + folder '08 - The Time Titan of Tomorrow' -> 'Space Team: The Time Titan of Tomorrow').
+  F1030 (2026-12-23, user: 'I, Claudius' has no / a bad cover): calibre 0.7's placeholder (brown, teal, sand, blue books; the EPUB's own "cover") passed as 'portrait' for audiobooks and as
+  decent for e-books. `ebook_meta.calibre_old1030()` = 16 x 16 grey fingerprint of its middle (limit 14, nearest of 9,824 stock covers 46); `cover_verdict853` and `cover_bad750` both say
+  'calibre placeholder' (also for the later drawing and small ones), so the wide search runs; `again1030()` looks once ('cp' in the e-book state) at every e-book cover whose format search waits (up to 90 days), a placeholder is due at once; `portrait_from_square750` makes no artwork of a WRONG853 picture; audiobook covers judged 'portrait'
+  before ('cp' missing in audio_cover_state.json) are looked at once more. tests/test_f853_audiobook_cover.py

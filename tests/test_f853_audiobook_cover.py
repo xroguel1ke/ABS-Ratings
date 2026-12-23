@@ -342,3 +342,91 @@ def test_huge_picture_is_not_broken():
 def test_cover_file_abs_cannot_show_is_missing(world):
     W = world; W['add']('m', 'Stalingrad', b'<html>'); W['items'][0]['media']['coverPath'] = '/metadata/items/m/cover.xhtml'; d = W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 1))
     assert W['run']()['set'] == 1 and W['cov']['m'] == d
+
+
+def old_calibre(title=0):
+    """The placeholder of calibre 0.7, rebuilt from its fingerprint; title / version line drawn at other places."""
+    import base64
+    im = Image.new('RGB', (590, 750), 'white'); g = Image.frombytes('L', (16, 16), base64.b85decode(E.CALIBRE1030))
+    im.paste(g.resize((int(590 * .97) - int(590 * .03), int(750 * .85) - int(750 * .22)), 0).convert('RGB'), (int(590 * .03), int(750 * .22)))
+    ImageDraw.Draw(im).rectangle([100 + title, 20, 400 + title, 60], fill='black'); return im
+
+
+def test_f1030_old_calibre_placeholder():
+    for t in (0, 60):
+        d = jpg(old_calibre(t))
+        assert E.cover_verdict853(d) == E.cover_verdict896(d) == E.cover_bad750(d) == 'calibre placeholder' and E.portrait_from_square750(d) is None
+    assert E.cover_bad750(jpg(calibre())) == 'calibre placeholder'
+    for im in (art(590, 750), art(500, 500), art(590, 750, 3), old_calibre().transpose(0), old_calibre().resize((750, 750))):
+        assert not E.calibre_old1030(im.convert('RGB'))
+    assert E.cover_bad750(jpg(art(800, 1200))) == '' and E.portrait_from_square750(jpg(art(900, 900)))
+
+
+def test_f1030_judged_portrait_before_is_searched_again(world):
+    world['add']('a1', 'I, Claudius', jpg(old_calibre()), author='Robert Graves')
+    world['run']()  # nothing in the shops: remembered, asked again later
+    st = world['state'](); assert st['a1']['v'] == 'calibre placeholder' and st['a1']['n'] == 1
+    st['a1'].update(v='portrait', t=int(time.time())); st['a1'].pop('cp'); json.dump(st, open(world['tmp'] / E.STATE853, 'w'))  # as older versions judged it
+    good = world['shop']('ebook', 'I, Claudius', art(1000, 1500), author='Robert Graves')
+    world['run'](); assert world['posts'] == ['a1'] and E.cover_verdict853(world['cov']['a1']) == ''
+    world['run'](); assert not world['posts']
+
+
+def test_f1030_real_portraits_keep_their_wait(world, monkeypatch):
+    W = world; W['add']('p', 'Stalingrad', jpg(art(400, 600))); W['add']('q', 'Berlin', jpg(art(400, 600, 5))); W['run']()
+    old = W['state'](); assert old['p']['v'] == 'portrait' and old['p']['n'] == 1
+    for s in old.values(): s.pop('cp')
+    old['q']['m'] = 1; json.dump(old, open(W['tmp'] / E.STATE853, 'w')); monkeypatch.setattr(E, 'LOOK853', 1)
+    for _ in range(3): assert W['run']() == {} and not W['asked']           # looked at in portions, not searched again
+    new = W['state'](); assert all(new[k].get('cp') == 1 and (new[k]['t'], new[k]['n']) == (old[k]['t'], old[k]['n']) for k in 'pq') and new['q']['m'] == 1
+    monkeypatch.setattr(E, 'LOOK853', 80); looks = []; get = A.abs_session.get
+    monkeypatch.setattr(A.abs_session, 'get', lambda *a, **k: looks.append(1) or get(*a, **k), raising=False); W['run'](); assert not looks   # no endless look
+
+
+def test_f1030_hand_set_and_undone_stay(world):
+    W = world; now = time.time(); d = jpg(old_calibre()); W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 1))
+    for i in 'hu': W['add'](i, 'Stalingrad', d, added=now - 9 * 86400)
+    W['lm']['h'] = now - 86400
+    e = {'run': 'r0', 'ts': '2026-12-01T10:00:00+00:00', 'item': 'u', 'key': f'{LIB}_u', 'title': 'x', 'field': 'cover', 'old': None, 'new': 'y', 'source': 'audio_cover853', 'dry_run': False}
+    open(A.CHANGES_FILE, 'w').write(json.dumps(e) + '\n'); W['undone'] = {'r0|u|cover|2026-12-01T10:00:00+00:00'}
+    assert W['run']() == {'by hand': 1} and not W['posts'] and W['run']() == {} and not W['posts']
+
+
+def test_f1030_new_import_first_run(world, monkeypatch):
+    W = world; W['add']('n', 'Stalingrad', jpg(old_calibre())); good = W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 1))
+    monkeypatch.setattr(E, 'full', lambda i: next(x for x in W['items'] if x['id'] == i))
+    assert W['run'](only=(f'{LIB}_n',))['set'] == 1 and W['cov']['n'] == good
+
+
+@pytest.fixture
+def ebook(world, monkeypatch):
+    W = world; p = '/data/{}/Robert Graves/I, Claudius'
+    W['add']('e', 'I, Claudius', jpg(old_calibre()), author='Robert Graves', lib='ebooks', path=p.format('ebooks')); W['it'] = W['ebooks'][0]
+    W['it']['media']['metadata']['authors'] = [{'name': 'Robert Graves'}]
+    monkeypatch.setattr(E, 'full', lambda i: W['it']); monkeypatch.setattr(A, 'HC_CACHE', {}); monkeypatch.setattr(E, '_AUDIO_BY750', {}); monkeypatch.setattr(E, '_CVSTATE765', {})
+    W['found'] = []
+    monkeypatch.setattr(E, 'best_cover765', lambda em, h, bad=None, like=None: next(((d, 'Apple Books') for d in W['found'] if not bad(d)), (None, '')))
+    return W
+
+
+def test_f1030_ebook_first_run_and_the_twins_placeholder(ebook):
+    W = ebook; W['add']('a', 'I, Claudius', jpg(old_calibre()), author='Robert Graves', path='/data/audiobooks/Robert Graves/I, Claudius')
+    E._AUDIO_BY750[('__folder__', E.folder_key739(W['it']['path']))] = (LIB, W['items'][0]); W['found'] = [W['cov']['e']]   # the same drawing is no candidate
+    assert E.cover_step742(EB, W['it'], False, {}) is False and not W['posts']
+    t, n = E._CVSTATE765['e']['cv']; assert n == 1 and 0 < t + 7 * 86400 - time.time() <= 86400                # once more tomorrow
+    E._CVSTATE765.clear(); W['cov']['a'] = jpg(art(900, 900)); assert E.cover_step742(EB, W['it'], False, {}) is True and E.cover_bad750(W['cov']['e']) == ''   # the twin's real artwork
+
+
+def test_f1030_waiting_ebook_is_looked_at_once(ebook, monkeypatch):
+    W = ebook; W['add']('r', 'Real', jpg(art(600, 800)), lib='ebooks'); W['add']('l', 'Locked', jpg(old_calibre()), lib='ebooks', tags=['lock_cover']); now = int(time.time())
+    st = E._CVSTATE765; st.update({k: {'t': 1, 'cv': [now - 86400, 2]} for k in 'erl'}); rows = [(EB, i) for i in W['ebooks']]
+    assert E.cover_step742(EB, W['it'], False, {}) is False and not W['posts']                                 # it waits for its format
+    assert E.again1030(rows, st) == 2 and E.cover_due765(st['e']) and st['r'] == {'t': 1, 'cv': [now - 86400, 2], 'cp': 1} and 'cp' not in st['l']
+    assert E.cover_step742(EB, W['it'], False, {}) is False and st['e']['cv'][1] == 1 and not E.cover_due765(st['e']) and E.again1030(rows, st) == 0
+    st['e']['cv'] = [0, 1]; W['found'] = [jpg(art(1000, 1500))]
+    assert E.cover_step742(EB, W['it'], False, {}) is True and W['cov']['e'] == W['found'][0] and 'cv' not in st['e']
+    st['e']['cv'] = [0, 1]; assert E.cover_step742(EB, W['it'], False, {}) is False and 'cv' not in st['e']    # a good one meanwhile: no longer due
+
+
+def test_f1030_small_placeholder():
+    assert E.cover_bad750(jpg(old_calibre().resize((354, 450)))) == 'calibre placeholder' and E.cover_bad750(jpg(art(300, 450))) == 'tiny'
