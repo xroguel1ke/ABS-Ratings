@@ -1813,10 +1813,25 @@ def case_rename629(ser, preferred_names, series_map):
     return tgt
 
 
-def find_merges(records, decisions=None, preferred_names=None):
+def merge_target901(g, preferred, aliases, known, chosen=None):
+    """F901 ('The Bound and The Broken' of ONE new book renamed 7 volumes, 'A Mistress of the Art of Death Novel' the established series, trial 2026-12-22):
+    the name a merge group gets. The name YOU gave the series (chosen: web page, review list) comes first. Shop wording ('A ... Novel', clean_series818) and wrong capitals (series_small899) never win; then the target of an existing
+    alias, then a name the library held before (known: the names of the last series index), the most volumes, and only on a tie Audible's own spelling.
+    Without known (no index yet) Audible's exact name still counts more than the number of volumes."""
+    import ebook_meta as E
+    lang = {str(r.get('language') or '').strip().lower() for s in g for r, _ in s.entries} - {''}
+    shop = lambda n: E.clean_series818(n, [r.get('title') for s in g for r, _ in s.entries]) != E.RE_ORDER818.sub('', n).strip()
+    caps = lambda n: bool(lang) and lang <= {'english', 'en', 'eng'} and E.series_small899(n) != n
+    names = {s.name for s in g}; hits = [s for s in g if s.name in (preferred or ())]
+    aim = {v for k, v in (aliases or {}).items() if k in names and v in names and k != v}
+    aud = lambda s: len(hits) == 1 and s is hits[0]
+    rank = lambda s: (s.name not in (chosen or ()), shop(s.name), caps(s.name), s.name not in aim, bool(known) and s.name not in known, not known and not aud(s), -len(s.entries), not aud(s))
+    return min(g, key=rank)  # a tie: the order of the group (more volumes, then the alphabet)
+
+
+def find_merges(records, decisions=None, preferred_names=None, aliases=None, known=None, chosen=None):
     """Returns (merges, rejected). merges: list of dicts {lib, target, members:[Series], evidence}.
-    preferred_names: exact series titles used by Audible; if exactly one name of a merge group is one of them, it becomes the target
-    (instead of simply the largest group's name)."""
+    preferred_names: exact series titles used by Audible; aliases: series_aliases.json; known: {library: names of the last series index}, chosen: {library: names you gave} (merge_target901)."""
     merges, rejected = [], []
     by_lib = defaultdict(dict)
     for r in records:
@@ -1850,9 +1865,7 @@ def find_merges(records, decisions=None, preferred_names=None):
                 groups.append([ser])
         for g in groups:
             if len(g) > 1:
-                hits = [s for s in g if s.name in (preferred_names or ())]
-                if len(hits) == 1 and hits[0] is not g[0]:  # Audible's own name wins
-                    _make_target(g, hits[0])
+                if (t901_ := merge_target901(g, preferred_names, (aliases or {}).get(lib), (known or {}).get(lib), (chosen or {}).get(lib))) is not g[0]: _make_target(g, t901_)  # F901
                 # the name YOU chose in the review list ('merge as ...') wins over everything
                 wanted = {d.get('target') for k, d in (decisions or {}).items() if d.get('action') == 'merge' and d.get('target') and k.startswith(f'series|{lib}|')}
                 mine = [s for s in g if s.name in wanted]
@@ -6980,7 +6993,9 @@ def run(ctx):
     ctx['decisions'] = _load(ctx.get('decisions_file'))
     dec_start_ = json.loads(json.dumps(ctx['decisions']))  # F112: what the file held when the task started
     ctx['merge_history'] = _load(ctx.get('merges_file'))
-    merges, rejected = find_merges(records, ctx['decisions'], ctx.get('audible_series_names'))
+    ix901_ = _load(ctx.get('index_file'))  # F901: the names the library held before this run
+    known901_ = {l_: {n for e_ in v_.values() if isinstance(e_, dict) for n in [e_.get('name')] + list(e_.get('names') or []) if n} for l_, v_ in ix901_.items() if isinstance(v_, dict)}
+    merges, rejected = find_merges(records, ctx['decisions'], ctx.get('audible_series_names'), ctx.get('aliases'), known901_, ctx.get('user_series'))
     changed = authors_changed = 0
     if ctx['merge']:
         logging.info(f"   Series merges found: {len(merges)}")

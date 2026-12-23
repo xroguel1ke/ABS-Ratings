@@ -112,9 +112,9 @@ def test_interleaved_but_other_author_or_edition_never_merges():
 
 
 def test_swapped_target_keeps_a_relation():  # crash 2026-11-07: 'Series' object has no attribute 'relation'
-    r = [rec(i, f'w{i}', 'Cobble', 'Benjamin Ashwood', str(i)) for i in range(2, 7)] + [rec(1, 'w1', 'Cobble', 'Benjamin Ashwood Series', '1')]
-    merges, _ = S.find_merges(r, {}, {'Benjamin Ashwood Series'})
-    assert merges and merges[0]['target'].name == 'Benjamin Ashwood Series'
+    r = [rec(i, f'w{i}', 'Cobble', 'Benjamin Ashwoods', str(i)) for i in range(2, 7)] + [rec(1, 'w1', 'Cobble', 'Benjamin Ashwood', '1')]
+    merges, _ = S.find_merges(r, {}, {'Benjamin Ashwood'})
+    assert merges and merges[0]['target'].name == 'Benjamin Ashwood'
     assert all(getattr(s, 'relation', None) for s in merges[0]['members']), [vars(s) for s in merges[0]['members']]
 
 

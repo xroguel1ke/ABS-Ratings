@@ -2769,6 +2769,13 @@ def sibling_casts629(lib_id, key, series):
     return ok >= 1
 
 
+def keeps_range905(seq, rng):
+    """F905 ('Nova Terra: Titan and Greymane' #1-2, trial 2026-12-23): the book already carries exactly the range Audible lists ('1-2', '1 – 2'). The title has no
+    pack word, so the main run read Audible's '1-2' as #1 and wrote it over the range, the e-book task wrote the range again - in every run."""
+    m = re.fullmatch(r'\s*(\d+(?:\.\d+)?)\s*[-\u2013&]\s*(\d+(?:\.\d+)?)\s*', str(seq or ''))
+    return bool(m) and [strip_lead0(x) for x in m.groups()] == [strip_lead0(x) for x in rng.groups()]
+
+
 def range_clash629(lib_id, name, seq, title, aud):
     """F629 (pre-embed check 2026-12-08, 'Working for Bigfoot' 'The Dresden Files #1-3', Audible: the series without a number): a range
     number ('1-3') on a book that is no box set / omnibus / pack (ABS title, Audible's title and subtitle) while OTHER library books of
@@ -3680,6 +3687,14 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             old692_ = [{'name': x.get('name'), 'sequence': x.get('sequence')} for x in (old_meta or {}).get('series') or [] if isinstance(x, dict)]
             if [(x.get('name'), str(x.get('sequence') or '')) for x in ser692_] == [(x['name'], str(x['sequence'] or '')) for x in old692_]:
                 updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'series'}
+                if not updates and tags is None: return True
+        if source in SERIES_CASE_SOURCES901:
+            for x in updates['series']: LIB_SERIES_CASE.get(str(key).split('_', 1)[0], {})[str(x.get('name') or '').strip().lower()] = {str(x.get('name') or '').strip()}
+        elif not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
+            s901_ = held_series901(str(key).split('_', 1)[0], updates['series'], updates.get('language') or (old_meta or {}).get('language'))
+            if s901_ != updates['series']:
+                updates = dict(updates, series=s901_); n901_ = lambda v_: [(x.get('name'), str(x.get('sequence') or '')) for x in v_ or [] if isinstance(x, dict)]
+                if n901_(s901_) == n901_((old_meta or {}).get('series')): updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'series'}  # only the capitals differed
                 if not updates and tags is None: return True
     if not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
         # F842 (2026-12-22: 'Queen's Hope' written in every run, 69 e-books again and again): ABS keeps its own order of a book's series - the same
@@ -11788,15 +11803,33 @@ def run_libraries(history, failed, recheck):
 
 LIB_SERIES_NAMES = {}  # lib -> {lower-case series names} (ABS series list): splits an unnumbered name off the listing's seriesName
 
+LIB_SERIES_CASE = {}  # F901: lib -> {lower-case name: {its spellings}}
+SERIES_CASE_SOURCES901 = ('series_merge', 'series_spelling788', 'franchise692')  # these change the capitals of a series on purpose
+
+def held_series901(lib, series, lang):
+    """F901: a series list [{name, sequence}] in the spelling the library already has - ABS finds series without regard to capitals and drops such a change
+    silently ('The Bound and The Broken' was journaled 40 times to and fro on 2026-12-22). A new English name gets small words (series_small899)."""
+    held, out = LIB_SERIES_CASE.get(lib), []
+    if held is None: return series
+    for x in series:
+        n = str((x.get('name') if isinstance(x, dict) else '') or ''); s_ = held.get(n.strip().lower())
+        t = (next(iter(s_)) if len(s_) == 1 else n) if s_ else __import__('ebook_meta').series_small899(n) if map_language(lang or '') == 'English' else n
+        out.append(dict(x, name=t) if t != n else x)
+    return out
+
 def load_series_names(lib_id):
     try:
         r = abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}/series", params={'limit': 5000, 'minified': 1}, timeout=60)
         LIB_SERIES_NAMES[lib_id] = {(x.get('name') or '').strip().lower() for x in r.json().get('results') or [] if x.get('name')}
+        LIB_SERIES_CASE[lib_id] = c901_ = {}
+        for x in r.json().get('results') or []: c901_.setdefault((x.get('name') or '').strip().lower(), set()).add((x.get('name') or '').strip())
     except Exception as e: logging.debug(f"series names of {lib_id} not loaded: {e}")
     try:  # F894 ('Sanderson Curiosities, The Cosmere' stayed one name): with 'hide series with one book' ABS leaves those out of the list above (142 names) - the filter data has all
         r = abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}", params={'include': 'filterdata'}, timeout=60)
         more_ = {(x.get('name') or '').strip().lower() for x in ((r.json() or {}).get('filterdata') or {}).get('series') or [] if isinstance(x, dict) and x.get('name')}
         if more_: LIB_SERIES_NAMES[lib_id] = LIB_SERIES_NAMES.get(lib_id, set()) | more_
+        for x in ((r.json() or {}).get('filterdata') or {}).get('series') or [] if more_ else []:
+            if isinstance(x, dict) and x.get('name'): LIB_SERIES_CASE.setdefault(lib_id, {}).setdefault(x['name'].strip().lower(), set()).add(x['name'].strip())
     except Exception as e: logging.debug(f"series names of {lib_id} not completed: {e}")
 
 def split_series_name(s, known=None):
@@ -13477,6 +13510,22 @@ def journal_last(key, field):
                     _JOURNAL_LAST[(e.get('key'), e['field'])] = e
             except OSError: pass
         return _JOURNAL_LAST.get((key, field))
+
+def user_series901(key):
+    """F901 review: the series names YOU gave a book last (web page, review list, by hand) - the names of your entry that were not there before; none when the tool
+    wrote the field after you."""
+    e = journal_last(key, 'series'); src = str((e or {}).get('source') or ''); src = src[8:] if src.startswith('applied:') else src
+    if not src.startswith(('manual', 'review', 'series_page', 'book_page')): return set()
+    n_ = lambda v: {str(x.get('name') or '').strip() for x in v or [] if isinstance(x, dict)} - {''}
+    return n_(e.get('new')) - n_(e.get('old'))
+
+def user_series_names901():
+    """-> {library: names you gave} for the merge search (merge_target901)."""
+    journal_last('', 'series'); out = {}
+    with IO_LOCK: keys_ = [k[0] for k in _JOURNAL_LAST if isinstance(k, tuple) and k[1] == 'series' and k[0]]
+    for k in keys_:
+        if s_ := user_series901(k): out.setdefault(str(k).split('_', 1)[0], set()).update(s_)
+    return out
 
 def reapply_reverted(item, iid, key, title, meta, tags):
     """A field we set (group confirmation, your review decision, a cleaned title) shows exactly its value from BEFORE our change again
@@ -16183,6 +16232,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 existing = next((x for x in new_list if same(x['name'], canon)), None)
                                 if existing:
                                     if why: logging.info(f"        🔗 Series '{s_name}' -> '{canon}' ({'alias list' if why == 'alias' else 'existing ABS series'})")
+                                    if rng_ and keeps_range905(existing.get('sequence'), rng_): s_seq = existing['sequence']  # F905: Audible's own range is on the book - its first number ('1 - ...' folder) is no correction
                                     if lib_ok_ and ver and not rng_ and range_clash629(lib_id, existing['name'], existing.get('sequence'), abs_updates.get('title') or title, aud_data):
                                         # F629 (pre-embed check 2026-12-08): 'Working for Bigfoot' 'The Dresden Files #1-3' - no omnibus, the library's
                                         # Storm Front holds #1: the range goes, Audible's number of the same recording (none there) instead
@@ -18724,7 +18774,7 @@ def main():
                 'session': abs_session, 'abs_url': ABS_URL, 'library_ids': LIBRARY_IDS, 'dry_run': DRY_RUN,
                 'abs_update': lib_update, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': LIBRARY_REPORT,
                 'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
-                'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': SERIES_INDEX_FILE,
+                'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': SERIES_INDEX_FILE,
                 'decisions_file': os.path.join(SCRIPT_DIR, 'merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'merges.json'),
                 'review_file': os.path.join(SCRIPT_DIR, 'merge_review.json'), 'shared_desc_file': SHARED_DESC_FILE, 'summary_index': SUMMARY_INDEX,
                 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
@@ -18763,7 +18813,7 @@ def main():
                     'session': abs_session, 'abs_url': ABS_URL, 'library_ids': EBOOK_LIBRARY_IDS, 'dry_run': DRY_RUN,
                     'abs_update': lib_update, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': False,
                     'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
-                    'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': os.path.join(SCRIPT_DIR, 'ebook_series_index.json'),
+                    'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': os.path.join(SCRIPT_DIR, 'ebook_series_index.json'),
                     'decisions_file': os.path.join(SCRIPT_DIR, 'ebook_merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'ebook_merges.json'),
                     'review_file': os.path.join(SCRIPT_DIR, 'ebook_merge_review.json'), 'shared_desc_file': os.path.join(SCRIPT_DIR, 'ebook_shared_descriptions.json'),
                     'summary_index': {}, 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},

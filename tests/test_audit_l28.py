@@ -1093,7 +1093,7 @@ def test_library_task_keeps_a_decision_made_while_it_ran(monkeypatch, tmp_path):
     import json, abs_series as S
     f = tmp_path / 'merge_decisions.json'
     f.write_text(json.dumps({'series|L|a|b': {'action': 'confirmed'}, 'series|L|c|d': {'action': 'confirmed'}}))
-    def fake_find_merges(records, decisions, names):
+    def fake_find_merges(records, decisions, names, *_):
         decisions.pop('series|L|a|b')                      # the task itself reopens one entry
         cur = json.loads(f.read_text()); cur['series|L|x|y'] = {'action': 'keep'}; f.write_text(json.dumps(cur))  # you decide meanwhile
         return [], []
