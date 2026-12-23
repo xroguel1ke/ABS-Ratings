@@ -7,9 +7,11 @@ F1001 judge(): evidence for this book (title, ISBN, distinctive words of the tit
 F1002 another volume of the same series: its names occur, so the title page decides, compared with the titles of the other volumes in the library.
 F1003 omnibus with a part missing, F1004 file that cannot be read: review list only.
 F1005 state ebook_content.json: each file is read once and again only when its size or time changed. F1006 when: new files in their first run, the stock at night.
+F1107 the years of the imprint are read in the same pass (year_imprint.py) and kept as 'yr'; a book checked before that is read once more, after the unread ones, in the nightly budget.
 Nothing is deleted or changed here: 'wrong' becomes an order of the kind 'ebook_wrong_file' and an entry of the review list, both gone with the next file."""
 import base64, difflib, hashlib, io, json, os, re, time, html, logging, posixpath, unicodedata, urllib.parse, zipfile, zlib
 from collections import Counter
+import year_imprint as YI
 
 FILE = 'ebook_content.json'
 VERSION = 2            # of the judgement: books that were not 'right' are read again under a new one
@@ -92,6 +94,17 @@ def lines_of(raw):
     return [x for x in (re.sub(r'\s+', ' ', x).strip() for x in raw.split('\n')) if x]
 
 
+def _imprint(d, i, n, L):
+    """F1107: hands a page to the year reader -> the seconds it took. A fault or 3 s in all end only the reading of the years, never the check of the text."""
+    t = time.time()
+    if d.get('imp_off'): return 0
+    try: YI.collect(d['imp'], i, n, L)
+    except Exception as x: d['imp'], d['imp_off'] = [], True; logging.debug(f"   📕 imprint not read ({type(x).__name__}: {x})")
+    t = time.time() - t; d['imp_t'] = d.get('imp_t', 0) + t
+    if d['imp_t'] > 3: d['imp_off'] = True
+    return t
+
+
 def read(f):
     """F1000: file (path or file object) -> what the text says, or Unreadable(reason)."""
     t0 = time.time()
@@ -110,7 +123,7 @@ def read(f):
         man = {a.get('id'): posixpath.normpath(posixpath.join(posixpath.dirname(on), urllib.parse.unquote(a.get('href') or ''))) for a in map(at, re.findall(r'<(?:\w{1,20}:)?item\b[^<>]{0,5000}>', opf))}
         pages = [n for n in (man.get(at(t).get('idref')) for t in re.findall(r'<(?:\w{1,20}:)?itemref\b[^<>]{0,5000}>', opf)) if n in info] or [n for n in info if re.search(r'(?i)\.x?html?$', n)]
         if not pages: raise Unreadable('no text pages in the file')
-        d = dict(titles=Counter(), start=[], heads=[], isbn=set(), firsts=set(), words=Counter(), caps=Counter(), n=0, docs=len(pages), pics=sum(bool(re.search(r'(?i)\.(?:jpe?g|png|gif|webp)$', n)) for n in info), key='', cut=False)
+        d = dict(titles=Counter(), start=[], heads=[], isbn=set(), firsts=set(), words=Counter(), caps=Counter(), n=0, docs=len(pages), pics=sum(bool(re.search(r'(?i)\.(?:jpe?g|png|gif|webp)$', n)) for n in info), key='', cut=False, imp=[])
         got, bad, keys, front = 0, 0, [], 0
         for i, n in enumerate(dict.fromkeys(pages)):
             if i >= MAX_DOCS or got > MAX_TEXT or time.time() - t0 > MAX_SEC: d['cut'] = True; break
@@ -119,7 +132,7 @@ def read(f):
             got += len(raw)
             if '\x00' in raw[:200] or raw[:400].count('\ufffd') > 40: bad += 1; continue   # encrypted: no text
             if m := re.search(r'(?is)<title\b[^<>]*>(.{0,600}?)</title', raw[:20000]): d['titles'][re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub('', m[1]))).strip()[:200]] += 1
-            L = lines_of(raw)
+            L = lines_of(raw); t0 += _imprint(d, i, len(pages), L)   # F1107: its time is not the text's
             d['heads'] += [x[:200] for h in re.findall(r'(?is)<h[1-4]\b[^<>]*>(.{0,600}?)</h[1-4]', raw)[:40] if (x := re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub(' ', h))).strip())]
             text = ' '.join(L); d['firsts'] |= {key(' '.join(L[a:a + n])[:300]) for a in range(4) for n in (1, 2, 3)} - {''}
             if front < 30000 and i < 40:  # the first pages; a list 'Also by ...' names other books
@@ -569,6 +582,7 @@ class Check:
         l_, it = self.items[k]; b = self.book(k); r = judge(d, b, self.library()); e = self.books[k]
         for x in ('why', 'miss', 'dg', 'bad', 'f'): e.pop(x, None)
         e.update(v=r['v'], m=meta_sig(b))
+        if 'imp' in d: self.imprint(e, d, b)
         if r['v'] != 'right': e['why'] = r['why'][:300]
         if r['v'] != 'wrong' and omnibus(b) and (d.get('firsts')) and (x := missing_parts(d, b, self.library())): e['miss'] = x[:12]
         if r['v'] == 'wrong' or r['v'] == 'unclear' and self.recent(it, 14 * 24): e['dg'] = pack(d)
@@ -580,12 +594,22 @@ class Check:
         return r
 
     @staticmethod
+    def imprint(e, d, b):
+        """F1107: the years of the imprint beside the verdict ('yv' = read with this version, 'yr' only when there are any)."""
+        for x in ('yr', 'yf', 'yw'): e.pop(x, None)
+        e['yv'] = YI.VERSION
+        try: yr = YI.years(d['imp'], b['au'])
+        except Exception as x: yr = {}; logging.warning(f"   📕 '{b['t']}': imprint not understood ({type(x).__name__}: {x})")
+        if yr: e['yr'] = yr
+
+    @staticmethod
     def recent(it, hours=NEW_H): return max(it.get('addedAt') or 0, it.get('mtimeMs') or 0) > (time.time() - hours * 3600) * 1000
 
     def look(self, k):
         """Reads one file. A file ABS did not deliver is asked again after a day, three times."""
         l_, it = self.items[k]; old = self.books.get(k) or {}; p = self.file(it)
-        if p and old.get('p') == p and 'v' in old and old.get('ver') == VERSION: old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
+        if p and old.get('p') == p and 'v' in old and old.get('ver') == VERSION and (old.get('yv') == YI.VERSION or self.due(k) != 'years'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
+        if self.due(k) == 'years': return self.look_years(k, it, old, p)
         e = self.books[k] = {'s': self.sig(it), 'p': p, 'ver': VERSION}; self.changed = True; self.count['read'] += 1
         try:
             f = fetch(self.A, it['id'], (p or [it.get('size') or 0])[0])
@@ -594,13 +618,20 @@ class Check:
         except Exception as x: e.update(f=(old.get('f') or 0) + 1, w=int(time.time())); logging.info(f"   📕 '{self.book(k)['t']}': file not read ({type(x).__name__}: {x})"); return
         self.verdict(k, d)
 
+    def look_years(self, k, it, e, p):
+        """F1107: a file whose text is judged already, read once more for its imprint. Whatever happens (not delivered, cut off on the way, a fault), the verdict stays; three tries."""
+        self.changed = True; self.count['read'] += 1
+        try: d = read(fetch(self.A, it['id'], (p or [it.get('size') or 0])[0])); self.imprint(e, d, self.book(k))
+        except Exception as x: e.update(yf=e.get('yf', 0) + 1, yw=int(time.time())); logging.info(f"   📕 '{((it.get('media') or {}).get('metadata') or {}).get('title')}': imprint not read ({type(x).__name__}: {x})")
+
     def due(self, k):
-        """'new' (never read), 'changed', 'again' (ABS did not deliver it), '' ."""
+        """'new' (never read), 'changed', 'again' (ABS did not deliver it), 'years' (read before F1107: the night's work, last), '' ."""
         e = self.books.get(k)
         if e is None: return 'new'
         if e.get('s') != self.sig(self.items[k][1]): return 'changed'
         if 'v' not in e: return 'again' if e.get('f', 0) < 3 and time.time() - e.get('w', 0) > 86400 else ''
-        return 'again' if e.get('ver') != VERSION and e['v'] not in ('right', 'unreadable') else ''
+        if e.get('ver') != VERSION and e['v'] not in ('right', 'unreadable'): return 'again'
+        return 'years' if e['v'] in ('right', 'unclear') and e.get('yv') != YI.VERSION and e.get('yf', 0) < 3 and time.time() - e.get('yw', 0) > 86400 else ''   # F1107: only its imprint was never read
 
     def loop(self, keys, limit, until):
         n = 0
@@ -617,7 +648,7 @@ class Check:
         if MODE not in ('auto', 'all', 'new'): return
         for k in [k for k in self.books if k not in self.items]:
             if k.split('_', 1)[0] in self.A.EBOOK_LIBRARY_IDS: del self.books[k]; self.changed = True
-        keys = [k for k, (_, it) in self.items.items() if self.due(k) and (self.recent(it) or (self.books.get(k) or {}).get('v') in ('wrong', 'unreadable'))]
+        keys = [k for k, (_, it) in self.items.items() if self.due(k) not in ('', 'years') and (self.recent(it) or (self.books.get(k) or {}).get('v') in ('wrong', 'unreadable'))]
         swapped = {k for k in keys if (self.books.get(k) or {}).get('v') in ('right', 'unclear') and self.due(k) == 'changed'}   # a new VERSION touched no file
         if len(swapped) > 10: keys = [k for k in keys if k not in swapped]   # not swapped but written to, all of them (metadata put into the files): the night's work
         if len(keys) > 2: logging.info(f"   📕 Reading the text of {min(len(keys), NEW_MAX)} of {len(keys)} new or changed e-book files, each file once (up to {NEW_SEC} s)")  # F1048
@@ -659,7 +690,7 @@ class Check:
         """F1006: the books that were there before - only in a run over the whole library, 02:00-05:00 (or EBOOK_TEXT_CHECK=all), PER_NIGHT files a night, at most 30 minutes of a run."""
         if self.dry or getattr(self.A, 'ONLY_ITEMS', None) or not (MODE == 'all' or MODE == 'auto' and night()): return
         day = time.strftime('%Y-%m-%d'); t = self.st.get('night') or {}; done = t.get('n', 0) if t.get('d') == day else 0; t0 = time.time()
-        keys = sorted((k for k in self.items if self.due(k)), key=lambda k: str(self.items[k][1].get('path')))   # folder by folder
+        keys = sorted((k for k in self.items if self.due(k)), key=lambda k: (self.due(k) == 'years', str(self.items[k][1].get('path'))))   # folder by folder, the ones with only the imprint open at last
         n = 0
         while n < len(keys) and done + n < PER_NIGHT and time.time() - t0 < 1800 and (MODE == 'all' or night()): n += self.loop(keys[n:n + 20], PER_NIGHT - done - n, t0 + 1800) or len(keys)
         if keys:

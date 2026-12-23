@@ -1,0 +1,181 @@
+"""F1107 (user 2026-12-23): the year from the imprint. publishedYear = the first publication of the book; the sources differ by a year in dozens of cases, the page with the
+copyright often settles it ('Blood Song' "Copyright © 2011 by Anthony Ryan", the audiobook had Wikidata's 2012; 'Der nasse Fisch' "1. Auflage 2008 © 2008, 2007").
+
+collect() / years(): the years of the imprint and what each one is, taken in the one pass ebook_content.py makes over a file anyway. Kept there per book: 'yr' = {kind: [years]}
+  c text copyright of the author · p text copyright of somebody else (a publisher, a pen name) · o copyright of the original (translations) · f 'first / originally published',
+  'Originalausgabe' · r first published in ONE country, a publisher's first edition or printing · e other edition · b e-book · t translation · s cover, pictures, foreword ... ·
+  n renewed / revised · x = 1: several works with a copyright of their own (anthology).
+answer(): what the page says about the first publication: (year, grade) or None. settle(): whether that may decide - never a year no source names, never against agreeing sources.
+No request, no file: ebook_meta.imprint_plan1107 brings the stored answers, the state year_imprint1107.json holds what was decided (abs_ratings.imprint_year1107 = the gate for all other steps)."""
+import re, time
+from collections import Counter
+
+VERSION = 1   # of the reading: under a new one every book is read once more, within the nightly budget
+FILE = 'year_imprint1107.json'
+SOURCE = 'year_imprint1107'
+KINDS = 'cpofrebtsn'
+FRONT, BACK, SLICE, KEEP = 40, 12, 200, 16   # pages from the beginning / the end, lines of a long page (from both ends), pages kept
+OLD = 20                                     # the page is that much younger than the book: a reprint of a classic
+
+_Y = r'(?<![\d.,-])(1[4-9]\d\d|20\d\d)(?![\d]|[.,]\d)'
+RE_YEAR = re.compile(_Y)
+RE_CHAIN = re.compile(_Y + r'(?:\s*(?:,|&|and|und|/|-|–)\s*(?:and\s+|und\s+)?' + _Y + r')*')
+_NOLAW = r'(?!\W*(?:acts?|laws?|conventions?|designs?|office|page|holders?|owners?|infring\w*|notices?|materials?|protect\w*|permission\w*|clearance|reserved|under|is|and other)\b)'
+# the statements of an imprint, in the order they are looked for at one place
+RE_EVENT = re.compile(
+    r'(?P<c>\bcopyright(?:ed)?\b' + _NOLAW + r'\W{0,3}(?:\(c\)|©)?|©\s*(?:copyright\b)?|\(c\)(?=\W*(?:\d{4}|[A-ZÄÖÜ]|by\b|der\b|des\b)))'
+    r'|(?P<f>\b(?:first|originally|initially|previously)\s+(?:self-?\s?)?(?:published|released|printed|issued|publication)\b|\boriginal\s+publication\b|\berst(?:mals|malig)\s+(?:erschienen|veröffentlicht|publiziert)\b|\berschien\s+erstmals\b'
+    r'|\b(?:erstveröffentlichung|erstausgabe|originalausgabe\s+(?:erschien\w*|veröffentlicht)))'
+    r'|(?P<r>\bfirst\s+(?:edition|printing|impression)\b|(?<!\d)(?:1\.|erste)\s*auflage\b)'
+    r'|(?P<e>\bpublished\b|\breissued?\b|\breprint(?:ed)?\b|\bedition\b|\bprinting\b|\bauflage\b|\b\w*ausgabe\b)', re.I)
+RE_SIGN = re.compile(r'(?i)©|\(c\)|copyright|first published|originally published|auflage|ausgabe|erstveröffentlich|erstmals|edition|printing')
+RE_MARKS = [re.compile(x, re.I) for x in (r'(?:©|\(c\)|copyright)[^\n]{0,90}?(?:1[4-9]|20)\d\d', r'\bisbn', r'all rights reserved|alle rechte|rights reserved', r'first published|originally published|erstveröffentlich|originalausgabe|\b1\. auflage|first (?:edition|printing)',
+                                           r'library of congress|cataloging|catalogue record|deutsche nationalbibliothek|bibliogra[fp]', r'\bpublish(?:ed|er|ing)\b|verlag|work of fiction|imprint of')]
+RE_EXCERPT = re.compile(r'(?i)\b(?:excerpt|preview|sneak peek|leseprobe|read on for|coming soon|reprinted (?:by|with) permission)\b')
+RE_SIDE = re.compile(r'(?i)\b(?:cover\w*|jacket|umschlag\w*|einband\w*|art(?:work)?|illustrat\w*|drawings?|pictures?|photo\w*|foto\w*|maps?|karten?|border|logo|design\w*|introduc\w*|foreword|afterword|preface|vorwort|nachwort|notes?|essay|commentary|excerpts?|'
+                     r'leseprobe|extract|interview|lyrics|poems?|chapter|reading group|guide|characters?|additional|bonus)\b')
+RE_TEXT = re.compile(r'(?i)\b(?:text|story|novel|work|book|words)\b')
+RE_TRANS = re.compile(r'(?i)\b(?:translat\w*|übersetz\w*|deutsch\w*|german|english|englisch\w*)\b')
+RE_EBOOK = re.compile(r'(?i)\b(?:e-?\s?books?\b|e-?book-?\w*|electronic|digital\w*|epub|kindle|elektronisch\w*)')
+RE_FORMAT = re.compile(r'(?i)\b(?:this|diese\w*|paperback|hardback|hardcover|mass[ -]market|trade|taschenbuch\w*|sonderausgabe|anniversary|reissue\w*|reprint\w*|revised|new|neu\w*|limited|special)\b')
+RE_ORIG = re.compile(r'(?i)\boriginal(?!\s+(?:cover|concept|art|illustr|map))\w*\b')
+RE_NEW = re.compile(r'(?i)\b(?:renew\w*|revis\w*|erneuert\w*|überarbeit\w*|updated|expanded|erweitert\w*|restored)\b')
+RE_REGION = re.compile(r'\b(?:Great Britain|Britain|UK|U\.K\.|United Kingdom|England|Ireland|USA?|U\.S\.(?:A\.)?|United States|America|American|North America|Canada|Australia|New Zealand|India|British|Deutschland|Germany)\b')
+RE_STORY = re.compile(r'(?i)\b(?:stor(?:y|ies)|magazine|serial\w*|periodical|analog|anthology)\b')
+RE_ORIG_LINE = re.compile(r'(?i)^\W*original(?:ausgabe|veröffentlichung)\b(?!.*\berschien)')
+RE_CUT = re.compile(r'(?<=[^\W\d_]{2})[.;!]["”»)]?\s+(?=[A-ZÄÖÜ©“"„»(\d])|(?<=\d{4})[.;]\s+(?=[A-ZÄÖÜ©“"„»(])|\s*[|•·]\s*')
+
+
+def _fold(t):
+    import unicodedata
+    return ''.join(c for c in unicodedata.normalize('NFKD', str(t or '').replace('ß', 'ss')) if not unicodedata.combining(c)).lower()
+
+
+def collect(out, i, n, lines):
+    """One page of the file (number i of n, its lines): kept when it can be the imprint. A long page (the whole book in one) counts at both ends."""
+    if FRONT <= i < n - BACK or len(out) >= 3 * KEEP: return
+    parts = [lines] if len(lines) <= 2 * SLICE else [lines[:SLICE], lines[-SLICE:]]
+    for j, L in enumerate(parts):
+        L = [x[:700] for x in L]; t = '\n'.join(L)
+        if not RE_SIGN.search(t) or not RE_YEAR.search(t): continue
+        if score := sum(bool(m.search(t)) for m in RE_MARKS) - 2 * any(RE_EXCERPT.search(x) for x in L[:4]): out.append((score, i if not j else n, L))
+
+
+def _statements(L):
+    """[(text, the line before when it only names a role: 'Translation' / '© 2010 ...')] - long lines cut at sentences, a statement without its year joined with the next line."""
+    out, k = [], 0
+    while k < len(L):
+        x = L[k]; before = L[k - 1] if k and len(L[k - 1]) < 60 and not RE_YEAR.search(L[k - 1]) and re.search(r'(?i)\b(?:translation|übersetzung|illustrations?|cover(?: art)?|introduction|foreword|afterword|umschlag\w*|e-?book)\W*$', L[k - 1]) else ''
+        parts = [p for p in RE_CUT.split(x) if p and p.strip()]
+        for q in range(len(parts) - 1, 0, -1):   # "© Tom Weber. Krefeld, 2023"
+            a = parts[q - 1]
+            if len(a) < 80 and len(parts[q]) < 80 and re.search(r"©|\(c\)", a) and not RE_YEAR.search(a) and RE_YEAR.search(parts[q]) and not RE_EVENT.search(parts[q]): parts[q - 1:q + 1] = [f"{a} {parts[q]}"]
+        if parts and RE_EVENT.search(parts[-1]) and not RE_YEAR.search(parts[-1]) and len(parts[-1]) < 160 and x[-1:] not in '.!':
+            for y in L[k + 1:k + 3]:   # 'Copyright ©' / '2008 by ...', 'Die Originalausgabe erschien unter dem Titel' / '»X«' / '2010 bei Y'
+                if RE_EVENT.search(y) or len(y) > 160: break
+                parts[-1] += ' ' + y
+                if RE_YEAR.search(y): break
+        out += [(p, before if not q else '') for q, p in enumerate(parts)]; k += 1
+    return out
+
+
+def years(pages, authors=()):
+    """The years of the imprint among the collected pages -> {kind: [years]} ({} = there is none)."""
+    if not pages: return {}
+    # the page with the most marks of an imprint: at the beginning with two of them, else at the end; the copyright of an excerpt stands alone
+    best = max((p for p in pages if p[1] < FRONT and p[0] >= 2), key=lambda p: (p[0], -p[1]), default=None) or max(pages, key=lambda p: (p[0], -p[1]))
+    if best[0] < 1: return {}
+    if best[0] < 4 and (b := max(pages, key=lambda p: (p[0], -p[1])))[0] >= best[0] + 2: best = b
+    L, top = best[2], time.gmtime().tm_year + 1; got, own, holders, orig = {k: set() for k in KINDS}, 0, set(), any(RE_ORIG_LINE.match(x) and not re.search(r'(?i)deutsch', x) for x in best[2])
+    names = {w for a in authors or () for w in re.findall(r"[^\W\d_]{3,}", _fold(a))}
+    for t, before in _statements(L):
+        ev, at = [], 0; side = RE_SIDE.search(t[:40]) and not RE_TEXT.search(t[:40])
+        for m in RE_EVENT.finditer(t):   # "Copyright © der Originalausgabe 2016": one statement
+            if not (ev and m.lastgroup == "e" and ev[-1].lastgroup == "c" and re.search(r"(?i)ausgabe|edition", m[0]) and not RE_YEAR.search(t[ev[-1].end():m.start()])): ev.append(m)
+        for q, m in enumerate(ev):
+            end = ev[q + 1].start() if q + 1 < len(ev) else len(t); seg = t[m.end():end]; pre = (before + ' ' + t[at:m.start()])[-60:]; y = RE_CHAIN.search(seg)
+            if not y or y.start() > 110: at = at if not y else end; continue
+            Y = [int(v) for v in RE_YEAR.findall(y[0]) if 1450 <= int(v) <= top]; mid, tail = seg[:y.start()], seg[y.end():]; at = m.end() + y.end(); kind = m.lastgroup
+            if not Y: continue
+            last = q + 1 == len(ev); role = f"{pre} {mid}"; quoted = re.search(r'[”"“»«]\W*$', pre) and len(pre.strip()) > 3
+            if kind == 'c':
+                if last and re.search(r'(?i)\b(?:cover|illustrat\w*|design\w*|artwork|translation|photo\w*|maps?)(?:\s\w+)?\W*$', tail): role += ' ' + tail[-30:]
+                if quoted: own += 1; got['s'] |= set(Y); continue   # '“The Polish Boy” copyright © 2002': one story of several
+                if RE_NEW.search(role[-40:]): got['n'] |= set(Y); continue
+                if RE_ORIG.search(role): k = 'o'
+                elif RE_SIDE.search(role) and not RE_TEXT.search(role): k = 's'
+                elif RE_TRANS.search(role) or re.match(r'(?i)\W*(?:der|für die|for the)\s+(?:deutsch|german|english)', tail): k = 't'
+                elif RE_EBOOK.search(role): k = 'b'
+                else:
+                    k = 'c' if names & set(re.findall(r"[^\W\d_]{3,}", _fold(mid + tail + (' ' + L[L.index(t) + 1] if len(tail.strip()) < 4 and t in L[:-1] else '')))) else 'p'
+                    holders.add(re.sub(r'\W+', ' ', _fold(mid + tail)).strip()[:40])
+                got[k] |= set(Y)
+                for z in RE_CHAIN.finditer(tail):   # '© 1953, renewed 1981 by ...'
+                    if RE_NEW.search(tail[:z.start()]): got['n'] |= {int(v) for v in RE_YEAR.findall(z[0])}
+                continue
+            if quoted or side or re.search(r"(?i)\b(?:since|seit|founded|gegründet)\b", mid) or kind == "e" and len(mid) > 60 or RE_EXCERPT.search(role) or kind == 'f' and (RE_STORY.search(role) or RE_SIDE.search(pre)): continue
+            y0 = min(Y); w = f"{role} {m[0]}"
+            if RE_EBOOK.search(w): k = 'b'
+            elif kind == 'f':
+                k = 't' if re.search(r'(?i)\bdeutsch\w*\W*$', pre) or re.search(r'(?i)\b(?:english|german)\s+(?:language\s+)?(?:translation|edition)\b|\bin (?:english|german|deutscher sprache)\b', mid) else 'e' if RE_FORMAT.search(role) and not re.match(r'(?i)original|previous', m[0]) else 'r' if RE_FORMAT.search(role) or RE_REGION.search(role) else 'f'
+            elif kind == 'r': k = 'e' if RE_FORMAT.search(role) else 'f' if orig else 'r'
+            else: k = 't' if re.search(r'(?i)deutsch\w*\W*$', pre) else 'e'
+            got[k].add(y0)
+    out = {k: sorted(v) for k, v in got.items() if v}
+    if out and (own >= 2 or len(holders) >= 3): out['x'] = 1
+    return out
+
+
+# ---------------------------------------------------------------- the decision
+def answer(yr):
+    """(year, grade) - 'first': the page says first published / Originalausgabe / copyright of the original; 'print': the copyright's year is that of the first edition or printing, too; 'both':
+    this edition's copyright and an older one ('1. Auflage 2008 © 2008, 2007'); 'c' / 'p': only a copyright line. None when the page contradicts itself or names several works."""
+    s = lambda *k: {int(y) for q in k for y in (yr or {}).get(q) or ()}
+    if not yr or yr.get('x'): return None
+    F, C, U = s('f', 'o'), s('c') or (set() if yr.get('t') else s('p')), s('r', 'e')
+    if F:
+        y = min(F)
+        if C and min(C) < y - 1 or U and min(U) < y: return None   # 'Copyright © 2021 ... first published 2023': published by the author before?
+        return y, 'first'
+    if not C or s('t') and min(C) >= min(s('t')): return None   # author and translation © of one year: the translation's edition, the original may be older ('Countdown' © Atamanov 2018, translation © 2018)
+    y = min(C)
+    if U and min(U) < y: return None
+    if max(C) - y > 1 and y not in U: return None   # '© 1977, 1985, 1991': the short story, the novel, the revision
+    return y, 'print' if y in U else 'both' if len(C) > 1 and max(C) in U else 'c' if s('c') else 'p'
+
+
+def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False):
+    """The first publication when the imprint can choose between the years the sources name -> (year, why) or None. cur: the years of the editions here (0 = empty), wd / ol / hc: years Wikidata, Open Library
+    and Hardcover state, ey: Hardcover's edition years, aud: Audible's release of the recording.
+    A copyright line proves that the text was there, no more: the author may have published it himself years before the publisher's file ('Daemon' © 2009, really 2006), and a book of January carries the
+    year before ('The Darkling Child' © 2014, 2015). So an older year needs less than a younger one, and one year apart needs a second witness."""
+    a = answer(yr)
+    if not a or omnibus: return None
+    y, grade = a; top = time.gmtime().tm_year; cur, wd, ol, hc = ({int(v) for v in q if v} for q in (cur, wd, ol, hc)); empty = not cur
+    c = Counter(int(v) for v in ey or () if str(v).isdigit() and 1450 <= int(v) <= top); most = max(c.values(), default=0); best = [v for v in c if c[v] == most]
+    main = best[0] if len(best) == 1 and most >= 3 and 2 * most >= sum(c.values()) else 0
+    if y > top or aud and y > int(aud): return None   # a book is not younger than its recording
+    back = lambda v: (v in wd) + (v in ol) + (v == main)
+    if empty:
+        S = wd | ol | hc | set(c)
+        if y in S: return (y, 'the imprint and a source') if not wd - {y} and main in (0, y) and (y in wd | ol | hc or grade in ('first', 'print')) else None
+        return (y, 'the imprint, no source has a year') if not S and y >= 1950 and grade in ('first', 'print', 'both', 'c') else None
+    if y not in cur | wd | ol | hc | set(c): return None
+    for x in (cur | wd) - {y}:
+        if x not in cur and cur == {y} and grade in ('first', 'print'): ok = True   # only Wikidata says otherwise ("Spinning Silver": the short story of 2016)
+        elif y < x:
+            if grade == 'first': ok = back(x) < 3
+            elif x > y + 1: ok = back(x) <= back(y)
+            elif grade == 'print': ok = back(x) <= max(1, back(y))
+            elif y not in wd and (c[x] > c[y] or not (y in ol or c[y] > 1)): ok = False   # a year apart, the copyright line alone: another source has to name the year (no lone edition), and not against most of
+            #   the dated editions ('Way to the North' © 2023, all others 2024; 'Roots of Darkness' © 2025, three of four editions 2026)
+            elif back(x) == 0: ok = True
+            elif not {x, y} <= cur: ok = False   # the editions here agree: they stay
+            elif grade == 'both': ok = main == y or back(x) <= 1
+            else:   # Hardcover's many editions of the year before prove nothing (of 29 such books Wikidata was right in nearly all): the page has to name this publisher's edition two years after the copyright
+                U = {*yr.get('r', ()), *yr.get('e', ())}; ok = back(x) == 1 <= back(y) and x not in U and (x not in wd or any(u >= y + 2 for u in U))
+        elif y - x >= OLD or x in wd: ok = False
+        elif y in wd: ok = True
+        else: ok = y == x + 1 and x not in ol and c[x] <= 2 and (c[y] > c[x] or y in ol)   # an advance entry; more years apart: published by the author first
+        if not ok: return None
+    return y, {'first': "the imprint: first published", 'print': 'the imprint: copyright and first edition', 'both': "the imprint: this edition's copyright and the older one"}.get(grade, 'the copyright line of the imprint')

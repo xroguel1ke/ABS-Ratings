@@ -19,7 +19,7 @@ A = None  # the abs_ratings module (bound by run_task)
 TWIN_SOURCE = 'ebook_twin725'
 # review 2026-12-20 (Der Krieg der Zwerge: 'book_year' 2001 of 2026-11-15, the book is from 2004): Hardcover's plain year before the
 # first-publication step (F690) is not sure enough - only Wikidata / Hardcover + Open Library / your own value, or a confirmation in the last log
-YEAR_OK_SOURCES = ('year_origin851', 'year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'manual', 'applied:', 'review')
+YEAR_OK_SOURCES = ('year_origin851', 'year_imprint1107', 'year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'manual', 'applied:', 'review')
 PLAN_FILES = [p for p in os.getenv('EB_PLAN_FILES', '').split(',') if p]  # optional: a distribution plan {eb_target, ab_target} (e-book copied FOR that audiobook)
 AUDIO_GENRES = {'audiobook', 'audiobooks', 'hörbuch', 'hörbücher', 'audio drama', 'hörspiel'}
 RE_TAGLINE = re.compile(r'(?i)\b(novel|novella|litrpg|gamelit|adventure|fantasy|saga|book|volume|vol|series|epic|thriller|progression|memoir|'
@@ -1133,7 +1133,10 @@ def twin_up1092(lid, it, em, am, akey, journal, item=None, lang=None):
     if 'genres' in up and set(em.get('genres') or []) - set(up['genres']) and A.genres_from_ebook1092(akey): up.pop('genres'); notes.append("genres not taken (the audiobook has them from this e-book)")
     if 'authors' in up and sorted(x['name'] for x in up['authors']) == sorted(names(em)) and order_kept1092(key, names(em), names(am), em.get('series'), akey): up.pop('authors'); notes.append("the e-book's order of the authors stays")
     # F1106 ('Blood Song' (c) 2011, 'Der nasse Fisch' (c) 2007 in their imprints - 'The Hidden Kingdom' is the audiobook's 2013): Hardcover's checked year one before the audiobook's - either may be right, both stay
-    if (y_ := str(up.get('publishedYear') or '')).isdigit() and str(em.get('publishedYear') or '') == str(int(y_) - 1) and (j_ := A.journal_last(key, 'publishedYear') or {}) \
+    # - only where the imprint did not decide (F1107)
+    if i_ := up.get('publishedYear') and A.imprint_year1107(key, em.get('title'), em.get('publishedYear')):
+        if str(up['publishedYear']) != i_: notes.append(f"year {up.pop('publishedYear')} not taken (the imprint: {i_})")
+    elif (y_ := str(up.get('publishedYear') or '')).isdigit() and str(em.get('publishedYear') or '') == str(int(y_) - 1) and (j_ := A.journal_last(key, 'publishedYear') or {}) \
             and str(j_.get('source') or '').startswith('year_hc') and str(j_.get('new')) == str(em['publishedYear']): up.pop('publishedYear'); notes.append(f"year {y_} not taken (Hardcover: one year earlier)")
     if lang: up['language'] = lang
     if 'subtitle' not in up and (A.RESULTS.get(akey) or {}).get('status') == 'ok' and 'subtitle' not in (A.MANUAL_FIELDS.get(key) or {}) and twin_no_sub835(em.get('subtitle'), em.get('title'), am): up['subtitle'] = ''; notes.append(f"subtitle '{em['subtitle']}' removed (the audiobook has none)")
@@ -1454,6 +1457,7 @@ def year_step766(iid, key, em, tags, path, hc=None):
     if 'lock_year' in tags or 'lock_publishedYear' in tags or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}): return False
     y_, src_, why_ = twin_year766(em, path)
     if o_ := A.origin_year851(key, em.get('title'), em.get('publishedYear')): y_, src_, why_ = o_, 'year_origin851', "the original's volume"  # F851
+    elif i_ := A.imprint_year1107(key, em.get('title'), em.get('publishedYear')): y_, src_, why_ = i_, 'year_imprint1107', 'the imprint'  # F1107: before F1106 and all sources
     if not y_ and (y_ := hc_year767(hc, em)): src_, why_ = 'year_hc767', f"Hardcover's first year {y_}, no earlier edition"
     if not y_ and not hc and not str(em.get('publishedYear') or '').strip() and (y_ := hc_year827(key, em)): src_, why_ = 'year_hc767', f"Hardcover's first year {y_}, no earlier edition"
     if not y_ and (not hc or 'wd' in A.YS.cached(key)) and (y_ := twin_hc_year833(key, em, hc)):  # full step: Wikidata is asked first (year690)
@@ -5427,13 +5431,87 @@ def year_pair_plan960(rows, ev, stay=None):
     return {k: (*v, also(k, v[0])) for k, v in out.items()}
 
 
+def imprint_plan1107(books, kept, content):
+    """F1107: the years the imprints decide (year_imprint.settle) -> {key: {'y', 't', 'e': the e-book's key, 'why'}}, for the e-book and its audiobook together. books = the listings, kept = the state of the
+    last run, content = ebook_content.json's books. Only stored answers. Nothing of a book with a wrong or unclear text, a collection, an own year (yours, a lock, the original's F851, undone) at either edition,
+    or two e-books that say different things. A year this rule wrote is no witness for itself: the one it replaced counts ('bad', else the journal's old value). While a changed file waits
+    to be read its decision stays."""
+    import year_imprint as YI; from abs_series import expand_locks
+    md = lambda it: (it.get('media') or {}).get('metadata') or {}; who = lambda m: (fold(m.get('title')), surname((author_list732(m.get('authorName')) or [''])[0])); fo, by, out, said = {}, {}, {}, {}
+    for l_, it in books:
+        if (it.get('media') or {}).get('duration'):
+            if f_ := folder_key739(it.get('path')): fo.setdefault(f_, []).append((l_, it))
+            by.setdefault(who(md(it)), []).append((l_, it))
+    at = {f"{l_}_{it['id']}": (l_, it) for l_, it in books}; same = lambda e, m: bool(e) and e.get('t') == A.YO.fold(m.get('title'))
+    out.update({q: e for q, e in kept.items() if e.get('own') and q in at and same(e, md(at[q][1])) and str(md(at[q][1]).get('publishedYear') or '').strip() == e['own']})
+    def look(l_, it):
+        k, m = f"{l_}_{it['id']}", md(it); cur = str(m.get('publishedYear') or '').strip(); j = A.journal_last(k, 'publishedYear') or {}; src, new, old = (str(j.get(x) or '').strip() for x in ('source', 'new', 'old')); e = kept.get(k) or {}
+        ours = str(e.get('y') or (new if src == YI.SOURCE else ''))
+        own = {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'} & expand_locks({t.strip() for t in it['media'].get('tags') or [] if isinstance(t, str)}) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) \
+            or A.user_year666(k, cur, False) or src.startswith(('manual', 'applied:', 'review')) and new == cur or A.origin_year851(k, m.get('title'), cur) or src == YI.SOURCE and new == ours and cur not in ('', ours, old)
+        # decided before and another year now that none of our steps wrote and that did not stand there before: yours, kept as 'own' (also where the rule had nothing to write)
+        yours = cur if same(e, m) and cur and (e.get('own') == cur or e.get('y') and cur not in (e['y'], e.get('bad'), new, old)) else ''
+        was = e.get('bad') if 'bad' in e else old if src == YI.SOURCE and new == cur else cur
+        h, q = A.hc_facts(k), A.YS.vol840(A.YS.cached(k)); x = A.eds840(k, m.get('title'), m.get('genres'), m.get('language')) or {}
+        if yours: out[k] = {'y': '', 't': A.YO.fold(m.get('title')), 'own': cur}
+        return {'k': k, 'm': m, 'own': bool(own or yours), 'cur': was if ours and cur == ours else cur, 'wd': A.YS.wd_year(q.get('wd'))[0], 'ol': (q.get('ol') or {}).get('y'), 'hc': h.get('y'), 'ey': x.get('ey') or h.get('ey') or [],
+                'aud': [*(((A.RESULTS.get(k) or {}).get('compare') or {}).get('Jahr') or ()), '', ''][1]}
+    for l_, it in books:
+        k, m = f"{l_}_{it['id']}", md(it)
+        if (it.get('media') or {}).get('duration') or l_ in A.LIBRARY_IDS: continue
+        c = content.get(k) or {}
+        if c.get('yv') != YI.VERSION and kept.get(k, {}).get('y'):  # not for another title, nor against a year that is yours by now
+            old_ = {q: e for q, e in kept.items() if e.get('e') == k and q in at}
+            if all(same(e, md(at[q][1])) for q, e in old_.items()) and not any([look(*at[q])['own'] for q in old_]): out.update(old_)
+            continue
+        if not c.get('yr') or c.get('v') != 'right': continue
+        tw = fo.get(folder_key739(it.get('path'))) or by.get(who(m)) or []; tw = [t for t in tw if who(md(t[1]))[1] == who(m)[1] or who(md(t[1]))[0] == who(m)[0]]
+        if len(tw) > 1: continue
+        E_ = [look(l_, it), *(look(*t) for t in tw)]; num = [str(q or '') for x in E_ for _, q in A.split_series_name(x['m'].get('seriesName') or '')]
+        if any(x['own'] for x in E_): said.setdefault(E_[-1]['k'], []).append((None, [])); continue
+        yr_ = lambda f: [int(x[f]) for x in E_ if re.fullmatch(r'\d{4}', str(x[f] or ''))]
+        r = YI.settle(c['yr'], [int(x['cur']) if re.fullmatch(r'\d{4}', x['cur'] or '') else 0 for x in E_], yr_('wd'), yr_('ol'), yr_('hc'), max((x['ey'] for x in E_), key=len), min(yr_('aud'), default=0),
+                      any(RE_OMNI759.search(str(x['m'].get('title') or '')) or '/' in str(x['m'].get('title') or '') for x in E_) or any(re.search(r'\d\s*[-–&,]\s*\d', q) for q in num))
+        if r and any(str(r[0]) in A._UNDONE_VAL.get((x['k'], 'publishedYear'), ()) for x in E_): r = None
+        said.setdefault(E_[-1]['k'], []).append((r, [{'k': x['k'], 'y': str(r[0]), 't': A.YO.fold(x['m'].get('title')), 'e': k, 'why': r[1]} for x in E_] if r else []))
+    for v in said.values():
+        if len({r and r[0] for r, _ in v}) == 1: out.update({x.pop('k'): x for _, xs in v for x in xs})
+    return out
+
+
+def imprint_pass1107(books, dry, st):
+    """F1107: writes what imprint_plan1107 decided and keeps it in year_imprint1107.json - also where the right year stands already: no other step moves it (A.imprint_year1107)."""
+    import year_imprint as YI
+    A.journal_last('', 'publishedYear'); path, by = os.path.join(A.SCRIPT_DIR, YI.FILE), {f"{l_}_{it['id']}": it for l_, it in books}
+    kept = dict(A.YEAR_IMPRINT1107) if dry or A.DRY_RUN else A.rw_json(path, track=False) or {}
+    plan = imprint_plan1107(books, kept, (A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_content.json'), track=False) or {}).get('books') or {}); new = {}; A.YEAR_IMPRINT1107.clear()  # the gate is shut while the decisions are renewed
+    for k, d in plan.items():
+        if k not in by: continue
+        if not d['y']: new[k] = d; continue  # your year: remembered, not touched
+        m = by[k]['media']['metadata']; cur, bad = str(m.get('publishedYear') or '').strip(), {x: kept[k][x] for x in ('bad',) if x in (kept.get(k) or {})}
+        if cur == d['y']: new[k] = {**d, **bad}; continue
+        if (kept.get(k) or {}).get('dry') and kept[k]['y'] == d['y']: new[k] = kept[k]; continue  # a dry run planned it at its start
+        try:
+            f_ = full(by[k]['id']); em = f_['media']['metadata']; old = str(em.get('publishedYear') or '').strip()
+            if {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'} & __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)}) or em.get('title') != m.get('title') or A.user_year666(k, old, False): continue
+            if old == d['y'] or dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'publishedYear': d['y']}, em, YI.SOURCE):
+                new[k] = {**d, **({} if old == d['y'] else {'bad': old, **({'dry': 1} if dry or A.DRY_RUN else {})}), **bad}
+                if old != d['y']: st['year_imprint'] = st.get('year_imprint', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year '{old}' -> '{d['y']}' ({d['why']})")
+                if not dry and not A.DRY_RUN: m['publishedYear'] = d['y']
+        except Exception as e: logging.warning(f"   📅 '{k}': year of the imprint failed ({type(e).__name__}: {e})")
+    if new != kept and not dry and not A.DRY_RUN: A.rw_json(path, new)
+    A.YEAR_IMPRINT1107.update(new)
+
+
 def year_pair_pass877(books, dry, st):
+    try: imprint_pass1107(books, dry, st)  # F1107: first - the plans below leave its books alone
+    except Exception as e: logging.warning(f"   📅 Years of the imprints: failed ({type(e).__name__}: {e})")
     A.journal_last('', 'publishedYear'); Q = __import__('abs_series'); path = os.path.join(A.SCRIPT_DIR, 'year_pair877.json'); kept = A.rw_json(path, track=False) or {}; rows, by = [], {}
     for l_, it in books:
         m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it
         if A.is_light_novel(m.get('genres') or [], publisher=m.get('publisher')): continue  # the original's or the translation's year: F851
         rows.append((k, bool((it.get('media') or {}).get('duration')), m.get('title'), (author_list732(m.get('authorName')) or [''])[0], m.get('publishedYear'), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)), folder_key739(it.get('path'))))
-    new = {k: e for k, e in kept.items() if k in by and str(by[k]['media']['metadata'].get('publishedYear')) == str(e.get('y'))}
+    new = {k: e for k, e in kept.items() if k in by and k not in A.YEAR_IMPRINT1107 and str(by[k]['media']['metadata'].get('publishedYear')) == str(e.get('y'))}
     def ev892(k):
         c_, j_ = A.hc_facts(k), A.journal_last(k, 'publishedYear') or {}; v_ = [*(((A.RESULTS.get(k) or {}).get('compare') or {}).get('Jahr') or ()), '', ''][1]
         y_ = A.YS.vol840(A.YS.cached(k)); return c_.get('ey') or [], (A.YS.wd_year(y_.get('wd'))[0], (y_.get('ol') or {}).get('y')), v_, (str(j_.get('source') or ''), str(j_.get('new') or ''))
@@ -5506,6 +5584,7 @@ def year_pair_pass877(books, dry, st):
             plan[k] = (y_, why_); also960[k] = no_  # the book's own steps would write one of these again ('The Romanovs': Open Library's 2012 after 2016)
             if not sure_: adv[k] = plan[k]  # Wikidata's answer still counts when it comes
     except Exception as e: logging.warning(f"   📅 Open pairs of years not checked ({type(e).__name__}: {e})")
+    plan = {k: v for k, v in plan.items() if k not in A.YEAR_IMPRINT1107}  # F1107
     for k, (y_, ne) in plan.items():
         if (dry or A.DRY_RUN) and (A.YEAR_PAIR877.get(k) or {}).get('y') == y_: new[k] = A.YEAR_PAIR877[k]; continue  # planned at the start of this run
         if locked_(by[k]) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}): continue  # known from the listing: no request in every run
@@ -5518,7 +5597,7 @@ def year_pair_pass877(books, dry, st):
                 pre_ = '' if k in adv or k in old919 or isinstance(ne, str) and k not in pair_ else "the other edition's; "; new[k] = {'y': y_, 'bad': old or old919.get(k, ''), **({'adv': 1} if k in adv else {}), **({'weak': 1} if k in weak else {}), **({'also': also960[k]} if also960.get(k) else {})}; st['year_pair'] = st.get('year_pair', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year {old} -> {y_} ({pre_}{ne if isinstance(ne, str) else f'the neighbour volumes are from {ne}'})")
         except Exception as e: logging.warning(f"   📅 '{k}': year failed ({type(e).__name__}: {e})")
     for k, (mate_, y_, sure_, no_) in stay960.items():  # F960 review: the steps of the edition that was right do not undo the pair either ('Johannes Cabal the Necromancer': Hardcover and Open Library 2008 at the e-book)
-        if k not in plan and (new.get(mate_) or {}).get('y') == y_: new[k] = {**(new.get(k) or {'y': y_, 'bad': '', **({} if sure_ else {'adv': 1})}), 'also': no_}
+        if k not in plan and k not in A.YEAR_IMPRINT1107 and (new.get(mate_) or {}).get('y') == y_: new[k] = {**(new.get(k) or {'y': y_, 'bad': '', **({} if sure_ else {'adv': 1})}), 'also': no_}
     if new != kept and not dry and not A.DRY_RUN: A.rw_json(path, new)
     A.YEAR_PAIR877.clear(); A.YEAR_PAIR877.update(new)
 
@@ -8290,7 +8369,7 @@ def series_years847(pairs, st, dry):
         y_, why = min(rs); em = (f_ := full(i))['media']['metadata']
         tags = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
         if {'lock_all', 'lock_year', 'lock_publishedYear'} & tags or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}) or str(em.get('publishedYear')) != cur: continue
-        if A.user_year666(key, cur, False) or str((A.journal_last(key, 'publishedYear') or {}).get('source') or '').startswith((*YEAR_OK_SOURCES, TWIN_SOURCE, 'year_pair877')): continue
+        if A.user_year666(key, cur, False) or A.imprint_year1107(key, em.get('title'), cur) or str((A.journal_last(key, 'publishedYear') or {}).get('source') or '').startswith((*YEAR_OK_SOURCES, TWIN_SOURCE, 'year_pair877')): continue
         # proven without a write of ours (the year was right already), or Wikidata knows the book: the year steps decide (they would write it back)
         if any(x.get('y') for x in A.YS.cached(key).get('wd') or [] if isinstance(x, dict)) or twin_year766(em, it.get('path'))[0] == cur: continue
         if dry and not A.DRY_RUN or A.abs_update(i, key, em.get('title'), {'publishedYear': y_}, em, 'year_series847'):

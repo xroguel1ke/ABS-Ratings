@@ -2198,6 +2198,7 @@ NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the num
 import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN against the stored answers
 import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
 CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
+YEAR_IMPRINT1107 = {}  # F1107: {library_item: {'y': year, 't': title, 'bad': the year it replaced, 'why'}} - decided with the imprint of the e-book
 YEAR_PAIR877 = {}  # F877: {library_item: {'y': year, 'bad': the year it replaced}}
 SAME_TITLE867, SIDE_CREDIT868 = {}, {}  # F867 / F868: {library_item: ...}, filled by the last run's passes (ebook_meta)
 AUD_GENRES = set()  # genres mapped from Audible categories (all runs, AUD_GENRES_FILE)
@@ -3865,7 +3866,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         else: updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'narrators'}
         if 'narrators' in updates and updates['narrators'] == list((old_meta or {}).get('narrators') or []): updates.pop('narrators')
         if not updates and tags is None: return True
-    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877', 'co_author889', 'side_credit868', 'main_fields924')) and (key in CO_AUTHORS889 or key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880 or key in MF.STATE or MF.NO_NUMBER and updates.get('series')):
+    if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877', 'year_imprint1107', 'co_author889', 'side_credit868', 'main_fields924')) and (key in CO_AUTHORS889 or key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880 or key in MF.STATE or MF.NO_NUMBER and updates.get('series')):
         updates = guard867(key, updates, old_meta or {}, title, source)
         if not updates and tags is None: return True
     if key in SN.SET and 'narrators' in updates and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):  # F957: also for main_fields924
@@ -3970,7 +3971,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             if not updates and tags is None: return True
     if 'publishedYear' in updates and source != 'year_origin851' and not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
         # F851: no other step moves the year away from the original's first publication (one place for all of them, else it flips in the next run)
-        o851_ = origin_year851(key, (old_meta or {}).get('title') or title, (old_meta or {}).get('publishedYear'))
+        o851_ = origin_year851(key, (old_meta or {}).get('title') or title, (old_meta or {}).get('publishedYear')) or source != 'year_imprint1107' and imprint_year1107(key, (old_meta or {}).get('title') or title, (old_meta or {}).get('publishedYear'))  # F1107
         if o851_ and str(updates['publishedYear'] or '').strip() != o851_:
             updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'publishedYear'}
             if not updates and tags is None:
@@ -11135,6 +11136,20 @@ def eds840(key, title, genres, language, contributions=None):
             'all': (_EY840.get('all' + hid) or set() if hid else set()) | (_EY840.get('all' + sig_) or set()), 'rec': _EY840.get('rec' + sig_) or set()}
 
 
+def imprint_year1107(key, title, cur=None):
+    """F1107: the first publication the imprint of the e-book decided (year_imprint.py, ebook_meta.imprint_plan1107), or None. Like origin_year851: bound to the title, your own year,
+    a value you undid and a year changed in ABS after the rule had written win; the original's volume (F851) goes before."""
+    e_ = YEAR_IMPRINT1107.get(key) if key else None
+    if not e_ or YO.fold(title) != e_.get('t') or origin_year851(key, title, cur): return None
+    j_, cur_, y_ = journal_last(key, 'publishedYear') or {}, str(cur or '').strip(), str(e_.get('y') or '')
+    if 'publishedYear' in (MANUAL_FIELDS.get(key) or {}) or user_year666(key, cur, False): return None
+    if cur_ and cur_ != y_:
+        src_, new_, old_ = str(j_.get('source') or ''), str(j_.get('new') or '').strip(), str(j_.get('old') or '').strip()
+        # neither the year the rule replaced nor the one before our last write (ABS read an old file again): somebody changed it in ABS - also where the right year stood already and nothing was written
+        if src_.startswith(('applied:', 'review')) and new_ == cur_ or cur_ not in (str(e_.get('bad') or '').strip(), old_ if new_ == y_ else ''): return None
+    return None if not y_ or listing_value('publishedYear', y_) in _UNDONE_VAL.get((key, 'publishedYear'), ()) else y_
+
+
 def origin_year851(key, title, cur=None):
     """F851: the original's proven year of this translated volume (year_origin.py, decided over the whole stock by ebook_meta.origin_task851), or
     None. Bound to the title it was decided for; your own year and a value you undid win."""
@@ -11162,7 +11177,12 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
         elif write_ok and (update or abs_update)(iid, key, title, {'publishedYear': o851_}, meta, 'year_origin851'):
             logging.info(f"        📅 Year: '{cur_}' -> '{o851_}' (first publication; the original's volume){' (DRY_RUN, not saved)' if DRY_RUN else ''}"); meta['publishedYear'] = o851_
         return True
-    e_, _ = YS.lookup(key, titles, authors)
+    e_, _ = YS.lookup(key, titles, authors)  # asked all the same: the next decision weighs the answer
+    if i1107_ := imprint_year1107(key, (meta or {}).get('title') or title, cur_):
+        if cur_ == i1107_: logging.info(f"        ✓ Year {i1107_} = the first publication (the imprint of the e-book)")
+        elif write_ok and (update or abs_update)(iid, key, title, {'publishedYear': i1107_}, meta, 'year_imprint1107'):
+            logging.info(f"        📅 Year: '{cur_}' -> '{i1107_}' (first publication; the imprint of the e-book){' (DRY_RUN, not saved)' if DRY_RUN else ''}"); meta['publishedYear'] = i1107_
+        return True
     wy_, _ = YS.wd_year(e_.get('wd'), aud_year)
     if (str(hc_year or '').strip().isdigit() and (not wy_ or int(hc_year) < wy_)) or (hc_weak and not wy_):
         # F698 (rerun47A Path of Destruction: the weak match 'Darth Bane, Path of Destruction: A Novel of the Old Republic', 2 ratings, has
@@ -11202,6 +11222,7 @@ def year_backfill690(update):
         cur_ = str(f_['year'] or '').strip()
         if 'lock_year' in _xl(set(f_['tags'])) or not f_['title'] or not f_['authors'] or user_year666(k_, cur_) or origin_year851(k_, f_['title'], cur_): continue
         e_, _ = YS.lookup(k_, [f_['title']], f_['authors'], live=YS.budget_left() > 0)
+        if imprint_year1107(k_, f_['title'], cur_): continue  # F1107: the answer is asked for and kept, imprint_plan1107 weighs it
         if 'wd' not in e_: continue
         n_ += 1
         cmp_ = ((RESULTS.get(k_) or {}).get('compare') or {}).get('Jahr') or []
@@ -19241,6 +19262,7 @@ def main():
     CLEAN_TITLE879.update(rw_json(os.path.join(SCRIPT_DIR, 'clean_title879.json'), track=False) or {})
     MF.load(sys.modules[__name__])
     YEAR_PAIR877.update(rw_json(os.path.join(SCRIPT_DIR, 'year_pair877.json'), track=False) or {})
+    YEAR_IMPRINT1107.update(rw_json(os.path.join(SCRIPT_DIR, 'year_imprint1107.json'), track=False) or {})
     SAME_TITLE867.update(rw_json(os.path.join(SCRIPT_DIR, 'same_title867.json'), track=False) or {}); SIDE_CREDIT868.update(rw_json(os.path.join(SCRIPT_DIR, 'side_credit868.json'), track=False) or {})
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))
     AUD_GENRES.update((rw_json(AUD_GENRES_FILE) or {}).get('genres') or [])

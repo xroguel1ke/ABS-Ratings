@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.join(D, 'tools'))
 import namecheck  # noqa: E402
 
 FILES = ['abs_ratings.py', 'abs_series.py', 'abs_apply.py', 'abs_undo.py', 'embed_new.py', 'webui/core.py', 'webui/app.py', 'abs_verify.py',
-         'chapter_check.py', 'chapter_audio.py', 'missing_series.py', 'source_state.py', 'year_source.py', 'year_origin.py', 'new_books.py']
+         'chapter_check.py', 'chapter_audio.py', 'missing_series.py', 'source_state.py', 'year_source.py', 'year_origin.py', 'year_imprint.py', 'new_books.py']
 # false positives: substring of the reported line -> reason (none so far; add one only with a comment why the name exists at run time)
 WHITELIST = {}
 
