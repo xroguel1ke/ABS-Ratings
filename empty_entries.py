@@ -139,7 +139,7 @@ class Run:
     def chain_busy(self):
         """Books the chain has an order for and has not given up: the folder may be gone because it is being replaced."""
         A = self.A; r = lambda p: (lambda d: d if isinstance(d, dict) else {})(A.rw_json(p, track=False)); s = r(A.REDOWNLOAD_STATUS_FILE)
-        return {k for p in (A.REDOWNLOAD_FILE, A.EBOOK_FAULTS_FILE) for k in r(p) if str((s.get(k) or {}).get('status') or '') not in ('skipped', 'failed', 'no_asin')}
+        return {k for p in (A.REDOWNLOAD_FILE, A.EBOOK_FAULTS_FILE, os.path.join(A.SCRIPT_DIR, 'ebook_fan.json')) for k in r(p) if str((s.get(k) or {}).get('status') or '') not in ('skipped', 'failed', 'no_asin')}
 
     # ---- who
     def audio(self, key): return key.split('_', 1)[0] in self.A.LIBRARY_IDS

@@ -1,0 +1,216 @@
+"""F1150 (2026-12-23): chapter marks the audiobook chain found by comparing the audio with the text of the e-book, one JSON per audiobook
+({asin, title, path, duration, audio_bytes, chapters: [{title, start}]}). The chain puts them into <config>/text_chapters (TEXT_CHAPTERS_DIR; its own folder is
+not mounted here); chapter_check.py takes them over in the nightly follow-up, after Audible's list has failed: judge() says yes or names the reason.
+State cache/text_chapters.json {file: {'f': size|time of the JSON, 'p': print of the audio, 'v': 'taken' / 'refused', 'why', 'ts'}}: a file is decided once - again only
+when it or the audio is another one -, so chapters you set in ABS afterwards stay."""
+import bisect, json, os, re, time, unicodedata
+from collections import Counter
+
+import embed_new as EN
+
+RULES = 1             # of judge(): refused files are looked at again under a new one
+STATE = os.path.join('cache', 'text_chapters.json')
+MAX_BYTES, MAX_FILES = 2_000_000, 20_000
+# 'the first chapter begins at about 0': the publisher's announcement before it is part of the first chapter. Audible's 3,802 lists with 'Opening Credits':
+# half of them 20 s, 94 % at most 90 s; what is longer hides a prologue or a foreword ('Valiant': first mark at 223 s, Audible has a Prologue there)
+LEAD_S = float(os.getenv('TEXT_CHAPTERS_LEAD', '90') or 90)
+SAME_S = 1.0          # the length of the audio may differ by that (rounding)
+PAUSE_SHARE = 0.8     # of the inner starts at a pause, what Audible's lists need too (chapter_audio.silence_align)
+MAX_CHANCE = 0.05     # ... and not by chance: 1 of 1 at a pause proves nothing in a file full of pauses
+OPENING_S = 600.0     # the chain's own first entry 'Opening' (since 2026-12-23 16:42) may be longer than LEAD_S, it names what stands there; not a whole hidden chapter
+NEAR_S = 15.0         # late(): how far around a mark the longer pause is looked for
+RE_OPENING = re.compile(r'(?i)^\W*(?:opening(?: credits)?|intro|vorspann)\W*$')
+RE_ANCHOR = re.compile(r'(?i)^\W*(?:(?:page|pg|p|seite|split|index|calibre|anchor|id|toc|text|html|xhtml|item|filepos)[\s_-]*\d+|\S+\.x?html?(?:#\S*)?)\W*$')  # places in the e-book, no names
+
+
+def folder(data_dir): return os.getenv('TEXT_CHAPTERS_DIR') or os.path.join(data_dir, 'text_chapters')
+
+
+def _norm(p): return unicodedata.normalize('NFC', re.sub(r'/+', '/', str(p or '').replace('\\', '/')).strip('/'))
+
+
+def load(data_dir):
+    """{file name: {'f': size|time, 'd': its content} or {'f', 'bad': reason}}; {} without the folder."""
+    d, out = folder(data_dir), {}
+    try: names = sorted(n for n in os.listdir(d) if n.lower().endswith('.json') and not n.startswith('.'))[:MAX_FILES]
+    except OSError: return {}
+    for n in names:
+        p = os.path.join(d, n)
+        try:
+            st = os.stat(p); e = out[n] = {'f': f'{st.st_size}|{int(st.st_mtime)}|{RULES}'}
+            if st.st_size > MAX_BYTES: e['bad'] = 'the file is too big'; continue
+            with open(p, encoding='utf-8') as f: v = json.load(f)
+            if not isinstance(v, dict) or not isinstance(v.get('chapters'), list) or not (v.get('path') or v.get('asin')): e['bad'] = 'not the agreed form (asin / path, chapters)'
+            else: e['d'] = v
+        except (OSError, ValueError, RecursionError) as x: out.setdefault(n, {'f': ''})['bad'] = f'not readable ({type(x).__name__})'
+    return out
+
+
+def assign(files, books):
+    """{key: file name}: books = [(key, path in ABS, ASIN)]. By the folder; by the ASIN only when no book lies in that folder and just one book has it.
+    Two files for one folder (the ASIN, their name, was corrected): the newest one counts."""
+    by_path, by_asin, out = {}, {}, {}; age = lambda x: int((str(x[1].get('f') or '').split('|') + ['0'])[1] or 0)
+    for n, e in sorted(files.items(), key=age, reverse=True):
+        if not (v := e.get('d')): continue
+        if p := _norm(v.get('path')): by_path.setdefault(p, n)
+        if a := str(v.get('asin') or '').strip().upper(): by_asin.setdefault(a, []).append(n)
+    asins = {}
+    for key, path, asin in books:
+        parts = _norm(path).split('/')
+        if n := next((by_path[p] for i in range(len(parts)) if (p := '/'.join(parts[i:])) in by_path and i < len(parts) - 1), None): out[key] = n
+        if a := str(asin or '').strip().upper(): asins.setdefault(a, []).append(key)
+    used = set(out.values())
+    for a, keys in asins.items():
+        left = [n for n in by_asin.get(a, ()) if n not in used]
+        if len(keys) == 1 and len(left) == 1 and keys[0] not in out: out[keys[0]] = left[0]
+    return out
+
+
+def due(state, name, f, fp):
+    """Not decided yet, or the JSON is another one since; a refused one also when the audio is (a list taken over is done: an embed writes the file anew)."""
+    s = state.get(name)
+    if not isinstance(s, dict) or s.get('f') != f: return True
+    return s.get('v') != 'taken' and bool(fp) and not EN.same_print(s.get('p'), fp)
+
+
+def pending(data_dir, items):
+    """The books of a listing [(key, item)] with a chapter file to be decided (webui.core.chapter_auto_keys)."""
+    files = load(data_dir)
+    if not files: return []
+    st = EN.load(os.path.join(data_dir, STATE)); its = dict(items)
+    who = assign(files, [(k, it.get('path'), ((it.get('media') or {}).get('metadata') or {}).get('asin')) for k, it in its.items()])
+    return [k for k, n in who.items() if not EN.chapters_locked(its[k]) and due(st, n, files[n]['f'], EN.file_print(its[k]))]
+
+
+def numbers(titles):
+    """The chapter numbers of titles like 'Chapter Six', '12: CROZIER', 'IV. Gifts' in their order (others are left out)."""
+    from ebook_content import number, NUM_WORDS
+    out = []
+    for t in titles:
+        w = re.sub(r'[^a-z0-9]+', ' ', str(t).lower()).split()
+        named = bool(w) and w[0] in ('chapter', 'kapitel')
+        w = w[1:] if named else w[:1] if re.match(r'\s*(?:\d{1,3}|[IVXL]{1,7})\s*(?:[.:]|$)', str(t)) else []
+        if not w: continue
+        q = number(w[0]) or _roman(w[0])
+        tens = {'twenty': 20, 'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90}
+        if w[0] in tens: q = tens[w[0]] + (NUM_WORDS[w[1]] if len(w) > 1 and w[1] in NUM_WORDS and NUM_WORDS[w[1]] < 10 and not re.fullmatch('[ivx]+', w[1]) else 0)
+        if q and float(q).is_integer(): out.append(int(q))
+    return out
+
+
+def _roman(w):
+    if not re.fullmatch(r'(?=.)(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})', w): return None
+    v = {'i': 1, 'v': 5, 'x': 10, 'l': 50, 'c': 100}; n = [v[c] for c in w]
+    return sum(-a if b > a else a for a, b in zip(n, [*n[1:], 0]))
+
+
+def late(starts, sil):
+    """A constant shift the share at the pauses does not see: after 'Chapter One' the reader pauses again, so a list some seconds LATE sits at that second pause (9 of 21 good
+    lists passed 5 s late). (n marks at the longest pause within NEAR_S, n whose longest pause ends one common distance before them, n with any other pause at one common distance before them).
+    Good lists: 60 - 100 % / at most 25 % / at most 60 %; 3 - 12 s late: 0 - 20 % / 60 - 100 % / 90 - 100 %."""
+    ps = sorted((a, b) for a, b in sil if b - a >= 1.0); at, w = [a for a, _ in ps], max((b - a for a, b in ps), default=0)
+    top, far, before = 0, [], []
+    for t in starts:
+        near = [q for q in ps[bisect.bisect_left(at, t - NEAR_S - w):bisect.bisect_right(at, t + NEAR_S)] if q[1] >= t - NEAR_S]
+        before.append([t - b for _, b in near if t - b >= 2])
+        if not near: continue
+        a, b = max(near, key=lambda q: q[1] - q[0])
+        if a - 1 <= t <= b + 1: top += 1
+        elif t > b: far.append(t - b)
+    any_ = [x for q in before for x in q]
+    return top, max((sum(abs(x - m) <= 1.5 for x in far) for m in far), default=0), max((sum(any(abs(x - m) <= 1 for x in q) for q in before) for m in {round(x * 2) / 2 for x in any_}), default=0)
+
+
+def heard(v, chs, sil, dur):
+    """The chain's 'heading' (it heard the chapter's announcement right there) for a list whose starts are not at the pauses ('Lies Sleeping': music between the pause and 'Chapter One').
+    -> (True, why) / (False, ''  or '; ...'). It is the chain's word, so at least 90 % of the starts need it or a pause, AND the file's own pauses must confirm the time line:
+    the silences the chain names ('pause', >= 0.6 s) are where we measured some and the list is not late(); or, when it names hardly any, 80 % of the starts follow a pause at one
+    distance of at most 10 s (the music). JSON files without the two fields never come through here."""
+    import chapter_audio as CA
+    rows = [c if isinstance(c, dict) else {} for c in v['chapters']][1:]; at = [c['start'] for c in chs[1:]]; n = len(at)
+    if n < 8 or not any(c.get('heading') is True for c in rows): return False, ''
+    both = sum(c.get('heading') is True or CA.on_pause_share([{'start': 0}, {'start': t}], sil) == 1 for c, t in zip(rows, at))
+    if both < 0.9 * n: return False, f', {both} at a pause or a chapter announcement'
+    ps = sorted((float(a), float(b)) for a, b in sil); first = [a for a, _ in ps]; w = max(b - a for a, b in ps)
+    hit = lambda t: any(b >= t - 0.3 for _, b in ps[bisect.bisect_left(first, t - 0.3 - w):bisect.bisect_right(first, t + 0.3)])
+    said = [t for c, t in zip(rows, at) if isinstance(c.get('pause'), (int, float)) and c['pause'] >= 0.6]
+    if len(said) >= 5:
+        k = sum(map(hit, said)); top, far, every = late(at, sil)
+        if k < len(said) * 2 / 3 or CA._tail(len(said), k, sum(hit((i + 0.5) * dur / 4000) for i in range(4000)) / 4000) > 0.001: return False, f"; only {k} of the {len(said)} silences the chain names are in the file"
+        if far > top or every >= PAUSE_SHARE * n or any(sum(hit(t + x / 2) for t in said) > k for x in range(-30, 31) if abs(x) >= 3): return False, '; the list is shifted'   # another place fits its silences better
+        return True, f'{both} of {n} starts at a pause or a chapter announcement, {k} of {len(said)} of its silences found in the file'
+    long_ = [(a, b) for a, b in ps if b - a >= 1.0]; gap = [[t - b for _, b in long_ if 0 < t - b <= 10] for t in at]
+    k = max((sum(any(abs(x - m) <= 1 for x in g) for g in gap) for m in {x for g in gap for x in g}), default=0)
+    if k < PAUSE_SHARE * n or CA._tail(n, k, min(1.0, 2 * len(long_) / dur)) * 5 > MAX_CHANCE: return False, '; nothing in the file confirms the announcements'
+    return True, f'{both} of {n} starts at a chapter announcement, {k} of them the same few seconds after a pause (music)'
+
+
+def chapter_list(v, dur, sil, aud=None):
+    """(ABS chapter list, '') or (None, reason): the list of the file itself, whatever the book has."""
+    import chapter_audio as CA
+    try: rows = [(float(c['start']), re.sub(r'\s+', ' ', str(c.get('title') or '')).strip()) for c in v['chapters']]
+    except (KeyError, TypeError, ValueError, AttributeError): return None, 'a chapter without a usable start'
+    if len(rows) < 2: return None, 'fewer than two chapters'
+    starts, titles = [s for s, _ in rows], [t for _, t in rows]
+    if any(not (0 <= s < 1e7) for s in starts) or any(b <= a for a, b in zip(starts, starts[1:])): return None, 'the starts do not rise'
+    if starts[-1] >= dur - 1: return None, 'the last chapter begins at or after the end of the file'
+    if any(not t for t in titles): return None, 'a chapter without a name'
+    if sum(bool(RE_ANCHOR.match(t)) for t in titles) > len(titles) / 5: return None, f"its names are places in the e-book ('{titles[0]}'), no chapters"
+    if len(titles) >= 4 and (same := Counter(t.lower() for t in titles).most_common(1)[0])[1] > len(titles) / 2: return None, f"{same[1]} of {len(titles)} chapters have the same name ('{same[0][:60]}')"
+    if sum(len(t) > 120 for t in titles) > len(titles) / 5: return None, f"its names are sentences of the text ('{max(titles, key=len)[:60]} ...')"
+    if RE_OPENING.match(titles[0]) and starts[1] - starts[0] > OPENING_S: return None, f"'{titles[0]}' lasts {(starts[1] - starts[0]) / 60:.0f} min: something stands there that has no mark"
+    if starts[0] > LEAD_S: return None, f"the first chapter begins at {starts[0]:.0f} s: something stands before it that has no mark"
+    ns = numbers(titles)
+    if (gap := next(((a, b) for a, b in zip(ns, ns[1:]) if b not in (a, a + 1, 1)), None)): return None, f'after chapter {gap[0]} comes chapter {gap[1]}: one is missing'
+    if ns and (more := sorted(set(numbers([c[2] for c in (aud or [None])[0] or []])) - set(ns))): return None, f"Audible's list of this book has a chapter {more[0]}, this one has not"
+    if dur / len(rows) > 3 * 3600: return None, 'only a few marks hours apart'
+    ln = [b - a for a, b in zip(starts, [*starts[1:], dur])]; mid = sorted(ln[:-1])[(len(ln) - 1) // 2]
+    if len(ln) > 3 and ln[-1] > 3600 and ln[-1] > dur / 4 and ln[-1] > 4 * mid: return None, f"the last chapter would last {ln[-1] / 3600:.1f} h ({ln[-1] / dur:.0%} of the book): the list stops before the end"  # 0 of 4,690 lists of Audible's
+    if len(sil or []) < max(4, dur / 1800): return None, f'the file has too few measurable pauses ({len(sil or [])}) to prove the marks'
+    chs = [{'id': i, 'start': 0.0 if i == 0 else round(s, 3), 'end': round(starts[i + 1] if i + 1 < len(starts) else dur, 3), 'title': t} for i, (s, t) in enumerate(rows)]
+    share, n = CA.on_pause_share(chs, sil), len(chs) - 1; k = round(share * n)
+    if share < PAUSE_SHARE:
+        ok, why = heard(v, chs, sil, dur)
+        return (chs, why) if ok else (None, f'only {k} of {n} starts sit at a pause of the file{why}')
+    base = CA.on_pause_share([{'start': 0}, *({'start': (i + 0.5) * dur / 4000} for i in range(4000))], sil)
+    if CA._tail(n, k, base) > MAX_CHANCE: return None, f'{k} of {n} starts at a pause may be chance in this file'
+    top, far, every = late([c['start'] for c in chs[1:]], sil)
+    if far > top or n > 3 and every >= PAUSE_SHARE * n and CA._tail(n, every, base) * 2 * NEAR_S <= MAX_CHANCE: return None, f'{max(far, every)} of {n} starts come the same few seconds after another pause: the list is shifted'
+    return chs, f'{k} of {n} starts at a pause'
+
+
+def file_marks(d):
+    """The chapter lists ABS itself makes of the files: the embedded marks one after the other, or one chapter per file."""
+    out, per, off = [], [], 0.0
+    for a in sorted([a for a in (d.get('media') or {}).get('audioFiles') or [] if isinstance(a, dict) and not a.get('exclude')], key=lambda a: a.get('index') or 0):
+        out += [{'start': off + float(c.get('start') or 0), 'title': c.get('title')} for c in a.get('chapters') or [] if isinstance(c, dict)]
+        per.append(off); off += float(a.get('duration') or 0)
+    return out, per
+
+
+def hand_set(d, chs0, last):
+    """Chapters that are neither the marks of the files nor the last list we wrote (last = journal entry): you set them in ABS."""
+    import abs_ratings as A
+    if len(chs0 or []) < 2: return False
+    marks, per = file_marks(d)
+    if A.same_chapters(chs0, marks, tol=1.0) or A.same_chapters(chs0, (last or {}).get('new') or [], tol=1.0): return False
+    return not (len(per) == len(chs0) and all(abs(a - float(c.get('start') or 0)) <= 1 for a, c in zip(per, chs0)))
+
+
+def judge(v, d, dur, chs0, sil, aud=None, last=lambda: None):
+    """(new list, why) / (None, reason): is it this very file, is the list sound, and is it better than what the book has?"""
+    import abs_ratings as A, chapter_audio as CA, chapter_check as CC
+    chs0 = chs0 or []
+    size = [((a or {}).get('metadata') or {}).get('size') for a in (d.get('media') or {}).get('audioFiles') or [] if not (a or {}).get('exclude')]
+    try: vd, vb, size = float(v.get('duration') or 0), int(v.get('audio_bytes') or 0), sum(int(x) for x in size)
+    except (TypeError, ValueError): return None, 'length or size of the audio file unknown'
+    if not vd or not vb or not size: return None, 'length or size of the audio file unknown'
+    if abs(vd - dur) > SAME_S or vb != size: return None, f'made for another audio file ({vd:.0f} s, {vb} bytes; the book has {dur:.0f} s, {size} bytes)'
+    new, why = chapter_list(v, dur, sil, aud)
+    if not new: return None, why
+    share = CA.on_pause_share(chs0, sil)
+    if len(chs0) > 1 and share >= 0.6:  # the own marks fit this file
+        if hand_set(d, chs0, last()): return None, 'the chapters were set in ABS by hand and fit the file: kept'
+        numbered = all(CA.RE_GENERIC.match(c['title']) or CA.RE_WORD_NUMBER.match(c['title']) for c in new)
+        if not A.chapters_poor(chs0, dur) or CC.own_named(chs0) and numbered: return None, f"the book's own {len(chs0)} named chapters sit at the file's pauses ({share:.0%}): kept"
+    return new, why

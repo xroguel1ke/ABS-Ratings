@@ -1082,6 +1082,8 @@ def chapter_auto_keys(s, listing=None):
     if save_prints1140(prints, {**upd, **keep_}): looked1140(seen_, listed)
     keys += [k for k in sus_ if k not in keep_]
     keys += [k for k, _ in deep_ if not ((old_p := (ipaths.get(k) or [None])[0]) and listed[k].get('path') and old_p != listed[k].get('path'))]
+    try: keys += __import__('text_chapters').pending(CONFIG_DIR, listed.items())  # F1150: chapter marks the chain found with the text of the e-book
+    except Exception: _loop_error('Chapters from the text')
     keys += [k for _, k in sorted(roll_)[:roll_max_]]  # F714: never-compared (missing list) first, then the oldest lists
     return list(dict.fromkeys(keys))
 

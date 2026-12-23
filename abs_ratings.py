@@ -4838,6 +4838,11 @@ def same_chapters(a, b, tol=0.5):
     t = lambda x: re.sub(r'\s+', ' ', str(x.get('title') or '')).strip()
     return all(abs(float(x.get('start') or 0) - float(y.get('start') or 0)) <= tol and t(x) == t(y) for x, y in zip(a, b))
 
+def text_list1150(key, chs):
+    """F1150: the book still has the list chapter_check took from the text of its e-book (after Audible's had failed on the file's pauses)."""
+    j = journal_last(key, 'chapters') or {}; return j.get('source') == 'text_chapters' and same_chapters(j.get('new') or [], chs, tol=1.0)
+
+
 def abs_set_chapters(iid, key, title, new, old, source):
     """Write chapters (own ABS endpoint), journaled like every write; undo writes the old list back."""
     # audit 2026-11-28: one cached Audible chapter list carries tabs ('Chapter 1\t') - titles are written without control characters
@@ -5016,9 +5021,10 @@ def export_review():
         # F729b (user 2026-12-20: 'gibt abs ratings solche fehler an shelfhound weiter ... automatisch ohne dich'): an e-book volume that holds
         # another volume's file is a download order of its own kind ('ebook_wrong_file', media 'ebook': the chain loads the E-BOOK, never the audiobook)
         if EBOOK_LIBRARY_IDS:
-            for k, v in (rw_json(EBOOK_FAULTS_FILE, track=False) or {}).items():
+            fan_ = rw_json(os.path.join(SCRIPT_DIR, 'ebook_fan.json'), track=False)  # F1153: right book, fan translation: kind 'ebook_fan_edition'
+            for k, v in {**(fan_ if isinstance(fan_, dict) else {}), **(rw_json(EBOOK_FAULTS_FILE, track=False) or {})}.items():
                 if k not in out and isinstance(v, dict):
-                    out[k] = dict(v, fix='download', updated=v.get('since'), narrators=[], asin=None,
+                    out[k] = dict({a_: b_ for a_, b_ in v.items() if a_ != 'p'}, fix='download', updated=v.get('since'), narrators=[], asin=None,
                                   review=[{'kind': v.get('kind'), 'reason': v.get('reason'), 'candidate': 'ebook'}])
         rw_json(REVIEW_EXPORT_FILE, out)
 
@@ -10599,6 +10605,53 @@ def other_volume849(key, titles, lang, series, hc, libpos=None):
     return ''
 
 
+_N1151 = r'(?:\d{1,3}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|[ivx]{1,5})(?=\W*$|\s*[:;,.()\[\]–—-]))'
+RE_PART1151 = re.compile(rf'(?i)(?<![\w-])(?:(part|pt|teil|disc|disk|cd|volume|vol|band|bd)\b\.?\s*#?\s*({_N1151})(?![\w])(?:\s*(?:of|von|/)\s*\d{{1,3}}\b)?|(\d{{1,2}})\s+(?:of|von)\s+\d{{1,2}}(?=\W*$|\s*[)\]]))')
+
+
+def _num1151(w): w = str(w).lower(); return float(w) if w.isdigit() else float(_VOL_WORDS.get(w) or roman_int(w.upper()) or 0)
+
+
+def part1151(hc, titles, series=(), subtitle=None, path=None, lang=None):
+    """F1151 ('Scarlett', the whole novel, had Hardcover's 'Scarlett, Part 2'): Hardcover's title carries a part / volume / disc number that neither our titles, the subtitle
+    nor the folder carry: another product -> reason or ''. It is ours all the same when
+    a) what stands behind the marker is our title ('Shadow Slave, Volume 1: Child of Shadows');
+    b) the marker counts OUR series and the number is ours ('Threadbare: Volume 6', 'The Path to Power (The Years of Lyndon Johnson, Volume 1)'), or Hardcover itself puts the
+       book at this number of our series ('Forge of Destiny (Volume 1)', Destiny Cycle #1). The bare number is not enough: Scarlett is #2 of 'Gone with the Wind'. A PART ('Dune, Part 1')
+       of a title that is the name of the series as well needs Hardcover's own place.
+    Never ours: a half behind nothing but our whole title ('The Wise Man's Fear, Part 2' at #2 of the series, 'Words of Radiance (2 of 5)'): Hardcover puts the halves at the number of the whole.
+    A title in another language says nothing about ours (German halves: 'Brennende Spiegel' = 'The Burning White, Part 1'): only when it holds our title, or both are English."""
+    ht = html_lib.unescape(str((hc or {}).get('title') or '')); ms = list(RE_PART1151.finditer(ht))
+    if not ms: return ''
+    fd = [p for p in str(path or '').replace('\\', '/').split('/') if p][-2:]
+    fm = re.match(r'(\d+(?:\.\d+)?)\s*-\s*(.+)$', fd[-1]) if fd else None
+    folder = re.sub(r'\s*\{[^{}]*\}\s*', ' ', fm[2] if fm else fd[-1] if fd else '').strip()
+    own = [html_lib.unescape(str(t)) for t in [*(titles or []), subtitle, folder] if t]
+    if any(RE_PART1151.search(t) for t in own): return ''   # ours counts too: the number checks decide
+    whole = {fold849(x) for t in [*(titles or []), folder] if t for x in (html_lib.unescape(str(t)), clean_title(str(t)))} - {''}; names_ = {fold849(n) for n, _ in series or [] if n}
+    mainq = {float(x) for t in [*(titles or []), folder] if t for x in [*extract_volume(html_lib.unescape(str(t))), *re.findall(r'^\d{1,2}(?=\s)', str(t))] if re.fullmatch(r'\d+(?:\.\d+)?', x)}
+    for m in ms:
+        if (str(m[1] or 'part').lower() in ('volume', 'vol', 'band', 'bd') and not re.search(r'(?i)\b(?:of|von)\b|/', m[0])) or _num1151(m[2] or m[3]) in mainq: continue
+        h_ = re.sub(r'[\s,:;(\[–—-]+$', '', ht[:m.start()]); h_ = re.sub(r'\s*[(\[][^()\[\]]*#\s*\d+$', '', h_); tail_ = fold849(re.sub(r'[(\[][^()\[\]]*[)\]]?', ' ', ht[m.end():]))
+        if not re.search(r'(?i)\b(?:of|von)\b|/', m[0]) and (_num1151(m[2] or m[3]) >= 3 or any(len(n) >= 3 and n in tail_ for n in names_)): continue   # 'Smaragdgrün, Teil 3', 'The Fall, Part 2 of the Mist Saga': may count the series
+        if fold849(h_) in whole - names_ and not any(len(t) >= 4 and t in tail_ for t in whole):
+            if lang in (None, '', 'English') or not re.search(r'(?i)\bpart\b', m[0]): return f"'{ht}' is only {m[0].strip()} of a work, this is the whole one"
+    nums = {float(x) for t in own for x in extract_volume(t) if re.fullmatch(r'\d+(?:\.\d+)?', x)}
+    pairs = [(fold849(n), num849(q)) for n, q in [*(series or []), *([(fd[0], fm[1])] if fm and len(fd) > 1 else [])] if n]
+    mine = {fold849(x) for t in own if t != subtitle for x in (t, clean_title(t))} - {''}
+    place = {(fold849(str(n).removeprefix('hc:')), float(p)) for n, p in ((hc or {}).get('place') or {}).items()}
+    for m in ms:
+        q = _num1151(m[2] or m[3]); head, tail = fold849(ht[:m.start()]), fold849(ht[m.end():])
+        if q in nums | mainq or any(len(t) >= 4 and t in tail for t in mine): return ''
+        half = str(m[1] or 'part').lower() not in ('volume', 'vol', 'band', 'bd')
+        for n, x in pairs:
+            if x != q or len(n) < 3: continue
+            if (n, q) in place or n in head and not (half and n in mine): return ''
+    m = ms[-1]; rest = fold849(ht[:ms[0].start()] + ' ' + ht[m.end():])
+    if lang not in (None, '', 'English') and not any(len(t) >= 4 and t in rest for t in mine): return ''
+    return f"'{ht}' is only {m[0].strip()} of a work, this is another product (no such number in our title, subtitle or folder)"
+
+
 def nums849(series): return {str(n).strip().lower(): q for n, q_ in series or [] if n and (q := num849(q_)) is not None}
 
 
@@ -10633,7 +10686,8 @@ def hc_other849(book, targets, abs_series=()):
     key = HC_CTX.get('key')
     if not key or not (book or {}).get('id'): return ''
     if same_wrong849(HC_CTX.get('wrong849'), book): return 'proven to be another volume of the series before (F849)'
-    sp_ = hc_series849(book)
+    sp_ = hc_series849(book); sub_, path_ = HC_CTX.get('own1151') or (None, None)
+    if not (OVERRIDES.get(key) or {}).get('hardcover') and (w_ := part1151({'title': book.get('title'), 'place': {sp_[0]: sp_[1]} if sp_ else {}}, [*targets, HC_CTX.get('title')], abs_series, sub_, path_, HC_CTX.get('lang'))): return w_
     return other_volume849(key, [*targets, HC_CTX.get('title')], HC_CTX.get('lang'), abs_series, {'id': book['id'], 'title': book.get('title'), 'place': {'hc:' + sp_[0]: sp_[1]} if sp_ else {}})
 
 
@@ -10920,7 +10974,7 @@ def hc_other_work(targets, book, abs_series=()):
     return ''
 
 
-def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False, twin=None, year=None):
+def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False, twin=None, year=None, own=None):
     """Returns (data, status) with status in 'found', 'not_found', 'blocked', 'disabled'.
     recent: the book was added within NEW_BOOK_DAYS (F668: a rated Hardcover entry beats an unrated duplicate / stub, hc_thin668)."""
     HC_CTX['lang'] = map_language(lang) if lang else None
@@ -10928,7 +10982,7 @@ def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_c
     HC_CTX['title'] = abs_title
     HC_CTX['key'] = key; HC_CTX['wrong849'] = wrong849(key, [*(targets or []), abs_title], abs_series)  # F849
     HC_CTX['ebook'] = bool(ebook)  # F759: the e-book step (ebook_meta.hc_step) - hc_acceptable also reads the volume of Hardcover's MAIN title
-    HC_CTX['year'] = year  # F1096
+    HC_CTX.update(year=year, own1151=own)  # F1096, F1151
     HC_CTX['eb1095'] = twin; HC_CTX['gone1095'] = False  # F1095: ebook_match.plan() - the Hardcover book of the audiobook's e-book
     HC_CTX['kin'] = set()  # Hardcover books the F72 rule proved to be another book (the caller removes their old rating line)
     # audit 2026-11-28 (Relict Pyramid: the search asked 'The Mysteries of the Relict Pyramid Andrew Schmitt - translator'): role credits
@@ -14656,7 +14710,7 @@ def rating_only_pass(item, key, idx, total):
         if item.get('_hc_tw') and not own_due_ and not tw1095_: hc_data, hc_status = None, 'fresh'
         else: hc_data, hc_status = get_hardcover_data(key, targets, list(dict.fromkeys([*authors, *(aud.get('authors_raw') or [])])), meta.get('asin'), meta.get('isbn'),
                                                 ov.get('hardcover'), use_cache=True, abs_series=[(x.get('name'), x.get('sequence')) for x in (meta.get('series') or [])], lang=meta.get('language'), abs_title=title,
-                                                year=meta.get('publishedYear'), twin=tw1095_)
+                                                year=meta.get('publishedYear'), twin=tw1095_, own=(meta.get('subtitle'), item_data.get('path')))
         hc_drop_ = hc_status != 'fresh' and bool(HC_CTX.get('gone1095'))  # F1095
         if hc_data and aud.get('title_raw'):  # the same cross-check as in a full pass, against the remembered Audible product
             cc_ok, cc_why = hc_audible_crosscheck(hc_data, aud)
@@ -18116,6 +18170,8 @@ def process_queue(work_queue, history, failed, recheck):
                                 # list was written again on every run - nothing to do. 3 s: the night chapter run 2026-11-29 put them on the file's
                                 # pauses (up to 3 s from Audible's list) - the next run wrote Audible's list as listed again
                                 new_chs, why_c = None, "Audible's chapters are the book's chapters already"
+                            if new_chs and text_list1150(key, abs_chs):
+                                new_chs, why_c = None, "the chapters come from the e-book's text, on the file's pauses (F1150)"  # Audible's list had failed there; the scan would write it as listed for good
                             au0_ = None
                             if new_chs and (why_c.startswith('the file has no chapters, length within') or why_c.startswith("the file lacks Audible's")
                                             or why_c.startswith('length matches Audible') or why_c.startswith("the file's marks are only numbers")) \
@@ -18168,7 +18224,7 @@ def process_queue(work_queue, history, failed, recheck):
                     hc_data, hc_status = get_hardcover_data(key, hc_targets, list(dict.fromkeys([*authors, *((aud_data or {}).get('authors_raw') or [])])),  # ABS and Audible authors (ABS sometimes lists the translator)
                                                              None if locals().get('aud_other_book_') else asin, meta.get('isbn'), ov.get('hardcover'),  # F357: an ASIN proven wrong this run
                                                             use_cache=not item.get('_manual_trigger'),
-                                                            abs_series=hc_series(meta, aud_data), lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'))
+                                                            abs_series=hc_series(meta, aud_data), lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'), own=(meta.get('subtitle'), item_data.get('path')))
                     hc_kin_ = bool(HC_CTX.get('kin'))  # F72: the only Hardcover candidate was proven another book (Dragon's Kin for Dragonsblood)
                 else:
                     hc_data, hc_status = None, 'fresh'
@@ -18191,7 +18247,7 @@ def process_queue(work_queue, history, failed, recheck):
                         HC_CACHE.pop(key, None); hc_wrong = True
                         hc_data, hc_status = get_hardcover_data(key, hc_targets, list(dict.fromkeys([*authors, *((aud_data or {}).get('authors_raw') or [])])), asin, meta.get('isbn'),
                                                                 ov.get('hardcover'), use_cache=False, abs_series=hc_series(meta, aud_data),
-                                                                lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'))
+                                                                lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'), own=(meta.get('subtitle'), item_data.get('path')))
                         if hc_data and hc_data.get('id') and not DRY_RUN: HC_CACHE[key] = hc_cache_entry(key, hc_data)
                         cc_ok, cc_why = hc_audible_crosscheck(hc_data, aud_data) if hc_data else (True, '')
                     if hc_data and not cc_ok and hc_data.get('source') in ('ASIN', 'ISBN') and not ov.get('hardcover'):
@@ -18201,7 +18257,7 @@ def process_queue(work_queue, history, failed, recheck):
                         HC_CACHE.pop(key, None)
                         hc_data, hc_status = get_hardcover_data(key, hc_targets, list(dict.fromkeys([*authors, *((aud_data or {}).get('authors_raw') or [])])), None, None,
                                                                 None, use_cache=False, abs_series=hc_series(meta, aud_data),
-                                                                lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'))
+                                                                lang=lang, abs_title=search_title, recent=recent_, twin=tw1095_, year=meta.get('publishedYear'), own=(meta.get('subtitle'), item_data.get('path')))
                         if hc_data and hc_data.get('id') and not DRY_RUN: HC_CACHE[key] = hc_cache_entry(key, hc_data)
                         cc_ok, cc_why = hc_audible_crosscheck(hc_data, aud_data) if hc_data else (True, '')
                     if hc_data and cc_ok and hc_rejected(key, hc_data.get('url')):

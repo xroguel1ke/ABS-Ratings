@@ -1592,14 +1592,14 @@ def hc_match759(key, em, path, targets, clean_):
     twin = twin_hc759(em, path) if authors and not cached_ else None
     if twin and str(twin['id']) in A.wrong849(key, [title], eb_series849(em)): twin = None  # F849
     th_, tw_why = (hc_book759(twin['id']) if twin else None), ''
-    if th_ and (w_ := bad849(key, em, th_)): logging.info(f"   📕 '{title}': the audiobook twin's Hardcover book not taken ({w_})"); th_ = twin = None  # F849
+    if th_ and (w_ := bad849(key, em, th_, path)): logging.info(f"   📕 '{title}': the audiobook twin's Hardcover book not taken ({w_})"); th_ = twin = None  # F849
     if th_:
         ok_, tw_why = hc_same_book(em, th_)
         if ok_ and omnibus759(em, th_): ok_, tw_why = False, 'omnibus / collection on one side only'
         if ok_ and (sp_ := split_twin759(th_['id'], em)): ok_, tw_why = False, f"another e-book '{sp_}' holds this Hardcover book (split edition)"
         if ok_: return th_, True, "F759: the audiobook twin's Hardcover book"
     hc, st_ = A.get_hardcover_data(key, targets, authors, None, em.get('isbn'), lang=lang_of(em.get('language')).capitalize() or None,
-                                 abs_title=clean_ or title, ebook=True)
+                                 abs_title=clean_ or title, ebook=True, own=(em.get('subtitle'), path))
     if st_ == 'blocked': _HCF760['failed'] = True
     why = 'not found'
     if hc:
@@ -2033,7 +2033,7 @@ def hc_match762(key, em, path, targets, clean_):
     for b in shelf762('t', [*ts_, *([i_] if (i_ := re.sub(r'[^0-9X]', '', str(em.get('isbn') or '').upper())) and len(i_) in (10, 13) else [])]):
         pool[b['id']] = dict(b, series=(pool.get(b['id']) or b)['series'])  # with its edition titles
     if _HCF760['failed']: return hc, False, why
-    bad_ = {i_ for i_, b in pool.items() if bad849(key, em, b)}  # F849: another volume of the series
+    bad_ = {i_ for i_, b in pool.items() if bad849(key, em, b, path)}  # F849: another volume of the series
     pool = {i_: b for i_, b in pool.items() if i_ not in bad_}
     if twin and twin['id'] in bad_: twin = None
     if hc and hc.get('id') in bad_: hc = None
@@ -2492,12 +2492,18 @@ def libpos849():
     return {h: {n: min(q) for n, q in v.items() if len(q) == 1} for h, v in out.items()}
 
 
-def bad849(key, em, b):
+def part1151(key, m, hc, path, lid=None):
+    """F1151 for an item's metadata: Hardcover's book is only a part / volume of a work that ours is not -> reason or ''."""
+    if (A.OVERRIDES.get(key) or {}).get('hardcover'): return ''
+    return A.part1151(hc, [m.get('title')], eb_series849(m, lid), m.get('subtitle'), path, A.map_language(m.get('language')))
+
+
+def bad849(key, em, b, path=None):
     """A Hardcover answer (hc_result) is another volume than this e-book -> reason or ''."""
     if not b or not b.get('id'): return ''
     if A.same_wrong849(A.wrong849(key, [em.get('title')], eb_series849(em)), b): return 'proven to be another volume of the series before (F849)'
-    return A.other_volume849(key, [em.get('title')], A.map_language(em.get('language')), eb_series849(em), {'id': b['id'], 'title': b.get('title'),
-                             'place': {f"hc:{str(n).lower()}": float(p) for n, p in b.get('series') or [] if n and A.num849(p) is not None}})
+    h_ = {'id': b['id'], 'title': b.get('title'), 'place': {f"hc:{str(n).lower()}": float(p) for n, p in b.get('series') or [] if n and A.num849(p) is not None}}
+    return part1151(key, em, h_, path) or A.other_volume849(key, [em.get('title')], A.map_language(em.get('language')), eb_series849(em), h_)
 
 
 def journal849(keys):
@@ -2586,8 +2592,9 @@ def sibling_pass849(ebooks, audio, state, dry, st):
     for l_, it in pairs:
         key, m = f"{l_}_{it['id']}", md(it); e = A.HC_CACHE.get(key) or {}
         if fk_ := folder_key739(it.get('path')): same.setdefault((fk_, core_title(m.get('title')), lang_of(m.get('language'))), []).append((l_, it))
-        if not e.get('id') or not m.get('seriesName') or locked(it): continue
-        why = A.other_volume849(key, [m.get('title')], A.map_language(m.get('language')), eb_series849(m, l_), {'id': e['id'], 'title': A.hc_title849(e), 'place': A.place849(e, pos)}, pos)
+        if not e.get('id') or locked(it): continue
+        why = part1151(key, m, {'title': A.hc_title849(e), 'place': A.place849(e)}, it.get('path'), l_)  # F1151
+        if not why and m.get('seriesName'): why = A.other_volume849(key, [m.get('title')], A.map_language(m.get('language')), eb_series849(m, l_), {'id': e['id'], 'title': A.hc_title849(e), 'place': A.place849(e, pos)}, pos)
         if why: bad[key] = (l_, it, e, why)
     by = {f"{l_}_{it['id']}": (l_, it) for l_, it in pairs}
     # dropped by a lookup since the last pass (it is out of the cache already): its other half is checked too
@@ -2739,7 +2746,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             text_ = ebook_content.Check(A, sys.modules[__name__], all_, list(audio.values()), dry)
             try: import ebook_replaced; repl_ = ebook_replaced.Replaced(A, sys.modules[__name__], all_, text_, state, dry); again_ = repl_.begin(); due += [x for x in again_ if x[1]['id'] not in {i_['id'] for _, i_ in due}]  # F1131: files the chain has replaced
             except Exception as e: logging.warning(f"   📕 Replaced e-book files: failed ({type(e).__name__}: {e})")
-            text_.new(); ff_.update(text_.orders(ff_, time.strftime('%Y-%m-%d %H:%M')))
+            text_.new(); ff_.update(text_.orders(ff_, time.strftime('%Y-%m-%d %H:%M'))); text_.fans(time.strftime('%Y-%m-%d %H:%M'))  # F1153
         except Exception as e: logging.warning(f"   📕 Text check failed ({type(e).__name__}: {e})")
         old_ = A.rw_json(A.EBOOK_FAULTS_FILE) or {}
         for k_, v_ in ff_.items(): v_['since'] = (old_.get(k_) or {}).get('since') or v_['since']

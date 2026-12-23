@@ -8,14 +8,16 @@ F1002 another volume of the same series: its names occur, so the title page deci
 F1003 omnibus with a part missing, F1004 file that cannot be read: review list only.
 F1005 state ebook_content.json: each file is read once and again only when its size or time changed. F1006 when: new files in their first run, the stock at night.
 F1107 the years of the imprint are read in the same pass (year_imprint.py) and kept as 'yr'; a book checked before that is read once more, after the unread ones, in the nightly budget.
+F1152 the volume in the chapter headings ('VOLUME 14: CHAPTER 1'). F1154 nearly all pages headed with another work of the author, our title nowhere: Hardcover's shelf of the author decides. F1153 fan translations: ebook_fan.json -> review.json, kind 'ebook_fan_edition'.
 Nothing is deleted or changed here: 'wrong' becomes an order of the kind 'ebook_wrong_file' and an entry of the review list, both gone with the next file."""
 import base64, difflib, hashlib, io, json, os, re, time, html, logging, posixpath, unicodedata, urllib.parse, zipfile, zlib
 from collections import Counter
 import year_imprint as YI
 
 FILE = 'ebook_content.json'
+FAN_FILE = 'ebook_fan.json'   # F1153: {key: order for the chain, with 'p' = [size, time] of the file it was seen in}
 VERSION = 2            # of the judgement: books that were not 'right' are read again under a new one
-JUDGE = 3              # of judge() alone: the books with a digest ('wrong', new 'unclear' ones) are judged again from it, no file is read (F1133)
+JUDGE = 5              # of judge() alone: the books with a digest ('wrong', new 'unclear' ones) are judged again from it, no file is read (F1133)
 MODE = os.getenv('EBOOK_TEXT_CHECK', 'auto').strip().lower()  # auto = new files at once, the stock 02:00-05:00; all = the stock now; new = only new files; off
 PER_NIGHT = int(os.getenv('EBOOK_TEXT_PER_NIGHT', '1500') or 0)
 MAX_TRIES = 3          # that many different files with a wrong text in one folder: no further order, the owner looks
@@ -60,6 +62,37 @@ def _isbn13(x):
     if re.fullmatch(r'97[89]\d{10}', x): return x if sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(x)) % 10 == 0 else ''
     if not re.fullmatch(r'\d{9}[\dX]', x) or sum((10 - i) * (10 if c == 'X' else int(c)) for i, c in enumerate(x)) % 11: return ''
     x = '978' + x[:9]; return x + str(-sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(x)) % 10)
+
+
+# ---------------------------------------------------------------- F1153: a fan translation instead of the official English edition
+RE_FAN = re.compile(r"(?i)\bbaka[-\s]?tsuki\b|\bfan[-\s]?translat(?:ion|ions|ed|or|ors)\b|\btranslat(?:ed|ion)\s+(?:is\s+|was\s+)?(?:made\s+)?by\s+(?:the\s+)?fans\b|\bnanodesu\b|\bskythewood\b|\bcclaw\s+translations\b|\byoraikun\b|\bfrozen[-\s]?lazuli\b|\bdefiring\b")
+RE_FAN_ROLE = re.compile(r"(?i)\btranslat\w*|\bcredits?\b|\bedit(?:ed|or|ors|ing)\b|\bproject\b|\bepub\b|\bpdf\b|\bcompiled\b|https?:|www\.|\.(?:org|com|net)\b|\bversion\b|\bscan\w*|\btypeset\w*|\brelease\b")
+RE_FAN_CREDIT = re.compile(r'(?i)^\W*e-?pub\s*(?:formatting|conversion|made|created|compiled)?\s*(?:by)?\s*:\s*[\w.@-]{3,40}\W*$')   # 'ePUB Formatting: sheep2000' beside 'Translation: ...': no publisher writes that
+RE_WEB_BOOK = re.compile(r'(?i)\bepub\s?press\b|\bepubpress\b')
+_HOUSES = r"(?:j-novel\s+(?:club|pulp|heart)|yen\s+(?:press|on|audio)|seven\s+seas|cross\s+infinite|vertical|kodansha|viz\s+media|one\s+peace|ghost\s+ship|airship|tentai|hanashi|sol\s+press|haikasoru|square\s+enix|digital\s+manga|tokyopop|del\s+rey|dark\s+horse)"
+RE_OFFICIAL = re.compile(rf"(?i)(?:english\s+(?:translation|edition|language)\b.{{0,60}}(?:©|\(c\)|copyright|\d{{4}}|\bby\b).{{0,60}}|(?:translation|edition)\s*(?:©|\(c\)|copyright).{{0,60}}|imprint\s+of\s+.{{0,20}}|(?:©|\(c\)|copyright)\s*\d{{4}}\s*(?:by\s+)?){_HOUSES}\b|\b{_HOUSES}\b.{{0,60}}\b(?:trademarks?\b|may be purchased|(?:press and )?purchase enquiries|supports the right to free expression)")
+FAN_PAGES = 5                 # credits stand on the first and last pages
+RE_LN_HOUSE = re.compile(r"(?i)^\W*(?:j-novel|yen (?:press|on|audio)\b|seven seas|cross infinite|vertical\b|kodansha|one peace|airship\b|ghost ship\b|tentai|hanashi|sol press|haikasoru|kadokawa)")   # not Del Rey, Dark Horse: mostly other books
+
+
+def fan_sign(L, opf=''):
+    """F1153: what the first and last pages (lines) and the OPF say about a fan translation -> ('fan' | 'phrase' | 'web', the line) or None. 'fan' = a group's name; 'phrase' = only
+    the words 'fan translation' (a novel may speak of one) or private credits and 'web' = put together from web pages: signs only for a translated series. 'Please buy the edition published by Yen Press' stands in fan books, but an imprint of a licensed publisher ('English translation © 2016 by Yen Press') outweighs a mention ('she began at Baka-Tsuki')."""
+    if any(RE_OFFICIAL.search(' '.join(L[i:i + 3])) for i in range(len(L))): return None
+    for i, x in enumerate(L):
+        if len(x) <= 400 and (m := RE_FAN.search(x)) and _speaks(m, x) and (RE_FAN_ROLE.search(x) or len(x) <= 80 and (RE_FAN_ROLE.search(' '.join(L[max(0, i - 2):i + 3])))): return _kind(m), _around(x, m)
+    if x := next((x for i, x in enumerate(L) if RE_FAN_CREDIT.match(x) and re.search(r'(?i)\btranslat(?:ion|or|ed by)\s*:', ' '.join(L[max(0, i - 4):i + 5]))), None): return 'phrase', x
+    meta = re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub(' ', re.sub(r'(?is)<dc:description\b.*?</dc:description\s*>', ' ', opf or '')) + ' ' + ' '.join(re.findall(r'content\s*=\s*["\']([^"\']{1,200})', opf or ''))))
+    if m := RE_FAN.search(meta): return _kind(m), 'record in the file: ' + _around(meta, m)
+    for x, w in [*((x, '') for x in L if len(x) <= 400), (meta, 'record in the file: ')]:
+        if m := RE_WEB_BOOK.search(x): return 'web', w + _around(x, m)
+    return None
+
+
+RE_FAN_SAYS = re.compile(r'(?i)\b(?:this|these|following)\b.{0,60}\bfan')
+def _speaks(m, x): return _kind(m) == 'fan' or len(x) <= 60 or bool(RE_FAN_SAYS.search(x[:200]))   # an author's thanks to 'the fan translators of the community' is no credit
+def _kind(m): return 'phrase' if re.search(r'(?i)\bfans?\b', m[0]) else 'fan'
+def _around(x, m): return x[max(0, m.start() - 60):m.end() + 60].strip()
 
 
 class Unreadable(Exception): pass
@@ -124,10 +157,10 @@ def read(f):
         man = {a.get('id'): posixpath.normpath(posixpath.join(posixpath.dirname(on), urllib.parse.unquote(a.get('href') or ''))) for a in map(at, re.findall(r'<(?:\w{1,20}:)?item\b[^<>]{0,5000}>', opf))}
         pages = [n for n in (man.get(at(t).get('idref')) for t in re.findall(r'<(?:\w{1,20}:)?itemref\b[^<>]{0,5000}>', opf)) if n in info] or [n for n in info if re.search(r'(?i)\.x?html?$', n)]
         if not pages: raise Unreadable('no text pages in the file')
-        d = dict(titles=Counter(), start=[], heads=[], isbn=set(), firsts=set(), words=Counter(), caps=Counter(), n=0, docs=len(pages), pics=sum(bool(re.search(r'(?i)\.(?:jpe?g|png|gif|webp)$', n)) for n in info), key='', cut=False, imp=[],
+        d = dict(titles=Counter(), start=[], heads=[], isbn=set(), firsts=set(), words=Counter(), caps=Counter(), n=0, docs=len(pages), pics=sum(bool(re.search(r'(?i)\.(?:jpe?g|png|gif|webp)$', n)) for n in info), key='', cut=False, imp=[], inside={},
                  opf=re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub('', html.unescape(m[1])))).strip()[:300] if (m := re.search(r'(?is)<dc:title\b[^<>]*>(.{0,2000}?)</dc:title', opf)) else '',
                  opf_au=[x for v in re.findall(r'(?is)<dc:creator\b[^<>]*>([^<>]{0,300})</dc:creator', opf)[:20] if (x := re.sub(r'\s+', ' ', html.unescape(html.unescape(v))).strip())])
-        got, bad, keys, front = 0, 0, [], 0
+        got, bad, keys, front = 0, 0, [], 0; edge, page_heads = [], []; many_ = len(set(pages))
         for i, n in enumerate(dict.fromkeys(pages)):
             if i >= MAX_DOCS or got > MAX_TEXT or time.time() - t0 > MAX_SEC: d['cut'] = True; break
             try: raw = page(n)
@@ -137,6 +170,10 @@ def read(f):
             if m := re.search(r'(?is)<title\b[^<>]*>(.{0,600}?)</title', raw[:20000]): d['titles'][re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub('', m[1]))).strip()[:200]] += 1
             L = lines_of(raw); t0 += _imprint(d, i, len(pages), L)   # F1107: its time is not the text's
             d['heads'] += [x[:200] for h in re.findall(r'(?is)<h[1-4]\b[^<>]*>(.{0,600}?)</h[1-4]', raw)[:40] if (x := re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub(' ', h))).strip())]
+            if i < FAN_PAGES or i >= many_ - FAN_PAGES: edge += [x[:600] for x in L[:300]]   # F1153
+            for x in dict.fromkeys(L[:4]):   # F1152
+                if (q := heading_volume(x)) is not None: d['inside'].setdefault(q, set()).add(key(x)[:80])
+            if i < FAN_PAGES or i >= many_ - FAN_PAGES: page_heads.append(raw[:min(5000, (raw[:5000].lower().find('</head') + 1 or 5001) - 1)])   # 'EpubPress' stands in the page's own record
             text = ' '.join(L); d['firsts'] |= {key(' '.join(L[a:a + n])[:300]) for a in range(4) for n in (1, 2, 3)} - {''}
             if front < 30000 and i < 40:  # the first pages; a list 'Also by ...' names other books
                 pg, skip = [], 0
@@ -152,6 +189,9 @@ def read(f):
                 d['n'] += 1; f_ = fold(w); d['words'][f_] += 1
                 if w[0].isupper(): d['caps'][f_] += 1
             keys.append(key(text))
+        for x in d['heads']:
+            if (q := heading_volume(x)) is not None: d['inside'].setdefault(q, set()).add(key(x)[:80])
+        d['inside'] = {q: len(v) for q, v in d['inside'].items()}; d['fan'] = fan_sign(edge, opf + ' '.join(page_heads))
         d['key'] = '|'.join(keys); d['heads'] = d['heads'][:600]; d['sec'] = round(time.time() - t0, 2)
         if bad and bad >= len(pages) / 2: raise Unreadable('copy-protected or damaged: ' + (f'{bad} of {len(pages)} pages cannot be read' + (' (encrypted)' if 'EncryptedData' in enc else '')))
         return d
@@ -165,6 +205,14 @@ _N = r'(\d{1,3}(?:\.\d+)?|' + '|'.join(sorted(NUM_WORDS, key=len, reverse=True))
 _L = r'(?:volumes?|vol\.?|books?|bk\.?|band|bd\.?|buch|no\.?|#|part|teil)'
 RE_VOL = re.compile(rf'(?i)[\s,:;(\[–—-]+{_L}?\s*#?\s*{_N}(?:\.\s*band)?\s*[)\]:.–—-]*\s*$')
 RE_LABEL = re.compile(rf'(?i)^\W*{_L}\s*{_N}\s*[:.–—-]+\s*')
+RE_HEAD_VOL = re.compile(rf"(?i)^\W*(?:volume|vol\.?|book|bk\.?|band|bd\.?|buch)\s*#?\s*{_N}\s*[:.,|–—-]+\s*(?:(?:chapters?|kapitel|ch\.?|part|teil|arc)\W{{0,3}}(?:{_N}|[a-z]+[- ]?[a-z]*)\b|(?:prologue?|epilogue?|prolog|epilog|interlude|afterword|nachwort|side story|intermission)\b)")
+
+
+def heading_volume(x):
+    """F1152: 'VOLUME 14: CHAPTER 1', 'Book Six - Prologue' -> the number of the volume, else None."""
+    m = RE_HEAD_VOL.match(x) if len(x) <= 160 else None; return number(m[1]) if m else None
+
+
 RE_GENERIC = re.compile(r"(?i)^\W*(?:unknown|unbekannt|untitled|no title|cover|title ?page|titel(?:seite|ei)?|copyright.*|impressum|contents?|inhalt.*|table of contents|toc|nav|index|(?:chapter|kapitel|part|teil|section|prologue?|epilogue?|prolog|"
                         r"epilog|book|volume|dedication|introduction|foreword|preface|afterword|start|about the author|begin reading|text|main|body|microsoft word.*|[\w-]*\d[\w-]*|new|document|ebook|e-book|calibre.*|converted.*|www\..*|.*\.(?:x?html?|docx?|rtf|txt|pdf|indd|epub|com|net|org)))\W*(?:\w{0,5}\W*)$")
 RE_OF = re.compile(r"(?i)\b(?:a |the )?(?:sequel|prequel|companion|author|creator|follow-?up|translator|writer|autor(?:in)?|fortsetzung|nachfolger|successor|foreword|introduction|world|universe)\s+(?:to|of|von|zu)\b.*")
@@ -304,6 +352,30 @@ def volume_numbers(d, names, lists=()):
     return out
 
 
+def inside_numbers(d, b, lists=()):
+    """F1152 -> (number the file gives itself in its chapter headings or as 'Book Six' beside the series name, how) when it is one alone (chapter headings: at least 80 % of them, an excerpt
+    of the next volume may follow; 'Book One' ... 'Book Four' in one novel are its parts), else (None, '')."""
+    ch = d.get('inside')
+    if ch is None:   # a digest from before F1152
+        got = {}
+        for x in [*d['heads'], *(y for p in d['start'] for y in p)]:
+            if (q := heading_volume(x)) is not None: got.setdefault(q, set()).add(key(x)[:80])
+        ch = {q: len(v) for q, v in got.items()}
+    ch = {float(q): n for q, n in ch.items()}
+    if ch:
+        q = max(ch, key=ch.get)
+        if len(ch) > 1 and 1.0 in ch and 1.0 not in {n for _, n in b['ser']}: return None, ''   # 'Book One: Chapter 1' ... 'Book Two: Chapter 1': the parts of one novel, however long the first is
+        return (q, f'{ch[q]} chapter headings') if ch[q] >= 2 and ch[q] >= 0.8 * sum(ch.values()) else (None, '')
+    # only the name of the series, the label and the book's own title / author may stand on the line: 'Previously in Blade's Rest (Book 1)', 'An excerpt from Nightfall, Volume IV in The Kingfall Histories' name others
+    names = {n for n, _ in b['ser']}; own = {fold(w) for t in (b['t'], b.get('sub') or '', *b['au'], *names) for w in RE_WORD.findall(t)} | set('a an the by of in and book volume vol novel series saga litrpg band buch von der die das roman'.split())
+    beside = set()
+    for kind, w, x in places(d):
+        if kind[0] == 'line' and (kind[1] in lists or kind[3] > 3) or len(x) > 160: continue
+        q = [q for q, how in volume_numbers({'places': [(('title', 1), w, x)]}, names).items() if how == 'label']
+        if len(q) == 1 and all(fold(y) in own or number(y) == q[0] for y in re.findall(r"[^\W_]+(?:['’][^\W\d_]{2,})?", x)): beside.add(q[0])
+    return (beside.pop(), 'beside the name of the series') if len(beside) == 1 else (None, '')
+
+
 def running(d, test):
     """The share of the pages whose HTML title passes. Below 0.4 it may be a left-over: the publisher's '86—EIGHTY-SIX, Vol. 5' on 4 of the 33 pages of volume 7 (F1133)."""
     return sum(kind[1] for kind, w, x in places(d) if kind[0] == 'title' and test(w, x))
@@ -440,6 +512,11 @@ def judge(d, b, lib):
         elif not own and not phrase and sure(rec, False, bool(t := page_of(d, b, x)), len(nm) >= 4, True):
             t = f" '{t[:80]}'" if (t := t or other_title(d, b, lists)) else ''
             return res('wrong', f"the text is{t} by {x}; author and title of this book are nowhere in it" + (f", nor is one of the {len(nm)} names of its description" if nm else ''))
+    # F1152 ('Adamantite' #14: 'VOLUME 14: CHAPTER 1' on every chapter, yet 'wrong' because of a senator's line about the Coalition Army): the file counts itself
+    ins, how = inside_numbers(d, b, lists) if not omni else (None, ''); ours_ = {q for _, q in pos} | ({num} if num is not None else set())
+    if ins is not None: ev['inside'] = ins
+    if ins is not None and ins in ours_ and 'chapter' in how and (author or hit or th or phrase or own): return res('right', f'volume {ins:g} in its {how}')
+    not_ours = f"the file counts itself as volume {ins:g} ({how}), not {min(ours_):g}" if ins is not None and ours_ and ins not in ours_ else ''   # its counting may be another one than the library's: never 'wrong' by that alone
     # F1002: a title that is only series + number: the number beside the name decides
     if num is not None and num.is_integer():
         found = volume_numbers(d, {root, *(n for n, _ in b['ser'])}, lists); ev['volumes'] = sorted(found)
@@ -467,7 +544,9 @@ def judge(d, b, lib):
             if len(n1 - n2) >= 3 and len(n2 - n1) >= 3 and sh(n1 - n2) >= 0.5 and sh(n2 - n1) <= 0.34: return res('unclear', f"names itself '{o['t']}', but the names are this book's")
             if not sure(bool(rec or own or phrase or th), r == 'title', page, len(n1 - n2) >= 3 and sh(n1 - n2) <= 0.34 or len(nm) >= 4 and not hit): return res('unclear', f"names itself '{o['t']}', but that alone proves nothing")
             return res('wrong', f"the file names itself '{o['t']}' ({'title of its pages' if r == 'title' else 'title page'})")
+    if not_ours and not own: return res('unclear', not_ours)   # F1152; under its own title 'Book Six' is a part of the novel ('The Two Towers' holds Books Three and Four of 'The Lord of the Rings')
     if own: return res('right', 'title at the beginning (page)')
+    if ins is not None and ins in ours_ and (author or hit or th or phrase): return res('right', f'volume {ins:g} {how}')
     # the persons of a series are in all its volumes: without a name of this one's description it may be any of them (no order, but counted)
     vol = [o for o in others if ser & {key(n) for n, _ in o['ser']}] if not omni else []
     if vol and (many or th or phrase) and not hit - set().union(*(lib.names(o.get('d'), aw, ger) for o in vol)):
@@ -486,9 +565,26 @@ def judge(d, b, lib):
     if none and known and (x := other_title(d, b, lists)):
         ev['other'] = x
         k = key(x); who = [*b['au'], *filter(None, [other_author(d, b)])]
-        if not sure(bool(rec or phrase), running(d, lambda w, _: has(k, w)) >= 0.4, title_page(d, who, lists, lambda w, _: w == k), miss, not author): return res('unclear', f"names '{x[:80]}', but that alone proves nothing")
+        if not sure(bool(rec or phrase), running(d, lambda w, _: has(k, w)) >= 0.4, title_page(d, who, lists, lambda w, _: w == k), miss, not author):
+            # F1154: our title is nowhere in the text, nearly every page is headed with the other one: Check.verdict asks whether that is another work of the author
+            if author and tw and not phrase and not omni and not RE_OMNIBUS.search(x) and running(d, lambda w, _: w == k) >= 0.8 and k not in lib.series: ev['work'] = x
+            return res('unclear', f"names '{x[:80]}', but that alone proves nothing")
         return res('wrong', f"the file names itself '{x[:80]}'; no word of the title and {len(hit)} of {len(nm)} names of the description in it")
     return res('unclear', 'too little evidence')
+
+
+def title_words(t): return tuple(w for x in RE_WORD.findall(t) if (w := fold(x)) not in {'the', 'a', 'an', 'der', 'die', 'das', 'illustrated', 'annotated', 'edition'})
+
+
+def other_work(b, x, shelf):
+    """F1154: shelf = Hardcover's books of our author [{'id', 'title'}]. The title x is one of them, ours is another one of them -> its title, else ''. The main title alone counts from three words
+    on ('Theory of Everything'); collections, a volume of our title and one book under both titles prove nothing."""
+    def ids(t):
+        full, main = title_words(plain_title(t)), title_words(title_parts(t)[1] if len(title_parts(t)) > 1 else plain_title(t))
+        return {str(o['id']): o['title'] for o in shelf if o.get('id') and (y := str(o.get('title') or '')) and ((w := title_words(plain_title(y))) == full or len(main) >= 3 and main in (w, title_words(title_parts(y)[1] if len(title_parts(y)) > 1 else y)))}
+    mine, its = ids(b['t']), ids(x)
+    if not mine or not its or mine.keys() & its.keys() or any(RE_OMNIBUS.search(t) or '/' in t for t in its.values()): return ''
+    return next(iter(its.values()))
 
 
 def count(d, k):
@@ -589,7 +685,7 @@ def pack(d):
     title in the text): 'wrong' from a digest is only a reason to read the file again (Check.new)."""
     c = {w: n for w, n in d['caps'].items() if n >= (1 if d['n'] < 20000 else 2)}
     x = {'titles': d['titles'].most_common(40), 'start': [[y[:200] for y in p[:80]] for p in d['start'][:14]], 'heads': d['heads'][:150], 'isbn': sorted(d['isbn']), 'firsts': sorted(d['firsts'])[:400],
-         'caps': c, 'words': {w: d['words'][w] for w in c}, 'n': d['n'], 'docs': d['docs'], 'asked': d.get('asked') or {}, 'opf': d.get('opf'), 'opf_au': d.get('opf_au') or []}
+         'caps': c, 'words': {w: d['words'][w] for w in c}, 'n': d['n'], 'docs': d['docs'], 'asked': d.get('asked') or {}, **({'inside': {f'{float(q):g}': n for q, n in d['inside'].items()}} if d.get('inside') is not None else {}), **({'fan': d['fan']} if 'fan' in d else {}), 'opf': d.get('opf'), 'opf_au': d.get('opf_au') or []}
     return base64.b64encode(zlib.compress(json.dumps(x, ensure_ascii=False).encode(), 9)).decode()
 
 
@@ -616,6 +712,9 @@ def fetch(A, iid, size=0):
             if x.status_code != 206: raise IOError('no ranges')
             return x.content
     return Remote(part, int(m[1]))
+
+
+def fan_reason(s): return ('fan translation instead of the official English edition' if s[0] != 'web' else 'put together from web pages (EpubPress), not the official English edition') + f": '{s[1]}'"
 
 
 def book_of(A, E, lid, it, twin=None):
@@ -650,21 +749,33 @@ class Check:
         if self.lib is None: self.lib = Library([book_of(self.A, self.E, l_, it, False) for l_, it in [*self.items.values(), *self.audio]])
         return self.lib
 
+    def shelf(self, b):
+        """Hardcover's books of the author, None when it did not answer. One request, only for a file that passed all the other conditions of F1154."""
+        if not getattr(self.A, 'HARDCOVER_ENABLED', False): return None
+        try: return self.E.shelf762('a', [v for a in b['au'][:2] for v in self.E.name_forms762(a)]) or None
+        except Exception as x: logging.info(f"   📕 '{b['t']}': the author's books not asked ({type(x).__name__}: {x})"); return None
+
     def file(self, it):
         """[size, time] of the e-book file itself: the time of the folder also changes when the mover or a cover touches it."""
         try: f = (self.E.full(it['id'])['media'].get('ebookFile') or {}).get('metadata') or {}; return [f['size'], f.get('mtimeMs')]
         except Exception: return None
 
     def verdict(self, k, d):
-        l_, it = self.items[k]; b = self.book(k); r = judge(d, b, self.library()); e = self.books[k]
+        l_, it = self.items[k]; b = self.book(k); r = judge(d, b, self.library()); e = self.books[k]; asked = True
+        if r['v'] == 'unclear' and (x := r['ev'].get('work')):   # F1154 ('The Universe in a Nutshell' held 'The Theory of Everything' under a record that names ours)
+            shelf = self.shelf(b)
+            if shelf is None: asked = False
+            elif t := other_work(b, x, shelf): r = {**r, 'v': 'wrong', 'why': f"the pages are headed '{x[:80]}', another work of the author ('{t[:80]}' at Hardcover); this book's title is nowhere in the text"}
         for x in ('why', 'miss', 'dg', 'bad', 'f'): e.pop(x, None)
         h_, n_ = map(int, str(r['ev'].get('names') or '0/0').split('/')); self.found[k] = {'isbn': bool(r['ev'].get('isbn')), 'names': h_ >= 3 and h_ >= 0.2 * n_ or h_ >= 2 and h_ >= 0.34 * n_}
         e.update(v=r['v'], m=meta_sig(b)); e.pop('o', None)
         if d.get('opf') is not None: e['o'] = 1   # its record is known
+        self.fan(e, d)
         if 'imp' in d: self.imprint(e, d, b)
         if r['v'] != 'right': e['why'] = r['why'][:300]
         if r['v'] != 'wrong' and omnibus(b) and (d.get('firsts')) and (x := missing_parts(d, b, self.library())): e['miss'] = x[:12]
         if r['v'] == 'wrong' or r['v'] == 'unclear' and self.recent(it, 14 * 24): e['dg'] = pack(d)
+        if not asked and e.get('ht', 0) < 3: e.update(m='', w=int(time.time()), ht=e.get('ht', 0) + 1)   # Hardcover did not answer: tomorrow again, three times
         self.changed = True
         if r['v'] == 'wrong' and (p := e.get('p')) and p not in (t := self.tries.setdefault(it.get('path') or k, [])): t.append(p); del t[:-10]   # by folder: a new file may come as a new item
         if r['v'] == 'right': self.tries.pop(it.get('path') or k, None)
@@ -681,6 +792,49 @@ class Check:
         try: yr = YI.years(d['imp'], b['au'])
         except Exception as x: yr = {}; logging.warning(f"   📕 '{b['t']}': imprint not understood ({type(x).__name__}: {x})")
         if yr: e['yr'] = yr
+
+    @staticmethod
+    def fan(e, d):
+        """F1153: ['fan' / 'web', line] beside the verdict; a digest from before says nothing about it."""
+        if 'fan' in d: e.pop('fan', None)
+        if d.get('fan'): e['fan'] = [str(x)[:200] for x in d['fan']]
+        if 'fan' in d: e['fv'] = 1   # looked for
+
+    def translated(self):
+        """The keys of the e-books of light novel series: publisher, genre or tag of one volume counts for the whole series."""
+        md = lambda it: (it.get('media') or {}).get('metadata') or {}; ser, out = {}, set()
+        for k, (l_, it) in self.items.items():
+            m = md(it); s = ser[k] = [key(n) for n, _ in self.A.split_series_name(m.get('seriesName') or '', self.E.lib_series_names732(l_))] if m.get('seriesName') else []
+            if RE_LN_HOUSE.search(str(m.get('publisher') or '')) or any('light novel' in str(g).lower() for g in [*(m.get('genres') or []), *((it.get('media') or {}).get('tags') or [])]): out |= {k, *(('s', x) for x in s)}
+        return {k for k in self.items if k in out or any(('s', x) in out for x in ser[k])}
+
+    def fans(self, now_iso=''):
+        """F1153: {key: order 'ebook_fan_edition'} for review.json. The book itself is the right one: nothing else about it changes. An entry stays until its file is another one (also one put into
+        the file by hand for a book judged before F1153: 'p' = [size, ...] of the e-book file) or the file was read again without the sign; 'ignore' / lock_all on the book takes it away."""
+        old = self.A.rw_json(os.path.join(self.A.SCRIPT_DIR, FAN_FILE), track=False) or {}; out = {}; ln = None
+        for k, (l_, it) in self.items.items():
+            e = self.books.get(k) or {}; o = old.get(k); m = (it.get('media') or {}).get('metadata') or {}; s = e.get('fan')
+            if MODE == 'off' or not s and not o or e.get('v') == 'wrong': continue
+            if e.get('s') not in (None, self.sig(it)): continue   # another file, not read yet
+            if not s:
+                if (e.get('p') or [None])[0] != (o.get('p') or [0])[0] or e.get('fv'): continue
+                out[k] = o; continue
+            if s[0] != 'fan':
+                if ln is None: ln = self.translated()
+                if k not in ln: continue   # a web serial saved from its author's own site, a story about a translator
+            if 'lock_all' in __import__('abs_series').expand_locks({t.strip() for t in it['media'].get('tags') or [] if isinstance(t, str)}) or (self.A.OVERRIDES.get(k) or {}).get('ignore'): continue
+            t = self.st.setdefault('fan_tries', {}).setdefault(it.get('path') or k, [])   # the chain has brought fan copies only: there may be no official edition
+            if e.get('p') and e['p'] not in t:
+                t.append(e['p']); del t[:-10]; self.changed = True
+                if len(t) == MAX_TRIES + 1: logging.warning(f"   📕 '{m.get('title')}': already the {len(t)}. fan translation, no further download")
+            if len(t) > MAX_TRIES: continue
+            out[k] = {'item_id': it['id'], 'title': m.get('title'), 'authors': [a for a in str(m.get('authorName') or '').split(', ') if a], 'path': it.get('path'), 'media': 'ebook', 'kind': 'ebook_fan_edition',
+                      'since': (o or {}).get('since') or now_iso, 'p': e.get('p'), 'reason': fan_reason(s)}
+        if out != old:
+            for k in out.keys() - old.keys(): logging.info(f"   📕 '{out[k]['title']}': {out[k]['reason']} -> listed for the chain")
+            if not self.dry: self.A.rw_json(os.path.join(self.A.SCRIPT_DIR, FAN_FILE), out)
+        if self.changed: self.save()
+        return out
 
     @staticmethod
     def recent(it, hours=NEW_H): return max(it.get('addedAt') or 0, it.get('mtimeMs') or 0) > (time.time() - hours * 3600) * 1000
@@ -701,7 +855,7 @@ class Check:
     def look_years(self, k, it, e, p):
         """F1107: a file whose text is judged already, read once more for its imprint. Whatever happens (not delivered, cut off on the way, a fault), the verdict stays; three tries."""
         self.changed = True; self.count['read'] += 1
-        try: d = read(fetch(self.A, it['id'], (p or [it.get('size') or 0])[0])); self.imprint(e, d, self.book(k))
+        try: d = read(fetch(self.A, it['id'], (p or [it.get('size') or 0])[0])); self.imprint(e, d, self.book(k)); self.fan(e, d)
         except Exception as x: e.update(yf=e.get('yf', 0) + 1, yw=int(time.time())); logging.info(f"   📕 '{((it.get('media') or {}).get('metadata') or {}).get('title')}': imprint not read ({type(x).__name__}: {x})")
 
     def due(self, k):
@@ -739,7 +893,7 @@ class Check:
                 if e['v'] == 'unclear' and not self.recent(self.items[k][1], 14 * 24): del e['dg']; self.changed = True; continue
                 try:
                     if e.get('m') == meta_sig(self.book(k)) or time.time() > end or time.time() - e.get('w', 0) < 86400: continue
-                    if judge(d := unpack(e['dg']), self.book(k), self.library())['v'] == 'wrong':   # only the file itself is evidence for an order
+                    if (r_ := judge(d := unpack(e['dg']), self.book(k), self.library()))['v'] == 'wrong' or r_['ev'].get('work'):   # only the file itself is evidence for an order
                         try: self.count['read'] += 1; d = read(fetch(self.A, self.items[k][1]['id'], (e.get('p') or [self.items[k][1].get('size') or 0])[0]))
                         except Exception as x: e['w'] = int(time.time()); self.changed = True; logging.info(f"   📕 '{self.book(k)['t']}': file not read ({type(x).__name__}: {x})"); continue   # tomorrow again
                     e.pop('w', None); self.verdict(k, d)
