@@ -620,6 +620,7 @@ class Check:
         keys = [k for k, (_, it) in self.items.items() if self.due(k) and (self.recent(it) or (self.books.get(k) or {}).get('v') in ('wrong', 'unreadable'))]
         swapped = {k for k in keys if (self.books.get(k) or {}).get('v') in ('right', 'unclear') and self.due(k) == 'changed'}   # a new VERSION touched no file
         if len(swapped) > 10: keys = [k for k in keys if k not in swapped]   # not swapped but written to, all of them (metadata put into the files): the night's work
+        if len(keys) > 2: logging.info(f"   📕 Reading the text of {min(len(keys), NEW_MAX)} of {len(keys)} new or changed e-book files, each file once (up to {NEW_SEC} s)")  # F1048
         self.loop(sorted(keys, key=lambda k: ((self.books.get(k) or {}).get('v') != 'wrong', -(self.items[k][1].get('addedAt') or 0))), NEW_MAX, time.time() + NEW_SEC)
         end = time.time() + NEW_SEC
         for k, e in list(self.books.items()):

@@ -10,7 +10,7 @@ Per e-book (new, changed, or older than REFRESH_DAYS), after the normal run:
     tool's first-publication year step (F690: Wikidata / Hardcover + Open Library).
 abs_ratings.py calls run_task(<its own module>, ...) - this module never imports abs_ratings itself (the running script is __main__).
 CLI (in the container): python ebook_meta.py [--dry] [--limit N] [--all]"""
-import os, re, json, sys, logging, argparse, unicodedata, difflib, time, contextlib, hashlib, zlib, functools
+import os, re, json, sys, logging, argparse, unicodedata, difflib, time, contextlib, hashlib, zlib, functools, marshal
 
 import main_fields as MF
 A = None  # the abs_ratings module (bound by run_task)
@@ -72,8 +72,12 @@ def lang_of(x):
     return str(A.map_language(x) or x).lower()
 
 
-def num(x):
-    t = '' if x is None else str(x).strip()
+def num(x): return _num1044('' if x is None else str(x))
+
+
+@functools.lru_cache(maxsize=65536)
+def _num1044(t):
+    t = t.strip()
     return str(float(t)).rstrip('0').rstrip('.') if re.fullmatch(r'\d+(?:\.\d+)?', t) else t
 
 
@@ -126,17 +130,24 @@ def year_verified(akey, year, journal):
 
 def load_year_journal():
     out = {}
-    with open(A.CHANGES_FILE, encoding='utf-8', errors='replace') as f:
-        for line in f:
-            if '"publishedYear"' not in line: continue
-            try: e = json.loads(line)
-            except ValueError: continue
-            if e.get('field') == 'publishedYear' and not e.get('dry_run'): out.setdefault(e.get('key'), []).append(e)
+    for line in A.journal_lines(A.CHANGES_FILE, '"publishedYear"'):
+        try: e = json.loads(line)
+        except ValueError: continue
+        if e.get('field') == 'publishedYear' and not e.get('dry_run'): out.setdefault(e.get('key'), []).append(e)
     return out
 
 
+_ITEMS1043 = {}  # library -> (the answer's bytes, its books in Python's own form)
+
+
 def items(lib_id):
-    its = A.abs_session.get(f"{A.ABS_URL}/api/libraries/{lib_id}/items", params={'limit': 0}, timeout=600).json()['results']
+    r = A.abs_session.get(f"{A.ABS_URL}/api/libraries/{lib_id}/items", params={'limit': 0}, timeout=600)
+    # F1043: the kept answer of F951 is parsed once; every caller still gets its own copy, made 3 times faster than from the text (100 times a run)
+    raw, old = getattr(r, 'content', None), _ITEMS1043.get(lib_id)
+    if type(raw) is bytes and old and old[0] is raw: its = marshal.loads(old[1])
+    else:
+        its = r.json()['results']; _ITEMS1043.pop(lib_id, None)
+        if type(raw) is bytes and raw: _ITEMS1043[lib_id] = (raw, marshal.dumps(its))
     __import__('new_books').note(lib_id, its); __import__('brake').note(lib_id, its)  # F900 / F922
     return its
 
@@ -325,7 +336,7 @@ def eds_key855(hid): return 'eds:' + hashlib.sha1((HC_EDITIONS766 + HC_EDITIONS8
 
 
 def open_answers855():
-    _KEEP855.update(path=None, hits=0)
+    _KEEP855.update(path=None, hits=0, all=None)
     if os.getenv('HC_ANSWERS', 'true').lower() != 'true' or not os.getenv('DATA_DIR') or A.recorder.REPLAY_DIR or A.recorder.RECORD_DIR: return
     try:
         import sqlite3
@@ -342,11 +353,25 @@ def open_answers855():
     except Exception as e: logging.info(f"   📕 Kept Hardcover answers not usable ({type(e).__name__}: {e}) - asked live")
 
 
+def answers1044():
+    """F1044: {key: (valid until, packed answer)} of the whole file (4 MB), read once per run - it was opened 20,000 times. {} when it cannot be read: asked one by one."""
+    if (d_ := _KEEP855.get('all')) is None or d_[0] != _KEEP855['path']:
+        try:
+            import sqlite3
+            with contextlib.closing(sqlite3.connect(_KEEP855['path'], timeout=10)) as c: d_ = (_KEEP855['path'], {k: (u, v) for k, u, v in c.execute('SELECT k, until, v FROM a')})
+        except Exception: d_ = (_KEEP855['path'], {})
+        _KEEP855['all'] = d_
+    return d_[1]
+
+
 def answer_get855(key):
     if not _KEEP855['path']: return None
     try:
         import sqlite3
-        with contextlib.closing(sqlite3.connect(_KEEP855['path'], timeout=10)) as c: r = c.execute('SELECT v FROM a WHERE k=? AND until>?', (key, time.time())).fetchone()
+        r = answers1044().get(key)
+        if r and r[0] > time.time(): r = (r[1],)
+        else:  # not there when the run began (or written since, also by another process)
+            with contextlib.closing(sqlite3.connect(_KEEP855['path'], timeout=10)) as c: r = c.execute('SELECT v FROM a WHERE k=? AND until>?', (key, time.time())).fetchone()
         d_ = json.loads(zlib.decompress(r[0])) if r else None
     except Exception: return None
     if isinstance(d_, dict): _KEEP855['hits'] += 1; return d_
@@ -359,6 +384,7 @@ def answer_put855(key, data, spread=None):
     days = 20 + int(hashlib.sha1((spread or key).encode()).hexdigest(), 16) % 15 if full_ else 2  # spread: answers asked together expire together
     try:
         import sqlite3
+        answers1044().pop(key, None)
         with contextlib.closing(sqlite3.connect(_KEEP855['path'], timeout=10)) as c, c: c.execute('REPLACE INTO a VALUES (?,?,?)', (key, time.time() + days * 86400, zlib.compress(json.dumps(data, ensure_ascii=False).encode())))  # (an author shelf has 100+ kB)
     except Exception as e: logging.debug(f"Hardcover answer not kept: {e}")
 
@@ -1924,13 +1950,14 @@ def tool_values837(since, kept=None):
     out = {}
     if not since: return out
     undone, oldest = A._undone_ids(), min(since.values())
-    try: f = open(A.CHANGES_FILE, encoding='utf-8', errors='replace')
+    old1040_ = oldest.encode()
+    try: f = open(A.CHANGES_FILE, 'rb')
     except OSError: return out
     with f:
         for line in f:
-            t_ = re.search(r'"ts": "([^"]+)"', line)
-            if not t_ or t_.group(1) < oldest: continue
-            try: e = json.loads(line)
+            t_ = re.search(rb'"ts": "([^"]+)"', line)
+            if not t_ or t_.group(1) < old1040_: continue
+            try: e = json.loads(line.decode('utf-8', 'replace'))
             except ValueError: continue
             if not isinstance(e, dict) or e.get('dry_run') or e.get('ts', '') < since.get(e.get('key'), '~'): continue
             f_ = _BACK837.get(e.get('field'), e.get('field'))
@@ -2361,6 +2388,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     if not new_only and not dry and not A.DRY_RUN and (again_ := A.BR.reopen(A, lambda k: k.split('_', 1)[0] in lib_ids)):
         for k in again_: state[k.split('_', 1)[1]] = {'t': 1}  # F922: held back before - every step once more
         A.rw_json(state_file, state); A.BR.taken(A, again_)
+    logging.info(f"   📕 Comparing the e-books with the audiobooks ... (10 - 20 s)")
     due, all_, listed = [], [], set()
     audio, by_title = {}, {}
     for alid in A.LIBRARY_IDS:
@@ -2704,6 +2732,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📚 Series spelling failed ({type(e).__name__}: {e})")
         try: p847_ = [(l_, i_) for l_ in lib_ids for i_ in items(l_)]; any(not series_years847(p847_, st, dry) for _ in range(3))  # F847: a corrected year is the neighbour of the next one
         except Exception as e: logging.warning(f"   📕 Years against the series failed ({type(e).__name__}: {e})")
+        logging.info("   📕 Checking series, numbers and titles of all books against the kept answers ... (10 - 20 s)")
         try: own_titles852([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   ⚠️ own series name in titles: {type(e).__name__}: {e}")
         try: fixed_series_pass860([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], dry, st)
@@ -3609,7 +3638,11 @@ def series_keys732(n):
 
 def author_list732(s):
     """'A and B, C' (listing authorName) -> ['A', 'B', 'C']."""
-    return [a.strip() for p in str(s or '').split(', ') for a in re.split(r'\s+(?:and|&|und)\s+', p) if a.strip()]
+    return list(_authors1044(str(s or '')))
+
+
+@functools.lru_cache(maxsize=65536)
+def _authors1044(s): return tuple(a.strip() for p in s.split(', ') for a in re.split(r'\s+(?:and|&|und)\s+', p) if a.strip())
 
 
 def lib_series_names732(lid):
@@ -4707,6 +4740,7 @@ def hc_books871(ids):
     return out, all_
 
 
+@text_cache950
 def person_key871(n):
     """'Tyson, Neil De Grasse' = 'Neil deGrasse Tyson' -> (surname, first letter)."""
     n = re.sub(r"['’‘`]|\s*\([^)]*\)", '', str(n or '')).strip()
@@ -7007,6 +7041,8 @@ COVER_SOURCE853 = 'audio_cover853'
 STATE853 = 'audio_cover_state.json'
 BLANK853 = b'P6 1 1 255\n\xff\xff\xff'  # one pixel: can Pillow open pictures here?
 LOOK853, BROKEN853, SEARCH853 = 80, 600, 25  # per run: pictures looked at, Audible covers opened once, books searched (Apple: 1 - 2 requests each)
+REPEAT1047 = 3  # F1047: of these, books searched in vain before - a run by day takes only so many, one at night (00 - 06 h) all of the 25 (3 - 5 s each: 115 s of a run)
+def night1047(now=None): return time.localtime(now).tm_hour < 6  # with the scheduled run at 00:05 (00 / 06 / 12 / 18 h: none starts at 02 - 05 h); no disk is read here
 TIME853 = 240  # seconds of searching per run, the rest waits for the next one
 _DEAD853 = {}  # host -> failures in a row: after two it is not asked again in this run (each time-out costs 40 s)
 _IMG853 = {'live': 0, 'last': 0.0, 'stopped': None}
@@ -7209,8 +7245,7 @@ def cover_writes853():
     from datetime import datetime
     w, undone, mine, ids = {}, set(), set(), A._undone_ids()
     try:
-        for l in open(A.CHANGES_FILE, encoding='utf-8', errors='replace'):
-            if '"cover"' not in l: continue
+        for l in A.journal_lines(A.CHANGES_FILE, '"cover"'):
             try: e = json.loads(l)
             except ValueError: continue
             if not isinstance(e, dict) or e.get('field') != 'cover' or e.get('dry_run'): continue
@@ -7421,7 +7456,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             s.update(sig=sig_(it), ts=int(now), w=2, cp=1)
         s.pop('a', None) if not aud else None; s.update(no_)
         if key in listed and s.get('h'):  # the entry is about the picture of the first look: another one (yours, Audible's) is not judged by it
-            if 'lh' not in s: s.pop('t', None); s.pop('n', None)  # F1032: a new entry is searched at once, not after the wait of the last search
+            if 'lh' not in s: s.pop('t', None); s.pop('n', None); s.pop('q', None)  # F1032: a new entry is searched at once, not after the wait of the last search (q: nor as a repeat, F1047)
             if s.setdefault('lh', s['h']) != s['h']: unlist(key); s.pop('lh')
         else: s.pop('lh', None)
         state[iid] = s
@@ -7438,9 +7473,11 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
     todo = [x for x in todo if due(x[2])]
     # what has no cover at all goes before a small one; one that got no answer goes to the end
     todo.sort(key=lambda x: (x[2].get('q', 0), x[2].get('v') not in WRONG853 and f"{x[0]}_{x[1]['id']}" not in listed, -float(x[1].get('addedAt') or 0)))
-    n = 0; none_ = []
+    n = 0; none_ = []; again_ = lambda s: bool(s.get('n') or s.get('q')); rep_ = SEARCH853 if only or night1047() else REPEAT1047
+    n_old = sum(again_(x[2]) for x in todo); n_run = min(SEARCH853, len(todo) - n_old + min(n_old, rep_))
+    if n_run > 2: logging.info(f"🖼️ Audiobook covers: searching a better picture for up to {n_run} books, about {n_run * 5} s ({len(todo) - n_run} more wait for the next runs)")
     for lid, it, s in todo:
-        if n >= SEARCH853 or time.monotonic() - t0 > TIME853: st['later'] = st.get('later', 0) + 1; continue
+        if n >= SEARCH853 or again_(s) and rep_ <= 0 or time.monotonic() - t0 > TIME853: st['later'] = st.get('later', 0) + 1; continue
         iid, key = it['id'], f"{lid}_{it['id']}"; md = it['media']; m = md.get('metadata') or {}; ent = listed.get(key); why = (ent or {}).get('why') or s.get('v')
         has = shown_cover857(md); wrong = bool(ent) or s.get('v') in WRONG853
         if not (A.UPDATE_COVERS if has else A.FILL_COVERS): continue
@@ -7460,7 +7497,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             except Exception: cur = None
             if cur is None: continue
             if s.get('h') and __import__('hashlib').md5(cur).hexdigest()[:16] != s['h']: s.pop('sig', None); s.pop('a', None); state[iid] = s; continue  # changed since our look: judged anew in the next run
-        cs = image_size742(cur) or (0, 0); n += 1
+        cs = image_size742(cur) or (0, 0); n += 1; rep_ -= again_(s)
         no = s.get('no') or []
         bad = lambda d: md5_1032(d) in no or bool(cur) and ((same_picture763(d, cur) or look_alike776(d, cur)) if wrong or s.get('v') == 'another reader' else (image_size742(d) or (0, 0))[1] < (1.3 * cs[1] if s.get('v') == 'tiny' else min(0.8 * cs[1], 1000)))
         try:

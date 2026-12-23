@@ -111,6 +111,7 @@ def due(A, path):
 def run(A, E, stock, audio_ids, path):
     """check() -> the file and the log. -> the counts."""
     old = (A.rw_json(path, track=False) or {}) if os.path.exists(path) else {}
+    logging.info(f"🔎 Full check: comparing {len(stock)} books ... (10 - 15 s)")
     res = check(A, E, stock, audio_ids); cnt = {k: len(res.get(k) or []) for k in KINDS}; was = old.get('counts') or {}
     A.rw_json(path, {'at': int(time.time()), 'books': len(stock), 'counts': cnt, 'before': was, 'examples': {k: v[:25] for k, v in res.items()}})
     logging.info(f"🔎 Full check of {len(stock)} books: " + (', '.join(f'{KINDS[k]} {n}' for k, n in cnt.items() if n) or 'nothing found'))

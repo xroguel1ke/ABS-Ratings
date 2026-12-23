@@ -43,6 +43,7 @@ KNOWN = {
     'PENDING_MANUAL', 'MANUAL_QUEUED', 'BOOK_DONE',  # F519: run-wide manual-update bookkeeping (IO_LOCK), pending_manual.json
     'LISTING690', 'DONE690',  # F690: run-wide listing facts for the library year pass / keys the per-book year step did (IO_LOCK)
     '_LISTS951',  # F951: the library listings of this process (own lock _LISTS951_LOCK, forgotten at every write)
+    '_STALE1045', '_KNOWN1044', '_DOWN1049',  # F1049: ABS did not come back (a run's own state) / F1045: the listings our own writes made old (same lock) / F1044: the genre keys of AUD_GENRES as it was (IO_LOCK, compared at every call)
     'REVAL698', '_AUDCH698',  # F698: run-wide review re-check counts (queue build, one thread) / the chapter-list cache read once per process
 }
 

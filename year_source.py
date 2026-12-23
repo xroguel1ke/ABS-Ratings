@@ -325,6 +325,10 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=Non
         return wy, 'year_wikidata', f"Wikidata {wq}: first publication {wy}"
     if agree:
         return hy, 'year_hc_ol', f"Hardcover's {hy} confirmed by Open Library"
+    if hc_weak and 'edition / franchise label' in hc_weak and hy and oy and oy < hy <= hi and hy == m0 and min(main840(eds)[1]) == hy < max(main840(eds)[1]):
+        # F1050 ('Dark Lord: Star Wars Legends', 11 editions of 2005, 2006, 2025; Open Library's 1998 is another book of this name): the label names a reprint, but the
+        # entry carries the first editions too - its own year is the earliest one AND the clear main one. A reprint's entry (2011, 2012: one edition each) stays weak
+        return hy, 'year_hc_ed840', f"Hardcover's editions begin in {hy}, most are of that year; Open Library's {oy} is another book"
     if hc_weak and hy and oy and MIN_YEAR <= oy < hy:  # F697
         return oy, 'year_ol697', f"Open Library's {oy} before Hardcover's {hy} of a weak match ({hc_weak})"
     if hc_weak and not hy and oy and MIN_YEAR <= oy <= hi:  # F698 (Path of Destruction: the weak match has no year at all)

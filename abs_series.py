@@ -47,6 +47,26 @@ def append_jsonl(path, obj, lock=None):
         with open(path, 'a', encoding='utf-8') as f: f.write(lead_ + json.dumps(obj, ensure_ascii=False) + "\n")
 
 
+def journal_lines(path, *words):
+    """F1040: the lines of a journal that hold one of the words (plain ASCII text) - the same as reading all of it line by line, but only these lines are decoded:
+    a run reads the 250 MB ten times (0.4 s -> 0.1 s each). Read in blocks, not mapped: a file cut short meanwhile would end the process, /mnt/user may refuse it.
+    OSError as from open()."""
+    ws = [w.encode('ascii') for w in words]
+    with open(path, 'rb') as f:
+        rest = []
+        while True:
+            b = f.read(1 << 23); i = b.rfind(b'\n') + 1
+            if b and not i: rest.append(b); continue  # a line longer than the block
+            m = b''.join([*rest, b[:i]]); rest = [b[i:]]
+            at = {w: m.find(w) for w in ws}
+            while (x := min((v for v in at.values() if v >= 0), default=-1)) >= 0:
+                a = m.rfind(b'\n', 0, x) + 1; e = m.find(b'\n', x) + 1 or len(m)
+                yield m[a:e].decode('utf-8', 'replace')
+                for w, v in at.items():
+                    if 0 <= v < e: at[w] = m.find(w, e)
+            if not b: return
+
+
 METADATA_LOCKS = {'lock_title', 'lock_series', 'lock_language', 'lock_genres', 'lock_publisher', 'lock_year', 'lock_narrators',
                   'lock_authors', 'lock_cover', 'lock_chapters', 'lock_explicit', 'lock_abridged', 'lock_isbn', 'lock_asin'}
 
@@ -1248,6 +1268,7 @@ def author_sub647(sub, authors):
         if len(a.split()) < 2 or len(a) < 6: continue
         ea = re.escape(a)
         if plain_key(s) == plain_key(a) and person_like(a): return True  # the name alone (a person's: 'Märchen aus 1001 Nacht' is a brand)
+        if s.isascii() and a.isascii() and a.lower() not in s.lower(): continue  # F1044: no pattern is built for a name that does not stand there
         if re.fullmatch(rf"(?i)(?:an?|ein|eine)\s+{ea}(?:['’]s)?\s+{kind}", s): return True
         if re.fullmatch(rf"(?i)(?:(?:an?|ein|eine)\s+)?(?:[\w-]+\s+)?{kind}\s+(?:by|von)\s+{ea}", s): return True
     return False
@@ -1382,6 +1403,14 @@ def _text_cache950(f):
     def h(s):
         s = str(s or '')
         return g(s) if len(s) < 400 else f(s)
+    return h
+
+
+def _desc_cache1041(f):
+    """F1041: the same for the descriptions - pure functions of ONE long text, asked by up to nine passes of a run for the same 10,000 texts."""
+    g = functools.lru_cache(maxsize=40000)(f)
+    @functools.wraps(f)
+    def h(s): return g(s) if type(s) is str else f(s)
     return h
 
 
@@ -1893,7 +1922,11 @@ def find_merges(records, decisions=None, preferred_names=None, aliases=None, kno
         for ser in ordered:
             fits, related = [], []
             dec950_ = decisions if any(str(ser.name) in str(k_) for k_ in decisions or ()) else None  # F950: every id looked up names this series - without one in the file nothing can be found
+            _, w1_, b1_ = _name950(ser.key); l1_ = len(ser.key)
             for g in groups:
+                if not dec950_:  # F1044: too few common letters and no name inside the other = merge_check finds no relation (650,000 calls a run)
+                    _, w2_, b2_ = _name950(g[0].key)
+                    if 2.0 * (b1_ & b2_).bit_count() < LOOSE_NAME_RATIO * (l1_ + len(g[0].key)) - 1e-6 and not (w1_ <= w2_ or w2_ <= w1_): continue
                 ok, rel, reason = merge_check(g, ser, dec950_)
                 if ok: fits.append((g, rel))
                 elif rel: related.append((g[0], reason))
@@ -4389,12 +4422,14 @@ def series_genre_fill(ctx, records):
         for (_, sk_), grp in by_series.items():
             grp = list({id(o): o for o in grp}.values())
             if len(grp) < 3: continue
+            big1044_ = [o for o in grp if key_(o) in lads_all and (named950(o, 'fantasy') or named950(o, 'sciencefiction'))]  # F1044: the same for every volume of the series
+            if len(big1044_) < 2: continue
             for big, subs in (('fantasy', FANTASY_SUBGENRES), ('sciencefiction', SF_SUBGENRES)):
                 for r in grp:
                     if not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue
                     if key_(r) not in lads_all: continue  # 2026-11-17: Audible's ladders of this book unknown -> nothing removed (partial runs flipped books)
                     # only volumes Audible files under Fantasy or Science Fiction at all count (German Eragon: only the umbrella category)
-                    oth = [o for o in grp if o is not r and key_(o) in lads_all and sib_ok669(r, o, sk_) and (named950(o, 'fantasy') or named950(o, 'sciencefiction'))]
+                    oth = [o for o in big1044_ if o is not r and sib_ok669(r, o, sk_)]
                     lit_ = 'litrpg' in {genre_key(g) for g in r['genres'] if isinstance(g, str)}
                     if len(oth) < 2 or sum(1 for o in oth if named950(o, big)) / len(oth) > 1 / 3 or big_evidence(lads_all.get(key_(r)), big, lit_): continue
                     other_big = 'sciencefiction' if big == 'fantasy' else 'fantasy'
@@ -4425,6 +4460,7 @@ def series_genre_fill(ctx, records):
             for r in grp:
                 if not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue
                 if key_(r) not in lads_all: continue  # 2026-11-17: unknown whether Audible names 'Classics' for it -> kept
+                if not any(isinstance(g, str) and genre_key(g) == 'classics' for g in r['genres']): continue  # F1044: nothing to judge (see below)
                 oth = [o for o in grp if o is not r and isinstance(o.get('genres'), list) and sib_ok669(r, o, sk_)
                        and any(isinstance(x, str) and canonical_genre(x) == x for x in o['genres'])]  # volumes with real genres only
                 if len(oth) < 2: continue
@@ -4800,7 +4836,7 @@ def normalize_genres(ctx, records):
     known_ = {genre_key(x) for x in ctx.get('audible_genres') or ()} | set(_GENRE_CANON) | set(_THEME_KEYS) | set(_GENRE_SYN_KEYS) \
         | {genre_key(x) for x in UMBRELLA_NODES}  # genre names known without the library (Audible's categories, synonyms, themes)
     known_.discard('')
-    props = []
+    props = []; aud_g = {genre_key(x) for x in ctx.get('audible_genres') or ()}
     de_en_ = ctx.get('genre_de_en') or (lambda x_: x_)
     _gl646 = ctx.get('genre_ladders') if isinstance(ctx.get('genre_ladders'), dict) else {}
     _lads646 = lambda r_: (lambda v_: v_.get('ladders') if isinstance(v_, dict) else v_)(_gl646.get(f"{r_['lib']}_{r_['id']}"))  # F646
@@ -4861,7 +4897,6 @@ def normalize_genres(ctx, records):
         if gmax and out:
             # user 2026-11-15: at most GENRE_MAX genres (Audible's first, then the others in their order) and no genre that only this
             # book has (unless it came from Audible) - at least 3 genres stay
-            aud_g = {genre_key(x) for x in ctx.get('audible_genres') or ()}
             rare = [g for g in out if isinstance(g, str) and cnt_all.get(genre_key(g), 0) <= 1 and genre_key(g) not in aud_g]
             if rare and len(out) - len(rare) >= 3: out = [g for g in out if g not in rare]
             if len(out) > gmax:
@@ -5845,10 +5880,13 @@ def drop_duplicate_series(ctx, records):
     books_of = {}
     for r in records:
         for x in r['series']: books_of.setdefault((r['lib'], words(x['name'])), []).append((r, num(x.get('sequence'))))
-    drop = {}
+    drop, names_ = {}, {}
+    for (lib, kk), lst2 in books_of.items():
+        if kk: names_.setdefault(lib, []).append((kk, f' {kk} ', lst2))
     for (lib, kd), lst in books_of.items():
-        for (lib2, kk), lst2 in books_of.items():
-            if lib2 != lib or kk == kd or not kd or not kk: continue
+        pd_, ws_ = f' {kd} ', kd.split(' '); heads_ = {' '.join(ws_[:i]) for i in range(1, len(ws_))}
+        for kk, pk_, lst2 in names_.get(lib) or () if kd else ():
+            if pd_ not in pk_ and kk not in heads_ or kk == kd: continue  # F1044: the cheap test first (1.5 million pairs)
             # one name starts the other (either way: 'Slow Life?' / 'Slow Life! A Guide to ...'), or the DROPPED name is the shorter one
             # inside the kept ('Witness' in 'Tales of Witness (Malazan Universe)'). Never a longer name inside a shorter one: 'The Last
             # King of Osten Ard' is a real sub-series of 'Osten Ard' with the same numbers (fake-write check 2026-11-15)

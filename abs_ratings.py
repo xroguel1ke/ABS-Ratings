@@ -3,7 +3,7 @@ import os
 import time
 import requests
 from bs4 import BeautifulSoup
-import re, json, random, difflib, logging, urllib.parse, unicodedata
+import re, json, random, difflib, logging, urllib.parse, unicodedata, functools
 import html as html_lib
 import recorder
 import source_state as SST
@@ -11,7 +11,7 @@ recorder.install()  # record / replay of outside HTTP traffic (tests); a no-op w
 import net_guard
 net_guard.install(os.getenv('ABS_URL', ''))  # network outages: wait for the host instead of 'not found' + strike (user 2026-11-24)
 import source_health as SH
-from abs_series import _text_cache950, name_key, plain_key, append_jsonl  # F97 / F99: one person key for every name comparison (abs_series imports nothing from here)
+from abs_series import _text_cache950, _desc_cache1041, journal_lines, name_key, plain_key, append_jsonl  # F97 / F99: one person key for every name comparison (abs_series imports nothing from here)
 from abs_series import AUTHOR_NO_NAME as AUTHOR_NO_NAME645  # F645: placeholder author keys (N.N., Unknown)
 import missing_series as MS
 import year_source as YS  # F690: first-publication year (Wikidata / Open Library), optional sources
@@ -613,7 +613,30 @@ RE_LIST951, RE_ITEM951 = re.compile(r'/api/libraries/[^/?]+/items$'), re.compile
 def lists_forget951():
     """The next library listing comes from ABS again."""
     # (readers hold the lock too: between clear() and the new 'n' a parallel reader had a KeyError)
-    with _LISTS951_LOCK: n = _LISTS951['n'] + 1; _LISTS951.clear(); _LISTS951['n'] = n
+    with _LISTS951_LOCK: n = _LISTS951['n'] + 1; _LISTS951.clear(); _LISTS951['n'] = n; _STALE1045.clear()
+
+
+RE_WRITE1045 = re.compile(r'/api/items/([^/?]+)/(?:media|cover)$')
+_STALE1045 = {}  # listings dropped by our own writes: their text still tells which books are in that library
+
+
+def list_written1045(url):
+    """F1045: a write to ONE book makes only the listing of its library old (ABS keeps books, authors and series per library) - the others stay (2 - 3 s for all four).
+    A book that is in no known listing, or any other write (series, author, scan ...): all are forgotten."""
+    m = RE_WRITE1045.search(str(url))
+    with _LISTS951_LOCK:
+        id_ = f'"{m.group(1)}"'.encode() if m else b''
+        hit = [u for u, v in _LISTS951.items() if u != 'n' and id_ in v[2].content] if m else []
+        if hit or m and any(id_ in c for u, c in _STALE1045.items() if u not in _LISTS951):  # loaded anew without this book: it has left that library - all are forgotten
+            n = _LISTS951['n'] = _LISTS951['n'] + 1  # a listing that is being loaded right now is not kept
+            for u in hit: _STALE1045[u] = _LISTS951.pop(u)[2].content
+            for u, v in list(_LISTS951.items()):
+                if u != 'n': _LISTS951[u] = (n, *v[1:])
+            return
+    lists_forget951()
+
+RESTART_WAIT1049 = (3, 7, 15, 30)  # seconds between the tries of a library listing: about a minute
+_DOWN1049 = {'until': 0.0}  # waited in vain: the next listings are asked once only, for ten minutes or until one answers (a run has 30 passes x 4 libraries: half an hour of waiting)
 
 class TimeoutSession(requests.Session):
     """requests.Session that applies a default timeout to every request. F951: a whole library listing is answered from memory while this process wrote nothing to
@@ -623,9 +646,9 @@ class TimeoutSession(requests.Session):
         kwargs.setdefault('timeout', ABS_TIMEOUT)
         if str(method).upper() != 'GET':
             if str(url).endswith('/api/items/batch/get'): return super().request(method, url, *args, **kwargs)  # a read
-            lists_forget951()
+            list_written1045(url)
             try: return super().request(method, url, *args, **kwargs)
-            finally: lists_forget951()  # a listing another thread loaded meanwhile may be from before the write
+            finally: list_written1045(url)  # a listing another thread loaded meanwhile may be from before the write
         p = kwargs.get('params') or {}
         if args or not RE_LIST951.search(str(url)) or not isinstance(p, dict) or set(p) - {'limit'} or p.get('limit'):
             r = super().request(method, url, *args, **kwargs)
@@ -633,11 +656,24 @@ class TimeoutSession(requests.Session):
             return r
         with _LISTS951_LOCK: n, hit = _LISTS951['n'], _LISTS951.get(url)
         if hit and hit[0] == n and time.monotonic() - hit[1] < LIST_KEEP951: return hit[2]
-        t = time.monotonic(); r = super().request(method, url, *args, **kwargs)
+        r = None
+        for wait_ in (*(RESTART_WAIT1049 if time.monotonic() >= _DOWN1049['until'] else ()), None):  # F1049: ABS restarts (an update, 2026-12-23 09:20) - an import run gave its books up after the first refused connection
+            t = time.monotonic()  # the age of the answer: from this try on, not from the first
+            try:
+                r = super().request(method, url, *args, **kwargs)
+                if r.status_code not in (502, 503, 504): _DOWN1049['until'] = 0.0; break
+                why_ = f'HTTP {r.status_code}'
+            except (requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as e_:  # refused, or cut while it was sent
+                # not a time-out: ABS is there then, only slow (requests reports one in the middle of the answer as a ConnectionError 'Read timed out')
+                if isinstance(e_, requests.Timeout) or 'timed out' in str(e_).lower(): raise
+                if wait_ is None: _DOWN1049['until'] = time.monotonic() + 600; raise
+                why_ = type(e_).__name__
+            if wait_ is None: _DOWN1049['until'] = time.monotonic() + 600; break
+            logging.info(f"   ABS does not answer ({why_}) - perhaps it restarts, asked again in {wait_} s"); time.sleep(wait_)
         c = getattr(r, 'content', None) or b''
         if r.status_code == 200 and c.rstrip()[-1:] == b'}' and not re.search(rb'"results"\s*:\s*\[\s*\]', c[:300]):  # an empty or cut answer is asked again by the next pass
             with _LISTS951_LOCK:
-                if _LISTS951['n'] == n: _LISTS951[url] = (n, t, r)
+                if _LISTS951['n'] == n: _LISTS951[url] = (n, t, r); _STALE1045.pop(url, None)
         return r
 
     def lists_forget(self): lists_forget951()
@@ -1372,8 +1408,7 @@ def year_writes666():
         except OSError: extra_ = []
         for fn_ in [CHANGES_FILE] + [os.path.join(d_, f) for f in extra_]:
             try:
-                for line in open(fn_, encoding='utf-8', errors='replace'):
-                    if '"publishedYear"' not in line: continue
+                for line in journal_lines(fn_, '"publishedYear"'):
                     try: e = json.loads(line)
                     except ValueError: continue
                     if not isinstance(e, dict) or e.get('dry_run') or e.get('field') != 'publishedYear' or not e.get('item'): continue
@@ -3655,9 +3690,9 @@ def litrpg_known846(key, *texts):
             if '_' not in _LITRPG846:  # filled as a whole: the other book threads wait here instead of reading a half list
                 got_, other_ = {'_': True}, {}
                 try:
-                    for line in open(CHANGES_FILE, encoding='utf-8', errors='replace'):
-                        if 'litrpg' not in (l_ := line.lower()) and 'lit-rpg' not in l_ and 'gamelit' not in l_ and '"ebook_opf731"' not in line: continue
-                        try: e = json.loads(line)
+                    for line in open(CHANGES_FILE, 'rb'):  # F1040: only the lines that count are decoded
+                        if b'litrpg' not in (l_ := line.lower()) and b'lit-rpg' not in l_ and b'gamelit' not in l_ and b'"ebook_opf731"' not in line: continue
+                        try: e = json.loads(line.decode('utf-8', 'replace'))
                         except ValueError: continue
                         if not isinstance(e, dict) or e.get('dry_run'): continue
                         k_, src_ = str(e.get('key')), str(e.get('source') or '')
@@ -4796,7 +4831,8 @@ def runtime_mismatch(abs_sec, aud_sec):
     return diff > RUNTIME_TOLERANCE_MIN * 60 and diff > float(aud_sec) * RUNTIME_TOLERANCE_PCT / 100
 
 _CORRUPT_KEPT = set()  # paths whose unreadable content was already copied aside in this process
-COMPACT_JSON = frozenset({'audible_chapters.json', 'series_members.json', 'summary_index.json'})  # I8: caches written without indentation
+COMPACT_JSON = frozenset({'audible_chapters.json', 'series_members.json', 'summary_index.json',  # I8: caches written without indentation
+                          'ebook_snapshot.json', 'hardcover_cache.json'})  # F1046: copies, written up to six times a run; the state files stay readable
 _RW_BLOCKED = set()   # F135: paths that could not be read AND not be copied aside - not written until a read works again
 
 def redownload_flag(key, item_data, kind, reason, **extra):
@@ -5115,6 +5151,7 @@ def clean_title_sim(a, b):
         if len(ta_) >= 3 and len(tb_) >= 3 and difflib.SequenceMatcher(None, ta_, tb_).ratio() < 0.6: return 0.0
     return title_similarity(ha, hb)
 
+@_text_cache950
 def normalize_title_text(t):
     if not t: return ""
     t = unicodedata.normalize('NFC', str(t))  # code loop 2026-11-30 (F92): 'Gefa\u0308hrten' (decomposed umlaut, file tags / macOS names) == 'Gefährten'
@@ -5122,7 +5159,7 @@ def normalize_title_text(t):
     t = t.lower().replace('_', ' ')  # new-books test 2026-11-16: 'overlord_vol_3' (file name) - '_' is a word character for \w
     t = re.sub(r"[^\w\s]", ' ', t)  # all punctuation (commas, apostrophes, colons ...)
     for word, digit in NUMBER_MAP.items():
-        t = re.sub(r'\b' + word + r'\b', digit, t)
+        if word in t: t = re.sub(r'\b' + word + r'\b', digit, t)
     t = RE_NOISE.sub('', t)
     return re.sub(r'\s+', ' ', t).strip()
 
@@ -11096,7 +11133,9 @@ def year_backfill690(update):
         wy_, _ = YS.wd_year(e_.get('wd'), ay_)
         if hy_ and (not wy_ or int(hy_) < wy_):
             e_, _ = YS.lookup(k_, [f_['title']], f_['authors'], want_ol=True, live=YS.budget_left() > 0)
-        y_, src_, why_ = YS.decide(e_.get('wd'), hy_, e_.get('ol'), ay_, eds=eds840(k_, f_['title'], f_.get('genres'), f_.get('language')), cur=cur_)
+        # F1050: an Open Library year this step wrote against an entry with an edition label is judged again by the present rule (any other one stays as it is)
+        wk_ = hc_weak697({'title': (HC_CACHE.get(k_) or {}).get('t'), 'count': 9}, f_.get('language')) if hy_ and (j_ := journal_last(k_, 'publishedYear') or {}).get('source') == 'year_ol697' and str(j_.get('new')) == cur_ else ''
+        y_, src_, why_ = YS.decide(e_.get('wd'), hy_, e_.get('ol'), ay_, hc_weak=wk_ if 'edition / franchise label' in wk_ else None, eds=eds840(k_, f_['title'], f_.get('genres'), f_.get('language')), cur=cur_)
         if not y_ or str(y_) == cur_: continue
         # F828 review: the book's own step keeps a REAL lone early edition (light novel, a recording of that year) - no moving back and forth
         if src_ == 'year_hc_ol' and cur_ and cur_ == str((HC_CACHE.get(k_) or {}).get('yr') or ''): continue
@@ -11213,6 +11252,7 @@ def isbn_group_fits(isbn13, lang):
 def fold_accents_s(t):
     return ''.join(c for c in unicodedata.normalize('NFKD', (t or '').translate(_FOLD_EXTRA)) if not unicodedata.combining(c))  # F208
 
+@_desc_cache1041
 def _plain_text(html_text):
     t = re.sub(r'<[^>]+>', ' ', html_lib.unescape(html_text or ''))
     return re.sub(r'\s+', ' ', t).strip()
@@ -11245,6 +11285,7 @@ _LANG_MORE945 = {  # F945 ('Lieutenant Hornblower' with a Danish text): asked on
 _SCRIPTS945 = (('Russian', r'[а-яё]'), ('Greek', r'[α-ω]'), ('Japanese', r'[ぁ-んァ-ン]'), ('Chinese', r'[一-鿿]'), ('Korean', r'[가-힣]'), ('Arabic', r'[ء-ي]'), ('Hebrew', r'[א-ת]'))
 
 
+@_desc_cache1041
 def text_language(t):
     """The language a text is clearly written in (by its short function words), or None when unclear / too short."""
     ws = re.findall(r"[a-zäöüßàâçéèêëîïôûùüÿñáíóú]+", _plain_text(t).lower())
@@ -11386,10 +11427,15 @@ def hc_fill_theme_tags(cur_tags, votes, limit=6):
     low = {t.lower() for t in cur}
     return [x for x in dict.fromkeys(_tt(t) for t in hc_voted_genres(votes)) if x and x.lower() not in low][:limit - len(real)]
 
+_KNOWN1044 = [None, None]  # (AUD_GENRES as it was, the keys)
+
+
 def known_genre_keys():
     """Genre names the script knows: every genre that came from Audible (AUD_GENRES, all runs) and the names of the synonym table."""
     from abs_series import genre_key as _gk, _GENRE_SYN_KEYS
-    with IO_LOCK: return {_gk(g) for g in AUD_GENRES} | set(_GENRE_SYN_KEYS)
+    with IO_LOCK:
+        if _KNOWN1044[0] != AUD_GENRES: _KNOWN1044[:] = set(AUD_GENRES), {_gk(g) for g in AUD_GENRES} | set(_GENRE_SYN_KEYS)  # F1044: asked once per book
+        return set(_KNOWN1044[1])
 
 def hc_sure_match(hc, title, authors=None):
     """The Hardcover book is surely this book: matched by ASIN / ISBN / manual link, or a close title (a title search can land on another
@@ -11601,6 +11647,7 @@ def description_replaceable(own, audible):
     if len(a) < 300 and len(a) < 0.3 * len(b): return f"ABS text very short ({len(a)} vs {len(b)} characters)"
     return None
 
+@_desc_cache1041
 def normalize_desc(d):
     """Compare descriptions independent of how ABS stores them ('<br />' vs '<br>', '&amp;' vs '&'). F637: a link counts by its href
     only (ABS's sanitizer may drop / reorder the other attributes - otherwise every run would write the block again)."""
@@ -11608,6 +11655,7 @@ def normalize_desc(d):
     d = RE_A_OPEN.sub(lambda m_: f'<a href="{m_.group(2)}">' if m_.group(2) is not None else '<a>', d)
     return re.sub(r'\s+', ' ', re.sub(r'<br\s*/?>', '<br>', d)).strip()
 
+@_desc_cache1041
 def strip_rating_block(desc):
     """Description text without our rating block (used to detect 'empty' descriptions)."""
     d = RE_RATING_BLOCK.sub('', desc or '')
@@ -11798,6 +11846,7 @@ def _refresh_line(text, url=None):
 RE_MOJIBAKE793 = re.compile(r'(?:[\u00c2-\u00f4][\u0080-\u00ff\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192\u02c6\u02dc\u2013-\u203a\u20ac\u2122]{1,3})+')
 
 
+@_desc_cache1041
 def clean_marks793(d):
     """F793 (full check 2026-12-21, 60 descriptions): Markdown markers shown as text ('**This program is read by', '*** OVER A MILLION ***',
     '*ELLE*') go, UTF-8 read as Windows-1252 is repaired ('Steinbeckâ€™s'). 'f***ing' and a lone '*' stay."""
@@ -12217,13 +12266,20 @@ def load_series_names(lib_id):
             if isinstance(x, dict) and x.get('name'): LIB_SERIES_CASE.setdefault(lib_id, {}).setdefault(x['name'].strip().lower(), set()).add(x['name'].strip())
     except Exception as e: logging.debug(f"series names of {lib_id} not completed: {e}")
 
+@functools.lru_cache(maxsize=65536)
+def _one_series1044(s):
+    if m := re.search(r' #(\S+)$', s): return ((s[:len(s) - len(m.group(0))].strip(), m.group(1)),)
+    return ((s.strip(), ''),) if s.strip() else ()
+
 def split_series_name(s, known=None):
     """ABS listing 'seriesName' -> [(name, number)]. The listing joins all series with ', ' - and names may contain commas themselves
     ('Memory, Sorrow & Thorn #3, Das Geheimnis der Großen Schwerter #3'): a part ends at ' #<number>'. An UNNUMBERED name in front
     ('Elfhame, The Folk of the Air #1') is split off when it is a known library series and the glued name is none (2026-11-08: the
     glued name hid that The Cruel Prince and The Stolen Heir both held Folk of the Air #1)."""
+    s = str(s or '')
+    if ', ' not in s: return list(_one_series1044(s))  # one name: nothing to separate
     out, cur = [], ''
-    for tok in str(s or '').split(', '):
+    for tok in s.split(', '):
         if cur and known and cur.strip().lower() in known and not any(k.startswith(f"{cur}, {tok}".strip().lower()) for k in known):
             out.append((cur.strip(), '')); cur = ''
         cur = f"{cur}, {tok}" if cur else tok
@@ -13729,8 +13785,7 @@ def cover_undone(key):
     if '_cover_last' not in _UNDONE_VAL:
         last = {}
         try:
-            for l in open(CHANGES_FILE, encoding='utf-8', errors='replace'):  # F543 (round 78): a torn multi-byte char skips one line only
-                if '"cover"' not in l: continue
+            for l in journal_lines(CHANGES_FILE, '"cover"'):  # F543 (round 78): a torn multi-byte char skips one line only
                 try: e = json.loads(l)
                 except ValueError: continue
                 if not isinstance(e, dict): continue  # F543
@@ -13883,32 +13938,34 @@ def journal_last(key, field):
     with IO_LOCK:
         if not _JOURNAL_LAST:
             _JOURNAL_LAST['_'] = True
+            und1044_ = _undone_ids()
             try:
                 for line in open(CHANGES_FILE, encoding='utf-8', errors='replace'):  # F543 (round 78): a torn multi-byte char skips one line only
                     try: e = json.loads(line)
                     except ValueError: continue
                     if not isinstance(e, dict) or e.get('dry_run'): continue  # F543
-                    if e.get('counted') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in _undone_ids(): BR.past(e)  # F922
+                    off1044_ = bool(und1044_) and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in und1044_  # an undone write (asked once per line)
+                    if e.get('counted') and not off1044_: BR.past(e)  # F922
                     if e.get('ts') and e.get('key') and e['ts'] > _OWN_TS.get(e['key'], ''): _OWN_TS[e['key']] = e['ts']
-                    if e.get('field') not in ('description', 'cover', 'tags') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in _undone_ids():
+                    if e.get('field') not in ('description', 'cover', 'tags') and off1044_:
                         _UNDONE_VAL.setdefault((e.get('key'), e['field']), set()).add(listing_value(e['field'], e.get('new')))
-                    if e.get('field') in ('description', 'chapters') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in _undone_ids():
+                    if e.get('field') in ('description', 'chapters') and off1044_:
                         # F236 (parallel review round 3): an undone description text / chapter list was written again by the next run
                         _UNDONE_VAL.setdefault((e.get('key'), e['field'] + '_v'), set()).add(_undo_sig(e['field'], e.get('new')))
-                    if e.get('field') == 'tags' and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in _undone_ids():
+                    if e.get('field') == 'tags' and off1044_:
                         _UNDONE_TAGS.setdefault(e.get('key'), set()).update(str(t).lower() for t in set(e.get('new') or []) - set(e.get('old') or []))
                     if e.get('field') == 'description':  # did our last description write carry a rating block? (block_lost)
                         _BLOCK_KEYS[e.get('key')] = bool(RE_RATING_BLOCK.search(str(e.get('new') or ''))) and 'undo' not in str(e.get('source') or '')  # F285
                     if e.get('field') == 'subtitle' and str(e.get('old') or '').strip() and not str(e.get('new') or '').strip() \
-                            and 'undo' not in str(e.get('source') or '') and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in _undone_ids():
+                            and 'undo' not in str(e.get('source') or '') and not off1044_:
                         _SUB_DROPPED672.setdefault(e.get('key'), set()).add(normalize_title_text(str(e.get('old'))))  # F672
-                    if e.get('field') == 'authors' and isinstance(e.get('new'), list) and e['new'] and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" not in _undone_ids():  # F917
+                    if e.get('field') == 'authors' and isinstance(e.get('new'), list) and e['new'] and not off1044_:  # F917
                         nk_, off_ = (lambda v_: {name_key(x_.get('name') if isinstance(x_, dict) else x_) for x_ in v_ or [] if x_} - {''}), _AUTHORS_OFF917.setdefault(e.get('key'), set())
                         if e.get('source') == 'audible_meta': off_ |= nk_(e['old'] if isinstance(e.get('old'), list) else []) - nk_(e['new'])
                         else: off_ -= nk_(e['new']) - nk_(e['old'] if isinstance(e.get('old'), list) else [])  # you / the co-author rule put the name back
                     if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language', 'isbn'): continue  # F689: + subtitle (own_write_refused689); F691: + year / publisher / language (tag_origin691)  # genres / chapters: who decided them last (F59)
                     if 'undo' in str(e.get('source') or ''): _JOURNAL_LAST.pop((e.get('key'), e['field']), None); continue
-                    if f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in _undone_ids(): continue  # F226: an undone write does not count
+                    if off1044_: continue  # F226: an undone write does not count
                     _JOURNAL_LAST[(e.get('key'), e['field'])] = e
             except OSError: pass
         return _JOURNAL_LAST.get((key, field))
@@ -19037,8 +19094,16 @@ def write_debug_bundle(log_file):
             with open(path, 'w', encoding='utf-8') as f: f.write(text)
         except OSError as e: logging.error(f"Debug bundle not written: {e}")
 
+def tune_process1042():
+    """F1042: settings of the run's process, no result depends on them. Python keeps only 512 compiled patterns: the passes build more, a run compiled 13,000 of them
+    again and again (3 - 8 s). The search for circular garbage walks through all loaded books every few thousand new objects (5 - 10 s): less often."""
+    import gc
+    gc.set_threshold(50000, 20, 20)
+    if isinstance(getattr(re, '_MAXCACHE', None), int): re._MAXCACHE = max(re._MAXCACHE, 16384)
+
+
 def main():
-    start_time = datetime.now()
+    start_time = datetime.now(); tune_process1042()
     log_file = setup_logging()
     log_run_header()
     if _TOKEN_REMOVED or _URL_REMOVED:
@@ -19098,12 +19163,11 @@ def main():
     IDENTITY_META.update(rw_json(IDENTITY_META_FILE) or [])
     SUMMARY_INDEX.update(rw_json(SUMMARY_INDEX_FILE) or {})
     try:  # also every narrator fill already in the journal (runs before this file existed)
-        with open(CHANGES_FILE, encoding='utf-8', errors='replace') as f_:  # F543 (round 78)
-            for l in f_:
-                if '"field": "narrators"' not in l or 'audible_meta' not in l: continue
-                try: e_ = json.loads(l)  # F153: one broken line stopped the whole scan of the journal (and every line was parsed twice)
-                except ValueError: continue
-                if isinstance(e_, dict) and e_.get('source') == 'audible_meta' and e_.get('key'): FILLED_NARR.add(e_['key'])
+        for l in journal_lines(CHANGES_FILE, '"field": "narrators"'):  # F543 (round 78)
+            if 'audible_meta' not in l: continue
+            try: e_ = json.loads(l)  # F153: one broken line stopped the whole scan of the journal (and every line was parsed twice)
+            except ValueError: continue
+            if isinstance(e_, dict) and e_.get('source') == 'audible_meta' and e_.get('key'): FILLED_NARR.add(e_['key'])
     except OSError: pass
     logging.getLogger().addHandler(ITEM_LOG)
     if GR_BACKGROUND:  # the web UI's Goodreads background mode: no backup, no scan, no summary (last_run.env stays the last scan's)

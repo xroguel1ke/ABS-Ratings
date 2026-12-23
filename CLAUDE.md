@@ -3086,6 +3086,15 @@ Data folder (`DATA_DIR`, container `/config` = `/mnt/user/appdata/audiobookshelf
   - F954: a cover on ebook_cover_check.json searched in vain is due after 1, 7, 30, 90 days (`cl` in ebook_state.json), at once when its entry, file size, audiobook twin or Hardcover book
     changes, and in the next run when a source did not answer. F955: the Audible series search of e-book-only series is kept SERIES_LIST_DAYS (`eb730|` in the
     series member cache), a new volume asks at once. F956: a scan of ABS is polled every 2 s in the first minute.
+  - F1040 - F1048 (2026-12-23, offline 77 -> 47 s for an import run without its network part, same writes and state files):
+    - F1040: read changes.jsonl (250 MB) with `journal_lines(path, '"cover"')`, never line by line; blocks, no mmap (a shortened file would end the process).
+    - F1041: `_desc_cache1041` = F950 for long texts; only pure functions of ONE text. F1042: `tune_process1042` (room for 16,384 patterns, rarer garbage search).
+    - F1043: `ebook_meta.items()` parses a kept listing once and gives every caller its own copy. F1044: Hardcover's kept answers are read once per run (`answers1044`),
+      cheap tests before merge_check / the double-series check, `known_genre_keys` compares AUD_GENRES at every call.
+    - F1045: a write to one book (`/items/<id>/media` or `/cover`) makes only its library's listing old; every other write, or an unknown book, all of them.
+    - F1046: ebook_snapshot.json and hardcover_cache.json are written compact; state files (results.json ...) stay readable.
+    - F1047: audiobook covers searched in vain before: REPEAT1047 = 3 per run by day, up to 25 at 00 - 06 h (night1047: the scheduled run of 00:05); first searches and the books of an import run as before.
+    - F1048: a log line stands BEFORE every step of more than 10 s (cover search, new e-book texts, e-book passes, full check) - keep that for new passes.
 
 - Web UI: keep texts short (help texts <= ~100 chars, user 2026-11-15: human readability first). Series and missing volumes are ONE page (series.html, two views). Screenshots: tools/ui_shots.sh <snapshot> <port> name=/path ... (FULL=0 = viewport only); never commit them (private data).
 
@@ -3224,3 +3233,8 @@ full run (test run first, apply selectively), done: merged into main 2026-11-09.
   again after 7 / 30 / 90 days, any fitting cover replaces it. ebook_cover_check.json, code 'READER' = the cover names another reader: searched at once, the present picture stays when there is
   nothing better (code 'WRONG': a third reader's cover may come). A picture rejected by an entry is remembered ('no' in audio_cover_state.json) and never taken again.
   `again1030()` looks at up to 1,500 waiting e-book covers, at most 90 s of a run. tests/test_f853_audiobook_cover.py
+  F1049 (2026-12-23 09:20, ABS updated itself in the middle of an import run: 'Could not load the library ... books NOT processed'): `TimeoutSession` asks a library LISTING again after
+  3 / 7 / 15 / 30 s when the connection is refused or cut or ABS answers 502 / 503 / 504; a time-out, every other request and every write are not repeated. After one minute in vain (_DOWN1049) the following listings are asked once only, for 10 minutes or until one answers. tests/test_f1049_abs_restart.py
+  F1050 (2026-12-23, 'Dark Lord' got 1998 from Open Library, another book of this name, instead of 2005): an edition / franchise label ('...: Star Wars Legends') does not make Hardcover's
+  year weak when it is the earliest AND the clear main year of its editions (`main840`: 3+ and half of all; 11 x 2005, 2006, 2025) - written as 'year_hc_ed840'. A reprint's entry (2011, 2012) stays
+  weak. `year_backfill690` judges a year last written as 'year_ol697' against such an entry again (full runs), so the book corrects itself. tests/test_f1050_label_year.py
