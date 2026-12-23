@@ -140,6 +140,7 @@ def test_two_volumes_of_the_same_length():
 
 
 def test_web_list_hides_what_the_chain_works_on(tmp_path, monkeypatch):
+    os.environ.setdefault('CONFIG_DIR', str(tmp_path))  # GitHub's runner may not create /config
     from webui import core as C, app as W
     monkeypatch.setattr(C, 'CONFIG_DIR', str(tmp_path)); s = lambda n, d: json.dump(d, open(tmp_path / n, 'w'))
     s('review.json', {'L_1': {'fix': 'download', 'title': 'Twice', 'kind': 'too_long'}, 'L_2': {'fix': 'user', 'title': 'Asin', 'kind': 'asin'}, 'L_3': {'fix': 'download', 'title': 'Alone', 'kind': 'too_long'}})
