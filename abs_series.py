@@ -4203,6 +4203,44 @@ def lone_genres984(r, others, lads, votes):
     return out
 
 
+RE_HIST1016, RE_FAN1016 = re.compile(r'(?i)histor(?!.*fantas)'), re.compile(r'(?i)fantas|magic|sorcer|dragon|paranormal|supernatural')
+RE_MYS1016, MYS1016 = re.compile(r'(?i)thrill|suspens|crim|espion|\bspy\b|spies|myster|detect|police|noir|murder'), frozenset(('mystery', 'thriller', 'crimefiction', 'suspense', 'historicalmystery', 'historicalthriller'))
+FAN1016 = frozenset(('fantasy', 'epicfantasy', 'historicalfantasy', 'militaryfantasy'))
+
+
+def hist_fantasy1016(records, lads, votes, key):
+    """F1016 (Conn Iggulden: 'Empire of Silver', 'The Field of Swords' under Audible's 'Fantasy > Epic', the other Emperor volumes got 'Fantasy' from two of Hardcover's readers): the author writes historical
+    novels - Audible files at most a third of his books (four or more with categories) under Fantasy, and Hardcover's readers name history three times as often as fantasy over all of them (ten
+    votes or more). Then a book whose own readers name history more often than fantasy is none, unless most other volumes of its series are fantasy at Audible ('The Winter King' of Cornwell).
+    The readers of one book are too few to judge by ('The Secret Garden', 'Musashi', 'Cloud Atlas' stay). From Audible's categories and the votes only, so nothing flips. All 4,443 audiobooks read: Iggulden
+    is the one author, 6 books. Mystery / Thriller / Crime Fiction with their historical forms go the same way when the readers name history ten times as often over all his books (twenty votes or more: then their
+    silence says something) and at most once on this book: Iggulden's Emperor, Cornwell's 'Death of Kings', 'The Lords of the North', 'War Lord' - all hits. -> {key of the book: genre keys that go}"""
+    out, au, sr = {}, defaultdict(dict), defaultdict(dict)
+    fan = lambda r: any('Fantasy' in l_ for l_ in lads.get(key(r)) or [] if isinstance(l_, list))
+    def cnt(r):
+        h = f = y = 0
+        for v in votes.get(key(r)) or []:
+            try: g, n = str(v[0]), int(v[1] or 0)
+            except (TypeError, ValueError, IndexError): continue
+            mys = bool(RE_MYS1016.search(g)); h += n * bool(not mys and RE_HIST1016.search(g)); f += n * bool(RE_FAN1016.search(g)); y += n * mys
+        return h, f, y
+    for r in records:
+        if not lads.get(key(r)): continue
+        for a in {author_key(a) for a in r.get('authors') or [] if isinstance(a, str)} - {''}: au[a][key(r)] = r
+        for s in r.get('series') or []: sr[series_key(s.get('name') or '')][key(r)] = r
+    for a, rs in au.items():
+        if len(rs) < 4: continue
+        c = {k: cnt(r) for k, r in rs.items()}; h, f, y = (sum(x[i] for x in c.values()) for i in (0, 1, 2))
+        if h >= 20 and h >= 10 * y:
+            for k in rs:
+                if c[k][0] > 2 * c[k][2] and c[k][2] <= 1: out.setdefault(k, set()).update(MYS1016)
+        if 3 * sum(map(fan, rs.values())) > len(rs) or h < 10 or h < 3 * f: continue
+        for k, r in rs.items():
+            oth = [o for s in r.get('series') or [] for q, o in sr[series_key(s.get('name') or '')].items() if q != k]
+            if c[k][0] > c[k][1] and not 2 * sum(map(fan, oth)) > len(oth): out.setdefault(k, set()).update(FAN1016)
+    return out
+
+
 HCFIX_PREFIX = 'hcfix|'  # F476: genre_series_drops entry of a book whose only Audible genre F464 replaced
 
 
@@ -4333,10 +4371,16 @@ def series_genre_fill(ctx, records):
         for o in (r, *oth_): o['_k984'] = key_(o)
         gone_ = lone_genres984(r, oth_, lad984_, ctx['genre_votes984'].get(key_(r)))
         if gone_ and (not r['genres'] or any(isinstance(g, str) and genre_key(g) not in gone_ and canonical_genre(g) for g in r['genres'])): lone984_[key_(r)] = gone_  # never its only genre
+    hist1016_ = hist_fantasy1016(records, lad984_, ctx['genre_votes984'], key_) if lad984_ else {}
+    for r in records:
+        if (g_ := hist1016_.get(key_(r))) and isinstance(r.get('genres'), list) and not r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} and any(isinstance(g, str) and genre_key(g) not in g_ and canonical_genre(g) for g in r['genres']): lone984_[key_(r)] = lone984_.get(key_(r), set()) | g_
     for r in records:
         if gone_ := lone984_.get(key_(r)):
             sdrops.setdefault(key_(r), set()).update(gone_)
-            if isinstance(r.get('genres'), list) and not r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} and (left_ := [g for g in r['genres'] if not (isinstance(g, str) and genre_key(g) in gone_)]): r['genres'] = left_
+            if isinstance(r.get('genres'), list) and not r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} and (left_ := [g for g in r['genres'] if not (isinstance(g, str) and genre_key(g) in gone_)]):
+                if 'historicalthriller' in hist1016_.get(key_(r), ()) and any(isinstance(g, str) and genre_key(g) in ('historicalthriller', 'historicalmystery') for g in r['genres']) and not any(isinstance(g, str) and genre_key(g) == 'historicalfiction' for g in left_):
+                    left_ = ['Historical Fiction', *left_]  # F1016: 'Historical Thriller' on 'War Lord' was its only word for history
+                r['genres'] = left_
 
     def series_check():
         """returns True when it removed something (re-run after each fill round: a book that just got 'LitRPG' from its series judges
@@ -7462,6 +7506,13 @@ def name_typos909(cnt):
         if c != 1 or len(w) < 2 or len(w[0]) < 7 or len(first[w[0].lower()]) > 1: continue
         hit = [b for b in big.get(w[-1].lower(), ()) if b.split()[1:] == w[1:] and len(b.split()[0]) >= 7 and b[:3].lower() == n[:3].lower() and b[-1] == n[-1] and w[0][-1] == b.split()[0][-1]
                and one_slip909(w[0].lower(), b.split()[0].lower()) and not two_names909(w[0].lower(), b.split()[0].lower())]
+        if len(hit) == 1: out[spell_key790(n)] = hit[0]
+    # F1015 ('Micheal Maloney', Audible's own slip on The Hare with Amber Eyes): two neighbours swapped in the first name. The right name must stand here on another book, its first name must be one of ten or
+    # more people and nobody else may carry the other form. An accent ('Micheál') or a missing letter ('Jon', 'Kristin') is no swap. All 1,437 narrators and 1,148 authors tried: this one hit.
+    for n, c in cnt.items():
+        a, _, b = str(n).partition(' '); k = a.lower()
+        if c > 2 or not b or len(a) < 6 or not a.isascii() or len(first[k]) > 1 or spell_key790(n) in out: continue
+        hit = [m for m in cnt if m.partition(' ')[2] == b and sorted(x := m.partition(' ')[0].lower()) == sorted(k) and one_slip909(k, x) and len(first.get(x, ())) >= 10]
         if len(hit) == 1: out[spell_key790(n)] = hit[0]
     return out
 

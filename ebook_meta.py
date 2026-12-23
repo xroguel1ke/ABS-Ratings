@@ -363,6 +363,20 @@ def answer_put855(key, data, spread=None):
     except Exception as e: logging.debug(f"Hardcover answer not kept: {e}")
 
 
+def kept_editions1011():
+    """F1011: every edition of the kept edition lists -> [(Hardcover book, edition)]; no request, [] without the store."""
+    out = []
+    if not _KEEP855['path']: return out
+    try:
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(_KEEP855['path'], timeout=10)) as c:
+            for k, v in c.execute('SELECT k, v FROM a WHERE k LIKE ? AND until > ?', (eds_key855(0).rsplit(':', 1)[0] + ':%', time.time())):
+                try: out += [(int(k.rsplit(':', 1)[1]), e) for e in (json.loads(zlib.decompress(v)).get('editions') or []) if isinstance(e, dict)]
+                except Exception: continue
+    except Exception as e: logging.debug(f"Kept edition lists not read: {e}")
+    return out
+
+
 def hc_ask760(query, variables=None, wait=60):
     """The kept answer (F855) or A.hc_query that waits for the per-minute limit. -> data dict or None (then _HCF760['failed'] is set)."""
     key_ = None if A.HC_BOOK_FIELDS in query or 'authors(' in query or query in (HC_EDITIONS766, HC_EDITIONS819) else \
@@ -2149,7 +2163,7 @@ def veto_due840(lid, it):
 
 # ---------------------------------------------------------------- F849: the Hardcover match of another volume (abs_ratings.other_volume849)
 HC_SOURCES849 = {'publishedYear': ('book_year', 'year_hc767', 'year_hc_ed840', 'year_series847'), 'genres': ('hardcover_meta', 'ebook_hc725'), 'subtitle': ('hardcover_subtitle', 'ebook_hc725'),
-                 'isbn': ('isbn_fill_print', 'ebook_hc725', 'ebook_isbn_pub755'), 'publisher': ('ebook_hc725', 'ebook_isbn_pub755')}
+                 'isbn': ('isbn_fill_print', 'ebook_hc725', 'ebook_isbn_pub755'), 'publisher': ('ebook_hc725', 'ebook_isbn_pub755', 'publisher_hc1012')}
 TEXT_SOURCES849 = ('ratings', HC_SOURCE2, TWIN_SOURCE, 'ebook_isbn_pub755', 'ebook_fill812')  # writes that can bring Hardcover's text
 CARRY849 = ('ebook_moved803', 'genre_series', 'genre_cleanup')  # writes that carry a value on (a moved file, one spelling, another order): no witness for it
 
@@ -2730,6 +2744,10 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📕 Genres of the e-books failed ({type(e).__name__}: {e})")
         try: litrpg_pass846([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 LitRPG genre failed ({type(e).__name__}: {e})")
+        try: MF.nobody1017(A, sys.modules[__name__], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)  # F1017
+        except Exception as e: logging.warning(f"   📚 Narrators without a name failed ({type(e).__name__}: {e})")
+        try: MF.publishers(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_) if f"{l_}_{i_['id']}" not in faulty_], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)  # F1010 - F1014, before the spelling
+        except Exception as e: logging.warning(f"   📚 Missing publishers failed ({type(e).__name__}: {e})")
         try: spelling_pass790([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
         except Exception as e: logging.warning(f"   📚 Publisher / narrator spelling failed ({type(e).__name__}: {e})")
     else:
@@ -2737,6 +2755,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             now_ = [(l_, i_) for l_ in lib_ids for i_ in items(l_)]; MF.run(A, sys.modules[__name__], now_, list(audio.values()), dry, st, only={i_['id'] for _, i_ in due})  # quick mode: the new e-books at once
             if new_omnibus992([*audio.values(), *now_], {f"{l_}_{i_['id']}" for l_, i_ in due}): number_pass880([*audio.values(), *now_], dry, st)  # F992: '#0' was the first result of 'The Guns of Navarone/Force 10 ...'
         except Exception as e: logging.warning(f"   📚 Main fields: failed ({type(e).__name__}: {e})")
+        try:
+            if due: MF.publishers(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_) if f"{l_}_{i_['id']}" not in faulty_], list(audio.values()), dry, st, only={i_['id'] for _, i_ in due})  # F1011 / F1013 / F1014 at once
+        except Exception as e: logging.warning(f"   📚 Missing publishers failed ({type(e).__name__}: {e})")
     if not new_only:
         if not dry and not A.DRY_RUN:
             try:  # F796: the full field check of what ABS holds now
@@ -7820,6 +7841,7 @@ def genre_pass985(books, dry, st):
             off = lone.get(f"{tw[0]}_{tw[1]['id']}", set()) if tw else set()
             new = [S.canonical_genre(g) if S.genre_key(g) in S.RENAMED983 else g for g in cur if isinstance(g, str) and S.genre_key(g) not in off]
             new = [g for g in dict.fromkeys(new) if not (S.genre_key(g) == 'education' and A.genre_blocked756(g, lid))]; why = 'one name per genre / like its audiobook'
+            if off & {'fantasy', 'historicalthriller', 'historicalmystery'} and not any(S.genre_key(g) == 'historicalfiction' for g in new) and any(S.genre_key(g) == 'historicalfiction' for g in md(tw[1]).get('genres') or []): new = ['Historical Fiction', *new]  # F1016
         else:
             drop = A.user_dropped(key, 'genres'); ok = lambda gs: [x for x in ebook_genres752(gs) if not A.genre_blocked756(x, lid) and S.genre_key(x) not in drop and x.lower() not in drop]
             tg = md(tw[1]).get('genres') if tw else None; new, why = ok(tg), 'of its audiobook'

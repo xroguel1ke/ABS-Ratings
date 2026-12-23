@@ -480,7 +480,8 @@ def new_audio(A, keys):
     if A.recorder.RECORD_DIR or A.recorder.REPLAY_DIR: return {}  # recordings know nothing of these listings
     import ebook_meta as E
     E.A = A; st = {}; ls = lambda libs: [(l_, i_) for l_ in libs for i_ in E.items(l_)]
-    run(A, E, ls(A.EBOOK_LIBRARY_IDS), ls(A.LIBRARY_IDS), A.DRY_RUN, st, only={k.partition('_')[2] for k in keys if k.partition('_')[0] in A.LIBRARY_IDS})
+    ids = {k.partition('_')[2] for k in keys if k.partition('_')[0] in A.LIBRARY_IDS}; run(A, E, ls(A.EBOOK_LIBRARY_IDS), ls(A.LIBRARY_IDS), A.DRY_RUN, st, only=ids)
+    if ids: now = ls(A.LIBRARY_IDS); nobody1017(A, E, now, A.DRY_RUN, st, ids); publishers(A, E, [], now, A.DRY_RUN, st, ids)  # F1010 / F1012 / F1017: the first result, before the embed
     return st
 
 
@@ -511,3 +512,205 @@ def put(A, E, Q, k, it, m, up, why, new, nar, so, dry, st, num=None):
         if 'series' in up and num: e['num'] = {**e.get('num', {}), **num}
         if len(e) > 1: new[k] = e
         return 'subtitle' in up
+
+
+# ---------------------------------------------------------------- F1010-F1014: the empty publisher and the empty year
+PUB_FILE = 'publisher1010.json'  # {library_item: {'q': what was asked, 'n': answers without a publisher, 't': time of the last one}}
+PUB_MAX, PUB_WAIT = 300, (30, 90, 180)  # books per run that ask Hardcover; days until a book without an answer is asked again
+SRC_PUB, SRC_BLOCK, SRC_HC = 'publisher_audible1010', 'publisher_isbn1011', 'publisher_hc1012'
+RE_SELF1011 = re.compile(r'(?i)independently published|self[- ]?published|createspace|kindle direct|\bkdp\b|amazon digital services|lulu|bookbaby|ingram')  # their number block belongs to thousands of authors
+HC_AUDIO1012 = ("query($ids:[Int!]){ books(where:{id:{_in:$ids}}){ id editions(where:{_or:[{reading_format_id:{_eq:2}}, {audio_seconds:{_gt:0}}]}, order_by:{users_count:desc_nulls_last}, limit:40){ "
+                "asin isbn_13 audio_seconds publisher{ name } language{ language } contributions{ contribution author{ name } } } } }")
+HC_ISBN1013 = ("query($a:[String!], $b:[String!]){ editions(where:{_or:[{isbn_13:{_in:$a}}, {isbn_10:{_in:$b}}]}, limit:400){ "
+               "book_id book{ title } isbn_13 isbn_10 audio_seconds reading_format_id publisher{ name } } }")
+
+
+def house_key1011(p):
+    """One key per publishing house, whatever stands behind its name ('Titan Books' / 'Titan Books Limited'); '' = no publisher, or one whose numbers belong to its customers."""
+    from abs_series import house980, spell_key790
+    from ebook_meta import publisher_clean755
+    n, st = publisher_clean755(p)
+    if st != 'ok' or RE_SELF1011.search(n): return ''
+    n = house980(n); return spell_key790(re.sub(r'(?i)\b(?:limited|ltd|inc|llc|publishing group|publishing|publishers|books|verlag|group|press)\b\.?', '', n)) or spell_key790(n)
+
+
+def audible_house1010(own, pub, ours, theirs, dur, sec, siblings=(), moved=False):
+    """F1010 ('Flag in Exile', 'Dragons of Autumn Twilight', 2026-12-23): Audible's publisher of the product the book carries was known all the time, the book step takes narrators / publisher / year only
+    when the length fits to two minutes. All narrators the same and the length within 1 % = that edition (a product the book does not carry, own = False: 0.5 %). Beyond that the British and the American edition
+    of ONE recording are told apart by nothing: they differ by 1 to 4 % ('Song of Susannah': Hodder & Stoughton 49,186 s, Simon & Schuster 50,940 s), and of the books whose publisher did not come from this very
+    record a third had the other house there ('Steelheart' Gollancz, 'Blackwing' Orion). So up to 10 % only with the other volumes of its series read by the same people: two or more, nine of ten this
+    house ('Shadow and Bone', 'Flag in Exile': 12 of 13). moved = the ASIN was another one before we replaced it ('Valour', 'The Girl Who Loved Tom Gordon'): the file is that other edition - volumes only.
+    'Holly', "Lisey's Story", 'Rules of Civility', 'The Silent Patient', 'Inkheart', 'The 7 1/2 Deaths ...' (its product is a new recording date of 2026) stay empty. -> publisher or ''"""
+    from abs_series import house980, spell_key790
+    if not pub or not ours or ours != theirs or not dur or not sec: return ''
+    d, k = abs(sec - dur) / dur, lambda p: spell_key790(house980(p, True)); same = sum(k(p) == k(pub) for p in siblings)
+    return pub if d <= (0.01 if own else 0.005) and not moved or d <= 0.1 and same >= 2 and same >= 0.9 * len(siblings) else ''
+
+
+def isbn_blocks1011(pairs, labels=()):
+    """[(ISBN-13, publisher, book)] -> {start of the number, 9 to 12 digits: [(house, publisher, book, ISBN)]}; labels: names of series, which Hardcover sometimes has as publisher ('Good Guys')."""
+    from abs_series import HOUSES980, spell_key790
+    bare = lambda x: spell_key790(re.sub(r'(?i)^the\s+', '', str(x))); out, off = {}, {bare(x) for x in labels} - set(HOUSES980)
+    for i, p, b in dict.fromkeys(pairs):
+        if (k := house_key1011(p)) and bare(p) not in off:
+            for n in range(9, 13): out.setdefault(i[:n], []).append((k, p, b, i))
+    return out
+
+
+def block_house1011(isbn, book, blocks, witness):
+    """F1011: an ISBN belongs to a block of numbers one publisher has bought. The longest start of this number that two or more OTHER books share, all of one house, AND that house publishes most of the other
+    volumes of this series here (without a series: of this author; witness = their publishers): it is this edition's publisher ('Dark Imperium' 978-1-80026-64...: Black Library). Hidden and guessed anew on
+    the 818 e-books it can judge: the stock's own house on 766, the other 52 are nearly all an imprint and its parent or a wrong entry of the stock ('Unmapped' has 'Seven Seas'). Never from the numbers of a
+    print shop's customers (979-8..., CreateSpace). -> publisher or ''"""
+    from collections import Counter
+    w = Counter(k for p in witness if (k := house_key1011(p)))
+    if not w: return ''
+    for n in range(12, 8, -1):
+        b = [x for x in blocks.get(isbn[:n], ()) if x[2] != book and x[3] != isbn]
+        if len({x[2] for x in b}) < 2: continue
+        k = {x[0] for x in b}
+        if len(k) != 1 or w[(h := k.pop())] < max(w.values()) or 2 * w[h] < sum(w.values()): return ''
+        return Counter(x[1] for x in b).most_common(1)[0][0]
+    return ''
+
+
+def hc_audio_house1012(eds, asin, isbn, narrators, dur, lang, none=lambda p: False, sec=None):
+    """F1012 (63 audiobooks Audible does not sell: Hornblower, Tamora Pierce, 'Dissolution'): the publisher of Hardcover's audio edition that IS this recording - the same ASIN or ISBN, else all our narrators,
+    and the length within 1 % (F1010: beyond that it is the other country's edition; sec = Audible's length of our ASIN, for an edition without one). One house only: two houses for one recording (Hodder / Simon & Schuster) decide nothing. The narrator without a length proves nothing either (another cut, a new recording). -> publisher or ''"""
+    from abs_series import house980, spell_key790
+    from ebook_meta import isbn13_755, lang_of, RE_PUB_NONE921
+    sure, near = {}, {}
+    for e in eds or []:
+        p = str(((e or {}).get('publisher') or {}).get('name') or '').strip(); l_ = str((e.get('language') or {}).get('language') or '') if e else ''
+        if not p or RE_PUB_NONE921.match(p) or none(p) or RE_SELF1011.search(p) or l_ and lang and lang_of(l_) != lang_of(lang): continue
+        p = house980(p, True); k = spell_key790(p); mine = bool(asin) and e.get('asin') == asin; len_ = e.get('audio_seconds') or (sec if mine else None)
+        if dur and len_ and abs(len_ - dur) > 0.01 * dur: continue
+        if mine or isbn and isbn13_755(e.get('isbn_13')) == isbn: sure[k] = p; continue
+        who = {spell_key790((c.get('author') or {}).get('name')) for c in e.get('contributions') or [] if isinstance(c, dict) and re.search(r'(?i)narrat|reader|read by|sprecher', str(c.get('contribution') or ''))}
+        if narrators and narrators <= who and dur and e.get('audio_seconds'): near[k] = p
+    hit = sure or near
+    return next(iter(hit.values())) if len(hit) == 1 else ''
+
+
+def hc_isbn_house1013(eds, isbn, hid, title, none=lambda p: False):
+    """F1013: the publisher Hardcover has for exactly this ISBN now - never an audio edition's, never of a number that stands at another book there. -> publisher or ''"""
+    from ebook_meta import edition_audio755, foreign_pub824, isbn13_755, other_title761, publisher_clean755
+    out = {}
+    for e in eds or []:
+        if not isinstance(e, dict) or isbn not in (isbn13_755(e.get('isbn_13')), isbn13_755(e.get('isbn_10'))) or edition_audio755(e): continue
+        if e.get('book_id') != hid and other_title761((e.get('book') or {}).get('title'), title): return ''
+        p, s = publisher_clean755((e.get('publisher') or {}).get('name'))
+        if s == 'ok' and not none(p) and not foreign_pub824(p, isbn): out[house_key1011(p) or p] = p
+    return next(iter(out.values())) if len(out) == 1 else ''
+
+
+def strong_year1014(y, eys):
+    """F1014 (e-books 'Secret Window, Secret Garden', 'The Case-Book of Sherlock Holmes'): Hardcover's first year carries most of its dated editions (five or more, half of them) and nothing is earlier but one stray
+    date more than 50 years away. Against the 2,104 e-books with a year this can judge: 2,079 the same, 23 one year beside, 2 more. The rules for a year of the last 20 years stay stricter (F827). -> year or None"""
+    e = [int(x) for x in eys or [] if str(x).isdigit() and int(x) > 1400]
+    if not str(y or '').isdigit() or (y := int(y)) not in e: return None
+    early = [x for x in e if x < y]
+    return y if e.count(y) >= max(5, 0.5 * len(e)) and len(early) <= 1 and all(y - x > 50 for x in early) else None
+
+
+def due1012(state, key, q, now):
+    e = state.get(key) or {}; n = e.get('n') if isinstance(e.get('n'), int) else 0
+    return e.get('q') != q or not n or now - (e.get('t') or 0) >= PUB_WAIT[min(n, len(PUB_WAIT)) - 1] * 86400
+
+
+NOBODY1017 = frozenset(('libraryofcongressrecording', 'unknown', 'unknownnarrator', 'unknownreader', 'notspecified', 'notcredited', 'uncredited'))  # never the casts of NARR_PLACEHOLDERS ('Various', 'diverse Sprecher')
+
+
+def nobody1017(A, E, audio, dry, st, only=None):
+    """F1017 ('The Book of Lost Tales' I + II, 2026-12-23): 'Library of Congress recording' / 'Unknown' as narrator names nobody: it goes, F957 may then write who is named in the recording. A cast ('Full Cast',
+    'the Full Cast Family', 'Words Take Wing Repertory Co') stays. All 1,437 narrators of the stock read: this one is no person and no cast."""
+    Q = __import__('abs_series'); off = NOBODY1017
+    for l_, it in audio:
+        m, k = (it.get('media') or {}).get('metadata') or {}, f"{l_}_{it['id']}"; ns = str(m.get('narratorName') or '').split(', ')
+        if only is not None and it['id'] not in only or not any(A.name_key(n) in off for n in ns if n) or held_(A, Q, k, it, 'narrators') or A.yours981(k, 'narrators', m.get('narratorName')): continue
+        f_ = E.full(it['id']); em = f_['media']['metadata']; cur = em.get('narrators') or []; new = [n for n in cur if A.name_key(n) not in off]
+        if new == cur or held_(A, Q, k, it, 'narrators', f_['media'].get('tags')): continue
+        if dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'narrators': new}, em, 'narrator_nobody1017'):
+            st['nobody1017'] = st.get('nobody1017', 0) + 1; m['narratorName'] = ', '.join(new); logging.info(f"   📚 '{em.get('title')}': narrators {cur} -> {new} (names nobody)")
+    return st
+
+
+def publishers(A, E, ebooks, audio, dry, st, only=None):
+    """F1010 - F1014 over the listing, only for books whose publisher (e-book: year) is empty; nothing is ever replaced. First what is stored: Audible's record of the recording, the blocks of numbers.
+    What is left asks Hardcover: 25 audiobooks or 100 ISBNs per request, 300 books per run, again after 30 / 90 / 180 days. only: the new books of a quick run (item ids)."""
+    import time
+    from collections import Counter
+    Q = __import__('abs_series'); md = lambda it: (it.get('media') or {}).get('metadata') or {}; sk = Q.spell_key790; now = time.time()
+    names = lambda m: {sk(n) for n in str(m.get('narratorName') or '').split(', ') if n} - {''}; ser = lambda l_, m: [E.series_key732(n) for n, _ in A.split_series_name(m.get('seriesName') or '', E.lib_series_names732(l_)) if n]
+    empty = lambda m, f='publisher': not str(m.get(f) or '').strip(); none = lambda m: lambda p: A.publisher_none981(p, {**m, 'series': [{'name': n} for n, _ in A.split_series_name(m.get('seriesName') or '')], 'authors': E.author_list732(m.get('authorName')), 'narrators': str(m.get('narratorName') or '').split(', ')})
+
+    def write(l_, it, up, src, why):
+        k, m = f"{l_}_{it['id']}", md(it); f = next(iter(up))
+        em = (f_ := E.full(it['id']))['media']['metadata']
+        if held_(A, Q, k, it, f, f_['media'].get('tags')) or held_(A, Q, k, it, 'year', f_['media'].get('tags')) and f == 'publishedYear' or not empty(em, f) or em.get('title') != m.get('title'): return False
+        if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), up, em, src)): return False
+        m.update(up); st['publisher1010' if f == 'publisher' else 'year1014'] = st.get('publisher1010' if f == 'publisher' else 'year1014', 0) + 1
+        logging.info(f"   📚 '{em.get('title')}': {f} '{up[f]}' ({why})"); return True
+
+    path = os.path.join(A.SCRIPT_DIR, PUB_FILE); state = A.rw_json(path, track=False) if os.path.exists(path) else {}; state = {k: v for k, v in state.items() if isinstance(v, dict)} if isinstance(state, dict) else {}; old = dict(state)
+    by = {}
+    for l_, it in audio:
+        m = md(it)
+        for s in ser(l_, m) if not empty(m) else (): by.setdefault((s, frozenset(names(m))), {})[it['id']] = m['publisher']
+    ask_a, ask_e = [], []
+    for l_, it in audio:
+        k, m = f"{l_}_{it['id']}", md(it)
+        if only is not None and it['id'] not in only or not empty(m) or held_(A, Q, k, it, 'publisher'): continue
+        r = A.RESULTS.get(k) or {}; a = (A.SOURCE_STATE.get(k) or {}).get('aud') or {}; v = ((r.get('compare') or {}).get('Verlag') or ['', ''])[1:2]; pub = str((v or [''])[0] or '').strip(); dur = (it.get('media') or {}).get('duration') or 0
+        own = bool(m.get('asin')) and m.get('asin') == a.get('asin') == r.get('asin') and r.get('status') == 'ok'
+        was = str((A.journal_last(k, 'asin') or {}).get('old') or '').strip(); moved = bool(was) and was != m.get('asin')  # the edition the file came with
+        if pub and (own or r.get('status') == 'other_edition' and not m.get('asin')) and not A.placeholder_publisher(pub) and not none(m)(pub):
+            sib = {i: p for s in ser(l_, m) for i, p in by.get((s, frozenset(names(m))), {}).items()}
+            if (p := audible_house1010(own, pub, names(m), {sk(n) for n in a.get('narrators_raw') or []}, dur, a.get('runtime_sec') or 0, list(sib.values()), moved)) and write(l_, it, {'publisher': p}, SRC_PUB, f"Audible {a.get('asin')}, the same narrators, {(a['runtime_sec'] - dur) / dur * 100:+.1f} % length"): continue
+        hid = (A.HC_CACHE.get(k) or {}).get('id')
+        if hid and due1012(state, k, f"{hid}|{m.get('asin') or ''}", now): ask_a.append((k, l_, it, int(hid), None if moved else m.get('asin'), a.get('runtime_sec') if m.get('asin') and m.get('asin') == a.get('asin') else None))
+    left = [(l_, it, i) for l_, it in ebooks if (only is None or it['id'] in only) and empty(md(it)) and (i := E.isbn13_755(md(it).get('isbn'))) and not held_(A, Q, f"{l_}_{it['id']}", it, 'publisher')]
+    if left:
+        hid = lambda l_, it: (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id') or it['id']; seen, wit = {}, {}
+        for h, e in E.kept_editions1011():
+            if (i := E.isbn13_755(e.get('isbn_13') or e.get('isbn_10'))) and not E.edition_audio755(e): seen.setdefault(i, ((e.get('publisher') or {}).get('name'), h))
+        for l_, it in ebooks:
+            m = md(it)
+            if empty(m): continue
+            if i := E.isbn13_755(m.get('isbn')): seen.setdefault(i, (m['publisher'], hid(l_, it)))
+            for w in [*(('s', s) for s in ser(l_, m)), *(('a', E.person_key871(a)) for a in E.author_list732(m.get('authorName')))]: wit.setdefault(w, {})[it['id']] = m['publisher']
+        houses = A.spell_map790().get('houses') or (); blocks = isbn_blocks1011([(i, p, b) for i, (p, b) in seen.items() if p], {n for l_, it in ebooks for n, _ in A.split_series_name(md(it).get('seriesName') or '', E.lib_series_names732(l_)) if sk(n) not in houses})
+        for l_, it, i in left:
+            k, m = f"{l_}_{it['id']}", md(it); w = {x: p for s in ser(l_, m) for x, p in wit.get(('s', s), {}).items()} or {x: p for a in E.author_list732(m.get('authorName')) for x, p in wit.get(('a', E.person_key871(a)), {}).items()}
+            if (p := block_house1011(i, hid(l_, it), blocks, list(w.values()))) and not none(m)(p) and write(l_, it, {'publisher': Q.house980(p)}, SRC_BLOCK, f"the block of numbers of ISBN {i}, like the other books of the series / author"): continue
+            if due1012(state, k, i, now): ask_e.append((k, l_, it, i))
+    for l_, it in ebooks:  # F1014
+        k, m = f"{l_}_{it['id']}", md(it); h = A.HC_CACHE.get(k) or {}
+        if only is not None and it['id'] not in only or not empty(m, 'publishedYear') or not h.get('id') or E.lang_of(m.get('language')) != 'english' or A.is_light_novel(m.get('genres') or []) or held_(A, Q, k, it, 'publishedYear') or held_(A, Q, k, it, 'year'): continue
+        tw = (E._AUDIO_BY750.get(('__folder__', E.folder_key739(it.get('path')))) or (0, {}))[1]; ty = str(md(tw).get('publishedYear') or '')
+        if (y := strong_year1014(h.get('y'), h.get('ey'))) and ty in ('', str(y)) and not any(str(x.get('y')) != str(y) for x in A.YS.cached(k).get('wd') or [] if isinstance(x, dict) and x.get('y')):
+            write(l_, it, {'publishedYear': str(y)}, 'year_hc767', f"Hardcover's first year, {[str(x) for x in h['ey']].count(str(y))} editions of it")
+    st['publisher_open'] = len(ask_a) + len(ask_e); n = 0
+    if (ask_a or ask_e) and A.HARDCOVER_ENABLED and not dry and not A.DRY_RUN and not A.HC_STATE.get('disabled') and not A.hc_backlog_used():
+        def note(k, q, p=''):  # p: there was a publisher, it was not written (the brake, ABS): tomorrow again
+            e = state.get(k) or {}; state[k] = {'q': q, 'n': 1, 't': int(now) - (PUB_WAIT[0] - 1) * 86400} if p and A.listing_value('publisher', p) not in A._UNDONE_VAL.get((k, 'publisher'), ()) else {'q': q, 'n': (e.get('n') or 0) + 1 if e.get('q') == q else 1, 't': int(now)}
+        for x in range(0, len(ask_a := ask_a[:PUB_MAX]), 25):
+            part = ask_a[x:x + 25]; d = E.hc_ask760(HC_AUDIO1012, {'ids': sorted({x[3] for x in part})}); n += 1
+            if not isinstance(d, dict) or not isinstance(d.get('books'), list): ask_e = []; break  # no answer: nothing is noted, the next run asks
+            got = {b.get('id'): b.get('editions') or [] for b in d['books'] if isinstance(b, dict)}
+            for k, l_, it, h, asin, sec in part:
+                m = md(it); p = hc_audio_house1012(got.get(h), asin, E.isbn13_755(m.get('isbn')), names(m), (it.get('media') or {}).get('duration') or 0, m.get('language'), none(m), sec)
+                if not (p and write(l_, it, {'publisher': p}, SRC_HC, "Hardcover's audio edition of this recording")): note(k, f"{h}|{m.get('asin') or ''}", p)
+        ask_e = ask_e[:max(0, PUB_MAX - len(ask_a))]; parts = [ask_e[x:x + 100] for x in range(0, len(ask_e), 100)]
+        while parts:
+            part = parts.pop(0); d = E.hc_ask760(HC_ISBN1013, {'a': sorted({i for *_, i in part}), 'b': sorted({z for *_, i in part if (z := E.isbn10_755(i))})}); n += 1
+            if not isinstance(d, dict) or not isinstance(d.get('editions'), list): break
+            if len(d['editions']) >= 400 and len(part) > 1: parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]; continue  # the list was cut off: a missing edition is no answer
+            for k, l_, it, i in part:
+                m = md(it); p = hc_isbn_house1013(d['editions'], i, (A.HC_CACHE.get(k) or {}).get('id'), m.get('title'), none(m))
+                if not (p and write(l_, it, {'publisher': p}, SRC_HC, f"Hardcover's edition with the ISBN {i}")): note(k, i, p)
+        st['publisher_asked'] = n
+    here = {f"{l_}_{it['id']}" for l_, it in [*audio, *ebooks] if empty(md(it))}; libs = {l_ for l_, _ in [*audio, *ebooks]}
+    state = {k: v for k, v in state.items() if k in here or k.partition('_')[0] not in libs}
+    if state != old and not dry and not A.DRY_RUN: A.rw_json(path, state)
+    return st
