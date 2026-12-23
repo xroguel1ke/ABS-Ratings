@@ -3252,3 +3252,29 @@ full run (test run first, apply selectively), done: merged into main 2026-11-09.
   again in the next run; after two failures it is not asked again in the run. After three days of silence ('q0' in audio_cover_state.json) a book without a real cover no longer waits: 'cannot be told'. Answers are kept 60 days in audio_readers1070.json.
     'Red Rabbit': Audible has only our reader, the picture still names another: with only our reader there, no fitting publisher and dates more than 45 days apart it cannot be told = last resort. The
     45 days rest on two books (Taran Wanderer 33 days: right, Red Rabbit 66: wrong). Covers set before F1070 are not looked at again. tests/test_f853_audiobook_cover.py, tests/test_f896_side_bars.py
+  F1080 (2026-12-23, e-book 'The Case-Book of Sherlock Holmes' stayed without a year): F1014 compared Wikidata's LIST of years with one year, so every stored entry was a contradiction.
+  `wd_other1080()` takes each entry's earliest year. tests/test_f1010_publishers.py
+  F1081 (2026-12-23, e-book 'Episode III: Revenge of the Sith' went 'Star Wars' -> 'Star Wars Legends' -> 'Star Wars' in every run): canon or Legends is decided once per work. Audible's numbered list
+  makes the audiobook canon (franchise_kind692); the e-book has no Audible record, went by its year 2005, and the twin step wrote the audiobook's back. F934 gave the e-books' pass the audiobook's umbrella
+  from the listing, but a run for one new book lists only that book's library - every run for a non-fiction book turned it round. Now the audiobooks' franchise pass writes down what they stand in
+  (`kinds_out`), the e-books' pass takes it (`twin_kinds`: folder first, then title + author, sub-series too); None = the audiobooks could not be read, an e-book keeps its kind. MF.UMBRELLAS is gone.
+  Stock: 128 franchise e-books, this was the only pair the two rules disagreed on. tests/test_f1081_one_kind_per_work.py
+  F1082-F1088 (2026-12-23, the rest of the main fields; `main_fields.stock1082()` judges a work by what the stored answers of BOTH editions prove, so the editions never get two answers; guard() keeps
+  it: 'was', 'so1', 'off', 'noau', 'worlds' in main_fields924.json; 25 books changed, a second pass of all steps writes nothing). tests/test_f1082_open_points.py
+    F1082 non-fiction 'Collapse: How Societies ...' without a subtitle: apart as Audible's record says, the e-book as its audiobook has it, without one when Hardcover's address is the title alone. What
+    Audible itself writes in one ('Cicero: The Life ...') stays in both editions. Never novels ('nova-terra' is whichever volume came first).
+    F1083 'Soul of an Octopus', 'Making of the Atomic Bomb': the article only when Hardcover AND the book's own text write it, three words or more. Hardcover alone errs (First King of Shannara).
+    F1084 a subtitle that is only a world (behind the colon of three or more series, two words or more: 'Warhammer 40,000') or the title of another volume, i.e. with another number ('Eragon').
+    F1085 'Tigana' #1, 'Die unendliche Geschichte' #1: the series is only the book's name, Audible's verified record and Hardcover's entry both name none (F931 had those without a number) and it was first published 15 years ago or more.
+    F1086 'The Maze Runner Files' beside 'The Maze Cutter' (both #6): the number goes when a source gives it to the other work and Hardcover lists this one in the series without a number.
+    F1087 'Passagier 23' (radio play): a co-author only the recording names, who has no other book here and whom Hardcover's entry does not know, wrote the play, not the book - off in both editions.
+    F1088 (`ebook_meta.omnibus1088`, in number_pass880) 'A / B / C' with Audible's subtitle '<series> Trilogie 1-3' gets that range.
+  F1089 (import 2026-12-23 'The Force Unleashed', subtitle "[Tagged By 'Pamar']" from the file): who tagged / ripped / encoded / converted / uploaded / scanned / proofed / posted the file (English and
+  German) is no subtitle: the bracket goes from title and subtitle, a subtitle that is nothing else goes whole (`main_fields.no_credit1089`, in clean_subtitle = every write and the stock pass; when a
+  scan brings it back from the file it goes again). The import kept it because F666 wanted a shared narrator and the tags named only the publisher; it now takes F691's check of the same step (own
+  ASIN + length), too. NOT for the stock: of 1012 audiobooks with a subtitle and Audible's record 9 have one that neither Audible nor Hardcover has, nearly all real ('Man Out of Time',
+  'Opium-Caffeine-Mescaline', Jane Eyre 'An Autobiography').
+  F1082-F1087 review (2026-12-23, counted over the stock and 159,578 Audible books): F1085 of the three audiobooks 'X' = series X #1 on which both sources are silent one is the first volume of a real series
+  ('Even If This Love Disappears Tonight') - a young book keeps its series, and the series comes off the block as soon as a source names it for either edition (before: only when a second volume was here).
+  F1082 by the name alone (another folder) the audiobook's subtitle has to begin like the e-book's ('Sapiens: A Graphic History' is not 'Sapiens'), Hardcover's bare address counts only for the one
+  book of that name, never for a volume. F1084 'Legacy', 'Season One', 'Homecoming' stand behind two series each and are no worlds. F1087 not for '[Dramatized Adaptation]' / GraphicAudio.

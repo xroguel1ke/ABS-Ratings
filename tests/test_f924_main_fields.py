@@ -44,9 +44,9 @@ def lib(monkeypatch, tmp_path):
                      CLEAN_TITLE879={}, NUMBER880={}, SAME_TITLE867={}, CO_AUTHORS889={}, SIDE_CREDIT868={}, YEAR_PAIR877={}).items(): monkeypatch.setattr(A, n, v)
     x.last = {}
     for n, v in dict(A=A, full=lambda i: copy.deepcopy(x.its[i]), lib_series_names732=names, review758=lambda *a, **k: None).items(): monkeypatch.setattr(E, n, v)
-    MF.STATE.clear(); MF.NO_NUMBER.clear()
+    MF.STATE.clear(); MF.NO_NUMBER.clear(); MF.WORLDS.clear()
     yield x
-    MF.STATE.clear(); MF.NO_NUMBER.clear()
+    MF.STATE.clear(); MF.NO_NUMBER.clear(); MF.WORLDS.clear()
 
 
 # ------------------------------------------------------------------------------------------------ authors
@@ -199,8 +199,8 @@ def test_f931_a_series_that_is_only_the_title(lib):
 def test_f934_the_ebook_follows_the_audiobooks_umbrella():
     def go(series, twin):
         out = []; r = {'id': 'a', 'lib': 'l', 'title': 'Episode III: Revenge of the Sith', 'subtitle': None, 'series': [{'name': n, 'sequence': q} for n, q in series], 'authors': ['Matthew Stover'], 'tags': set(), 'asin': None, 'year': '2005', 'genres': []}
-        S.franchise_books692({'abs_update': lambda *a: out.append(a[3]) or True, 'dry_run': True, 'twin_umbrella': twin}, [r]); return [s['name'] for s in r['series']]
-    t = {'episode iii: revenge of the sith': 'Star Wars'}
+        S.franchise_books692({'abs_update': lambda *a: out.append(a[3]) or True, 'dry_run': True, 'twin_kinds': twin}, [r]); return [s['name'] for s in r['series']]
+    t = {('title', 'episode iii: revenge of the sith', S.author_key('Matthew Stover')): {('Star Wars', 'canon')}}
     assert go([('Star Wars Legends', None)], t) == ['Star Wars'] == go([('Star Wars', None)], t) and go([('Star Wars', None)], {}) == ['Star Wars Legends']
 
 
@@ -323,7 +323,7 @@ def test_f932_two_people_with_similar_names():
 def test_f934_only_within_one_franchise(monkeypatch):
     monkeypatch.setenv('FRANCHISE_UMBRELLAS', 'Star Wars|Star Wars Legends|Star Trek'); out = []
     r = {'id': 'a', 'lib': 'l', 'title': 'Legacy', 'subtitle': None, 'series': [{'name': 'Star Trek', 'sequence': None}], 'authors': ['X Y'], 'tags': set(), 'asin': None, 'year': '2015', 'genres': []}
-    S.franchise_books692({'abs_update': lambda *a: out.append(a[3]) or True, 'dry_run': True, 'twin_umbrella': {'legacy': 'Star Wars'}}, [r]); assert [s['name'] for s in r['series']] == ['Star Trek']
+    S.franchise_books692({'abs_update': lambda *a: out.append(a[3]) or True, 'dry_run': True, 'twin_kinds': {('title', 'legacy', S.author_key('X Y')): {('Star Wars', 'legends')}}}, [r]); assert [s['name'] for s in r['series']] == ['Star Trek']
 
 
 def test_f937_two_editions_side_by_side_keep_their_names(lib):

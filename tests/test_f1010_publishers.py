@@ -211,3 +211,9 @@ def test_kept_editions(tmp_path, monkeypatch):
     import sqlite3
     p = str(tmp_path / 'x.sqlite'); c = sqlite3.connect(p); c.execute('CREATE TABLE a (k TEXT PRIMARY KEY, until REAL, v BLOB)'); c.commit(); c.close()
     E._KEEP855['path'] = p; E.answer_put855(E.eds_key855(12), {'editions': [{'isbn_13': '1'}]}); E.answer_put855('ser863:1', {'b': ['x']}); assert E.kept_editions1011() == [(12, {'isbn_13': '1'})]
+
+
+def test_f1080_wikidata_years_are_lists():
+    o = MF.wd_other1080
+    assert not o([{'q': 'Q1129378', 'y': [1927]}], 1927) and not o([{'y': [1927, 1951]}], 1927) and not o([], 1927) and not o(None, 1927) and not o([{'y': []}, {'y': None}, 'x'], 1927)
+    assert o([{'y': [1926]}], 1927) and o([{'y': [1927]}, {'y': [1921, 1927]}], 1927) and not o([{'y': 1927}], 1927)

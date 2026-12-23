@@ -7003,11 +7003,12 @@ def cut_short695(text, names):
     return text
 
 
-def franchise_fix692(title, subtitle, series, aud_series=None, sub_names=(), genres=(), year=None, authors=(), own_umbrella=True, aud_texts=()):
+def franchise_fix692(title, subtitle, series, aud_series=None, sub_names=(), genres=(), year=None, authors=(), own_umbrella=True, aud_texts=(), decided=None):
     """F692 for one book: (title, subtitle, series, notes) - unchanged values when it is no book of a listed franchise. The notes start
-    with 'kind: canon|legends (reason)' (franchise_kind692). F693: authors for the fixed lists (franchise_fixed_series693). F695: own_umbrella / aud_texts for franchise_kind692 (book step)."""
+    with 'kind: canon|legends (reason)' (franchise_kind692). F693: authors for the fixed lists (franchise_fixed_series693). F695: own_umbrella / aud_texts for franchise_kind692 (book step).
+    F1081: decided = the kind its audiobook stands in; nothing is judged a second time."""
     if not franchise_book692(series, aud_series, title, subtitle, genres): return title, subtitle, series, []
-    kind, why = franchise_kind692(series, aud_series, title, subtitle, year, own_umbrella, aud_texts)
+    kind, why = (decided, 'as decided for this work') if decided else franchise_kind692(series, aud_series, title, subtitle, year, own_umbrella, aud_texts)
     new_s, notes = franchise_series_fix692(series, aud_series, franchise_umbrella692(franchise_head692(series, aud_series, title, subtitle), kind))
     notes.insert(0, f"kind: {kind} ({why})")
     subs = franchise_subs694(series, aud_series, title, subtitle, sub_names)
@@ -7109,10 +7110,27 @@ def franchise_label_title700(title, series, texts=()):
     return real if (nt in only_ or nt == lf708_ or _lbl700(title, series)) else None
 
 
+def decided_kinds1081(series):
+    """F1081: {(franchise, 'legends' | 'canon')} a series list says. A bare umbrella in the mode 'single' ('Star Wars' for both kinds) says nothing."""
+    single = os.getenv('FRANCHISE_UMBRELLA_MODE', 'split').strip().lower() == 'single'
+    return {(c[1], 'legends' if legends_banner694(x['name']) else 'canon') for x in series or [] if (c := franchise_series692(x.get('name'))) and not (single and c[0] == 'umbrella')}
+
+
+def work_keys1081(r):
+    """F1081: what the audiobook and the e-book of one work share - the folder without the narrator (the twin step's proof), title and first author."""
+    p = [re.sub(r'\s+', ' ', re.sub(r'\s*\{[^{}]*\}\s*$', '', x)).strip().lower() for x in str(r.get('path') or '').strip('/').split('/')]
+    a = author_key((r.get('authors') or [''])[0] or '')
+    return [k for k in ((len(p) > 1 and ('folder', '/'.join(p))), (a and ('title', _f692_clean(r.get('title')).lower(), a))) if k]
+
+
 def franchise_books692(ctx, records):
     """F692 library pass (series task, every run): the books of a listed franchise get title / subtitle / series as franchise_fix692
     says, Audible's sub-series from the cached series lists (ctx 'franchise_members': ASIN -> [{'name', 'sequence'}]). Journal source
-    'franchise692' (abs_undo). Locks respected; a subtitle the audio files carry as tag is not cleared (ABS's scan restores it)."""
+    'franchise692' (abs_undo). Locks respected; a subtitle the audio files carry as tag is not cleared (ABS's scan restores it).
+    F1081 (e-book 'Episode III: Revenge of the Sith', 12 writes in a day: Audible's numbered list makes the audiobook canon, the e-book went by its year 2005, the twin step wrote the
+    audiobook's back): canon or Legends is decided once per work. The audiobooks' pass writes down what they stand in (ctx 'kinds_out'), the e-books' pass takes it from there ('twin_kinds'), by
+    folder first, then title and author. F934 had this from the listing of the books, but a run for one new book lists only that book's library. twin_kinds None = the audiobooks
+    could not be read: an e-book keeps the kind it has."""
     _, heads = umbrella_cfg692()
     if not heads: return 0
     abs_update, dry = ctx['abs_update'], ctx['dry_run']
@@ -7127,7 +7145,11 @@ def franchise_books692(ctx, records):
         aud = members.get(str(r.get('asin') or '').strip().upper()) or []
         # a sub-series the cached lists do not know yet (Light of the Jedi: 'Star Wars' #4 from its folder, Audible's 'The High Republic'
         # list not cached) comes with the book step (verified product's own series list); here the catch-all number goes
-        plans.append((r, *franchise_fix692(r['title'], r.get('subtitle'), r['series'], aud, subs, r.get('genres'), r.get('year'), r.get('authors'))))
+        dec_ = None
+        if 'twin_kinds' in ctx and (head_ := franchise_head692(r['series'], aud, r['title'], r.get('subtitle'))):  # F1081
+            for said_ in (decided_kinds1081(r['series']),) if ctx['twin_kinds'] is None else (ctx['twin_kinds'].get(k_) or () for k_ in work_keys1081(r)):
+                if len(k1081_ := {k_ for h_, k_ in said_ if h_ == head_}) == 1: dec_ = next(iter(k1081_)); break
+        plans.append((r, *franchise_fix692(r['title'], r.get('subtitle'), r['series'], aud, subs, r.get('genres'), r.get('year'), r.get('authors'), decided=dec_)))
     # F695 (live rerun44A, 'Star Wars: Reign Of The Empire' -> 'Reign of the Empire' did not stick): ABS matches series names case-blind, a
     # write of the new spelling landed on the OLD series entry. The merge step's case path (apply_merges): every book of that series leaves
     # the old spelling first (ABS drops the empty entry), then the normal write links the new spelling. Not when a locked book holds it.
@@ -7151,8 +7173,6 @@ def franchise_books692(ctx, records):
     for r, t, st, ser, notes in plans:
         tags = r['tags']
         upd = {}
-        # F934 ('Revenge of the Sith', 2005: Audible's numbered list says canon, the e-book without a source went by the year): the audiobook's umbrella counts
-        if (u_ := (ctx.get('twin_umbrella') or {}).get(_f692_clean(t).lower())) and len(ser) == 1 and umbrella_series692(ser[0]['name']) and franchise_series692(u_)[1] == franchise_series692(ser[0]['name'])[1]: ser = [dict(ser[0], name=u_)]
         if 'lock_series' not in tags and [(x['name'], x.get('sequence')) for x in ser] != [(x['name'], x.get('sequence')) for x in r['series']] \
                 and (ser := series_order842(ser, r['series'])) is not None:  # F842: another order alone is no change (reported in every run)
             upd['series'] = ser
@@ -7171,6 +7191,12 @@ def franchise_books692(ctx, records):
             logging.info(f"   🎬 FRANCHISE{' (DRY_RUN)' if dry else ''}: '{r['title']}': " + '; '.join(
                 [n for n in notes if (n.split(' ', 1)[0] in upd if n.startswith(('title', 'subtitle')) else 'series' in upd or n.startswith('kind:'))]))
             r.update(upd)
+    if isinstance(out_ := ctx.get('kinds_out'), dict):  # F1081: as they stand now, a locked one too
+        out_.clear()
+        for r in records:
+            if says_ := decided_kinds1081(r['series']):
+                for k_ in work_keys1081(r): out_.setdefault(k_, set()).update(says_)
+        ctx['kinds_done'].append(True)
     return changed
 
 

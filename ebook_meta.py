@@ -5586,6 +5586,21 @@ def omnibus992(rows):
     return out
 
 
+def omnibus1088(rows):
+    """F1088 ('Dämonenblut / Nachtfeuer / Perlmond', Audible's 'Die Chroniken von Waldsee Trilogie 1-3' as subtitle and #5 as number): Audible's own text names the series and the range, and the
+    title has as many parts -> the range, on the other edition too. rows [(key, title, Audible's title and subtitle, [(series, number)])] -> as omnibus935."""
+    ti, out = {}, {}
+    for _, t, raw, ser in rows:
+        p = [x for x in re.split(r'\s+/\s+', str(t)) if x.strip()]
+        for n, _ in ser if len(p) >= 2 and raw else ():
+            m = re.search(rf'(?i)(?<!\w){re.escape(n)}\W+(?:(?:the|die)\s+)?(?:(?:trilog(?:y|ie)|duolog(?:y|ie)|tetralog(?:y|ie)|quartett?|books?|volumes?|vols?\.?|b(?:and|ände|d\.?)|teile?|parts?)\s+)?(\d{{1,2}})\s*[-–]\s*(\d{{1,2}})(?![\d.])', raw)
+            if m and int(m[2]) - int(m[1]) + 1 == len(p): ti[(series_key732(n), fold(t))] = f'{int(m[1])}-{int(m[2])}'
+    for k, t, _, ser in rows:
+        for n, q in ser:
+            if (v := ti.get((series_key732(n), fold(t)))) and num(q) != v: out[k] = (n, v, "the range Audible's subtitle names")
+    return out
+
+
 def new_omnibus992(books, new):
     """One of the new books (keys) is an omnibus whose range is not there yet: only then the numbers of the whole stock are looked at in a quick run."""
     if not any(f"{l_}_{it['id']}" in new and re.search(r'(?i)[/,;+&]|\s(?:and|und)\s', str(((it.get('media') or {}).get('metadata') or {}).get('title') or '')) for l_, it in books): return False
@@ -5610,7 +5625,8 @@ def number_pass880(books, dry, st):
     # a book that has the number keeps its entry: Hardcover's kept answer may be gone for a while, then every source would write the old number back
     new = {k: e for k, e in kept.items() if k in by and isinstance(e, dict) and any(series_key732(n) == series_key732(e.get('n')) and num(q) == num(e.get('q')) for n, q in A.split_series_name(by[k]['media']['metadata'].get('seriesName') or '', lib_series_names732(k.split('_', 1)[0])))}
     o_ = [(k, t, by[k]['media']['metadata'].get('subtitle'), ser) for k, t, _, _, ser in rows]
-    for k, (n, q, why) in {**number_plan880(rows), **omnibus992(o_), **omnibus935(o_)}.items():
+    raw_ = lambda k: ' / '.join(str(a_.get(f) or '') for f in ('title_raw', 'subtitle_raw')) if (A.RESULTS.get(k) or {}).get('status') == 'ok' and (a_ := (A.SOURCE_STATE.get(k) or {}).get('aud') or {}) else ''
+    for k, (n, q, why) in {**number_plan880(rows), **omnibus992(o_), **omnibus935(o_), **omnibus1088([(k, t, raw_(k), ser) for k, t, _, _, ser in rows])}.items():
         try:
             f_ = full(by[k]['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
             if {'lock_all', 'lock_series', 'lock_metadata'} & tags or 'series' in (A.MANUAL_FIELDS.get(k) or {}): continue

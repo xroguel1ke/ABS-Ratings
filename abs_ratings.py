@@ -12499,8 +12499,7 @@ def note_listing_item(lib_id, it):
         with IO_LOCK: FOLDER_SERIES.setdefault((lib_id, '/'.join(fp_)), []).append(
             {sn_.strip().lower() for sn_, _ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)) if sn_})
     for sn_, q_ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)):
-        if sn_ and __import__('abs_series').umbrella_series692(sn_): MF.UMBRELLAS.setdefault(str(md_.get('title') or '').strip().lower(), set()).add(sn_)  # F934
-        elif sn_:  # F692: no missing volumes of a franchise umbrella
+        if sn_ and not __import__('abs_series').umbrella_series692(sn_):  # F692: no missing volumes of a franchise umbrella
             SERIES_BOOKS.setdefault((lib_id, sn_.lower()), []).append({'num': q_, 'title': md_.get('title'), 'asin': md_.get('asin'), 'key': key, 'subtitle': md_.get('subtitle'),
                                                                      'lang': map_language(md_.get('language')), 'author': _first_author(md_.get('authorName')), 'name': sn_,
                                                                      'author_name': str(md_.get('authorName') or '').split(',')[0].strip(),
@@ -15535,7 +15534,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # tagline (F579 / F644) and a subtitle that is part of Audible's title stay
                         if new_book and meta.get('subtitle') and 'subtitle' not in abs_updates and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
                                 and not item.get('_manual_trigger') \
-                                and audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_) \
+                                and (ver691_ or audible_verified666(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_)) \
                                 and (s666_ := audible_subtitle666(meta['subtitle'], aud_data.get('title_raw'), aud_data.get('subtitle_raw'), nb_s_)) is not None \
                                 and s666_ != meta['subtitle'] and normalize_title_text(s666_) != normalize_title_text(abs_updates.get('title', title)) \
                                 and not (s666_ == '' and _sl(abs_updates.get('title', title) or '', aud_ser_)):  # F617: a label title ('Black Summoner: Volume 2') keeps the volume's name
@@ -19240,7 +19239,7 @@ def main():
         if not DRY_RUN and len(SIBLING_CACHE) > 1: rw_json(SIBLING_FILE, {k: v for k, v in SIBLING_CACHE.items() if k != '_'})
         if not DRY_RUN: rw_json(FILLED_NARR_FILE, sorted(FILLED_NARR))
 
-    series_result = {}
+    series_result, kinds1081_, kinds_done1081_ = {}, {}, []  # F1081: canon / Legends of the audiobooks' works, for the e-books' pass
     # F550 (review round 86): the embed runs after the series task because that task may still rename a series / author - when it was due
     # but failed or stopped early (library listing failed), its changes and review entries (F549) are missing: no embed in this run
     series_due_, series_done_ = (SERIES_MERGE or LIBRARY_REPORT) and (not ONLY_ITEMS or FOLLOW_UP_TASKS), False
@@ -19274,6 +19273,7 @@ def main():
                 'journal': journal_change,
                 'audible_series_names': set(SERIES_ASINS),
                 'lead_editors': MF.lead_editors(sys.modules[__name__]),  # F924
+                'kinds_out': kinds1081_, 'kinds_done': kinds_done1081_,  # F1081
                 'franchise_members': franchise_members692(),  # F692
                 'new_book_days': NEW_BOOK_DAYS,
                 'extra': {'author_notes': AUTHOR_NOTES, 'unmapped_genres': UNMAPPED_GENRES},
@@ -19313,7 +19313,7 @@ def main():
                     'genre_cleanup': False, 'book_languages': [], 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES),
                     'aud_authors': {}, 'journal': journal_change, 'author_seed': author_seed769(LIBRARY_IDS, 2),  # F769: the audiobooks' spelling counts double
                     'audible_series_names': set(SERIES_ASINS), 'franchise_members': franchise_members692(),
-                    'lead_editors': MF.lead_editors(sys.modules[__name__]), 'twin_umbrella': {t_: next(iter(u_)) for t_, u_ in MF.UMBRELLAS.items() if len(u_) == 1},  # F924 / F934
+                    'lead_editors': MF.lead_editors(sys.modules[__name__]), 'twin_kinds': kinds1081_ if kinds_done1081_ else None,  # F924 / F1081
                     'genre_max': GENRE_MAX, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3), 'extra': {},
                 })
                 logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")
