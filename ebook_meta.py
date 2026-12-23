@@ -6680,12 +6680,32 @@ def dark_bars896(data):
     out = __import__('io').BytesIO(); g.save(out, 'JPEG', quality=93); return out.getvalue()
 
 
+def side_strips913(im):
+    """F913 (user 2026-12-22: 'a book cover with blur left and right - a real audiobook cover if there is one'; 69 of 4,732 found 2026-12-23, mostly Audible's own
+    picture): a book cover between two bars of any kind, plain or blurred. A straight step from the very top to the very bottom at the same distance on both sides,
+    and calmer outside than inside; a frame drawn inside the picture ('Foundryside') does not reach the edges."""
+    from PIL import Image, ImageChops
+    w, h = im.size
+    if h > w * 1.1 or w > h * 1.1: return False
+    g = im.convert('L').resize((300, 300)); at = lambda a, d: ImageChops.difference(a, ImageChops.offset(a, -d, 0)); box = 4
+    step = ImageChops.lighter(at(g, 1), ImageChops.offset(at(g, 2), 1, 0)).point(lambda v: 255 if v > 9 else 0)  # a step between a column and its right neighbour
+    share = lambda y0, y1, im_=step: [v / 255 for v in im_.crop((0, y0, 300, y1)).resize((300, 1), box).getdata()]
+    al, top, bot = share(4, 296), share(1, 9), share(291, 299)
+    fine = ImageChops.difference(g, ImageChops.offset(g, 0, -1)).crop((0, 5, 300, 295)).resize((300, 1), box).getdata()
+    for b in range(18, 90):
+        L, R = range(b - 2, b + 2), range(297 - b, 301 - b); m = lambda v, c: max(v[i] for i in c)
+        if min(m(al, L), m(al, R)) < 0.7 or min(m(top, L), m(top, R), m(bot, L), m(bot, R)) < 0.6: continue
+        out = [*range(4, b - 4), *range(303 - b, 296)]; inn = range(b + 5, 295 - b)
+        if max(al[i] for i in out) < 0.35 and sum(fine[i] for i in out) / len(out) < 0.5 * sum(fine[i] for i in inn) / len(inn): return True
+    return False
+
+
 def cover_verdict896(data):
     sz = image_size742(data)
     if sz and sz[0] * sz[1] > 60e6: return ''  # a huge scan is not unpacked (see cover_verdict853)
     im = _img750(data); v = cover_verdict853(data, im)  # unpacked once: 600 covers a run
     if v and v != 'white borders': return v
-    return 'white bars' if side_bars896(im) else v or ('portrait' if im.size[1] > im.size[0] * 1.15 else '')
+    return 'white bars' if side_bars896(im) else v or ('portrait' if im.size[1] > im.size[0] * 1.15 else 'side bars' if side_strips913(im) else '')
 
 
 def square_cover896(b, cur):
@@ -6751,31 +6771,31 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         tok = str(A.COVER_STATE.get(iid) or ''); aud = bool(m.get('asin') and tok.split('@')[0] == m['asin'])
         if not shown_cover857(md): s.update(v='missing', h='', ts=int(now)); s.pop('m', None)
         elif aud and key not in listed:
-            if s.get('a') != tok or s.get('w') != 1:
+            if s.get('a') != tok or s.get('w') != 2:
                 if opened >= BROKEN853 or time.monotonic() - t0 > 90: continue
                 opened += 1
                 try: r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
                 except Exception: continue
                 if r.status_code not in (200, 404): continue  # 404: ABS names a file that is gone
                 v_ = cover_verdict896(r.content) if r.status_code == 200 else 'broken'
-                if v_ not in ('broken', 'white bars'): state[iid] = {'a': tok, 'w': 1, 'ts': int(now)}; continue
+                if v_ not in ('broken', 'white bars', 'side bars'): state[iid] = {'a': tok, 'w': 2, 'ts': int(now)}; continue
                 h = __import__('hashlib').md5(r.content).hexdigest()[:16]; same_ = v_ == 'broken' or s.get('h') == h
                 s = {'v': v_, 'ts': int(now), **{k_: s[k_] for k_ in ('t', 'n', 'q', 'm', 'cr') if same_ and k_ in s}}
                 # white bars: remembered with the picture (set by hand, undone, waiting for its next search) - else opened again in every run
-                if v_ == 'white bars': s.update(a=tok, w=1, h=h, lm=r.headers.get('Last-Modified'))
+                if v_ in ('white bars', 'side bars'): s.update(a=tok, w=2, h=h, lm=r.headers.get('Last-Modified'))
             elif not s.get('v'): continue
-        elif s.get('sig') != sig_(it) or 'v' not in s or s.get('w') != 1:
+        elif s.get('sig') != sig_(it) or 'v' not in s or s.get('w') != 2:
             if look >= LOOK853: continue
             look += 1
             try: r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
             except Exception: continue
             if r.status_code not in (200, 404): continue
             h = __import__('hashlib').md5(r.content).hexdigest()[:16] if r.status_code == 200 else 'none'
-            if s.get('h') != h or s.get('w') != 1:
+            if s.get('h') != h or s.get('w') != 2:
                 o_, v_ = s, cover_verdict896(r.content) if h != 'none' else 'broken'
                 s = {'was': o_.get('h') if o_.get('h') != h else o_.get('was'), 'h': h, 'v': v_, 'lm': r.headers.get('Last-Modified'), **({'lh': o_['lh']} if o_.get('lh') else {})}
                 if o_.get('h') == h: s.update({k_: o_[k_] for k_ in ('m', 'cr', *(('t', 'n', 'q') if o_.get('v') == v_ else ())) if k_ in o_})
-            s.update(sig=sig_(it), ts=int(now), w=1)
+            s.update(sig=sig_(it), ts=int(now), w=2)
         s.pop('a', None) if not aud else None
         if key in listed and s.get('h'):  # the entry is about the picture of the first look: another one (yours, Audible's) is not judged by it
             if s.setdefault('lh', s['h']) != s['h']: unlist(key); s.pop('lh')
@@ -6819,10 +6839,10 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         cs = image_size742(cur) or (0, 0); n += 1
         bad = lambda d: bool(cur) and ((same_picture763(d, cur) or look_alike776(d, cur)) if wrong else (image_size742(d) or (0, 0))[1] < (1.3 * cs[1] if s.get('v') == 'tiny' else min(0.8 * cs[1], 1000)))
         try:
-            if not wrong and s.get('v') in ('portrait', 'white bars', 'white borders'):
+            if not wrong and s.get('v') in ('portrait', 'white bars', 'white borders', 'side bars'):
                 data, ok = square_cover896(b, cur); src = 'Apple (audiobook)'
                 if not data and ok and s['v'] == 'white borders': data, src, ok = find_cover853(b, it.get('path'), twins, bad, bars=False)
-                if not data and ok and s['v'] != 'portrait': data, src = dark_bars896(cur), 'the same picture with dark bars'
+                if not data and ok and s['v'] not in ('portrait', 'side bars'): data, src = dark_bars896(cur), 'the same picture with dark bars'
             else:
                 data, src, ok = find_cover853(b, it.get('path'), twins, bad, bars=wrong)
                 if not data and ok and not wrong and cur: data, src = dark_bars896(cur), 'the same picture with dark bars'  # tiny and on white bars
@@ -6835,13 +6855,13 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             tok = str(A.COVER_STATE.get(iid) or '')
             with A.IO_LOCK:
                 A.COVERS_SET.add(iid); A.OUR_WRITTEN.add(key)  # cover.png -> cover.jpg is no 'manual update' in the next run
-                if s.get('v') == 'white bars' and b['aud'] and tok != A.cover_token(m['asin']):  # '@small' / a plain ASIN: Audible's own (white) picture came again and again
+                if s.get('v') in ('white bars', 'side bars') and b['aud'] and tok != A.cover_token(m['asin']):  # '@small' / a plain ASIN: Audible's own (white) picture came again and again
                     tok = A.COVER_STATE[iid] = A.cover_token(m['asin']); A.rw_json(A.COVER_STATE_FILE, A.COVER_STATE)
                 if s.get('v') == 'broken' and A.COVER_STATE.pop(iid, None): A.rw_json(A.COVER_STATE_FILE, A.COVER_STATE)  # Audible's comes again when the book is next processed
             if key in listed: unlist(key)
             # a portrait (Apple Books, Open Library) or tiny picture is only the second best: the square one is looked for again after 7, 30, 90 days
-            v_ = cover_verdict896(data); v_ = v_ if v_ in ('portrait', 'tiny') else ''
-            state[iid] = {'h': __import__('hashlib').md5(data).hexdigest()[:16], 'v': v_, 'w': 1, 'ts': int(now), **({'t': int(now), 'n': 1} if v_ else {}), **({'a': tok} if s.get('v') == 'white bars' and tok else {})}
+            v_ = cover_verdict896(data); v_ = v_ if v_ in ('portrait', 'tiny', 'side bars') else ''
+            state[iid] = {'h': __import__('hashlib').md5(data).hexdigest()[:16], 'v': v_, 'w': 2, 'ts': int(now), **({'t': int(now), 'n': 1} if v_ else {}), **({'a': tok} if s.get('v') in ('white bars', 'side bars') and tok else {})}
         elif not ok: s['q'] = int(now); st['no answer'] = st.get('no answer', 0) + 1  # again in the next run
         else:
             s.pop('q', None); s.update(t=int(now), n=int(s.get('n') or 0) + 1); none_.append(f"{b['title']} ({why})")

@@ -106,7 +106,7 @@ def test_box():
 def test_white_bars_of_audible_get_dark(world):
     W = world; W['add']('a', 'Stalingrad', jpg(bars())); aud(W, 'a')
     assert W['run']()['set'] == 1 and light(W['cov']['a']) < 200 and A.COVER_STATE['a'] == 'B1@orig'   # the old token let Audible's white picture come back
-    d = W['cov']['a']; assert E.cover_verdict896(d) == ''
+    d = W['cov']['a']; assert E.cover_verdict896(d) in ('', 'side bars')  # F913: dark bars are fine, a real square cover is still looked for
     for _ in range(2): assert W['run']() == {} and not W['posts'] and not W['asked'] and W['cov']['a'] == d
 
 
@@ -170,7 +170,7 @@ def test_three_runs_mixed_world(world):
     W['add']('a', 'Stalingrad', jpg(bars())); aud(W, 'a'); W['add']('s', 'Kursk', jpg(art(800, 800, 7))); aud(W, 's', 'B2')
     W['add']('p', 'Berlin', jpg(art(600, 900, 4))); W['add']('n', 'Crete', None); W['shop']('ebook', 'Crete', art(700, 1050, 5))
     assert W['run']() == {'set': 2, 'not found': 1}; quiet(W)
-    st = W['state'](); assert st['n']['v'] == 'portrait' and st['n']['n'] == 1 and st['p']['v'] == 'portrait' and st['a']['v'] == '' and st['s'] == {'a': 'B2', 'w': 1, 'ts': st['s']['ts']}
+    st = W['state'](); assert st['n']['v'] == 'portrait' and st['n']['n'] == 1 and st['p']['v'] == 'portrait' and st['a']['v'] in ('', 'side bars') and st['s'] == {'a': 'B2', 'w': 2, 'ts': st['s']['ts']}
 
 
 def test_portrait_searched_again_after_7_30_90_days(world):
@@ -253,7 +253,7 @@ def test_recording(narr, text, want):
 def test_kinds_of_pictures(monkeypatch):
     b = bars()
     for m in ('RGBA', 'P', 'L'):
-        d = jpg(b.convert(m)); assert E.cover_verdict896(d) == 'white bars'; o = E.dark_bars896(d); assert light(o) < 200 and E.cover_verdict896(o) == '' and E.dark_bars896(o) is None
+        d = jpg(b.convert(m)); assert E.cover_verdict896(d) == 'white bars'; o = E.dark_bars896(d); assert light(o) < 200 and E.cover_verdict896(o) in ('', 'side bars') and E.dark_bars896(o) is None
     assert E.dark_bars896(b'x') is None and E.cover_verdict896(b'x') == 'broken'
     monkeypatch.setattr(E, 'image_size742', lambda d: (9000, 9000)); monkeypatch.setattr(E, '_img750', lambda d: pytest.fail('a huge picture was unpacked')); assert E.cover_verdict896(b'x') == ''
 
@@ -268,7 +268,7 @@ def test_stock_in_portions_new_books_first(world, monkeypatch):
     for i in range(5): W['add'](f'o{i}', f'Old {i}', jpg(art(800, 800, i)), added=now - 9 * 86400); aud(W, f'o{i}', f'B{i}')
     json.dump({f'o{i}': {'a': f'B{i}', 'ts': 100 + i} for i in range(5)}, open(W['tmp'] / E.STATE853, 'w'))
     W['add']('new', 'Stalingrad', jpg(bars())); aud(W, 'new', 'B77')
-    done = lambda: {k for k, v in W['state']().items() if v.get('w') == 1}
+    done = lambda: {k for k, v in W['state']().items() if v.get('w') == 2}
     assert W['run']() == {'set': 1} and done() == {'new', 'o0'}; W['run'](); assert done() == {'new', 'o0', 'o1', 'o2'}; W['run'](); assert len(done()) == 6; quiet(W)
 
 
@@ -278,3 +278,49 @@ def test_single_book_run(world):
     old = E.full; E.full = lambda iid: next(i for i in W['items'] if i['id'] == iid)
     try: assert W['run'](only=[f'{LIB}_a']) == {'set': 1} and W['posts'] == ['a'] and set(W['state']()) == {'a'}; assert W['run'](only=[f'{LIB}_a']) == {} and not W['posts']
     finally: E.full = old
+
+
+# F913: a cover on dark, coloured or blurred bars ('side bars')
+def dark(seed=1, bg=(20, 20, 30)): return jpg(bars(seed=seed, bg=bg))
+
+
+def test_f913_square_cover_replaces_dark_bars_once(world):
+    W = world; W['add']('a', 'Stalingrad', dark()); aud(W, 'a'); A.COVER_STATE['a'] = 'B1@small:2026-10-01'; d = W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 2))
+    assert E.cover_verdict896(dark()) == 'side bars' and W['run']() == {'set': 1} and W['cov']['a'] == d
+    assert A.COVER_STATE['a'] == 'B1@orig' and not A.cover_due('a', 'B1'); quiet(W); assert W['cov']['a'] == d  # Audible's own picture does not come back
+
+
+@pytest.mark.parametrize('audible', [True, False])
+def test_f913_without_a_square_cover_the_bars_stay(world, audible):
+    W = world; w = dark(); W['add']('a', 'Stalingrad', w)
+    if audible: aud(W, 'a')
+    W['shop']('audiobook', 'Stalingrad', bars(seed=6, bg=(60, 20, 20))); W['shop']('ebook', 'Stalingrad', art(700, 1050, 5))  # bars again, a portrait
+    assert W['run']() == {'not found': 1} and W['cov']['a'] == w and not any('openlibrary' in u for u in W['asked']); quiet(W)
+    W['age']('a', 8); assert W['run']() == {'not found': 1}; quiet(W, 1); assert W['cov']['a'] == w
+
+
+def test_f913_by_hand_and_undone_stay(world):
+    W = world; w = dark(); W['add']('h', 'Stalingrad', w, added=time.time() - 9 * 86400); aud(W, 'h'); W['lm']['h'] = time.time() - 86400
+    W['add']('u', 'Berlin', w); aud(W, 'u', 'B2'); W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 2)); W['shop']('audiobook', 'Berlin', art(1000, 1000, 3))
+    assert W['run']() == {'by hand': 1, 'set': 1} and W['cov']['h'] == w
+    e = [json.loads(l) for l in open(A.CHANGES_FILE)][-1]; W['undone'] = {f"{e['run']}|{e['item']}|cover|{e['ts']}"}; W['cov']['u'] = w; json.dump({}, open(W['tmp'] / E.STATE853, 'w')); W['run'](); quiet(W); assert W['cov']['u'] == w == W['cov']['h']
+
+
+def test_f913_new_version_keeps_the_search_counters(world):
+    W = world; W['add']('p', 'Berlin', jpg(art(600, 900, 4))); W['add']('w', 'Kursk', jpg(bars(w=880))); W['add']('a', 'Stalingrad', dark()); aud(W, 'a'); W['run']()
+    s = W['state'](); assert s['p']['n'] == 1 and s['a']['n'] == 1
+    for v in s.values(): v['w'] = 1
+    json.dump(s, open(W['tmp'] / E.STATE853, 'w')); quiet(W); t = W['state'](); assert all(t[i].get('n') == s[i].get('n') and t[i].get('t') == s[i].get('t') and t[i]['w'] == 2 for i in 'pwa')
+
+
+def test_f913_missing_cover_takes_bars_for_now(world):
+    W = world; W['add']('n', 'Crete', None); d = W['shop']('audiobook', 'Crete', art(1000, 1000, 3)); u = next(iter(W['img'])); g = art(1000, 1500, 7).crop((0, 250, 1000, 1250)).point(lambda v: v // 4)
+    from PIL import ImageFilter
+    g = g.filter(ImageFilter.GaussianBlur(40)); g.paste(art(660, 1000, 7).point(lambda v: v // 2 + 120), (170, 0)); W['img'][u] = jpg(g); assert E.cover_verdict896(jpg(g)) == 'side bars'
+    assert W['run']() == {'set': 1} and W['state']()['n']['v'] == 'side bars'; quiet(W)
+    W['img'][u] = d; W['age']('n', 8); assert W['run']() == {'set': 1} and W['cov']['n'] == d; quiet(W)
+
+
+def test_f913_kinds_of_pictures():
+    for m in ('P', 'RGBA', 'L', 'CMYK'):
+        o = io.BytesIO(); bars(bg=(20, 20, 30)).convert(m).save(o, 'JPEG' if m == 'CMYK' else 'PNG'); assert E.cover_verdict896(o.getvalue()) == 'side bars', m
