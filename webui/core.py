@@ -869,6 +869,9 @@ class RunManager:
             env.pop('AUDIO_READ_ANYTIME', None)
             if (run_settings or {}).get('AUDIO_READ_ANYTIME') and kind not in ('undo', 'apply'):
                 env.pop('CHAPTER_CACHE_ONLY', None); env.pop('CHAPTER_NIGHT_ONLY', None); env['AUDIO_READ_ANYTIME'] = 'true'
+            # F1109: EBOOK_TEXT_NOW = files (run setting of ONE full run started on purpose): the text check of the e-book stock at any hour, up to so many files that day
+            # review: never a selection, a scheduled / quick start. A waiting job may (the way it is started from outside): after a restart it goes on, each file is read once
+            if kind == 'full' and trigger == 'manual' and not only_items and str(n_ := (run_settings or {}).get('EBOOK_TEXT_NOW') or '').isdigit() and int(n_): env.update(EBOOK_TEXT_CHECK='all', EBOOK_TEXT_PER_NIGHT=str(int(n_)))
             out = open(os.path.join(LOG_DIR, f"console_{run_id}.log"), 'w', encoding='utf-8')
             self.proc = subprocess.Popen(cmd, cwd=APP_DIR, env=env, stdout=out, stderr=subprocess.STDOUT,
                                          start_new_session=True)

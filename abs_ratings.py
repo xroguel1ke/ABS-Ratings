@@ -3769,11 +3769,17 @@ def litrpg846(key, genres, *texts):
     return with_litrpg846(genres)
 
 
+def library_nonfiction1103(lib_id):
+    """F1103: surely a non-fiction library (library_fiction756 is False for an unknown one, too)."""
+    library_fiction756(lib_id); return _LIB_NF756.get(str(lib_id or '')) is True
+
+
 def genre_blocked756(name, lib_id):
     """F756: the genre may not stand in this library."""
     from abs_series import genre_key as _gk
     k = _gk(name) if isinstance(name, str) else ''
-    return bool(k) and (k in GENRE_BLOCK_ALL756 or (k in GENRE_BLOCK_FICTION756 and library_fiction756(lib_id)))
+    # F1108 ('My Bondage and My Freedom': Audible UK files Douglass' own memoir under it): a novel's genre, surely wrong in a non-fiction library
+    return bool(k) and (k in GENRE_BLOCK_ALL756 or (k in GENRE_BLOCK_FICTION756 and library_fiction756(lib_id)) or (k == 'biographicalfiction' and library_nonfiction1103(lib_id)))
 
 
 SPELL790_FILE = os.path.join(SCRIPT_DIR, 'spellings790.json')  # F790: {field: {key: spelling}}, written by the library pass (ebook_meta.spelling_pass790)
@@ -4777,6 +4783,7 @@ def abs_author_order(iid, key, title, cur, new, source):
     The main author himself is never unlinked. ABS deletes an author only when he has no books AND no ASIN, description or photo - such an
     empty entry comes back by name with the second write. Journaled as ONE change cur -> new (an undo never leaves only the main author)."""
     if cur == new or (sorted(cur) != sorted(new) and abs_link_order(cur, new) == new): return False  # F400: also a rename / addition up front
+    if str(source).startswith('author_order') and MF.order_kept1101(sys.modules[__name__], key, title, cur): return False  # F1101: Audible's first name would come back in the next run
     if listing_value('authors', new) in _UNDONE_VAL.get((key, 'authors'), ()) or brake922(key, title, {'authors': (cur, new)}, source): return False
     if not DRY_RUN:
         try: r = abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'authors': [{'name': new[0]}]}}, timeout=30)
@@ -10721,6 +10728,7 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
             and not re.search(r'[/;|]', str(book.get('title') or '').split(':', 1)[1]):
         hm_ = normalize_title_text(html_lib.unescape(str(book.get('title') or '').split(':')[0]))
         if len(hm_) >= 8 and any(':' not in str(t or '') and normalize_title_text(t) == hm_ for t in targets): score = max(score, 0.9)
+    if pure and authors and score < min_score and stories_title1102(targets, book, abs_series): score = 0.9  # F1102
     if not HC_CTX.get('ebook') and (veto_ := hc_veto762(targets, book, abs_series, extra_names)): return False, score, veto_  # F762
     # Series numbers often differ between ABS and Hardcover (reading order, part/volume schemes), so a different
     # number only rejects if the title is not clearly the same ('Dragon Heart' vs 'Dragon Heart: Final')
@@ -10799,6 +10807,20 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
         if not (score >= 0.99 and (single or exact_)): return False, score, "compilation"
     if why_o_ := hc_other_work(targets, book, abs_series): return False, score, why_o_  # F443
     return True, max(score, 1.0 if series_confirms else 0), ''
+
+RE_STORIES1102 = re.compile(r'(?i)(?:(?:a|an|the|more|short|collected)\s+)*(?:stories|tales|novellas|collection|anthology)(?:\s+of\s+(?:stories|tales|novellas))?\s+(?:from|of|in|set in)\s+(?:the\s+(?:world|universe|realm)\s+of\s+)?(.+)')
+
+
+def stories_title1102(targets, book, abs_series):
+    """F1102 ('Missives from the Deep: Stories from Fae & Alchemy' = Hardcover's 'Missives from the Deep', title score 0.64): what stands behind OUR colon only says that these are
+    stories of the book's own series, and Hardcover's whole title is exactly what stands before it (never the name of the series itself). The mirror of F659."""
+    h = normalize_title_text(html_lib.unescape(str((book or {}).get('title') or ''))); bare = lambda x: re.sub(r'^the | series$', '', normalize_title_text(x)); names = {bare(n) for n, _ in abs_series or () if n} - {''}
+    if len(h) < 8 or bare(h) in names: return False
+    for t in targets:
+        a, s, b = str(t or '').partition(': ')
+        if s and normalize_title_text(a) == h and (m := RE_STORIES1102.fullmatch(b.strip())) and bare(m[1]) in names: return True
+    return False
+
 
 # F443: spin-off / adaptation words in a Hardcover main title ('So I'm a Spider, So What? Ex, Vol. 1'); manga / comic are RE_HC_SPECIAL's
 RE_HC_SPINOFF = re.compile(r'(?i)\b(ex|gaiden|side[- ]stor(?:y|ies)|spin[- ]?off|anthology|art ?book|fan ?book)\b')
@@ -13735,13 +13757,14 @@ def series_prefix_siblings(lib_id, key, new, cur, series):
 
 def title_word_repair(new, cur):
     """F462 (shadow test 2026-12-03 P6): Audible's title with ONE word cut short ('Mushoku Tensei: Jobless Reincarnatio, Vol. 18', the
-    other volumes say 'Reincarnation') - that word as the current (folder) title writes it. Only one missing letter, never a plural s."""
+    other volumes say 'Reincarnation') - that word as the current (folder) title writes it. Only one missing letter, never a plural s.
+    F1100 (import 2026-12-23, folder 'Leviathan1', Audible 'Leviathan'): a digit behind the word is a copy or volume number, no letter Audible forgot."""
     wn, wc = re.findall(r'\w+', new or ''), re.findall(r'\w+', cur or '')
     if len(wn) != len(wc): return new
     diff = [(a, b) for a, b in zip(wn, wc) if a.lower() != b.lower()]
     if len(diff) != 1: return new
     a, b = diff[0]
-    if len(a) >= 6 and not a.isdigit() and len(b) == len(a) + 1 and b.lower().startswith(a.lower()) and b[-1].lower() != 's':
+    if len(a) >= 6 and not a.isdigit() and len(b) == len(a) + 1 and b.lower().startswith(a.lower()) and b[-1].isalpha() and b[-1].lower() != 's':
         return re.sub(rf'\b{re.escape(a)}\b', a + b[-1], new, count=1)
     return new
 
@@ -19400,6 +19423,7 @@ def main():
                 'journal': journal_change,
                 'audible_series_names': set(SERIES_ASINS),
                 'lead_editors': MF.lead_editors(sys.modules[__name__]),  # F924
+                'library_nf': lambda l_: not library_fiction756(l_),  # F1103; ABS did not say which kind it is: 'History' stays
                 'kinds_out': kinds1081_, 'kinds_done': kinds_done1081_,  # F1081
                 'franchise_members': franchise_members692(),  # F692
                 'new_book_days': NEW_BOOK_DAYS,

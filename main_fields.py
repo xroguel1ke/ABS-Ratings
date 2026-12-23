@@ -431,6 +431,41 @@ def split1082(title, sub, slug):
     return None
 
 
+def orders1101(A, E, books, aud, info):
+    """F1101 ('Threat Vector': audiobook Greaney, Clancy, e-book Clancy, Greaney; 'Guernsey': Barrows / Shaffer): the two editions of a book name the same authors in another order. One source
+    alone errs as often as not (Hardcover: Straub before King; Audible: whom it lists first), so: (1) two other books or more of the series with exactly these authors, all in one order;
+    (2) else Hardcover's order, when the e-book's own file has the same and no other volume another one. Hardcover and Audible together prove nothing (review: 'Threat Vector' - both name Greaney
+    first, the cover says 'Tom Clancy with Mark Greaney'; Hardcover takes its editions from the shops). Nothing else is touched. -> {key: [names]}"""
+    P = E.person_key871; au = {k: E.author_list732(m.get('authorName')) for k, _, _, m, _ in books}; ks = {k: tuple(P(x) for x in v) for k, v in au.items()}; grp, sers, out = {}, {}, {}
+    for k, _, it, m, ser in books:
+        if len(set(ks[k])) < 2 or len(set(ks[k])) != len(ks[k]): continue
+        grp.setdefault((E.fold(m.get('title')), frozenset(ks[k]), E.lang_of(m.get('language'))), []).append((k, it, ser))
+        for n, q in ser: sers.setdefault((E.series_key732(n), frozenset(ks[k])), {}).setdefault(E.num(q) if q else E.fold(m.get('title')), set()).add(ks[k])  # by number: a volume and its translation are one
+    opf = None
+    for (t, who, _), v in grp.items():
+        if len({ks[k] for k, *_ in v}) < 2 or len({k in aud for k, *_ in v}) < 2: continue
+        best, seen = None, set()
+        for s in {E.series_key732(n) for _, _, ser in v for n, _ in ser} - {''}:
+            own = {t} | {E.num(q) for _, _, ser in v for n, q in ser if q and E.series_key732(n) == s}; o = [x for w, x in sers.get((s, who), {}).items() if w not in own]; seen.update(*o)
+            if len(o) >= 2 and len(set().union(*o)) == 1 and (x := next(iter(o[0]))) in {ks[k] for k, *_ in v}: best = x  # an order one of the two editions has, never a third
+        if not best:
+            if opf is None: opf = A.rw_json(os.path.join(A.SCRIPT_DIR, E.OPF_FILE871), track=False) or {}
+            keys = lambda x: tuple(P(y) for y in (re.split(r'\s*;\s*|,\s+', x) if isinstance(x, str) else x or ()) if y)
+            hc = {q for k, *_ in v if frozenset(q := keys(info[k]['hca'])) == who}
+            two = {keys('; '.join(str(x) for x in (opf.get(it['id']) or {}).get('a') or ())) for k, it, _ in v if k not in aud}
+            if len(hc) == 1 and hc & two and seen <= hc: best = next(iter(hc))
+        for k, *_ in v if best else ():
+            if ks[k] != best: out[k] = sorted(au[k], key=lambda x: best.index(P(x)))
+    return out
+
+
+def order_kept1101(A, key, title, cur):
+    """F1101: run() put this book's authors into the order cur - Audible's first name does not go in front again."""
+    from ebook_meta import fold
+    e = STATE.get(key) or {}
+    return bool(e.get('ord')) and fold(title) == fold(e.get('t')) and [A.name_key(x) for x in cur or []] == e['ord']
+
+
 def stock1082(A, E, books, aud):
     """F1082-F1087: what the stored answers of BOTH editions prove about a work, so that the audiobook and the e-book never get two answers. books as in run().
     -> {None: the keys a source puts into a series, key: {'title', 'subtitle', 'sub_off', 'so1', 'off': {series: number}, 'noau': [author keys]}}
@@ -470,7 +505,7 @@ def stock1082(A, E, books, aud):
     lists = {E.series_key732(n) for n in getattr(A, 'SERIES_ASINS', None) or ()}  # the series Audible has
     for k, l_, it, m, ser in sorted(books, key=lambda x: x[0] not in aud):  # the audiobooks first
         try:
-            i, t, sub = info[k], info[k]['t'], str(m.get('subtitle') or ''); a = i['a']; same = by[i['w']]
+            i, t, sub = info[k], info[k]['t'], str(m.get('subtitle') or ''); a = i['a']; same = by[i['w']]; s = None
             if '/non_fiction' in str(it.get('path')) and ': ' in t and not sub:
                 if a:
                     s = next(((t[:x.start()], t[x.end():]) for x in re.finditer(r':\s+', t) if E.fold(a.get('title_raw')) == E.fold(t[:x.start()]) and E.fold(a.get('subtitle_raw')) == E.fold(t[x.end():])), None)
@@ -488,6 +523,9 @@ def stock1082(A, E, books, aud):
                 if s: give(k, title=s[0], subtitle=s[1])
             if x := plain1083(t, i['hct'], A.strip_rating_block(m.get('description'))):
                 for y in same: give(y, title=x)
+            # F1100 (import 2026-12-23: 'CATCH-22', 'Infernal Battalion' - the e-book task put them right only later, the file kept them): Hardcover's spelling of the same title, an article only when the other edition has it
+            elif not s and (x := E.better_title875(t, i['hct'], lambda: next((info[y]['t'] for y in same if (y in aud) != (k in aud) and len(info[y]['t']) > len(t)), ''))):
+                for y in same: give(y, title=x)
             if sub and (E.fold(sub) in WORLDS or other(m, sub, ser) and E.fold(sub) != E.fold(t) and not any(E.fold(sub) == E.fold(n) for n, _ in ser)): give(k, sub_off=True)
             if named(k): out.setdefault(None, set()).update(same)
             if a and old1085(m.get('publishedYear')) and not any(named(y) for y in same) and E.series_key732(ser[0][0] if ser else '') not in lists and len(ser) == 1 and E.num(ser[0][1]) == '1' and E.fold(ser[0][0]) == E.fold(t) and held[E.series_key732(ser[0][0])] == {E.fold(t)} and not aud_ser(i) and i['h'].get('id') and i['hct'] and not i['hcs'] and not i['h'].get('sp') and not hc_pairs991(A, E, k):
@@ -497,6 +535,7 @@ def stock1082(A, E, books, aud):
                 if no and set(mine) & his and len(no) == len(set(mine) - his):
                     for y in same: give(y, noau=no)
         except Exception as e: logging.debug(f"stock1082: {k} ({type(e).__name__}: {e})")
+    for k, x in orders1101(A, E, books, aud, info).items(): give(k, order=x)
     def says(k, n):  # the numbers a source gives this book in this series; '' = it stands there without one
         i = info[k]; v = {q for s, q in aud_ser(i) if E.same_series859(s, n)} | {q for s, q in hc_pairs991(A, E, k) if E.same_series859(s, n)}
         for x in (i['hcs'], str(((E.answer_get855(E.key863(i['h']['id'])) or {}).get('b') or ['', ''])[-1]) if i['h'].get('id') else ''):
@@ -538,6 +577,9 @@ def guard(A, key, up, old):
         if au and len(au) != len(up['authors']):
             up = {**up, 'authors': au}
             if [nm(x) for x in au] == [nm(x) for x in old.get('authors') or []]: up.pop('authors')
+    if e.get('ord') and isinstance(up.get('authors'), list):  # F1101
+        nm = lambda v: [A.name_key(str((x.get('name') if isinstance(x, dict) else x) or '')) for x in v or []]
+        if nm(old.get('authors')) == e['ord'] != nm(up['authors']) and sorted(nm(up['authors'])) == sorted(e['ord']): up = {f: v for f, v in up.items() if f != 'authors'}
     if e.get('nar') and isinstance(up.get('narrators'), list):
         n = list(dict.fromkeys(e['nar'].get(x, x) if isinstance(x, str) else x for x in up['narrators']))
         if n != up['narrators']:
@@ -547,7 +589,7 @@ def guard(A, key, up, old):
 
 
 def load(A):
-    STATE.clear(); d = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); ok = {'t': str, 'so': list, 'nar': dict, 'num': dict, 's': list, 'gr': str, 'was': str, 'so1': bool, 'off': dict, 'noau': list}
+    STATE.clear(); d = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); ok = {'t': str, 'so': list, 'nar': dict, 'num': dict, 's': list, 'gr': str, 'was': str, 'so1': bool, 'off': dict, 'noau': list, 'ord': list}
     # only what has the right form: guard() stands in every write of the run
     STATE.update({k: {f: v for f, v in e.items() if isinstance(v, ok.get(f, ()))} for k, e in (d.items() if isinstance(d, dict) else ()) if isinstance(e, dict)})
     NO_NUMBER.clear(); NO_NUMBER.update(x for x in (STATE.get('no_number') or {}).get('s') or () if isinstance(x, str))
@@ -629,6 +671,7 @@ def run(A, E, ebooks, audio, dry, st, only=None):
                 if s3 != s2: up['series'] = [{'name': n, 'sequence': q} for n, q in s3]; more['series'] = {'so1': True} if p.get('so1') else {'off': p['off']}; why.append('only its own title' if p.get('so1') else 'the number is another book\'s')
                 if p.get('noau') and 'authors' not in up and len(au := [x for x in E.author_list732(m.get('authorName')) if P(x) not in p['noau']]) < len(E.author_list732(m.get('authorName'))) and au:
                     up['authors'] = [{'name': x} for x in au]; more['authors'] = {'noau': sorted(A.name_key(x) for x in E.author_list732(m.get('authorName')) if P(x) in p['noau'])}; why.append('who wrote the radio play is not the author')
+                if p.get('order') and 'authors' not in up: up['authors'] = [{'name': x} for x in p['order']]; more['authors'] = {'ord': [A.name_key(x) for x in p['order']]}; why.append('authors in the order the other volumes / Hardcover and the e-book file name them')
             if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t)) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
                 if not x and (RE_ED_ONLY.match(sub) or blurb993(sub) or not no_credit1089(sub)): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
                 up['subtitle'] = x; why.append('subtitle without label / repeat')

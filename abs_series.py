@@ -2658,6 +2658,23 @@ def history_ok646(ladders):
     return False
 
 
+def history_ok1103(ladders, nonfiction):
+    """F1103 ('Stalingrad', 'D-Day', 'Rubicon', recordings Audible does not sell): without any category of Audible the non-fiction library is the proof F646 asks for - no novel stands there."""
+    if isinstance(ladders, dict): ladders = ladders.get('ladders')
+    return history_ok646(ladders) if ladders else bool(nonfiction)
+
+
+_SER_WORD1103 = re.compile(r'(?i)(?:\s+(?:series|canon|universe|saga))+$')
+
+
+def series_as_genre1103(g, series):
+    """F1103 ('Star Wars Canon', 'Star Wars Legends Series', from the file): the name of the book's own series is no genre - only with a word like Series / Canon behind it: a series
+    may be called like a genre."""
+    a = _SER_WORD1103.sub('', str(g or '').strip()); k = genre_key(a)
+    return bool(k) and a != str(g).strip() and genre_key(g) not in _GENRE_SYN_KEYS and genre_key(g) not in _GENRE_CANON \
+        and any(k == genre_key(_SER_WORD1103.sub('', str((s.get('name') if isinstance(s, dict) else s) or '').strip())) for s in series or ())
+
+
 def vague_leaf_parent646(core):
     """F646: the parent genre of a vague non-fiction leaf (VAGUE_LEAF646), '' = none usable (a '&' shelf name), None = the leaf is not vague."""
     if len(core) < 2 or core[-1] not in VAGUE_LEAF646: return None
@@ -4877,7 +4894,8 @@ def normalize_genres(ctx, records):
             if isinstance(g, str):
                 g = canonical_genre(g)
                 if g is None: continue
-                if genre_key(g) == 'history' and not history_ok646(_lads646(r)): continue  # F646: only on books Audible files under History
+                if genre_key(g) == 'history' and not history_ok1103(_lads646(r), ctx.get('library_nf') and ctx['library_nf'](r.get('lib'))): continue  # F646: only on books Audible files under History; F1103
+                if series_as_genre1103(g, r.get('series')): continue
             k = genre_key(g) if isinstance(g, str) else ''
             if not k or k.isdigit() or k in seen or (en_de and not is_latin(g)): continue
             if ctx.get('genre_blocked') and ctx['genre_blocked'](g, r.get('lib')): continue  # F756: no novel genre / recording word

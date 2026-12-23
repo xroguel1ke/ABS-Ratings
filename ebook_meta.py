@@ -1918,6 +1918,23 @@ def neighbours762(em, hc, surs, shelf):
     return False
 
 
+def series_due1102(all_, state, faulty=()):
+    """F1102 ('Die Henkerstochter und der Teufel von Bamberg' #5, '... das Spiel des Todes' #6): between762 finds a translation only when no volume of its series contradicts. Volume 9 held
+    volume 2's Hardcover book until F849 dropped it - after the last search for 5 and 6, and an e-book without a match is not searched again. An unmatched translation whose matched
+    neighbours (_CTX759 'sib') are others than at its searches so far (state 'nb', the last five: a neighbour that comes and goes asks for nothing twice), one before and one after it: once more. -> [(library id, item, what the neighbours are now)]"""
+    out = []
+    for l_, it in all_:
+        k, m = f"{l_}_{it['id']}", (it.get('media') or {}).get('metadata') or {}; s_ = state.get(it['id']) or {}; le = lang_of(m.get('language'))
+        if not s_.get('t') or k in faulty or (A.HC_CACHE.get(k) or {}).get('id') or le in ('', 'english') or not m.get('seriesName') or re.search(r'\d', str(m.get('title') or '')): continue
+        surs = {surname(a) for a in author_list732(m.get('authorName'))}; sig = []
+        for n, q in A.split_series_name(m['seriesName'], lib_series_names732(l_)):
+            if not re.fullmatch(r'\d+', q := num(q)): continue
+            rows = {(v, h) for u, h, v, l in (_CTX759.get('sib') or {}).get(series_key732(n)) or () if u in surs and l == le and re.fullmatch(r'\d+(?:\.\d+)?', v)}
+            if any(float(v) < int(q) for v, _ in rows) and any(float(v) > int(q) for v, _ in rows): sig += [f'{v}:{h}' for v, h in sorted(rows, key=lambda x: (float(x[0]), x[1]))]
+        if sig and (sig := '|'.join(sig)) not in (s_.get('nb') or ()): out.append((l_, it, sig))
+    return out
+
+
 def between762(em, shelf, sibs, surs):
     """A translation whose German title Hardcover does not know ('Die Henkerstochter und der Teufel von Bamberg' #5 = 'The Werewolf of Bamberg'):
     a volume BEFORE and one AFTER it in the library hold the Hardcover books of exactly their numbers in one Hardcover series and no volume
@@ -2267,6 +2284,21 @@ def sure812(em, am, folder=False):
     return True, why
 
 
+def lost_genres1103(em, am, key, spell, drop):
+    """F1103 ('D-Day', 'Toad Triumphant'): a recording without Audible's categories got its genres from the e-book, but 'History' was then dropped as a novel's (F646) and "Children's Books" was
+    not known under the audiobooks' name. These two only - the rest of both lists may differ on purpose. -> the audiobook's list with them, where the e-book has them, or None"""
+    from abs_series import KIDS845, genre_key as _gk
+    cur = [g for g in am.get('genres') or [] if isinstance(g, str)]; out = list(cur); eb = [g for g in em.get('genres') or [] if isinstance(g, str)]
+    if (A.GENRE_LADDERS.get(key) or {}): return None
+    for n, g in enumerate(eb):
+        k = _gk(g); kid = k in KIDS845; have = {_gk(x) for x in out}
+        if not (kid or k == 'history' and A.library_nonfiction1103(key.split('_', 1)[0])) or k in have or kid and have & (KIDS845 | {'litrpg'}): continue
+        g = spell.get(k := _gk("Children's Audiobooks"), "Children's Audiobooks") if kid else 'History'
+        if k in drop or g.lower() in drop or len(out) >= (A.GENRE_MAX or 6): continue
+        after = {_gk(x) for x in eb[n + 1:]}; out.insert(next((i for i, x in enumerate(out) if _gk(x) in after), len(out)), g)
+    return out if out != cur else None
+
+
 def plan812(em, am, tags, key, vocab=(), lang_ok=True, year_ok=lambda y: False):
     """The empty fields of the audiobook (metadata am) its e-book twin (em) can fill -> {field: value}."""
     from abs_series import genre_key as _gk
@@ -2282,6 +2314,8 @@ def plan812(em, am, tags, key, vocab=(), lang_ok=True, year_ok=lambda y: False):
         # only the library's own genres: raw e-book lists hold 'Hornblower; Horatio (Fictitious Character)', 'Great Britain', 'Novela'
         known, drop, sp_ = A.known_genre_keys() | set(vocab), A.user_dropped(key, 'genres'), dict(vocab)
         if g := list(dict.fromkeys(sp_.get(_gk(g), g) for g in real(em.get('genres')) if _gk(g) in known and _gk(g) not in drop and not re.search(r'[;/]| - ', g)))[:A.GENRE_MAX or 6]: up['genres'] = g
+    if up.get('genres') or real(am.get('genres')):  # F1103
+        if g := lost_genres1103(em, {'genres': up.get('genres') or am['genres']}, key, dict(vocab), A.user_dropped(key, 'genres') | set(A.GENRE_SERIES_DROPS.get(key) or ())): up['genres'] = g  # what the series check took off does not come back in every run
     if not str(am.get('publishedYear') or '').strip() and str(em.get('publishedYear') or '').strip() and year_ok(em['publishedYear']): up['publishedYear'] = str(em['publishedYear'])
     man = A.MANUAL_FIELDS.get(key) or {}
     return {f: v for f, v in up.items() if 'lock_all' not in locks and f not in man and not {f"lock_{f}", 'lock_year' if f == 'publishedYear' else ''} & locks}
@@ -2687,6 +2721,14 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         for l_, i_ in [] if new_only else author_due990(all_, state, faulty_):
             if i_['id'] not in {x['id'] for _, x in due}: due.append((l_, i_)); st['due'] += 1
     except Exception as e: logging.warning(f"   📕 Refused Hardcover authors: check failed ({type(e).__name__}: {e})")
+    nb1102_ = {k_: v_['nb'] for k_, v_ in state.items() if isinstance(v_, dict) and isinstance(v_.get('nb'), list) and v_['nb']}  # kept when the book is due for another reason
+    try:  # F1102: the matched volumes beside an unmatched translation have changed
+        if not new_only:
+            _CTX759['sib'] = sib_index762([*audio.values(), *all_])
+            for l_, i_, sig_ in series_due1102(all_, state, faulty_):
+                nb1102_[i_['id']] = [*nb1102_.get(i_['id'], []), sig_][-5:]
+                if i_['id'] not in {x['id'] for _, x in due}: due.append((l_, i_)); st['due'] += 1
+    except Exception as e: logging.warning(f"   📕 Volumes beside unmatched e-books: check failed ({type(e).__name__}: {e})")
     try:  # F826: before anything is searched by author; a corrected book is searched again with its real author in this run
         for l_, i_ in own_authors826(all_, dry, st, state, faulty_):
             open803.add(i_['id'])
@@ -2818,6 +2860,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             if (hid_ := (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id')):
                 _CTX759.setdefault('idx', {}).setdefault(hid_, set()).add((lang_of(it['media']['metadata'].get('language')), core_title(it['media']['metadata'].get('title'))))
     done_ = {it['id'] for _, it in due}
+    for i_ in closed803 & set(nb1102_) if not dry else ():
+        if (state.get(i_) or {}).get('hv') == HC_VERSION740: state[i_]['nb'] = nb1102_[i_]  # F1102: searched with these neighbours (an unanswered search: again)
     if not dry and _CTX759.get('gained'):  # F762: a sibling volume found its Hardcover book in this run - the unmatched volumes of that series once more
         for lid, it in due:
             m_ = it['media']['metadata']
@@ -8301,7 +8345,7 @@ def genre_pass985(books, dry, st):
         if cur:
             off = lone.get(f"{tw[0]}_{tw[1]['id']}", set()) if tw else set()
             new = [S.canonical_genre(g) if S.genre_key(g) in S.RENAMED983 else g for g in cur if isinstance(g, str) and S.genre_key(g) not in off]
-            new = [g for g in dict.fromkeys(new) if not (S.genre_key(g) == 'education' and A.genre_blocked756(g, lid))]; why = 'one name per genre / like its audiobook'
+            new = [g for g in dict.fromkeys(new) if not (S.genre_key(g) in ('education', 'biographicalfiction') and A.genre_blocked756(g, lid))]; why = 'one name per genre / like its audiobook'
             if off & {'fantasy', 'historicalthriller', 'historicalmystery'} and not any(S.genre_key(g) == 'historicalfiction' for g in new) and any(S.genre_key(g) == 'historicalfiction' for g in md(tw[1]).get('genres') or []): new = ['Historical Fiction', *new]  # F1016
         else:
             drop = A.user_dropped(key, 'genres'); ok = lambda gs: [x for x in ebook_genres752(gs) if not A.genre_blocked756(x, lid) and S.genre_key(x) not in drop and x.lower() not in drop]

@@ -160,7 +160,7 @@ def test_daytime_book_silences_reads_no_audio(monkeypatch, tmp_path):
     assert CA.book_silences({}, str(tmp_path / 'c')) == [(1.0, 2.0)]
 
 
-def _runner_env(monkeypatch, hour, kind, run_settings=None, trigger='manual'):
+def _runner_env(monkeypatch, hour, kind, run_settings=None, trigger='manual', only=('L_kd',), **kw):
     import webui.core as C
     import datetime as dt
     seen = {}
@@ -180,7 +180,7 @@ def _runner_env(monkeypatch, hour, kind, run_settings=None, trigger='manual'):
     monkeypatch.setattr(C, 'load_settings', lambda: dict(C.DEFAULTS, ABS_URL='http://abs.invalid', API_TOKEN='x', LIBRARY_IDS='L'))
     monkeypatch.setenv('AUDIO_READ_ANYTIME', 'true')  # never inherited from the container's environment
     r = C.RunManager()
-    rid, err = r.start(kind, only_items=['L_kd'], run_settings=run_settings, trigger=trigger)
+    rid, err = r.start(kind, only_items=list(only) or None, run_settings=run_settings, trigger=trigger, **kw)
     assert err is None, err
     return seen
 
@@ -256,3 +256,15 @@ def test_prop_align_rejects_a_pattern_that_fits_at_two_offsets(monkeypatch):
     aud = ([(i * total / 9, total / 9, f"Chapter {i + 1}") for i in range(9)], None, None)
     writes, st, _ = _run(monkeypatch, chs, total + SHIFT + 60, sil, aud, ['replaced_file'])
     assert writes == [] and st['replaced_file'] == 'open'
+
+
+def test_ebook_text_check_by_day_only_for_the_run_that_asks(monkeypatch):
+    """F1109: one full run on purpose; never a normal run, a single book or a broken value."""
+    env = _runner_env(monkeypatch, 14, 'full', run_settings={'EBOOK_TEXT_NOW': 2500}, only=())
+    assert (env.get('EBOOK_TEXT_CHECK'), env.get('EBOOK_TEXT_PER_NIGHT')) == ('all', '2500')
+    for kind, rs in (('full', None), ('full', {'EBOOK_TEXT_NOW': 'x'}), ('full', {'EBOOK_TEXT_NOW': 0}), ('item', {'EBOOK_TEXT_NOW': 5})):
+        assert _runner_env(monkeypatch, 14, kind, run_settings=rs, only=()).get('EBOOK_TEXT_CHECK') != 'all'
+    on = {'EBOOK_TEXT_NOW': 5}  # review: a selection, the schedule, quick mode
+    for kw in ({}, {'only': (), 'trigger': 'schedule'}, {'only': (), 'trigger': 'quick'}):
+        assert _runner_env(monkeypatch, 14, 'full', run_settings=on, **kw).get('EBOOK_TEXT_CHECK') != 'all'
+    assert _runner_env(monkeypatch, 14, 'full', run_settings=on, only=(), pending_key='x').get('EBOOK_TEXT_CHECK') == 'all'
