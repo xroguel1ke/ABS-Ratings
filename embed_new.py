@@ -117,7 +117,7 @@ def open_blocks(queue, key, decisions=None, item=None, journal=None):
     review_decisions.json: a discarded entry no longer blocks, an accepted one until its change is written (F546)."""
     out = set()
     for x in (queue if isinstance(queue, list) else []):
-        if not (isinstance(x, dict) and x.get('key') == key and x.get('kind') not in NON_BLOCK_KINDS and x.get('status', 'open') == 'open'): continue
+        if not (isinstance(x, dict) and x.get('key') == key and x.get('kind') not in NON_BLOCK_KINDS and (x.get('status', 'open') == 'open' or x.get('status') == 'noted' and x.get('kind') == 'asin')): continue  # F1114: a known wrong ASIN is never written into the file
         d_ = (decisions or {}).get(queue_id(x)) if isinstance(decisions, dict) else None
         act_ = d_.get('action') if isinstance(d_, dict) else None
         if act_ in KEEP_DECISIONS: continue

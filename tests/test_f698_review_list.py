@@ -145,7 +145,7 @@ def test_duplicate_file_chapters_asin_authors_applied():
     it['media']['audioFiles'] = [{'ino': '7', 'metadata': {'filename': 'a.m4b'}}, {'ino': '7', 'metadata': {'filename': 'a.m4b'}}]
     with _Env([_entry('qw', 'The Quantum War', 'duplicate_file', 'a.m4b')]) as e:
         A.review_revalidate698(L, [it])
-        assert e.by('The Quantum War')[0]['status'] == 'open'
+        assert e.by('The Quantum War')[0]['status'] == 'noted'  # F1114: kept, but no question for you
 
 
 def test_series_folder_question_franchise_and_agreement():

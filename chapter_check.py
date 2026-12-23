@@ -15,6 +15,7 @@ from datetime import datetime
 import abs_ratings as A
 import chapter_audio as CA
 import embed_new as EN
+import settle as RL
 from abs_series import load_full_items, expand_locks
 
 AUD_CACHE_FILE = os.path.join(A.SCRIPT_DIR, 'cache', 'audible_chapters.json')
@@ -444,6 +445,8 @@ def main():
                         settled(key); chapters_present(key, len(chs0))
                     if key in replaced and 'kept' not in why and sh < 0.6 and A.short_single698(dur, len(chs0)):
                         logging.info(f"{pre}: ℹ️ short story ({round(dur / 60)} min): its one chapter is fine on the new file - no review entry (F698)")
+                    elif key in replaced and 'kept' not in why and sh < 0.6 and RL.audible_list(chs0, aud, dur):
+                        settled(key); logging.info(f"{pre}: ℹ️ the chapters are Audible's own and the file is as long as its list: at most some seconds off, nothing to decide - no review entry (F1113)")
                     elif key in replaced and 'kept' not in why and sh < 0.6:
                         # the old chapter times do not fit the new file and Audible's list cannot be laid on it: the user is told
                         logging.info(f"{pre}: ⚠️ the old chapters sit at only {sh:.0%} of the new file's pauses - review list")

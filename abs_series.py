@@ -15,6 +15,7 @@ Called from abs_ratings.py at the end of a run (or alone with SERIES_ONLY=true).
 All writes go through ctx['abs_update'], so they are journaled and respect DRY_RUN.
 """
 import re, time, json, html, logging, difflib, os, unicodedata, functools, itertools
+import settle as RL
 from collections import defaultdict
 from datetime import datetime
 
@@ -1663,7 +1664,7 @@ OUTLIER_GENRES = {'youngadult', 'teen', 'teenyoungadult', 'childrensaudiobooks',
 OUTLIER_TAGS = {'tiein'}
 
 
-def series_outliers(records, decisions=None):
+def series_outliers(records, decisions=None, ladders=None):
     """Review list 'Other' (user 2026-12-01, 'The Fifth Realm': Audible files it under 'Teen & Young Adult > Movie, TV & Video Game Tie-ins'
     -> Young Adult / Tie-In on ONE volume of a military LitRPG): an audience genre (Young Adult, Children's) or the Tie-In tag that only this
     volume of a series has while at least 3 other volumes never have it. Nothing is changed automatically; you decide (remove - it is
@@ -1683,6 +1684,8 @@ def series_outliers(records, decisions=None):
                 if r['tags'] & {'lock_all', 'lock_metadata', 'lock_genres' if field == 'genres' else 'lock_tags'}: continue
                 others = [o for oid, (o, _) in books.items() if oid != rid]
                 if any(genre_key(v) in {genre_key(x) for x in (o.get(field) or []) if isinstance(x, str)} for o in others): continue
+                lad_ = (ladders or {}).get(f'{lib}_{rid}')
+                if RL.attested_audience(field, v, lad_.get('ladders') if isinstance(lad_, dict) else lad_, audience_unnamed, tag_theme, genre_key): continue  # F1117 (F626)
                 mid = f"outlier|{lib}|{rid}|{genre_key(v)}"
                 if decisions.get(mid, {}).get('action') in ('keep', 'removed') or mid in seen_mid: continue  # F359: once (umbrella + sub-series)
                 seen_mid.add(mid)
@@ -1691,7 +1694,7 @@ def series_outliers(records, decisions=None):
     return sorted(out, key=lambda x: (x['series'].lower(), x['title'].lower()))
 
 
-def foreign_series_books(records, decisions=None):
+def foreign_series_books(records, decisions=None, products=None):
     """Review list 'Other': a book in a series (>= 3 books) whose authors share NOBODY with the other books, while those all share the
     series' main author ('Bury Our Bones in the Midnight Soil' (Schwab) in 'The Age of Madness' (Abercrombie)). Often a wrong series - or
     the narrator stands as author. Nothing is changed automatically; you decide (remove the series from the book / keep)."""
@@ -1711,6 +1714,8 @@ def foreign_series_books(records, decisions=None):
             others = [b for b, _ in books if b is not r]
             if not mine or any(mine & {author_key(x) for x in b['authors']} for b in others): continue
             if not all(any(cnt[author_key(x)] >= 0.8 * len(others) for x in b['authors']) for b in others): continue  # the rest has ONE main author
+            p_ = (products or {}).get(f"{lib}_{r['id']}")
+            if p_ and p_[0] == r.get('asin') and RL.attested_series({'series': name, 'sequence': seq}, p_[1]): continue  # F1117
             main = max((a for b in others for a in b['authors']), key=lambda a: cnt[author_key(a)])
             mid = f"other|{lib}|{r['id']}|{name}"
             if decisions.get(mid, {}).get('action') in ('keep', 'removed'): continue
@@ -6442,6 +6447,7 @@ def build_report(ctx, records, merges, rejected, extra):
         for i, a_ in enumerate(grp):
             for b_ in grp[i + 1:]:
                 if b_['duration'] - a_['duration'] > 2: break
+                if RL.two_volumes(a_, b_, *((ctx.get('products') or {}).get(f"{r_['lib']}_{r_['id']}") for r_ in (a_, b_))): continue  # F1117
                 dup_rec.append({'titles': [a_['title'], b_['title']], 'seconds': int(a_['duration']), 'asins': [a_['asin'], b_['asin']]})
 
     # Author spelling variants across the library
@@ -7305,8 +7311,8 @@ def run(ctx):
             mid = merge_id('series', r['lib'], r['series'], r['other'])
             if kept_apart(ctx['decisions'], 'series', r['lib'], r['series'], r['other']): continue  # F178
             series_review.append(dict(r, id=mid, kind='series'))
-    other_review = foreign_series_books(records, ctx['decisions'])
-    outlier_review = series_outliers(records, ctx['decisions'])  # F128
+    other_review = foreign_series_books(records, ctx['decisions'], ctx.get('products'))
+    outlier_review = series_outliers(records, ctx['decisions'], ctx.get('genre_ladders'))  # F128
     # F113: a decision made in the web UI WHILE the task ran took its entry off the list - writing the list built from the start copy
     # brought it back until the next run: entries decided by now stay off
     now_dec_ = _load(ctx.get('decisions_file')) if ctx.get('decisions_file') else {}

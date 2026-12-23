@@ -162,6 +162,15 @@ def _save(A, own=False):
 def entry_key(rule): return 'brake_' + rule.replace('|', ' / ')
 
 
+@_safe(False)
+def ended(A, x):
+    """F1122 (2026-12-23: 'spelling790 / publisher' stood on the review list although a run with BRAKE=false had written all 385 changes 5 minutes later): the
+    entry of a hold that is released, discarded long ago or replaced by a newer one."""
+    begin(A)
+    if not RUN.loaded or 'begin' in RUN.broken: return False
+    return (RUN.held.get(str(x.get('key') or '')[len('brake_'):].replace(' / ', '|')) or {}).get('wave') != x.get('candidate')
+
+
 def _new(key): return bool((t := RUN.added.get(key)) and _now().timestamp() - t < NEW_H * 3600)
 
 

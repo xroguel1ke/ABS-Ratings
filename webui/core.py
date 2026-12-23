@@ -1421,7 +1421,7 @@ def queue_decisions(): return _load_json(os.path.join(CONFIG_DIR, 'review_decisi
 def auto_closed(days=7, limit=60):
     """F698: review entries the run closed by itself in the last days (re-validation: resolved / merged / accepted), newest first."""
     cut = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec='seconds')
-    out = [x for x in review_queue() if isinstance(x, dict) and x.get('closed_by') == 'revalidate698' and str(x.get('closed_ts') or '') >= cut]
+    out = [x for x in review_queue() if isinstance(x, dict) and x.get('closed_by') == 'revalidate698' and (x.get('status') == 'noted' or str(x.get('closed_ts') or '') >= cut)]  # F1120: a noted one is not solved, it stays to be seen here
     return sorted(out, key=lambda x: str(x.get('closed_ts') or ''), reverse=True)[:limit]
 def queue_id(x): return f"{x.get('kind')}|{x.get('key')}|{x.get('candidate')}"
 _NAME_SUFFIX_RE = re.compile(r'(?i)(jr|sr|ii|iii|iv|ph\.?\s?d|m\.?\s?d)\.?')
@@ -1450,7 +1450,24 @@ def open_queue():
 
 def redownload_list(): return _load_json(os.path.join(CONFIG_DIR, 'redownload.json'), {})
 def redownload_status(): return _load_json(os.path.join(CONFIG_DIR, 'redownload_status.json'), {})
-CHAIN_GAVE_UP = ('no_asin', 'given_up', 'skipped', 'not_better')  # F296: the chain writes 'skipped' (path not found / held); 'not_better' is shown to you (CLAUDE.md)  # statuses after which the user has to look ('not_better' = the chain keeps searching)
+CHAIN_GAVE_UP = ('no_asin', 'given_up', 'failed')  # F1118 (user 2026-12-23: the list only holds what you can decide): 'skipped' and 'not_better' = the chain goes on looking
+# F296: "no_asin" = the chain cannot check it; a "replaced" file whose order was updated afterwards is shown too (stale_)
+
+
+FILE_KINDS1118 = ('chapters', 'incomplete', 'too_long', 'wrong_file')  # another file solves it
+
+
+CHAIN_DONE1120_S = 2 * 86400  # a file swapped that long ago was checked since (the runs look at every replaced file)
+
+
+def chain_dead1120(order, c):
+    """F1120: nobody works on this order. c = the chain's status. 'replaced' = the chain is through with it for good (auto_import.sh, repair_sync): the order
+    updated after the swap (F296, The Runes of the Earth) or still there two days later = the new file is bad, too."""
+    if c.get('status') in CHAIN_GAVE_UP: return True
+    if c.get('status') != 'replaced': return False
+    t = c.get('ts')
+    if not isinstance(t, (int, float)): return str(order.get('updated') or '') > str(t or '')
+    return str(order.get('updated') or '') > datetime.fromtimestamp(t).strftime('%Y-%m-%d %H:%M') or time.time() - t > CHAIN_DONE1120_S
 
 
 def chain_split(queue):
@@ -1459,22 +1476,32 @@ def chain_split(queue):
     rd, stt = redownload_list(), redownload_status()
     if not isinstance(rd, dict): rd = {}
     if not isinstance(stt, dict): stt = {}
-    busy, gave_up = [], []
+    busy, gave_up, whole_ = [], [], set()
     for k, v in sorted(rd.items(), key=lambda kv: str(kv[1].get('title') or '').lower()):
         c_ = dict(stt.get(k) or {})
         if isinstance(c_.get('ts'), (int, float)):  # the chain writes epoch seconds
             c_['ts'] = datetime.fromtimestamp(c_['ts']).strftime('%Y-%m-%d %H:%M')
         e = dict(v, key=k, chain=c_)
+        if c_.get('status') == 'complete' and v.get('kind') in ('incomplete', 'too_long'): whole_.add(k); continue  # F1120: the whole text is read - nobody has to do anything
         # F296 (parallel review round 6): 'replaced' with an order updated AFTER the swap = the file is still bad - nobody works on it
-        stale_ = c_.get('status') == 'replaced' and str(v.get('updated') or '') > str(c_.get('ts') or '')
-        (gave_up if c_.get('status') in CHAIN_GAVE_UP or stale_ else busy).append(e)
+        (gave_up if chain_dead1120(v, stt.get(k) or {}) else busy).append(e)
     # F355 (parallel review round 12): a book you discarded ('incomplete' / 'chapters' rejected) is no 'chain found nothing better' card, and a
     # book on the card is not counted a second time from the queue (badge 34 for 30 books)
     rej_ = {k_.split('|')[1] for k_, v_ in queue_decisions().items() if isinstance(v_, dict) and v_.get('action') == 'reject'
             and k_.split('|')[0] in ('chapters', 'incomplete') and k_.count('|') >= 2}
     gave_up = [e for e in gave_up if e['key'] not in rej_]
+    # F1118: an order that lives only in the review list ('content in the file twice', the wrong file): the chain has it too (review.json), nothing for you
+    exp_ = _load_json(os.path.join(CONFIG_DIR, 'review.json'), {}); exp_ = exp_ if isinstance(exp_, dict) else {}
+    known_ = {e['key'] for e in busy + gave_up} | rej_ | whole_
+    for k, v in sorted(((k, v) for k, v in exp_.items() if isinstance(v, dict) and v.get('fix') == 'download' and k not in known_), key=lambda kv: str(kv[1].get('title') or '').lower()):
+        dead_, eb_ = chain_dead1120(v, stt.get(k) or {}), v.get('media') == 'ebook'
+        if eb_ != dead_ or not eb_ and not any(x.get('key') == k and x.get('kind') in FILE_KINDS1118 for x in queue): continue
+        c_ = dict(stt.get(k) or {})
+        if c_.get('status') == 'complete' and v.get('kind') in ('incomplete', 'too_long'): whole_.add(k); continue  # F1120
+        if isinstance(c_.get('ts'), (int, float)): c_['ts'] = datetime.fromtimestamp(c_['ts']).strftime('%Y-%m-%d %H:%M')
+        (gave_up if dead_ else busy).append(dict(v, key=k, chain=c_))  # F1120: an e-book order nobody could fulfil ('failed') is shown, too; an audiobook's dead order has its own entry on the list
     hidden = {e['key'] for e in busy}  # F356: gave-up books stay on the list too - their entries carry the discard button (the card has none)
-    return [x for x in queue if not (x.get('kind') in ('chapters', 'incomplete') and x.get('key') in hidden)], busy, gave_up
+    return [x for x in queue if not (x.get('kind') in FILE_KINDS1118 and x.get('key') in hidden or x.get('kind') in ('incomplete', 'too_long') and x.get('key') in whole_)], busy, gave_up
 
 
 def new_books():

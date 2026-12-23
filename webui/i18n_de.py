@@ -641,6 +641,20 @@ add({'The page was out of date - nothing was undone. Please check the list and t
 add({'Closed automatically': 'Automatisch erledigt',  # F698
      'the runs re-check every open entry; these no longer applied (last 7 days)':
          'die Läufe prüfen jeden offenen Eintrag erneut; diese trafen nicht mehr zu (letzte 7 Tage)',
+     'It is very probably this recording. The same: %(e)s. Not proven: %(m)s. Listen to the first minute and compare it with the Audible page.':
+         'Sehr wahrscheinlich ist es diese Aufnahme. Gleich: %(e)s. Nicht bewiesen: %(m)s. Die erste Minute anhören und mit der Audible-Seite vergleichen.',  # F1119
+     'no Audible product of this recording is known, so nobody has its chapters: looked for again with every search for its ASIN':
+         'zu dieser Aufnahme ist kein Audible-Produkt bekannt, Kapitel hat also niemand: wird bei jeder ASIN-Suche erneut gesucht',
+     'only the listing of ABS is wrong (one file listed twice); the file is fine and is counted once here': 'nur die Liste von ABS ist falsch (eine Datei doppelt); die Datei ist in Ordnung und wird hier einmal gezählt',
+     'known: the ASIN is of another recording, Audible does not sell this one; nothing is taken from it': 'bekannt: Die ASIN gehört zu einer anderen Aufnahme, diese verkauft Audible nicht; von dort wird nichts übernommen',
+     'a series only Hardcover names, with no other volume here: not taken': 'eine Reihe, die nur Hardcover nennt, ohne weiteren Band hier: nicht übernommen',
+     'an e-book: nothing for the list of the audiobooks': 'ein E-Book: gehört nicht auf die Liste der Hörbücher',
+     'the book has this Hardcover book now': 'das Buch hat dieses Hardcover-Buch jetzt',
+     "refused: Hardcover's book is another volume of the series": 'abgelehnt: Das Hardcover-Buch ist ein anderer Band der Reihe',
+     'the same title behind the series name, the same author: taken with the next Hardcover answer': 'gleicher Titel hinter dem Reihennamen, gleicher Autor: wird mit der nächsten Hardcover-Antwort übernommen',
+     'the file is complete: the whole text of the book is read in it (checked by the audiobook chain)': 'die Datei ist vollständig: der ganze Text des Buchs wird darin gelesen (von der Hörbuch-Kette geprüft)',
+     'the hold has ended: these changes are free or written': 'die Sperre ist beendet: diese Änderungen sind freigegeben oder geschrieben',
+     'nothing to decide': 'nichts zu entscheiden', 'nothing better yet, the search goes on': 'noch nichts Besseres, die Suche läuft weiter',  # F1118
      'done': 'erledigt', 'merged': 'zusammengeführt', 'accepted': 'akzeptiert'})
 
 # --- F900: self-check of new books (overview + review list) ---

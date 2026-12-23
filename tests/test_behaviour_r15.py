@@ -111,10 +111,10 @@ def test_chain_split_busy_gave_up_stale_swap_and_your_discard(monkeypatch, tmp_p
     queue = [{'key': k, 'kind': kd, 'candidate': '110'} for k, kd in
              (('L_1', 'incomplete'), ('L_2', 'chapters'), ('L_3', 'chapters'), ('L_4', 'incomplete'), ('L_9', 'asin'), ('L_1', 'asin'))]
     q, busy, gave = C.chain_split(queue)
-    assert {e['key'] for e in busy} == {'L_1', 'L_2'}  # the chain works on these
-    assert [e['key'] for e in gave] == ['L_4', 'L_3']  # skipped + replaced with an order updated AFTER the swap (F296); L_5 discarded by you (F355)
+    assert {e['key'] for e in busy} == {'L_1', 'L_2', 'L_4', 'L_5'}  # the chain works on these (F1118: skipped / not_better too, it goes on looking)
+    assert [e['key'] for e in gave] == ['L_3']  # replaced with an order updated AFTER the swap (F296)
     # their file entries are hidden while the chain works; gave-up books stay listed (discard button, F356); other kinds always stay
-    assert [(x['key'], x['kind']) for x in q] == [('L_3', 'chapters'), ('L_4', 'incomplete'), ('L_9', 'asin'), ('L_1', 'asin')]
+    assert [(x['key'], x['kind']) for x in q] == [('L_3', 'chapters'), ('L_9', 'asin'), ('L_1', 'asin')]
 
 
 # ---------------------------------------------------------------- 4. review.json for the chain (abs_ratings.export_review, F293/F323/F337)

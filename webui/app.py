@@ -569,6 +569,11 @@ def explain_entry(x, res_all):
         what = T('Audible has a recording with the same runtime and the same narrator, but under the title "%(t)s".', t=ctx.get('title') or cand)
         why = T('Title and author differ too much for an automatic change. It can be the same audiobook under another title - or another book. Compare below.')
         if owner: why += ' ' + T('Note: "%(o)s" in your library already has this ASIN - this book may be a second copy of it.', o=owner)
+    elif kind == 'asin' and reason.startswith('weak evidence'):  # F1119: what is proven and what is missing
+        ev, names = set(x.get('evidence') or []), {'title': T('Title'), 'author': T('Author'), 'narrator': T('Narrator'), 'runtime': T('Runtime')}
+        what = T('Audible suggests the ASIN %(a)s.', a=cand)
+        why = T('It is very probably this recording. The same: %(e)s. Not proven: %(m)s. Listen to the first minute and compare it with the Audible page.',
+                e=', '.join(v for k, v in names.items() if k in ev) or '-', m=', '.join(v for k, v in names.items() if k not in ev) or '-')
     elif kind == 'asin':
         what, why = T('Audible suggests the ASIN %(a)s.', a=cand), reason
     elif kind == 'hardcover':
