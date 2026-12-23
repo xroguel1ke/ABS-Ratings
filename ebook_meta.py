@@ -4461,22 +4461,54 @@ def person_key871(n):
 CO_FILE889, TP_MAX889 = 'co_authors889.json', 25  # {key: {'a': [added names]}}; at most so many title pages are read per run
 
 
-RE_BY889 = re.compile(r'(?:edit\w*|translat\w*|illustrat\w*|narrat\w*|read|perform\w*|introduc\w*|foreword|afterword|preface|cover\w*|art\w*|design\w*|maps?|photo\w*|select\w*|compil\w*)(?:\s+\w+)?\s+(?:by|von):?\s*$')
+RE_BY889 = re.compile(r'(?:edit\w*|translat\w*|illustrat\w*|narrat\w*|read|perform\w*|introduc\w*|foreword|afterword|preface|cover\w*|art\w*|design\w*|maps?|photo\w*|select\w*|compil\w*|also|books|novels|titles|works)(?:\s+\w+)?\s+(?:by|von):?\s*$')
+RE_ROLE889 = r'(?:illustrat|translat|edit(?:or|ed)|cover|foreword|narrat|introduc|afterword|photograph)\w*\b(?!(?:\s+\w+){0,2}\s+by\b)'
 
 
 def title_page889(text, ours, name):
     """F889: the book itself names both as its authors, side by side: 'Mary Ann Shaffer & Annie Barrows', 'By B.T. Narro and Beatrix Grinn', 'Authors Robyn
     Wideman Waldo Rodriguez' -> 1 (name stands behind), -1 (in front), 0 (no). 'V.A. Lewis / Melas Delta' is one person's pen name; 'Translated by X', 'X
-    (Illustrator)', 'Edited by A and B' name no authors - but 'A and B Translated by C' and 'A and B Cover design by C' do."""
+    (Illustrator)', 'Edited by A and B', 'Also by A and B' name no authors - but 'A and B Translated by C' and 'A and B Cover design by C' do.
+    F911: 'Malala Yousafzai with Christina Lamb' as a line of its own or after the '/' of the library record (in a sentence or a caption 'Kip Thorne with Christopher
+    Nolan' is no credit); a page called 'Title Page' with one name under the other ('Honor Road'), when the book has several authors ('About the Authors'): the second
+    line may be the pen name or the artist; and the file's own description: 'Tyson and co-author James Trefil'. Pages that name nobody prove nothing."""
     n_ = lambda s: re.sub(r'\s+', ' ', A.fold_accents(str(s or '')).lower().replace('.', ' ')).strip()
-    t, x = n_(re.sub(r'<[^>]+>', ' ', __import__('html').unescape(str(text or '')))), re.escape(n_(name))
-    end = r'(?!\w)(?!\s*[,(\[–-]?\s*(?:illustrat|translat|edit(?:or|ed)|cover|foreword|narrat|introduc|afterword|photograph)\w*\b(?!(?:\s+\w+){0,2}\s+by\b))'
+    raw, _, desc = str(text or '').partition(DESC889); un = __import__('html').unescape
+    raw = re.sub(r'(?is)<(figcaption)\b.*?</\1>|<(\w+)\b[^>]*class="[^"]*caption[^"]*"[^>]*>.*?</\2>', ' <p> ', raw)
+    b = n_(un(re.sub(r'<[^>]+>', ' ', re.sub(r'(?i)</?(?:p|div|h\d|li|br|td|tr|title|head|body|html|section|header|blockquote|center|hr)\b[^>]*>', ' ¶ ', raw.replace('¶', ' ')))))  # ¶: a new line
+    t, x, desc = n_(b.replace('¶', ' ')), re.escape(n_(name)), n_(re.sub(r'<[^>]+>', ' ', un(un(desc))))
+    end = rf'(?!\w)(?!\s*[,(\[–-]?\s*{RE_ROLE889})'
+    endb = rf'(?!\w)(?![\s¶]*[,(\[–-]?\s*{RE_ROLE889})'
     hit = lambda rx: any(not RE_BY889.search(t[max(0, m.start() - 60):m.start()]) for m in re.finditer(rx, t))
+    line = lambda rx: any(not RE_BY889.search(re.sub(r'[\s¶]+', ' ', b[max(0, m.start(1) - 60):m.start(1)])) for m in re.finditer(rx, b))
+    def f911(p, q):
+        if line(rf'(?:^|¶|/|\bby|\bvon)\s*({p})[\s¶,]+(?:with|mit)[\s¶]+{q}{endb}\s*(?:¶|$)') or line(rf'/\s*({p}),?\s+with\s+{q}{endb}'): return True
+        if re.search(r'\b(?:about the|uber die) (?:authors|autoren)\b', t) and line(rf'¶\s*title page[\s¶]+({p})\s*¶[\s¶]*{q}{endb}\s*(?:¶|$)'): return True
+        return bool(re.search(rf'(?<!\w){p.split(chr(92) + " ")[-1]}\s*,?\s*(?:&|and|und|with|mit)\s+(?:his |her )?(?:co-?\s?author|[ck]o-?autor|mitautor)(?:in)?\s+{q}(?!\w)', desc))
     for o in ours:
         o = re.escape(n_(o))
-        if hit(rf'(?<!\w){o}\s*(?:&|and|und)\s*{x}{end}') or hit(rf'\bauthors:?\s*{o}\s*(?:&|and|,)?\s*{x}{end}'): return 1
-        if hit(rf'(?<!\w){x}\s*(?:&|and|und)\s*{o}{end}'): return -1
+        if not o or not x: continue
+        if hit(rf'(?<!\w){o}\s*(?:&|and|und)\s*{x}{end}') or hit(rf'\bauthors:?\s*{o}\s*(?:&|and|,)?\s*{x}{end}') or f911(o, x): return 1
+        if hit(rf'(?<!\w){x}\s*(?:&|and|und)\s*{o}{end}') or f911(x, o): return -1
     return 0
+
+
+DESC889 = '<!--dc:description-->'  # behind it: the description of the file's own record
+
+
+def epub_pages889(z):
+    """The first pages in READING order (the order in the zip is any: 'Amelia 2' gave chapters 33, 40, 51 - its title page was not among them) + the description."""
+    import posixpath, urllib.parse
+    names, opf, pages = z.namelist(), '', []
+    try:
+        on = next(n for n in names if n.lower().endswith('.opf')); opf = z.read(on).decode('utf-8', 'replace'); man = {}
+        at = lambda tag: {k.lower(): v for k, _, v in re.findall(r'([\w-]+)\s*=\s*(["\'])(.*?)\2', tag, re.S)}; un = __import__('html').unescape
+        for tag in re.findall(r'<(?:\w+:)?item\b[^>]*>', opf):
+            a = at(tag); man[a.get('id')] = posixpath.normpath(posixpath.join(posixpath.dirname(on), urllib.parse.unquote(un(a.get('href') or ''))))
+        pages = [n for n in (man.get(at(tag).get('idref')) for tag in re.findall(r'<(?:\w+:)?itemref\b[^>]*>', opf)) if n in names]
+    except Exception: pass
+    read = lambda n: re.sub(r'(?is)<(style|script)\b.*?</\1>', ' ', z.read(n).decode('utf-8', 'replace'))[:12000]
+    return ' <hr/> '.join(read(n) for n in (pages or [n for n in names if re.search(r'(?i)\.x?html?$', n)])[:14]) + DESC889 + str((parse_opf731(opf) or {}).get('description') or '')
 
 
 def epub_text889(iid):
@@ -4485,8 +4517,7 @@ def epub_text889(iid):
     try:
         r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/ebook", timeout=180)
         if r.status_code != 200 or not r.content[:2] == b'PK': return None
-        z = zipfile.ZipFile(io.BytesIO(r.content))
-        return ' \n '.join(z.read(n).decode('utf-8', 'replace')[:12000] for n in [n for n in z.namelist() if re.search(r'(?i)\.x?html?$', n)][:14])
+        return epub_pages889(zipfile.ZipFile(io.BytesIO(r.content)))
     except Exception: return None
 
 
@@ -4679,6 +4710,40 @@ def year_pair_plan892(rows, ev):
     return out
 
 
+def year_pair_plan912(rows, ev):
+    """F912 (4,612 pairs compared 2026-12-23: 142 with two years): what F892 leaves open, one witness more needed than the two years themselves.
+    - The audiobook's year is only the RECORDING's: Audible's release year, no source names it, the e-book is one to three years older and no source says otherwise
+      ('Weaponsmith' 2022 / 2021, 'Victor' 2021 / 2020) -> the audiobook takes the e-book's.
+    - The e-book's year is only the FILE's (no write of ours), later than the audiobook's, and no Hardcover edition or Open Library has it, while the audiobook's is proven
+      (Wikidata, Hardcover with Open Library) or the book search and Hardcover's first two editions agree on it ('The Willows and Beyond' 2011 / 1996) -> the e-book takes
+      the audiobook's. Not on one lone edition ('Assault' 2004: another book's entry, really 2021) nor against another year of many editions ('The Romanovs' 2012: 1, 2016: 13). rows, ev as in F892 -> {key: (year, why)}
+    Review: ev's optional fifth value {'hc': years of every Hardcover entry with this id, 'wd': Wikidata was asked, 'tr': not an English original}: 'no source names it' counts only when
+    they were asked, and a translation's year is not the first publication. The same author and title under another number of the series, or by another person of the same
+    surname, is another book; an e-book older than an earlier volume of its series has a wrong file date."""
+    from collections import Counter
+    pair, out, vol = {}, {}, {}; top = time.gmtime().tm_year; nums = lambda r: {series_key732(n): float(q) for n, q in r[5] if re.fullmatch(r'\d+(?:\.\d+)?', str(q or ''))}
+    for r in rows:
+        if re.fullmatch(r'\d{4}', str(r[4] or '')):
+            for n, q in nums(r).items(): vol.setdefault(n, {})[q] = min(str(r[4]), vol.get(n, {}).get(q, '9999'))  # the older one of both editions
+    for r in rows:
+        if r[3] and fold(r[2]): pair.setdefault((fold(r[2]), surname(r[3])), ([], []))[0 if r[1] else 1].append(r)
+    for h_, e_ in pair.values():
+        if len(h_) != 1 or len(e_) != 1: continue
+        h, e = h_[0], e_[0]; hy, ey = str(h[4] or ''), str(e[4] or '')
+        if hy == ey or not re.fullmatch(r'\d{4}', hy) or not re.fullmatch(r'\d{4}', ey) or int(ey) > top: continue
+        nh, ne = nums(h), nums(e)
+        if A.name_key(h[3]) != A.name_key(e[3]) or any(nh[n] != ne[n] for n in nh.keys() & ne.keys()): continue
+        ce, ke, _, le, *xe = ev(e[0]); ch, kh, aud, lh, *xh = ev(h[0]); xe, xh = (xe or [{}])[0], (xh or [{}])[0]; c = Counter(str(y) for y in ce or ()) | Counter(str(y) for y in ch or ())
+        known = {str(x) for x in (*(ke or ()), *(kh or ())) if x}; hc = {str(x) for x in (*xe.get('hc', ()), *xh.get('hc', ())) if x}
+        if ey < hy:
+            if xh.get('tr') or xe.get('tr') or not (xh.get('wd', True) or xe.get('wd', True)) or any(y > ey for n, q in nh.items() for q2, y in vol[n].items() if q2 < q): continue
+            # ('year_pair877', ey): this rule's own year, turned back by a rescan of ABS
+            if str(aud) == hy and int(hy) - int(ey) <= 3 and (lh[0] in ('', 'audible_meta') or lh == ('year_pair877', ey)) and not (known | hc | set(c)) - {ey} and (le[0] == '' or le == ('year_hc767', ey)): out[h[0]] = (ey, "the audiobook had the recording's year")
+        elif le[0] == '' and not c[ey] and ey not in known | hc and not known - {hy} and not any(n > 2 * c[hy] for y, n in c.items() if y != hy and n > 1):
+            if lh == ('year_wikidata', hy) or lh == ('year_hc_ol', hy) or lh == ('book_year', hy) and c[hy] >= 2 and min(c) == hy or hy in known and c[hy]: out[e[0]] = (hy, "the e-book had its file's year")
+    return out
+
+
 def early_entry898(rows, ev):
     """F898 (300 books read 2026-12-22): Hardcover's year is its earliest edition, often one advance entry a year too early ('City of Miracles' 2016: 1 edition, 2017: 9;
     'The Winter of the Witch' 2018: 1, 2019: 20). An e-book's year that stands on at most two such entries, with five times as many (five or more) in the very next
@@ -4717,6 +4782,18 @@ def year_pair_pass877(books, dry, st):
     except Exception as e: logging.warning(f"   📅 Advance entries not checked ({type(e).__name__}: {e})")
     try: pair_ = year_pair_plan892(as_({**adv, **plan}), ev892)
     except Exception as e: pair_ = {}; logging.warning(f"   📅 Years of audiobook and e-book not compared ({type(e).__name__}: {e})")
+    ids_, weak = {}, set()
+    def ev912(k):  # the audiobook's own Hardcover answer often lacks the years that another entry with the same id has
+        if not ids_:
+            ids_[''] = set()
+            for h_ in list(A.HC_CACHE.values()):
+                if isinstance(h_, dict) and h_.get('id'): ids_.setdefault(str(h_['id']), set()).update(y_ for y_ in (h_.get('y'), h_.get('yr')) if y_)
+        m_, c_, s_ = by[k]['media']['metadata'], A.HC_CACHE.get(k) or {}, (A.SOURCE_STATE.get(k) or {}).get('aud') or {}; _, *rest = ev892(k); e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
+        tr_ = lang_of(m_.get('language')) not in ('', 'english') or bool(e_.get('tr')) or any('translat' in str(a_).lower() for a_ in s_.get('authors_raw') or ())
+        return c_.get('ey') or e_.get('ey') or [], *rest, {'hc': ids_.get(str(c_.get('id') or ''), ()), 'wd': 'wd' in A.YS.cached(k), 'tr': tr_}
+    try:
+        p912 = year_pair_plan912(as_({**adv, **pair_, **plan}), ev912); weak = {k for k, v in p912.items() if v[1].startswith('the audiobook')} - pair_.keys() - plan.keys(); pair_ = {**p912, **pair_}
+    except Exception as e: logging.warning(f"   📅 Years of audiobook and e-book not compared ({type(e).__name__}: {e})")
     adv = {k: v for k, v in adv.items() if k not in pair_}; plan = {**adv, **pair_, **plan}
     for k, (y_, ne) in plan.items():
         if (dry or A.DRY_RUN) and (A.YEAR_PAIR877.get(k) or {}).get('y') == y_: new[k] = A.YEAR_PAIR877[k]; continue  # planned at the start of this run
@@ -4728,7 +4805,7 @@ def year_pair_pass877(books, dry, st):
             if locked_(f_) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or A.user_year666(k, old, False): continue
             if (k in new and y_ == str(new[k].get('bad')) and (k in adv or not new[k].get('adv'))) or y_ in A._UNDONE_VAL.get((k, 'publishedYear'), ()) or str((A.journal_last(k, 'publishedYear') or {}).get('source') or '').startswith(('manual', 'applied:', 'review')): continue
             if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'publishedYear': y_}, em, 'year_pair877'):
-                pre_ = '' if k in adv else "the other edition's; "; new[k] = {'y': y_, 'bad': old, **({'adv': 1} if k in adv else {})}; st['year_pair'] = st.get('year_pair', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year {old} -> {y_} ({pre_}{ne if isinstance(ne, str) else f'the neighbour volumes are from {ne}'})")
+                pre_ = '' if k in adv else "the other edition's; "; new[k] = {'y': y_, 'bad': old, **({'adv': 1} if k in adv else {}), **({'weak': 1} if k in weak else {})}; st['year_pair'] = st.get('year_pair', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year {old} -> {y_} ({pre_}{ne if isinstance(ne, str) else f'the neighbour volumes are from {ne}'})")
         except Exception as e: logging.warning(f"   📅 '{k}': year failed ({type(e).__name__}: {e})")
     if new != kept and not dry and not A.DRY_RUN: A.rw_json(path, new)
     A.YEAR_PAIR877.clear(); A.YEAR_PAIR877.update(new)
@@ -5078,13 +5155,14 @@ def co_pass889(ebooks, audio, hc, put, dry):
     def page(k, ours, name):
         it = by[k]; file_opf871(it); e = (_OPF871['d'] or {}).get(it['id'])
         if e is None or 'a' not in e: return 0
-        n = ' '.join(P(name))
+        n = ' '.join(P(name)); old_, n = n, n + '|911'  # read again once under F911
         if n not in e.get('tp', {}):
             if str(it['media'].get('ebookFormat') or 'epub').lower() != 'epub': return 0
             if read[0] >= TP_MAX889 or time.time() - e.get('tpf', 0) < (30 if e.get('tpn', 0) >= 3 else 1) * 86400: return 0
             read[0] += 1; x = epub_text889(it['id']); _OPF871['changed'] = True
             if x is None: e['tpf'] = int(time.time()); e['tpn'] = e.get('tpn', 0) + 1; return 0
             e.setdefault('tp', {})[n] = title_page889(x, ours, name)
+            e['tp'].pop(old_, None)
         return e['tp'][n]
     plan = co_authors889(rows, page)
     if plan:  # what side_credit_pass868 would take off again in the next run is not written

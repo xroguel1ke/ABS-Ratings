@@ -3614,7 +3614,8 @@ def guard867(key, updates, old_meta, title=None, source=''):
     from ebook_meta import fold
     up = dict(updates); e_ = SAME_TITLE867.get(key)
     if 'publishedYear' in up and (y_ := YEAR_PAIR877.get(key)) and str(old_meta.get('publishedYear')) == y_['y'] and str(up['publishedYear']) == y_['bad'] \
-            and not (y_.get('adv') and source == 'year_wikidata'): up.pop('publishedYear')  # F898 stands only as long as Wikidata does not know the book
+            and not (y_.get('adv') and source == 'year_wikidata') \
+            and not (y_.get('weak') and source in ('year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'book_year')): up.pop('publishedYear')  # F898 stands only as long as Wikidata does not know the book, F912's e-book year until a source names one
     if isinstance(e_, dict) and fold(old_meta.get('title') or title) == fold(e_.get('t')):
         if 'title' in up and fold(up['title']) in (fold(e_.get('b')), fold(e_.get('t'))): up.pop('title')
         # also 'Birth of an Empire (Conqueror, Book 1)'; an empty one (the cleanup) is written
