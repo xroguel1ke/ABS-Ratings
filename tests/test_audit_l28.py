@@ -1155,8 +1155,9 @@ def test_check_without_audio_never_closes_a_replaced_file_entry():
     reopened them - only an audio check may close that entry."""
     import inspect, chapter_check as CC
     src = inspect.getsource(CC.main)
-    ok_line = next(l for l in src.splitlines() if "st['ok'] += 1; clear_ok(key, dur, aud); complete(key, dur, aud)" in l and 'continue' in l)
-    assert 'settled' not in ok_line
+    ok_line = next(l for l in src.splitlines() if "st['ok'] += 1; fits(key, d, dur, aud, " in l and 'continue' in l)  # F1340: fits() = clear_ok + complete + the order for a short file
+    fits_ = src[src.index('def fits('):src.index("st = {'redownload'")]
+    assert 'settled' not in ok_line and 'clear_ok(key, dur, aud); complete(key, dur, aud); return short(' in fits_ and 'settled(' not in fits_
 
 
 def test_hardcover_search_hit_gets_its_editions(monkeypatch):
