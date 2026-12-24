@@ -9859,16 +9859,68 @@ def votes_genres985(votes):
     return out if any(gk(g) in MAIN_GENRES | {'biographiesmemoirs', 'crimefiction'} for g in out) else []
 
 
+_AUD1450 = {}  # F1450: run id -> {series key: [(audiobook key, number, authors)]} of the audiobook libraries
+
+
+def audience_others1450(key, series, authors, own=()):
+    """F1450: Audible's ladders of the other numbered volumes (audiobooks) of the book's series; series = [(name, number)]. The book step asks for a new audiobook, the e-book steps for an e-book. A volume's children's
+    shelf the series step refuted (its mark, AUDIBLE_NAMED1451) does not count for a book without shelves of its own (own); one that has some is judged on what Audible says alone, as in audience_wrong1450 (review:
+    'Unwholly' lost the genre in the book step only, because 'Unsouled' had). -> ([{volume: (ladders, by the same author?)} per series], [the ladders of other editions of this very volume])"""
+    import abs_series as S
+    if (idx := _AUD1450.get(A.RUN_ID)) is None:
+        idx = {}
+        try:
+            for l_ in A.LIBRARY_IDS:
+                for it in items(l_):
+                    m = (it.get('media') or {}).get('metadata') or {}; au = {S.author_key(a) for a in author_list732(m.get('authorName'))}
+                    for n, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)):
+                        if n and str(q or '').strip(): idx.setdefault(S.series_key(n), []).append((f"{l_}_{it['id']}", num(q), au, S.strict1450(n)))
+        except Exception as e: idx = {}; logging.debug(f"   F1450: listing not readable ({type(e).__name__}: {e}) - no new proof in this run")  # kept: not asked again for each of 400 e-books
+        _AUD1450.clear(); _AUD1450[A.RUN_ID] = idx
+    mine = {S.author_key(a) for a in authors or [] if a}; groups, same = {}, []
+    def lads(k_):
+        L = A.GENRE_LADDERS.get(k_); L = (L.get('ladders') if isinstance(L, dict) else L) or []
+        off = S.AUDIBLE_NAMED1451 and not any(S.shelves1450(own)[:3]) and A.GENRE_SERIES_DROPS.get(S.AUD1450_PREFIX + k_); return [l_ for l_ in L if not (off and l_ and S.GENRE_TOP.get(str(l_[0] or '').strip()) == "Children's Audiobooks")]
+    for n, q in series or ():
+        for k_, q_, au, n_ in idx.get(S.series_key(n), ()) if n and str(q or '').strip() else ():
+            if k_ == key: continue
+            if q_ == num(q): same += [lads(k_)] if mine & au else []
+            elif mine & au or n_ == S.strict1450(n): groups.setdefault(S.series_key(n), {})[k_] = lads(k_), bool(mine & au)
+    return list(groups.values()), same
+
+
+def audience_now1450(key, own, series, authors, votes=None):
+    """F1450 before anything is written: audience_judge1450 of one book. votes: the list or a function giving it (votes1167 reads the whole cache). No listing: no new proof,
+    but the series task's mark holds while the shelves are the ones it judged."""
+    import abs_series as S
+    k, t, a, _ = S.shelves1450(own)
+    if (k or t or a) and (not S.AUDIBLE_NAMED1451 or not k or not t and (k > 1 or not a)): return set()  # nothing to decide: the listing is not read
+    try:
+        groups, same = audience_others1450(key, series, authors, own); L = A.GENRE_LADDERS.get(key)
+        if not _AUD1450.get(A.RUN_ID): return S.audience_marks1450(A.GENRE_SERIES_DROPS, key, own) if ((L.get('ladders') if isinstance(L, dict) else L) or []) == (own or []) else set()
+        return S.audience_judge1450(own, groups, votes() if callable(votes) else votes, same)
+    except Exception as e: logging.debug(f"   F1450: {key}: {type(e).__name__}: {e}"); return set()
+
+
 def genre_pass985(books, dry, st):
     """F985 (2026-12-23: 21 e-books without a genre, 18 of them processed and emptied afterwards when ABS read the file again): every e-book of the stock in every run, from the listing, no request outside. An empty
     one: the audiobook of its folder, the other volumes of its series, Hardcover's stored votes. Two names of one genre become one (F983); what the series check took off the audiobook (F984) goes here too."""
     import abs_series as S
     md = lambda it: (it.get('media') or {}).get('metadata') or {}; done = 0; lone = {k[len(S.LONE984_PREFIX):]: set(v) for k, v in A.GENRE_SERIES_DROPS.items() if str(k).startswith(S.LONE984_PREFIX)}
+    aud_ = S.KIDS845 | {'youngadult'}; gk_ = lambda gs: {S.genre_key(g) for g in gs or [] if isinstance(g, str)}; votes_ = None
     for lid, it in books:
         m, key = md(it), f"{lid}_{it['id']}"; cur = list(m.get('genres') or []); tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path')))); why = ''
         if tw and (core_title(md(tw[1]).get('title')) != core_title(m.get('title')) or lang_of(md(tw[1]).get('language')) != lang_of(m.get('language'))): tw = None
         if cur and not S.only_places1245(cur):
             off = lone.get(f"{tw[0]}_{tw[1]['id']}", set()) if tw else set()
+            if tw and gk_(cur) & aud_:  # F1450: the mark of its audiobook. Not while that has the genre itself (you undid the removal): twin_pass1092 would bring it back in every run
+                ak_ = f"{tw[0]}_{tw[1]['id']}"; am_ = S.audience_marks1450(A.GENRE_SERIES_DROPS, ak_, A.GENRE_LADDERS.get(ak_)); have_ = gk_(md(tw[1]).get('genres'))
+                off = off | {g for g in am_ if not have_ & (S.KIDS845 if g == 'childrensaudiobooks' else {g})}
+            elif gk_(cur) & aud_ and not _same_twin(m, {}, _AUDIO_BY750, {}, it.get('path'))[0] and not hc_twin834(key, m):
+                # F1454: a volume without an audiobook, lent by the series or from its file. Not with an audiobook in another folder: the twin step gives it that one's genres
+                votes_ = A.votes1167() if votes_ is None else votes_
+                off = off | audience_now1450(key, [], A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid)), author_list732(m.get('authorName')), votes_.get(key))
+            if 'childrensaudiobooks' in off: off = off | S.KIDS845  # the e-book's own name: "Children's Books"
             new = [S.canonical_genre(g) if S.genre_key(g) in S.RENAMED983 else g for g in cur if isinstance(g, str) and S.genre_key(g) not in off]
             new = [g for g in dict.fromkeys(new) if not (S.genre_key(g) in ('education', 'biographicalfiction') and A.genre_blocked756(g, lid))]; why = 'one name per genre / like its audiobook'
             if off & {'fantasy', 'historicalthriller', 'historicalmystery'} and not any(S.genre_key(g) == 'historicalfiction' for g in new) and any(S.genre_key(g) == 'historicalfiction' for g in md(tw[1]).get('genres') or []): new = ['Historical Fiction', *new]  # F1016
@@ -9882,6 +9934,9 @@ def genre_pass985(books, dry, st):
             if not new and (j_ := A.journal_last(key, 'genres') or {}).get('source') == 'ebook_fields733' and not j_.get('new'):  # F1373: what the clean-up took off the file was a subject code
                 new, why = ok([g for g in codes_here1373(j_.get('old'), lid) if bisac1373(g)]), "the file's subject code"
             if not new: new, why = ok(votes_genres985((A.HC_CACHE.get(key) or {}).get('gva'))), "Hardcover's readers"
+            if not tw and why != "Hardcover's readers" and gk_(new) & aud_:  # F1454: lent now, taken off in the next run
+                votes_ = A.votes1167() if votes_ is None else votes_; off = audience_now1450(key, [], A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid)), author_list732(m.get('authorName')), votes_.get(key))
+                new = [g for g in new if S.genre_key(g) not in (off | S.KIDS845 if 'childrensaudiobooks' in off else off)] or new
         new = S.places_last1245(new)
         if not new or new == cur or 'genres' in (A.MANUAL_FIELDS.get(key) or {}) or cur and A.yours981(key, 'genres', cur): continue
         f_ = full(it['id']); em = f_['media']['metadata']; tags = S.expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
@@ -10088,7 +10143,8 @@ def audible_genres825(title, author, lang, host, domain, subtitle='', series=(),
     for p in prods:
         lads = ((A.audible_result(p, p.get('asin'), domain) or {}).get('meta_raw') or {}).get('ladders') or []
         lads = no_faith1335(lads, [[A.map_genre(x.get('name'), domain) or '' for x in l_.get('ladder') or [] if isinstance(x, dict)] for l_ in p.get('category_ladders') or [] if isinstance(l_, dict)], votes, title, subtitle, *(n for n, _ in series or ()), text)
-        if g := [x for x in rebuild_genres([], lads, A.GENRE_MAX or 6) or [] if isinstance(x, str)]: return g, ok
+        off = audience_now1450('', lads, series, [author], votes)  # F1450: the children's shelf of one volume
+        if g := [x for x in rebuild_genres([], lads, A.GENRE_MAX or 6, off or None) or [] if isinstance(x, str)]: return g, ok
     return [], ok
 
 

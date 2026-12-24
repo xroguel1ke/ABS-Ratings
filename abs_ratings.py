@@ -17369,7 +17369,10 @@ def process_queue(work_queue, history, failed, recheck):
                             # F646: judged by the FIRST-PUBLICATION year - a year that only repeats this recording's release keeps Audible's Classics
                             from abs_series import classics_modern646 as _cm646
                             mod_ = _cm646(abs_updates.get('publishedYear') or meta.get('publishedYear'), md_raw.get('releaseDate'), (HC_CACHE.get(key) or {}).get('year'))
-                            rebuilt_ = _rg(cur_h_, lads_, GENRE_MAX or 6, set(GENRE_SERIES_DROPS.get(key) or ()) | ({'classics'} if mod_ else set()) | user_dropped(key, 'genres'), hcv_)
+                            import ebook_meta as _em1450; _em1450.A = sys.modules[__name__]  # F1450 (Solo Command: "Children's Audiobooks" at its first run from one shelf of three): judged before it is written
+                            aud1450_ = _em1450.audience_now1450(key, lads_, [(s_.get('name'), s_.get('sequence') or s_.get('part')) for s_ in (abs_updates.get('series') or meta.get('series') or []) + (md_raw.get('series') or []) if isinstance(s_, dict)],
+                                                                [a_.get('name') if isinstance(a_, dict) else a_ for a_ in abs_updates.get('authors') or meta.get('authors') or []] + list(aud_data.get('authors_raw') or []), lambda: votes1167().get(key))
+                            rebuilt_ = _rg(cur_h_, lads_, GENRE_MAX or 6, __import__('abs_series').series_drops1450(GENRE_SERIES_DROPS, key, lads_, True) | ({'classics'} if mod_ else set()) | user_dropped(key, 'genres') | aud1450_, hcv_)
                             m_, sp_, drop_ = _gfa(lads_, cur_h_, hcv_)
                             with IO_LOCK:
                                 GENRE_LADDERS[key] = lads_
@@ -18509,7 +18512,7 @@ def process_queue(work_queue, history, failed, recheck):
                         hcv451_ = GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv')
                         hint451_ = _gh451([aud_data.get('title_raw'), aud_data.get('subtitle_raw')] + [x['name'] for x in id_ser], aud_data.get('summary'),
                                           id_pub or meta.get('publisher'), hcv451_, lads451_, [], numbered=bool(md_raw.get('series')))
-                        drop451_ = set(GENRE_SERIES_DROPS.get(key) or ()) | user_dropped(key, 'genres') \
+                        drop451_ = __import__('abs_series').series_drops1450(GENRE_SERIES_DROPS, key, lads451_, True) | user_dropped(key, 'genres') \
                             | ({'classics'} if __import__('abs_series').classics_modern646(abs_updates.get('publishedYear') or id_year or meta.get('publishedYear'), id_year,
                                                                                            (HC_CACHE.get(key) or {}).get('year')) else set())  # F646
                         hint451_ = [g_ for g_ in hint451_ if _gk451(g_) not in drop451_]
@@ -19164,7 +19167,7 @@ def process_queue(work_queue, history, failed, recheck):
                     add_ = hc_fill_genres(g_now, hc_data.get('genre_votes'), GENRE_MAX or 6, map_language(meta.get('language') or lang), known_genre_keys(),
                                           GENRE_LADDERS.get(key)) if 'lock_genres' not in tags else []  # F626: the ladders judge audience genres
                     from abs_series import genre_key as _gk2
-                    add_ = [g for g in add_ if _gk2(g) not in user_dropped(key, 'genres')]  # F128
+                    add_ = [g for g in add_ if _gk2(g) not in user_dropped(key, 'genres') and _gk2(g) not in __import__('abs_series').audience_marks1450(GENRE_SERIES_DROPS, key, GENRE_LADDERS.get(key))]  # F128, F1450
                     if add_:
                         upd_['genres'] = g_now + add_
                         with IO_LOCK: AUD_GENRES.update(add_)  # like Audible's: never removed as 'only this book has it' (no ping-pong)
@@ -19177,7 +19180,7 @@ def process_queue(work_queue, history, failed, recheck):
                     hint2_ = [g_ for g_ in _gh2(hc=hv2_, ladders=lads2_, cur=base2_) if _gk2(g_) not in {_gk2(x) for x in base2_} | user_dropped(key, 'genres')] \
                         if hv2_ and 'lock_genres' not in tags else []
                     if hint2_:
-                        drop2_ = set(GENRE_SERIES_DROPS.get(key) or ()) | user_dropped(key, 'genres') \
+                        drop2_ = __import__('abs_series').series_drops1450(GENRE_SERIES_DROPS, key, lads2_) | user_dropped(key, 'genres') \
                             | ({'classics'} if __import__('abs_series').classics_modern646(meta.get('publishedYear'), ((aud_data or {}).get('meta_raw') or {}).get('releaseDate'),
                                                                                            hc_data.get('year')) else set())  # F646
                         new2_ = _rg2(hint2_ + base2_, lads2_, GENRE_MAX or 6, drop2_, dict(GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv') or {}, **hv2_)) \

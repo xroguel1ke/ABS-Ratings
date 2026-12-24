@@ -4291,6 +4291,113 @@ def lone_genres984(r, others, lads, votes):
     return out
 
 
+AUDIBLE_NAMED1451 = True
+# May the CHILDREN'S genre go although Audible's own shelves of this product name it? User 2026-12-24: yes, but only where the script can prove it alone; in doubt it stays (F1451, F1452). Until then everything Audible
+# names stayed (F626, 2026-12-08); that still holds for Young Adult. False = the old answer; F1450 and F1454 do not depend on it.
+AUD1450_PREFIX = 'aud1450|'  # F1450: genre_series_drops entry (audience genre keys) the e-book of the same folder follows (ebook_meta.genre_pass985)
+TEENS1451 = 4  # F1451: readers with one and the same word for Young Adult on Hardcover that make them a witness
+RE_KIDVOTE1450 = re.compile(r"(?i)child|kinder|juven|middle.?grade|jeunesse|infantil|picture.?book")
+RE_TEENVOTE1450 = re.compile(r'(?i)young.?adult|\bteen|\bya\b|jugend')
+
+
+def shelves1450(ladders):
+    """F1450: Audible's ladders of one product by audience -> (children's, teen, adult, children's by topic). A bare "Children's Audiobooks > Literature & Fiction" beside another shelf says nothing (F316, Mushoku
+    Tensei 18 / 22 / 24): it is not among the last number, which speaks for the other volumes."""
+    k = t = a = named = 0
+    for l_ in ladders or []:
+        n = [str(x or '').strip() for x in l_ or [] if str(x or '').strip()] if isinstance(l_, (list, tuple)) else []
+        if not n: continue
+        top = GENRE_TOP.get(n[0])
+        if top == 'Young Adult': t += 1
+        elif top: k += 1; named += any(x not in UMBRELLA_NODES for x in n[1:])
+        else: a += 1
+    return k, t, a, named if t or a else k
+
+
+def strict1450(name): return re.sub(r'[^a-z0-9]', '', fold_accents(str(name or '')).lower())  # F669: exactly this series name
+
+
+def audience_off1450(own, others, votes=None, wide=()):
+    """F1450 - F1454 (2026-12-24: 'Iron Fist' and 'Solo Command', X-Wing 6 and 7, were "Children's Audiobooks", the eight other volumes not): the audience genres this book does not have, by positive proof only. own =
+    Audible's ladders of its own product, others = those of the other numbered volumes of ONE series by the same author (without a volume's shelf this rule refuted), wide = those of the volumes other
+    writers gave to a series of exactly this name (X-Wing: Allston and Stackpole; not for F1451), votes = Hardcover's readers. -> set of genre keys.
+    F1451 Audible files the book under teens AND children: Young Adult is the narrower one (F474 only kept the children's genre from being added). One of three proofs, and never when the readers say children more often than
+          teens: (a) three teen shelves or more for each children's one ('Brisingr', 4 : 1); (b) three or more other volumes, three quarters of those with shelves, have more teen shelves than children's ones ('The Hunger
+          Games', 'Unsouled'); (c) at least as many teen shelves, and four readers or more say Young Adult with one word, at most a quarter as many children ('The Book Thief', 'Winter'). 2 : 1 or 4 : 2 alone is
+          no proof: 'The Rithmatist' and 'Akata Witch' are read from ten years on.
+    F1452 one children's shelf beside at least one for adults, and four or more other volumes with shelves: none for children, three quarters of them for adults ('Solo Command': 'Action & Adventure'; Mushoku Tensei 18 / 22
+          / 24). A volume with children's shelves ONLY stays: a book for children inside a series for adults looks like that ('A Test of Courage', Star Wars).
+    (F1453, the silence of Hardcover's readers alone, was taken out: 'The Old Man and the Sea' - 'Classics' is no genre for adults, a children's classic looks the same.)
+    F1454 no ladders of its own: the genre was lent or stood in the file. It goes when three or more other volumes (and at least half of them) have ladders and none names that audience ('Iron Fist'; Young Adult on
+          'The Dolphins of Pern', 0 of 19). One children's shelf beside two or more for adults says nothing about ANOTHER volume when three others for each such one are silent ('Solo Command' beside
+          'Iron Fist', whether it keeps its own genre or not). Other writers' volumes of the same series are a doubt when they name the audience, and in a series for the young
+          (more than a third for children or teens) neither genre goes: 'High Rhulain', Young Adult, among the children's books of 'Redwall'.
+    F1451 and F1452 only with AUDIBLE_NAMED1451.
+    A single vote for the audience is a doubt and keeps it (F1452, F1454). Young Adult that Audible names for this very product always stays (F626: 'The Vexed Generation', the one Magic 2.0 about the children)."""
+    kid, teen = genre_key("Children's Audiobooks"), genre_key('Young Adult')
+    vs = [(str(v[0]), int(v[1])) for v in votes or [] if isinstance(v, (list, tuple)) and len(v) > 1 and str(v[1]).isdigit()]
+    vk, vt = (sum(c for t_, c in vs if rx.search(t_)) for rx in (RE_KIDVOTE1450, RE_TEENVOTE1450))
+    k, t, a, _ = shelves1450(own); oth = [s for s in map(shelves1450, others or []) if s[0] or s[1] or s[2]]; n = len(oth)
+    nk, nt = sum(1 for s in oth if s[3]), sum(1 for s in oth if s[1])
+    if not (k or t or a):
+        far = [s for s in map(shelves1450, wide or []) if s[0] or s[1] or s[2]]; faint = lambda s: s[3] and s[0] == 1 and not s[1] and s[2] >= 2; f_ = sum(1 for s in oth if faint(s))
+        K_, T_ = nk - f_ + sum(1 for s in far if s[3] and not faint(s)), nt + sum(1 for s in far if s[1])
+        if 2 * n < len(others or []): return set()
+        return {g for g, v_, m, q in ((kid, vk, K_, n - f_), (teen, vt, T_, n)) if q >= 3 and q >= 3 * (n - q) and 3 * (K_ + T_) <= n and not v_ and not m}
+    if not k or not AUDIBLE_NAMED1451: return set()
+    if t:
+        more_, say_ = sum(1 for s in oth if s[1] > s[0]), max((c for t_, c in vs if RE_TEENVOTE1450.search(t_)), default=0)
+        return {kid} if vk <= vt and (t >= 3 * k and nk <= max(nt, more_) or more_ >= 3 and 4 * more_ >= 3 * n or t >= k and say_ >= TEENS1451 and 4 * vk <= say_) else set()
+    oth += [s for s in map(shelves1450, wide or []) if s[0] or s[1] or s[2]]; n = len(oth)
+    if k > 1 or not a or vk or any('Growing Up & Facts of Life' in l_ for l_ in own or [] if l_): return set()
+    return {kid} if n >= 4 and not any(s[3] for s in oth) and 4 * sum(1 for s in oth if s[2]) >= 3 * n else set()
+
+
+def audience_judge1450(own, groups, votes=None, same=()):
+    """audience_off1450 of one book. groups = one per numbered series of the book, {volume: (its ladders, by the same author?)}. EVERY series with other volumes has to say it (review: 'The Wee Free Men' is
+    Discworld 30 and Tiffany Aching 1 - the novels for adults of the big series say nothing about the small one). same = the ladders of other editions of this very volume."""
+    has = any(shelves1450(own)[:3]); two = lambda g: ([L for L, me in g.values() if me], [L for L, me in g.values() if not me])
+    offs = [audience_off1450(own, two(g)[0], votes, two(g)[1]) for g in groups if any(me for _, me in g.values())] or ([audience_off1450(own, [], votes)] if has else [])
+    if has: return set() if any(s[0] and not s[1] and not s[2] for s in map(shelves1450, same)) else set.intersection(*offs)  # another edition of it is for children only: a doubt
+    named = {g for s in map(shelves1450, same) for g, n in ((genre_key("Children's Audiobooks"), s[0]), (genre_key('Young Adult'), s[1])) if n}
+    return set.intersection(*offs) - named if offs else set()
+
+
+def audience_marks1450(drops, key, ladders, rejudged=False):
+    """What the mark 'aud1450|<key>' (made by the last series task) still takes off this book: never what Audible's shelves of the product name (F626) - the shelves may be younger than the mark (the book got its
+    ASIN, was replaced, or the mark is from a run with AUDIBLE_NAMED1451). Only with that switch a children's shelf stays refuted, unless the caller judges it anew itself (rejudged)."""
+    m = {str(x) for x in (drops or {}).get(AUD1450_PREFIX + key) or ()}; L = (ladders.get('ladders') if isinstance(ladders, dict) else ladders) or []
+    named = set(AUDIENCE_GENRES) - audience_unnamed(L) if m and any(L) else set()
+    return m - (named - {'childrensaudiobooks'} if AUDIBLE_NAMED1451 and not rejudged else named)
+
+
+def series_drops1450(drops, key, ladders, rejudged=False):
+    """genre_series_drops of the book without the audience marks that do not count any more (audience_marks1450); what another rule put there (F476) stays."""
+    old = {str(x) for x in (drops or {}).get(AUD1450_PREFIX + key) or ()} - audience_marks1450(drops, key, ladders, rejudged)
+    return set((drops or {}).get(key) or ()) - (old - set((drops or {}).get(HCFIX_PREFIX + key) or ()))
+
+
+def audience_wrong1450(records, lads, votes, key_):
+    """audience_judge1450 for the whole library, judged from Audible's fixed ladders, never from the genres the books carry: nothing flips. First the volumes with ladders of their own (AUDIBLE_NAMED1451 only), then
+    the ones without. -> {book key: genre keys}"""
+    by = defaultdict(list); au = {id(r): {author_key(a) for a in r.get('authors') or [] if isinstance(a, str) and a.strip()} for r in records}
+    num_ = lambda r: [(series_key(s['name']), str(s['sequence']).strip(), strict1450(s['name'])) for s in r.get('series') or [] if s.get('name') and str(s.get('sequence') or '').strip()]  # an umbrella ('Star Wars') has no numbers: adult and teen novels of one author
+    for r in records:
+        for sk, q, n_ in num_(r): by[(r['lib'], sk)].append((r, q, n_))
+    of = lambda r: lads.get(key_(r)) or []; out = {}
+    for own_ in (True, False) if AUDIBLE_NAMED1451 else (False,):
+        for r in records:
+            L = of(r)
+            if bool(L) != own_ or own_ and not shelves1450(L)[0]: continue
+            told = lambda o: [l_ for l_ in of(o) if own_ or key_(o) not in out or GENRE_TOP.get(str((l_ or [''])[0] or '').strip()) != "Children's Audiobooks"]
+            groups, same = [], []
+            for sk, q, n_ in num_(r):
+                groups.append({id(o): (told(o), me) for o, q2, n2 in by[(r['lib'], sk)] if o is not r and q2 != q and ((me := bool(au[id(r)] & au[id(o)])) or n2 == n_)})
+                same += [of(o) for o, q2, _ in by[(r['lib'], sk)] if o is not r and q2 == q and au[id(r)] & au[id(o)]]
+            if off := audience_judge1450(L, groups, (votes or {}).get(key_(r)), same): out[key_(r)] = off
+    return out
+
+
 RE_SHORT1167 = re.compile(r'(?i)short.?stor|antholog|collection|kurzgesch|erz(?:ä|ae)hlung|novella|stories|vignette')
 
 
@@ -4498,6 +4605,18 @@ def series_genre_fill(ctx, records):
         if key_(r) not in ctx['genre_votes984'] and max((int(v[1] or 0) for v in v_), default=0) < 2: v_ = None  # F1245 ('Thud!' was 'Romance'): its own entry has only the sums, the e-book's the names; single votes say nothing
         gone_ = lone_genres984(r, oth_, lad984_, v_)
         if gone_ and (not r['genres'] or any(isinstance(g, str) and genre_key(g) not in gone_ and canonical_genre(g) for g in r['genres'])): lone984_[key_(r)] = gone_  # never its only genre
+    # F1450: an audience genre that is proven wrong goes, and the mark keeps every step from bringing it back. Your own values, locks and decisions win
+    aud1450_ = audience_wrong1450(records, {k_: (v_.get('ladders') if isinstance(v_, dict) else v_) for k_, v_ in lads_all.items()} if isinstance(lads_all, dict) else {}, ctx.get('genre_votes1167') or ctx.get('genre_votes984'), key_)
+    for r in records if aud1450_ else ():
+        if not (off_ := aud1450_.get(key_(r))): continue
+        mod_ = ctx.get('mod'); kid_ = 'childrensaudiobooks' in off_
+        if not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} or 'genres' in ((getattr(mod_, 'MANUAL_FIELDS', None) or {}).get(key_(r)) or {}) \
+                or mod_ and callable(getattr(mod_, 'yours981', None)) and mod_.yours981(key_(r), 'genres', r['genres']) \
+                or any((ctx.get('decisions') or {}).get(f"outlier|{r['lib']}|{r['id']}|{g_}", {}).get('action') == 'keep' for g_ in off_): del aud1450_[key_(r)]; continue
+        gone_ = off_ | (KIDS845 if kid_ else set())
+        left_ = [g for g in r['genres'] if not (isinstance(g, str) and genre_key(g) in gone_)]
+        if r['genres'] and not left_: del aud1450_[key_(r)]; continue  # never its only genre
+        r['genres'] = left_; sdrops.setdefault(key_(r), set()).update(off_)
     hist1016_ = hist_fantasy1016(records, lad984_, ctx['genre_votes984'], key_) if lad984_ else {}
     for r in records:
         if (g_ := hist1016_.get(key_(r))) and isinstance(r.get('genres'), list) and not r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} and any(isinstance(g, str) and genre_key(g) not in g_ and canonical_genre(g) for g in r['genres']): lone984_[key_(r)] = lone984_.get(key_(r), set()) | g_
@@ -4574,6 +4693,7 @@ def series_genre_fill(ctx, records):
             ctx['genre_series_drops'].update({HCFIX_PREFIX + k: sorted(v) for k, v in hcfix_.items()})  # F476: the marks stay
             ctx['genre_series_drops'].update({XL688_PREFIX + k: sorted(v) for k, v in xl688_.items()})  # F688: the marks stay
             ctx['genre_series_drops'].update({LONE984_PREFIX + k: sorted(v) for k, v in lone984_.items()})  # F984
+            ctx['genre_series_drops'].update({AUD1450_PREFIX + k: sorted(v) for k, v in aud1450_.items()})  # F1450
         return moved_
 
     series_check()
@@ -4606,6 +4726,8 @@ def series_genre_fill(ctx, records):
             if (n < need and not hint1_) or k in have or k in blocked or k in GENERIC_GENRES or k in PLACEHOLDER_GENRES643 or theme_tag(names[k]): continue
             if canonical_genre(names[k]) is None or genre_key(canonical_genre(names[k])) != k: continue  # only clean genres
             if k in ('fantasy', 'sciencefiction') and have & {'fantasy', 'sciencefiction'}: continue  # never Fantasy <-> Science Fiction
+            # F1450 ('Iron Fist', only 'Star Wars Audiobook' of its own, took "Children's Audiobooks" from ONE of seven volumes): an audience needs most of them, also for a book without any genre
+            if k in AUDIENCE_GENRES and n < max(2, (len(sib) + 1) // 2): continue
             # F366 (parallel review round 18): an AUDIENCE is no series majority - 'Young Adult' from old file tags of Wayfarers 2/3 went to
             # 1 and 4 (188 adult books): only when this book's own Audible ladders name that audience (or it has none)
             if k in AUDIENCE_GENRES and (lads_ := lads_all.get(key_(r)) if isinstance(lads_all, dict) else None):
