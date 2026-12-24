@@ -1,4 +1,4 @@
-"""F1320 - F1326: a new book is right after its FIRST run (raw-import bench 2026-12-24: 740 books of the library as ABS showed them right after the
+"""F1320 - F1326, F1380 - F1404: a new book is right after its FIRST run (raw-import bench 2026-12-24: 740 books of the library as ABS showed them right after the
 import, or with nothing but their folder name). Pure functions; the callers are abs_ratings, abs_series and ebook_meta. Without a proof every
 function answers "nothing to change"."""
 import functools, re
@@ -11,6 +11,11 @@ _HIST = {}  # F1323: the same, but as it stands now (the run writes into it)
 def start(mod, history):
     global A, _DONE, _HIST
     A = mod; _HIST = history if history is not None else {}; _DONE = frozenset(k for k in history or () if k not in mod.NEW_PENDING)
+
+
+def mod():
+    """abs_ratings for the functions its book step calls directly: neither start() here nor the e-book task (ebook_meta.A) need have run before."""
+    import sys; return A or next(m for n in ('abs_ratings', '__main__') if (m := sys.modules.get(n)) is not None and hasattr(m, 'HC_CACHE'))
 
 
 class Names(set):
@@ -67,12 +72,49 @@ def other_volume(title, series, cand_title, cand_series, pairs):
 
 def same_book_1pct(dur, title, authors, aud, mod=None):
     """F1325 ('Assassination Vacation' {Full Cast}: 442 min, Audible 439; 'The World': 4092 / 4089): the file names nobody but the cast, title and author are
-    Audible's and the runtime is within 1 % (2 minutes are 0.05 % of 68 hours) - Audible's names of two or more readers, or its own cast credit, may be taken."""
+    Audible's and the runtime is within 1 % (2 minutes are 0.05 % of 68 hours) - Audible's names of two or more readers, or its own cast credit, may be taken.
+    F1399 ('The First Time I Saw Him' {Full Cast}: 436 min, Audible 445): 2 % when Audible names three or more (3 of 3 in the stock)."""
     m = mod or A; rt = (aud or {}).get('runtime_sec'); k = lambda x: m.normalize_title_text(re.split(r':\s', str(x or ''))[0]); nr = [n for n in (aud or {}).get('narrators_raw') or [] if n]
     s = lambda x: m.normalize_title_text(re.split(r':\s', str(x or ''), maxsplit=1)[1]) if re.search(r':\s', str(x or '')) else ''; s1, s2 = s(title), s(aud.get('title_raw')) if aud else ''
     if s1 and s2 and s1 != s2 and not (s1.startswith(s2) or s2.startswith(s1)): return False  # 'Mistborn: The Final Empire' / 'Mistborn: The Hero of Ages': only the head is the same
-    return bool(dur and rt and abs(dur - rt) <= 0.01 * rt and k(title) and k(title) == k(aud.get('title_raw')) and not edition_words(title) ^ edition_words(aud.get('title_raw'))
+    return bool(dur and rt and abs(dur - rt) <= (0.02 if len(nr) >= 3 else 0.01) * rt and k(title) and k(title) == k(aud.get('title_raw')) and not edition_words(title) ^ edition_words(aud.get('title_raw'))
                 and authors and m.match_author(authors, ', '.join(aud.get('authors_raw') or [])) and (len(nr) >= 2 or any(m.name_key(n) in m.NARR_CAST_PH for n in nr)))
+
+
+def whole1398(old, new, names, hc='', slug='', carriers=0, vols=(), later=True):
+    """F1398 ('The Romanovs: The Final Chapter', #4 of 'The Romanovs' by Massie: own_title852, ebook_moved803 and the audiobook's book step cut it to 'The Final Chapter', main_fields924 to 'The Romanovs', same_title867 put it together
+    again - a swing whenever the book was due). NON-FICTION only (in a novel the series' name in front goes, F574, your decision): the words before the colon are the title itself (F1161's rule of own_titles852), unless another volume
+    carries them, too, a volume is called by them alone ('Cosmos', then 'Cosmos: Possible Worlds' = 'Possible Worlds')
+    or Hardcover's book is called by the short form ('Sapiens'). names: the book's series, vols: the titles of its other volumes, later: its number is above 1 (volume 1 may be called like the series: 'Sapiens'). -> True: this cut is not written"""
+    a, sep, b = str(old or '').partition(': '); n = _k(new)
+    if not sep or not n or n not in (_k(a), _k(b)) or not any([w for w in _k(x) if w not in _ART] == [w for w in _k(a) if w not in _ART] for x in names): return False
+    if _k(hc) == n or carriers or any(_k(v) == _k(a) for v in vols): return False
+    if n == _k(a) and not later: return False
+    if _k(old) in (_k(hc), _k(str(slug or '').replace('-', ' '))): return True
+    return n == _k(b)
+
+
+def author_reads1400(names, aud, authors, dur, rt, nk):
+    """F1400 ('A City on Mars' {Brittany Pressley}, Audible: Pressley, Kelly and Zach Weinersmith; 'The Selfish Gene' {Lalla Ward}): the folder leaves out the author who reads along. Audible's list of the same recording holds every reader we have
+    and more, all of them authors of the book, runtime within 1 %: its list. Such books in the stock: 39 of 39 have it. nk: the person key. -> bool"""
+    a, b, c = ({nk(x) for x in y or [] if x} for y in (names, aud, authors)); return bool(a and a < b and b - a <= c and dur and rt and abs(dur - rt) <= 0.01 * rt)
+
+
+def same_words1391(a, b, norm):
+    """F1391 ('Spice & Wolf Vol.06' beside Audible's 'Spice and Wolf, Vol. 6': the score was 0.83, the same author, reader, runtime and number were 'weak evidence' and the book stayed without its ASIN):
+    '&' is 'and', '06' is 6, everything else the same words in the same order."""
+    w = lambda x: [re.sub(r'^0+(?=\d)', '', y) for y in norm(re.sub(r'\s*&\s*', ' and ', str(x or ''))).split()]; x = w(a); return len(x) >= 2 and x == w(b)
+
+
+def english1401(t):
+    """F1401 ('Homo Deus' without a language, Hardcover: 'Homo Deus: A Brief History of Tomorrow', title score 0.39): F659's rule for English books also when nobody has said the language and Hardcover's title is English beyond doubt."""
+    ws = set(re.findall(r"[a-zäöüß]+", str(t or '').lower())); return bool(ws & (mod()._EN_TITLE_WORDS680 | {'a'})) and not ws & {'der', 'die', 'das', 'und', 'ein', 'eine', 'roman', 'thriller', 'krimi', 'de', 'la', 'el', 'le', 'les', 'du', 'des', 'il', 'di', 'da', 'do', 'los', 'las', 'une', 'een', 'het', 'van'} and not re.search('[äöüß]', str(t).lower())
+
+
+def german1392(t):
+    """F1392: one German article or an umlaut and no English word. 'Die Trying' would only cost a question: author, runtime and language are checked."""
+    ws = re.findall(r"[a-zäöüß]+", str(t or '').lower())
+    return len(ws) >= 2 and not set(ws) & mod()._EN_TITLE_WORDS680 and bool(ws[0] in ('der', 'die', 'das', 'ein', 'eine') or re.search('[äöüß]', ' '.join(ws)))
 
 
 def author_reads_too(have, aud, authors, mod=None):
@@ -134,7 +176,7 @@ def _real(x):
 def _same(a, b): return _w(a) == _w(b)
 
 
-def label_tail(t, ser):
+def label_tail(t, ser, folder=''):
     """F1320: a tail that only says which volume of its own series the book is goes - 'Lunapark. Gereon Raths sechster Fall', "A Scion's Duty, The Grand Game,
     Book 6", 'Harry Potter und die Kammer des Schreckens (Die Harry-Potter-Buchreihe)', 'Die Ewigkeit des Eises: Der 13. Paladin Band XII' ('Der dreizehnte
     Paladin' #12). Every word must be the series' own, the own number or a label; one word more ('Khan: Empire of Silver') and it stays. -> title or None"""
@@ -161,6 +203,7 @@ def label_tail(t, ser):
         for p in ps:
             head, tail = t[:p].rstrip(' ,'), t[p:]
             if _w(tail)[:len(nw)] != nw or not _real(head): continue
+            if any(_w(n2)[:len(_w(head))] == _w(head) for n2, _ in ser) or folder and _k(folder) == _k(t): continue  # F1394: 'That Time I Got Reincarnated as a Slime, Vol. 9' (series 'Reincarnated as a Slime' in the file) became 'That Time I Got'
             r = _left(tail, [(n, q)])
             if r and r[1] and set(r[0]) <= _GENRE and (r[2] and r[3] & {'book', 'band', 'volume', 'vol', 'buch', 'teil'} or r[3] & {'series', 'buchreihe'}): return head
     return None
@@ -178,10 +221,136 @@ def genre_tail(t, ser):
     return None
 
 
-def title1320(t, ser, folder='', hc='', hc_series=(), others=0, parent='', mates=()):
+# ------------------------------------------------------------------------------------------------ F1380 - F1382: the folder's own title, labels in front, one form per series
+def _k(x):
+    import abs_series as Q
+    return _w(Q.fold_accents(re.sub(r'\s*&\s*', ' and ', str(x or ''))))
+
+
+RE_FILE1381 = re.compile(r'(?i)^(.+?)[\s,:(\[-]+(?:part |teil |disc |cd )?\d{1,2} ?(?:of|von|/) ?\d{1,2}[)\]]?$')  # 'Stranger in a Strange Land, 1 of 2'
+RE_SEP1380 = re.compile(r'\s*:\s*|\s*-{2,}\s*|\s+[-–—]\s+|(?<=\w)[-–—]\s+|\.\s+|\s+(?=[(\[])')
+RE_VOL1380 = re.compile(r'(?i)\b(?:vol(?:ume|\.)?|book|band|bd\.?|buch|teil|part)\s*[#.]?\s*(\w+)\b')
+
+
+def _numbered(x): return any(_num(m[1].lower()) for m in RE_VOL1380.finditer(str(x or '')))
+
+
+def plain_label(t, ser):
+    """F1380 ('Madness of the Fallen, Book 5', file and folder): a label behind a title of its own that says the book's own number and nothing else. 'The Grand Game, Book 1' is the series' name,
+    'That Time I Got Reincarnated as a Slime, Vol. 6' holds it: both stay, and so does 'The Book of Lost Tales, Part I'. -> title or None"""
+    m = re.match(r'(?i)^(.+?)\s*(?:,|:|\s[-–—]|(?=\())\s*\(?(?:book|band|bd\.?|buch|vol(?:ume|\.)?)\s*#?(\w+)\)?$', str(t or '')); no = {_q(q) for _, q in ser} - {''}
+    if not m or _num(m[2].lower()) not in no or not _real(m[1]): return None
+    h = {w for w in _k(m[1]) if w not in _ART}
+    for n, _ in ser:
+        c = {w for w in _k(n) if w not in _ART and w not in _LABEL}
+        if c and (c <= h or h <= c or any(len(w) > 3 for w in c & h)): return None
+    return m[1].rstrip(' ,:-–—')
+
+
+def ad_label(t, ser):
+    """F1381 ('Rebuild the World: Michigan: Post-Apocalyptic City-Building GameLit Book 3' in the file AND the folder, the sister 'Rebuild the World: Alaska'): a last part of its own that ends with the own number and
+    names a shop's genre (LitRPG, GameLit, isekai, cultivation, progression) is an advert. A title that is the series alone in front of it keeps its number. -> title or None"""
+    m = re.match(r'(?i)^(.+\S)\s*(?::|\s[-–—]|\.)\s+([^:]+?),?\s+(?:book|band|vol(?:ume|\.)?)\s*#?(\w+)$', str(t or ''))
+    if not m or _num(m[3].lower()) not in {_q(q) for _, q in ser} - {''} or not set(_k(m[2])) & (_STRONG - {'portal'}) or not _real(m[1]) or _numbered(m[1]): return None
+    b = lambda x: [w for w in _k(x) if w not in _ART and w not in _LABEL]; return None if any(b(m[1]) == b(n) or len(b(n)) > len(b(m[1])) and b(n)[:len(b(m[1]))] == b(m[1]) for n, _ in ser) else m[1].rstrip(' ,:-–—')
+
+
+def lead1381(t, ser, folder='', hc='', others=0, mates=()):
+    """F1381 ('The Prydain Chronicles Book Two - The Black Cauldron', '12 Miles Below IV: The Mite Forge: (A Progression Fantasy Epic)'): the whole own series AND the own number in front of a title of
+    its own go when two other volumes are called without the series, or the folder / Hardcover call the book what remains. 'Sword Art Online 15: Alicization Invading' (all volumes carry the
+    name) and 'Death: Genesis 4' (the colon is in the name) stay. -> title or None"""
+    for m in re.finditer(r'\s*:\s+|\s+[-–—]\s+', t):
+        head, tail = t[:m.start()], re.sub(r'\s*[:–—-]?\s*\([^()]*\)$', '', t[m.end():]).strip()
+        r = next((r for x in ser if x[1] and (r := _left(head, [x])) and not r[0] and r[1] and r[2]), None)
+        if not r or _numbered(head) and not r[3]: continue
+        if g := genre_tail(tail, ser): tail = g[0]
+        if re.search(r'\d', tail) or not _real(tail) or _numbered(tail) or ': ' in tail and not (_k(tail) in (_k(folder), _k(hc))) or any(_same(tail, n) for n, _ in ser): continue
+        # a folder called like the series and the number says that the number is the name ("A Soldier's Life, Book 2") - until Hardcover calls the book otherwise ('12 Miles Below IV' = 'The Mite Forge')
+        # or another volume here is called by series and number, too; without one ('A House Reborn', 'The Icon of Stars', 'Grand Design') the number is only the folder's
+        fs = any((r2 := _left(folder, [x])) and not r2[0] and r2[1] and r2[2] for x in ser if x[1]) and (len(mates) < 3 or any(set(_k(x[0])) <= set(_k(y)) and (_numbered(y) or re.search(r'\d', re.sub(re.escape(x[0]), '', y))) for y in mates for x in ser))
+        if others >= 2 and not fs or _k(tail) in (_k(folder), _k(hc)): return tail
+    return None
+
+
+def folder1380(t, folder, ser, mates=(), hc='', authors=(), parent=''):
+    """F1380 (300 books no rule had seen: 'Stiff: The Curious Lives of Human Cadavers' in 'Mary Roach/Stiff', 'Accessory to War- The Unspoken Alliance ...', 'Calde of the Long Sun--The Third Volume
+    of the Book of the Long Song' in '03 - Caldé of the Long Sun', 'Star Wars: Shadow of the Sith', 'Sea of Sorrow. LitRPG Wuxia Series: Book 5'): the import chain names the folder by the title alone.
+    When the file's title is that one with something behind or in front of it, divided by a mark, the rest is subtitle, label or series. Measured on the 5,217 e-books with a known import state:
+    the folder was right in 1,330 of 1,400 cases; the others are a folder called like the series ('Konosuba', 'The Great Cleric', 'Genghis': several volumes) or like the series and the number
+    ('Chrysalis 6', F1381) - nothing is cut there. mates: the folder titles of the other volumes. -> (title, subtitle or '') or None"""
+    f = str(folder or '').strip(); f = plain_label(f, ser) or label_tail(f, ser) or f
+    if (m := re.match(r'^(.+?)\s*(?:\s[-–—]\s|:\s|(?=\())\(?([^()]+)\)?$', f)) and _real(m[1]) and (genre_like(m[2]) and not _numbered(m[2]) or any(_same(m[2], n) and not _same(m[1], n) for n, _ in ser)): f = m[1]  # 'Secrets and Strife - An Isekai LitRPG', 'Teresa - Everybody Loves Large Chests'
+    lab = ()  # "Dragon's Time - Dragonriders of Pern, Book 22" in 'Pern/': the folder itself says what is title and what the label of the series; 'Mushoku Tensei - Jobless Reincarnation, Vol. 25' is all series
+    if (m := re.match(r'(?i)^(.+?)\s+[-–—]\s+(.+?),?\s+(?:book|band|vol(?:ume|\.)?)\s*#?(\w+)$', f)) and _real(m[1]) and any(_num(m[3].lower()) == _q(q) != '' and (c := {w for w in _k(n) if w not in _ART and w not in _LABEL}) and c <= set(_k(m[2]))
+            and _k(n)[:len(_k(m[1]))] != _k(m[1]) for n, q in ser): f, lab = m[1], set(_k(m[2]))
+    fk = _k(f); import abs_series as Q
+    if not fk or not _real(f) or _k(t) == fk or fk in [_k(x) for x in mates]: return None
+    own = [_k(n) for n, _ in ser]; bare = lambda x: [w for w in x if w not in ('the', 'a', 'an', 'series', 'saga')]
+    # F1397 ('Artemis Fowl' #2 in '02 - The Arctic Incident', 'Percy Jackson and the Olympians' #7): the file is called like its series alone; volume 1 may be ('Mistborn')
+    if any(bare(_k(n)) == bare(_k(t)) and _q(q) not in ('', '0', '1') for n, q in ser) and not any(set(bare(s)) <= set(fk) for s in own) and not _numbered(f): return f, ''
+    is_ser = any(bare(s) == bare(fk) for s in own)
+    for m in RE_SEP1380.finditer(t):
+        head, tail = t[:m.start()].strip(), t[m.end():].strip()
+        if not head or not tail: continue
+        if _k(head) == fk:
+            # the folder's name is (the start of) the series' name, or the series and a number: which volume it is stands behind it
+            # review: also at volume 1 - '12 Miles Below: The Frozen Realm' (your title: '12 Miles Below') and 'Mistborn: The Final Empire' in 'Mistborn/01 - Mistborn' (yours: 'The Final Empire') look the same, the folder decides nothing
+            if is_ser and ({_q(q) for _, q in ser} - {'', '1'} or not genre_like(tail)) or any(s[:len(fk)] == fk and len(s) > len(fk) for s in own) or any((r := _left(f, [x])) and not r[0] and r[1] and r[2] for x in ser if x[1]): return None
+            if _numbered(tail) and not ser: return None
+            low = f if _k(f) == _k(head) and any(ord(c) > 191 for c in f) and not any(ord(c) > 191 for c in head) else head  # 'Caldé'
+            s = re.sub(r'(?i)\s*[(\[](?:97[89][\d-]{10,14}|unabridged|[^()\[\]]*\b(?:edition|ausgabe)|the [^()\[\]]* series)[)\]]$', '', tail.strip(' :-–—')); s = '' if lab and set(_k(s)) <= lab or re.search(r'(?i)^\W*[\w ]{0,30}(?:\bedition|ausgabe)\b', s) else s  # '... Keeps You Alive (9780593241332)', 'Kommentierte Ausgabe'
+            s = s[1:-1] if s[:1] == '(' and s[-1:] == ')' and genre_like(s) else s; bad = re.fullmatch(r'(?i)(?:an?|ein|eine)?\s*(?:novel|roman|thriller|story|novella)', s) or _numbered(s) or re.search(r'\d(?:rd|nd|st|th)?\s+(?:book|volume)|\b(?:book|volume|novel)\s+(?:of|in|\d)', s, re.I) or s[:1] in '([' or len(_w(s)) < 2 or not s[:1].isupper() or ((r := _left(s, ser)) and r[1])
+            bad = bad or re.search(r'(?i)\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final)\s+(?:book|volume|novel|part)\b', s)
+            return low, '' if bad else s
+        # in front: a series, a franchise, the author, a number - 'Khan: Empire of Silver' keeps what is nothing of that, 'Eragon - Das Erbe der Macht' by your decision
+        if _k(tail) == fk and m[0].strip() != '.' and not is_ser and _k(re.split(r'\s+-\s+', parent or '-')[-1]) != fk and _w(head) != ['eragon'] and (_numbered(head) or re.search(r'\d', head) or _k(hc) == fk or ' '.join(_w(head)) in Q._FRANCH810 or set(_k(head)) & {w for a in authors for w in _k(a) if len(w) > 3}
+                or any(set(bare(_k(head))) & {w for w in bare(s) if len(w) > 3} for s in own)):
+            return tail, ''
+    # both sides ('Dragon Heart: Land of Demons. LitRPG Wuxia Series: Book 7' in 'Dragon Heart/07 - Land of Demons'): the own series in front goes first
+    if (m := next((m for m in RE_SEP1380.finditer(t) if m[0].strip() == ':'), None)) and any(bare(s) == bare(_k(t[:m.start()])) for s in own) and not is_ser and _k(t[m.end():])[:len(fk)] == fk: return folder1380(t[m.end():], folder, ser, mates, hc, authors, parent)
+    return None
+
+
+def genre_like(s): return bool(re.match(r"(?i)^\(?an?\s+(?:[\w'’-]+\s+){0,5}(?:adventure|fantasy|epic|novel|story|series|saga|litrpg|romance|thriller)\b", str(s or '')))
+
+
+def fresh1382(added_ms):
+    """F1382: an audiobook of the last days (NEW_BOOK_DAYS); for the e-books the pass knows whose first run it is (raw). The form of the other volumes is for these, not for a title that has stood here."""
+    import time
+    a = float(added_ms or 0) / 1000; return bool(a and time.time() - a <= A.NEW_BOOK_DAYS * 86400)
+
+
+def forms1382(rows):
+    """F1382 ('Spice & Wolf Vol.06', '..., Volume 6' beside five '..., Vol. N', 'Sword Art Online 15: Alicization Invading' beside 'Sword Art Online 14' + 'Alicization Uniting'): three or more other volumes, and
+    two thirds of the series, are called '<series><the same words><own number>'. A title that is only series and number is written like that; what stands behind the number is the subtitle
+    (e-books: an audiobook keeps what Audible writes there). rows [(key, title, [(series, number)], subtitle, audiobook?)] -> ({key: (title, subtitle or '')}, {keys whose title has the form})"""
+    # both libraries come in one list: the audiobooks have their own form
+    grp, out, same, old = {}, {}, set(), {r[0]: str(r[1] or '') for r in rows}; strip = lambda x: re.sub(r'(?i)\s*[(\[](?:light |web )?novel[)\]]', '', re.sub(r'\s+', ' ', str(x or '')).strip())
+    # 'Cinnamon Bun (Volume Two)' beside 'Cinnamon Bun: Volume 3', "Villains' Vignettes Volume I": the own number as a word or in roman letters, '(Premium)' is the shop's
+    digit = lambda t, q: re.sub(rf'(?i)\s*\((vol(?:ume|\.)?\s+{re.escape(q)})\)$', r': \1', re.sub(r'(?i)(\bvol(?:ume|\.)?|\bbook|\bband)\s+([a-z]+)\b', lambda m: f'{m[1]} {q}' if _num(m[2].lower()) == q else m[0], re.sub(r'(?i)\s*\(premium\)$', '', t)))
+    cut = lambda t, n, q: next(((t[:m.start()], t[m.end():]) for m in re.finditer(rf'(?<![\d.])0*{re.escape(q)}(?![\d.]\d|\d)', t) if (r := _left(re.sub('&', ' and ', t[:m.end()]), [(n, q)])) and not r[0] and r[1] and r[2] and r[3] <= {'vol', 'volume', 'book', 'band'}), None) if q.isdigit() else None
+    for k, t, ser, sub, au in rows:
+        for n, q in ser: grp.setdefault((au, *(w for w in _k(n) if w not in _ART)), []).append((k, digit(strip(t), _q(q)), n, _q(q), sub, au))
+    for g in grp.values():
+        if len(g) < 4: continue
+        cs = {(k, t): cut(t, n, q) for k, t, n, q, _, _ in g}; forms = {}
+        for k, t, n, q, _, _ in g:
+            if (c := cs[k, t]) and not c[1] and _k(strip(old[k])) == _k(t): forms.setdefault(c[0], set()).add(q)
+        if not forms: continue  # 'Azarinth Healer: Book One' ... 'Book Seven': words are a form of their own
+        form = max(forms, key=lambda f: len(forms[f])); all_ = {x[3] for x in g if x[3].isdigit()}
+        for k, t, n, q, sub, au in g:
+            c = cs[k, t]
+            if not c or len(forms[form] - {q}) < 3 or 3 * len(forms[form] - {q}) < 2 * len(all_ - {q}): continue
+            same.add(k); tail = c[1].strip(); s = re.sub(r'^\s*[:–—-]\s*', '', tail)
+            if tail and (au or s == tail or not _real(s) or _numbered(s)) or _k(old[k]) == _k(form + q): continue
+            out[k] = (form + q, s if tail and not str(sub or '').strip() else '')
+    return out, same
+
+
+def title1320(t, ser, folder='', hc='', hc_series=(), others=0, parent='', mates=(), mates_f=(), authors=(), folder1st=True):
     """F1320: the title of an e-book WITHOUT an audiobook, freed of what its file or folder put behind (or before) it. ser [(series, number)], folder: the title in the
     folder name, hc: the title of the matched Hardcover book ('' = none: only what needs no witness), hc_series its (name, number), others: volumes of the series
-    whose title does not hold the series' name, parent: the series folder, mates: titles of its other volumes. -> (title, subtitle for an empty field or '') or None"""
+    whose title does not hold the series' name, parent: the series folder, mates: titles of its other volumes, mates_f: their folder titles, folder1st: the first look at a new file, where the folder's title counts (F1380; a finished book keeps 'The Skrayling Tree: The Albino in America'). -> (title, subtitle for an empty field or '') or None"""
     t0 = t = re.sub(r'\s+', ' ', str(t or '')).strip(); folder, hc = (re.sub(r'\s+', ' ', str(x or '')).strip() for x in (folder, hc)); sub = ''; ser = [(str(n), str(q or '')) for n, q in ser if n]
     if not t: return None
     if m := re.match(r'^-\d{1,2}\s+-\s+(.+)$', t): t = m[1]  # '-1 - Four Shifters and a Stranger'
@@ -194,13 +363,19 @@ def title1320(t, ser, folder='', hc='', hc_series=(), others=0, parent='', mates
     elif m and _real(m[1]) and _w(m[1])[-2:] != ['star', 'wars'] and ':' not in t and ' - ' not in t: t = f"{m[1].rstrip(' (')}: Star Wars Legends"  # a folder name lost the colon: with it the franchise rule reads the umbrella in the same run
     m = re.match(r'^([^:]+?)(?::|\s[-–])\s+(.+)$', t); import abs_series as Q
     if m and Q.umbrella_series692(m[1]) and not _w(m[1])[:2] == ['star', 'wars'] and _real(m[2]) and _w(folder)[:len(_w(m[2]))] == _w(m[2]): t = m[2]  # 'Forgotten Realms: Homeland' in '01 - Homeland - Legend of Drizzt'
+    if (m := RE_FILE1381.match(t) or re.match(r'(?i)^(.+?\w),\s+[^,:]*\bedition$', t)) and _k(m[1]) == _k(folder): t = m[1]  # 'Apotheosis, Remastered Edition'; the file's own count of its parts; the folder has the title
+    if x := ad_label(t, ser): t = x
+    if folder1st and (r := folder1380(t, folder, ser, mates_f, hc, authors, parent)): t, sub = r  # F1380
+    if x := plain_label(t, ser): t = x
+    if x := lead1381(t, ser, folder, hc, others, mates): t, sub = x, sub or (g[1] if (g := re.search(r':\s*\((An?\s[^()]*)\)$', t0)) and not _numbered(g[1]) else '')  # '...: (A Progression Fantasy Epic)'
+    if folder1st and (r := folder1380(t, folder, ser, mates_f, hc, authors, parent)): t, sub = r[0], sub or r[1]  # 'Dear Spellbook, Volume 2: Wizard - A Time Loop Progression Adventure'
     # 'The High Republic - Race to Crashpoint Tower' in 'Star Wars - The High Republic (Middle Grade)': the folder is the line of the franchise
     p_ = _w(re.sub(r'\s*\([^()]*\)$', '', re.sub(r'(?i)^star wars\W+', '', parent or ''))) if re.match(r'(?i)star wars\W+\w', parent or '') else []
     # the other volumes must show that the line is no part of the titles: 'From a Certain Point of View: Return of the Jedi' became 'Return of the Jedi'
     if len(p_) >= 2 and _w(t)[:len(p_)] == p_ and mates and not any(_w(x)[:len(p_)] == p_ for x in mates) and (m := re.match(r'(?i)^' + r'\W+'.join(p_) + r"\W+(?=[A-Z])(.+)$", t)) and _real(m[1]): t = m[1]
     for _ in range(3):
         if g := genre_tail(t, ser): t, sub = g[0], sub or g[1]; continue
-        if x := label_tail(t, ser): t = x; continue
+        if x := label_tail(t, ser, folder): t = x; continue
         break
     h_, r_ = split_(t)
     if hc and r_ and _real(h_) and not is_ser(h_):
@@ -221,6 +396,51 @@ def title1320(t, ser, folder='', hc='', hc_series=(), others=0, parent='', mates
     return (t, sub) if t != t0 and t else None
 
 
+def people1396(authors, folder):
+    """F1396: the file's author field in a shop's form, the folder's author among what it holds - 'Andrew Rowe, Mallory Reaves' as ONE name (it became 'Mallory Reaves Andrew Rowe'), 'Rovelli, Carlo, Carnell, Simon, Segre, Erica',
+    'Blood Pact # Dan Abnett', 'Herman Pontzer PhD'. Only when a piece is exactly the folder's author. -> authors or None"""
+    fw = _k(folder); a = [str(x or '').strip() for x in authors or []]; ps = [p.strip() for p in ', '.join(a).split(',') if p.strip()]
+    if len(fw) < 2 or any(_k(x) == fw for x in a): return None
+    if len(a) == 1 and '#' in a[0] and _k(a[0].split('#')[-1]) == fw: return [folder]
+    first = lambda x: sorted(dict.fromkeys(x), key=lambda p: _k(p) != fw)  # the folder's author leads ('Mike Caliban, Wolfe Locke' in 'Wolfe Locke/')
+    if len(a) == 1 and len(ps) >= 2 and any(_k(p) == fw for p in ps) and all(len(p.split()) >= 2 for p in ps): return first(ps)
+    if len(a) == 1 and len(ps) >= 4 and len(ps) % 2 == 0 and any(_k(f'{f} {l}') == fw for l, f in zip(ps[::2], ps[1::2])) and not any(re.fullmatch(r'(?i)(?:jr|sr|ph\.?d|m\.?d)\.?', p) for p in ps): return first(f'{f} {l}' for l, f in zip(ps[::2], ps[1::2]))
+    b = [re.sub(r'(?i),?\s+(?:ph\.?\s?d|m\.?d|psy\.?d)\.?$', '', x) for x in a]
+    return b if b != a and any(_k(x) == fw for x in b) else None
+
+
+def reader1405(authors, folder, reads, works):
+    """F1405 ('Stranger in a Strange Land' by 'Larry McKeever, Robert A. Heinlein': the file was made from his recording): a further name that leads no book and is author of no other one here, but reads audiobooks of two other
+    authors, is the narrator. An author who reads his own books or those of his partner (Ann Druyan, Owen King) stays. reads(name): the author lists of the audiobooks he reads, works(name): his other books. -> authors or None"""
+    a = list(authors or []); fw = _k(folder)
+    if len(a) < 2 or not any(_k(x) == fw for x in a): return None
+    mine = {tuple(_k(x)) for x in a}; no = set()
+    for x in a:
+        r = [{tuple(_k(y)) for y in v} for v in reads(x)]
+        if _k(x) != fw and len(_k(x)) >= 2 and not works(x) and len({min(v) for v in r if v and not v & mine}) >= 2 and not any(v & mine for v in r): no.add(x)
+    return [x for x in a if x not in no] if no else None
+
+
+def typo1383(authors, folder, count):
+    """F1383 ('Tm Elliot' in the file, folder 'Tom Elliot', nine other volumes by Tom Elliot): one letter is missing, too many or another one in the FIRST name, the surname is the folder's, two or more other
+    books here are by the folder's author and none by the file's. Initials are no typo ('J. Smith'), nor are two names with another first letter ('Dan' / 'Ian'). count(name): the books by it. -> authors or None"""
+    a = list(authors or []); fw = _k(folder); i = [i for i, x in enumerate(a) if _k(x) != fw]
+    if len(fw) < 2 or any(_k(x) == fw for x in a) or count(folder) < 2: return None
+    for i in i:
+        w = _k(a[i])
+        if len(w) != len(fw) or w[1:] != fw[1:] or min(len(w[0]), len(fw[0])) < 2 or max(len(w[0]), len(fw[0])) < 3 or w[0][0] != fw[0][0] or count(a[i]): continue
+        x, y = sorted((w[0], fw[0]), key=len)
+        if len(y) - len(x) == 1 and any(y[:j] + y[j + 1:] == x for j in range(len(y))) or len(x) == len(y) and (sum(p != q for p, q in zip(x, y)) == 1 or sorted(x) == sorted(y) and sum(p != q for p, q in zip(x, y)) == 2): return [*a[:i], folder, *a[i + 1:]]
+    return None
+
+
+def typo_name1403(a, b):
+    """F1403: one name with one letter wrong in ONE word of three or more, the first letters are the same and every other word, of which one is no initial: 'Phill' / 'Phil Kelly'. Not 'Brian Greene' / 'Brian Keene',
+    'Jennifer Kim' / 'Lim' (another first letter), 'Tom Holland' / 'Hollander' (two letters). Alike is no proof: ebook_meta.witness1403."""
+    x, y = _k(a), _k(b); d = [(p, q) for p, q in zip(x, y) if p != q]
+    return len(x) == len(y) >= 2 and len(d) == 1 and min(map(len, d[0])) >= 3 and d[0][0][0] == d[0][1][0] and any(p == q and len(p) > 1 for p, q in zip(x, y)) and mod()._one_edit(*d[0])
+
+
 def _skey(n): return [w for w in _w(n) if w not in ('the', 'series', 'saga')]
 
 
@@ -236,7 +456,7 @@ def series_plan(rows, umbrella=lambda n: False, clean=lambda n: n):
     """F1323 / F1324: what the other volumes in the library prove about a book's series. rows: one dict per book of both libraries: k (key), t (folded title; the same title
     or the same 'series folder / number' = one work in two editions), au (author
     surnames), la (language or ''), ser [(name, number)], dir (series folder 'author/series', '' = none), no (its 'NN - '), rg (its 'A-B - '), fs (name of that folder), fix (may be changed),
-    raw (its own first run is not over: it can speak against a change, never for one). clean: a series name without shop words.
+    raw (its own first run is not over: it can speak against a change, never for one), new (its first run is this one: its series is the file's word). clean: a series name without shop words.
     F1323 (raw-import bench 2026-12-24) one series under two names: 'Mickey Haller' #2 beside 'Lincoln Lawyer' #2, 'Lightbringer Saga' #2 beside 'Licht-Saga' #2 on the German book - the name no
     other volume carries goes; 'Pern Pass 3' #3 in 'Pern/19', 'Realist Hero' in the folder of 'How a Realist Hero Rebuilt the Kingdom' - every other volume of the folder has the series, the number is the folder's.
     F1324 the wider series every other volume of the book's own one carries ('The Fall of Shannara' #2 -> 'Shannara (Chronological Order)' #28), its number by the one distance all others show.
@@ -262,6 +482,15 @@ def series_plan(rows, umbrella=lambda n: False, clean=lambda n: n):
     held = lambda n, q, r: any(q_ == q and lang_(x, r) for v in others(n, r).values() for x, q_ in v)
     key = lambda n: [w for w in _w(re.sub(r'\s*\([^()]*\)\s*$', '', n)) if w not in _ART and w not in ('series', 'saga', 'reihe', 'light', 'novel')]
     inside = lambda a, b: bool(a and b) and len(''.join(a)) >= 4 and (set(a) <= set(b) or set(b) <= set(a) and len(''.join(b)) >= 4)
+
+    def plain(n, r):
+        """F1406: "Morris' Theodore Roosevelt" by Edmund Morris in the folder 'Theodore Roosevelt' -> 'Theodore Roosevelt', else None."""
+        m = next((m for a in r['au'] if (m := re.match(rf"(?i)^(?:\S+ ){{0,2}}{re.escape(a)}['’]s?\s+(\S.*)$", n))), None); return m[1] if m and key(m[1]) and key(m[1]) == key(r['fs']) else None
+
+    def renamed(q, y, r, mates):
+        """F1384 ('The Saxon Stories' #2 in 'Last Kingdom (formerly Saxon Tales)/02 - The Pale Horseman'): no word in common, but the book's own number is the folder's, and the volume before it stands here
+        in the folder's series without the other name - a line of its own would have begun with that one. #1 proves nothing ('Iron Covenant' #1 = 'Kate Daniels' #11)."""
+        q = _q(q); return q.isdigit() and int(q) >= 2 and q == _q(r['no']) and any(n.lower() == y.lower() and _q(p) == str(int(q) - 1) for v in mates.values() for b in v for n, p in b['ser'])
     for r in rows:
         ser, why = [(n, str(q or '')) for n, q in r['ser']], []
         if not r['fix'] or not ser or not r['au'] or any(umbrella(n) for n, _ in ser): continue
@@ -270,6 +499,12 @@ def series_plan(rows, umbrella=lambda n: False, clean=lambda n: n):
         if r.get('rg'):
             lo = r['rg'].split('-')[0]; i = [i for i, (n, q) in enumerate(ser) if _q(q) in ('', lo) and key(n) and key(n) == key(r['fs'])]
             if len(i) == 1: ser[i[0]] = (ser[i[0]][0], r['rg']); why.append(f"'{ser[i[0]][0]}' #{r['rg']} (the folder's volumes)")
+        # F1406 (raw-import bench: 'Theodore Roosevelt' by Edmund Morris, three volumes imported together: two files say "Morris' Theodore Roosevelt", the folder 'Theodore Roosevelt'): the author's name in front is a shop's way to
+        # tell two series apart; when the folder is called by the rest, that is the series
+        for i, (n, q) in enumerate(ser):
+            p = plain(n, r)
+            if not p or p.lower() in {x.lower() for x, _ in ser} or held(p, _q(q), r): continue
+            ser[i] = (next((x for v in (carry.get(p.lower()) or {}).values() for b, _ in v for x, _ in b['ser'] if x.lower() == p.lower()), p), _q(q)); why.append(f"'{n}' -> '{ser[i][0]}' (the author's name in front; the folder)")
         # 'A Jack Ryan Novel' #27 by a new author of the line: the library's 'Jack Ryan' (several authors), the number is free
         for i, (n, q) in enumerate(ser):
             c = str(clean(n) or ''); v = {w: b for w, b in (carry.get(c.lower()) or {}).items() if w != r['w']}
@@ -290,11 +525,14 @@ def series_plan(rows, umbrella=lambda n: False, clean=lambda n: n):
         # every other volume of the folder has a series this book lacks, and the book's own one is on no other book
         if len(near(mates, r)) >= 2 and r['no'] and _f(r['no']) is not None:
             all_ = set.intersection(*(set.intersection(*(names_(b) for b in v)) for v in mates.values())) - {n.lower() for n, _ in ser}
-            cand = [y for y in all_ if not umbrella(y)]
+            cand = [y for y in all_ if not umbrella(y) and not plain(y, r)]
             y = cand[0] if len(cand) == 1 else next((c for c in cand if key(c) == key(r['fs'])), None)
             # the folder's number is the number of that series on the others
+            # F1406: volume 1 with the folder's own 'Theodore Roosevelt' got the "Morris' Theodore Roosevelt" of the two volumes imported WITH it, a name nobody had proven. Volumes that were here before have the library's name
+            # ('Hercule Poirot' in 'A Hercule Poirot Mystery/', 'Green Town' in 'GreenTown/'): that one wins
+            if y and key(y) != key(r['fs']) and any(key(n) == key(r['fs']) for n, _ in ser) and all(b.get('new') for v in mates.values() for b in v): y = None
             if y and all(any(n.lower() == y and _q(q) == _q(b['no']) for n, q in b['ser']) for v in mates.values() for b in v if b['no']) and not held(y, _q(r['no']), r):
-                y_ = next(n for v in mates.values() for b in v for n, _ in b['ser'] if n.lower() == y); alone = [(n, q) for n, q in ser if not others(n, r) and inside(key(n), key(y_))]
+                y_ = next(n for v in mates.values() for b in v for n, _ in b['ser'] if n.lower() == y); alone = [(n, q) for n, q in ser if not others(n, r) and (inside(key(n), key(y_)) or renamed(q, y_, r, mates))]
                 if len(alone) == 1:
                     (n, q), = alone; i = ser.index((n, q)); sub_ = ':' in n and _q(q) != _q(r['no'])
                     ser[i:i + 1] = [(y_, _q(r['no']))] + ([(n, q)] if sub_ else []); why.append(f"'{n}' -> '{y_}' #{_q(r['no'])} (every other volume of the folder)")
@@ -304,10 +542,12 @@ def series_plan(rows, umbrella=lambda n: False, clean=lambda n: n):
             if k is None or not near(os_, r): continue
             for u in sorted(set.intersection(*(set.intersection(*(names_(b) for b, _ in v)) for v in os_.values())) - {s.lower()}):
                 have = next((i for i, (n, _) in enumerate(ser) if n.lower() == u), None)
-                if have is not None and _q(ser[have][1]) or umbrella(u): continue
+                # F1395 ('The Talismans of Shannara': the file's 'Shannara' #8 became 'Shannara (Chronological Order)' #8, 'The Elfstones' has that one; its trilogy says #17): a number another book holds is no obstacle
+                if have is not None and _q(ser[have][1]) and not held(ser[have][0], _q(ser[have][1]), r) or umbrella(u): continue
                 name = next(n for v in os_.values() for b, _ in v for n, _ in b['ser'] if n.lower() == u)
                 if [w for w in _w(name) if w not in _ART] == [w for w in _w(s) if w not in _ART]: continue  # "Captive's War" / "The Captive's War": one series, no second entry
                 ou = others(name, r)
+                # an unnumbered wider series proves nothing: 'The Frugal Wizard's Handbook' is no Cosmere book though all other 'Secret Projects' are (so 'Solar Cycle' on 'Calde of the Long Sun' stays open)
                 pairs = {(_f(q), _f(next(q2 for n2, q2 in b['ser'] if n2.lower() == u))) for v in os_.values() for b, q in v}
                 if not (ripe(ou) - set(os_)) or any(None in p for p in pairs): continue  # the wider one has volumes outside the own series, every volume its number
                 if k >= 1: pairs = {p for p in pairs if p[0]}  # a prequel #0 stands elsewhere: 'First King of Shannara' is #0 and #9, the trilogy #1 - #3 is #11 - #13
@@ -327,9 +567,9 @@ def series_plan(rows, umbrella=lambda n: False, clean=lambda n: n):
     return out
 
 
-def row(key, title, authors, language, series, path, fix, mod=None, raw=False):
+def row(key, title, authors, language, series, path, fix, mod=None, raw=False, new=False):
     """One book for series_plan; path: with the author folder ('.../ebooks/Author/Series/NN - Title' or relPath)."""
     p = [x for x in str(path or '').replace('\\', '/').split('/') if x]; r_ = next((i for i, x in enumerate(p) if x in ('audiobooks', 'non_fiction_audiobooks', 'ebooks', 'non_fiction_books', 'manga')), -1); p = p[r_ + 1:]
     m = re.match(r'^(\d+(?:\.\d+)?)\s+-\s+', p[-1]) if p else None; g = re.match(r'^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\s+-\s+', p[-1]) if len(p) >= 3 else None; la = (mod or A).map_language(language) if language and (mod or A) else language
     return {'k': key, 't': ' '.join(_w(title)), 'au': {(_w(a) or [''])[-1] for a in authors or []} - {''}, 'la': str(la or '').lower(), 'ser': [(str(n), str(q or '')) for n, q in series if n],
-            'dir': '/'.join(p[:-1]).lower() if len(p) >= 3 else '', 'fs': p[-2] if len(p) >= 3 else '', 'no': m[1] if m else '', 'rg': f'{_q(g[1])}-{_q(g[2])}' if g and float(g[1]) < float(g[2]) else '', 'fix': fix, 'raw': raw}
+            'dir': '/'.join(p[:-1]).lower() if len(p) >= 3 else '', 'fs': p[-2] if len(p) >= 3 else '', 'no': m[1] if m else '', 'rg': f'{_q(g[1])}-{_q(g[2])}' if g and float(g[1]) < float(g[2]) else '', 'fix': fix, 'raw': raw, 'new': new}

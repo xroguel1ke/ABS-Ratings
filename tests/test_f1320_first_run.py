@@ -162,7 +162,7 @@ def test_the_language_of_the_folder(lib, monkeypatch):  # noqa: F811
 def test_a_cast_within_one_percent():
     a = lambda **k: {'runtime_sec': 439 * 60, 'title_raw': 'Assassination Vacation', 'authors_raw': ['Sarah Vowell'], 'narrators_raw': ['Sarah Vowell', 'Conan O’Brien', 'Stephen King'], **k}
     G = lambda d, x, t='Assassination Vacation': F.same_book_1pct(d * 60, t, ['Sarah Vowell'], x, A)
-    assert G(441.8, a()) and not G(445, a()) and not G(441.8, a(narrators_raw=['Sarah Vowell'])) and G(441.8, a(narrators_raw=['Full Cast'])) and not G(441.8, a(authors_raw=['Bo Ott'])) and not G(441.8, a(title_raw='Assassination Vacation (Abridged)'))
+    assert G(441.8, a()) and G(445, a()) and not G(450, a()) and not G(445, a(narrators_raw=['Sarah Vowell', 'Stephen King'])) and not G(441.8, a(narrators_raw=['Sarah Vowell'])) and G(441.8, a(narrators_raw=['Full Cast'])) and not G(441.8, a(authors_raw=['Bo Ott'])) and not G(441.8, a(title_raw='Assassination Vacation (Abridged)'))
 
 
 def test_the_author_reads_too():
