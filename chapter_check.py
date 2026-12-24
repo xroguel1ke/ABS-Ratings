@@ -279,13 +279,17 @@ def main():
     results = A.rw_json(A.RESULTS_FILE) or {}
     cache = A.rw_json(AUD_CACHE_FILE) or {}
     only = {k for k in (os.getenv('ONLY_ITEMS') or '').split(',') if k}
-    books = []
+    books, whole_ = [], True
     for lib in A.LIBRARY_IDS:
         try: items = A.abs_session.get(f"{A.ABS_URL}/api/libraries/{lib}/items").json()['results']
-        except Exception as e: logging.error(f"Library {lib} not loaded: {e}"); continue
+        except Exception as e: whole_ = False; logging.error(f"Library {lib} not loaded: {e}"); continue
+        for m_ in ((it.get('media') or {}).get('metadata') or {} for it in items if isinstance(it, dict)):  # F1251: the narrators' languages as in the scan (note_listing_item), else both decide differently
+            for n_ in {A.name_key(x) for x in str(m_.get('narratorName') or '').split(', ') if x.strip()} if m_.get('language') else ():
+                c_ = A.NARR_LANG801.setdefault(n_, {}); l_ = A.map_language(m_['language']); c_[l_] = c_.get(l_, 0) + 1
         if only: items = [it for it in items if f"{lib}_{it['id']}" in only]
         for it, d, err in load_full_items(A.abs_session, A.ABS_URL, items):
             if isinstance(d, dict): books.append((lib, d))
+    if not whole_: A.NARR_LANG801.clear()  # a reader's other language may stand in the missing library
     logging.info(f"{len(books)} books loaded")
     ordered = set()  # keys handed to the chain in this run (a test run writes no order)
     def flag(key, d, kind, reason, pre, **kw):
@@ -298,6 +302,11 @@ def main():
     prints, seen = A.rw_json(FILES_FILE) or {}, {}
     embedded = EN.load(EMBEDDED_FILE)  # F633
     replaced = set()  # keys of this run whose audio file changed
+    srcs = A.rw_json(A.SOURCE_STATE_FILE, track=False) or {}; A.FILLED_NARR.update(A.rw_json(A.FILLED_NARR_FILE, track=False) or [])  # F1251: the proof of the language
+    def names(key, d, title, chs0):
+        """F1251 / F1252: the chapters stay, names without any information become 'Chapter N' / 'Part N'."""
+        if not chs0 or key in A.CH_WRITTEN1251 or 'lock_chapters' in tags_of(d) or CA.duplicate_audio(d) or EN.past_end(d): return
+        if A.clean_chapters1251(d['id'], key, title, chs0) is not chs0: st['names'] = st.get('names', 0) + 1; logging.info(f"{title}: 🏷️ chapter names only (F1251)")
     force = os.getenv('CHAPTER_RECHECK', '').lower() == 'true'
     open_ch = open_chapter_entries() if AUTO_ALIGN else {}  # F631
     auto = set()  # F631: keys with an open chapter entry that this run compared
@@ -328,7 +337,7 @@ def main():
             key, md, media = f"{lib}_{d['id']}", (d.get('media') or {}).get('metadata') or {}, d.get('media') or {}
             asin, dur, chs0 = md.get('asin'), float(media.get('duration') or 0), media.get('chapters') or []
             title = md.get('title') or '?'
-            fp = CA.file_print(d)
+            fp = CA.file_print(d); A.chapter_book1251(key, d, (srcs.get(key) or {}).get('aud'))  # F1251
             changed = force or bool(fp and prints.get(key) and not EN.same_audio(prints[key], d))
             over_ = EN.past_end(d) and 'lock_chapters' not in tags_of(d)
             if not over_ and any(c.startswith(RL.PAST_END) for c in open_ch.get(key, ())): past_settled1140(key)
@@ -336,7 +345,7 @@ def main():
                 past.add(key); st['checked'] += 1; todo.append((key, d, title, chs0, dur, None, 'no ASIN; ' + A.chapters_poor(chs0, dur))); continue
             if not asin and dur and key in tkeys and 'lock_chapters' not in tags_of(d) and not CA.duplicate_audio(d):  # F1150
                 st['checked'] += 1; todo.append((key, d, title, chs0, dur, None, 'no ASIN')); continue
-            if not asin or not dur: st['no_asin'] += 1; continue  # F538: no print - with an ASIN later, a file swapped meanwhile is still 'changed'
+            if not asin or not dur: st['no_asin'] += 1; names(key, d, title, chs0); continue  # F538: no print - with an ASIN later, a file swapped meanwhile is still 'changed'
             if 'lock_chapters' in tags_of(d):
                 # F538 (round 74): a locked book keeps the print of its current file - the check never acts on it, so a missing print would make
                 # quick mode start a chapter run for it again and again (and F503 hold its embed for good); the user's chapters are the decision
@@ -359,7 +368,7 @@ def main():
                 # had them shifted by seconds up to 25 min). An open chapter entry still gets its F631 attempt as an unchanged book
                 changed = False
                 if key not in open_ch:
-                    st['kept'] += 1; logging.info(f"{title}: ℹ️ same recording (only the embedded tags changed): chapters kept"); continue
+                    st['kept'] += 1; logging.info(f"{title}: ℹ️ same recording (only the embedded tags changed): chapters kept"); names(key, d, title, chs0); continue
             c = cache.get(asin)
             if not c or (time.time() - c.get('ts', 0)) > AUD_CACHE_DAYS * 86400:
                 dom = (results.get(key) or {}).get('domain') or 'www.audible.com'
@@ -372,7 +381,7 @@ def main():
                 if over_: todo.append((key, d, title, chs0, dur, None, 'no list at Audible; ' + A.chapters_poor(chs0, dur))); continue  # F1140
                 if key in tkeys: todo.append((key, d, title, chs0, dur, None, 'no list at Audible')); continue  # F1150
                 if changed: seen.pop(key, None)  # F180: a replaced file that was not checked keeps its old print (checked again)
-                continue
+                names(key, d, title, chs0); continue
             if (po := parts_out_of_order(chs0, aud)):
                 # F83: no chapter list can fix audio whose parts play in the wrong order - the chain gets a new copy
                 st['redownload'] += 1
@@ -406,7 +415,7 @@ def main():
                 # night run closed 15 'replaced_file' entries this way (the chain dropped their jobs at 02:25), the audio recheck reopened
                 # them at 02:56 (old chapters at 7-30 % of the new file's pauses). Only an audio check closes that entry
                 tdone(key, d, title, 'refused', f"the book's chapters are fine as they are: {why}")  # F1150
-                st['ok'] += 1; clear_ok(key, dur, aud); complete(key, dur, aud); chapters_present(key, len(chs0)); continue
+                st['ok'] += 1; clear_ok(key, dur, aud); complete(key, dur, aud); chapters_present(key, len(chs0)); names(key, d, title, chs0); continue
             todo.append((key, d, title, chs0, dur, aud, why))
         except Exception:
             seen.pop(f"{lib}_{d.get('id')}", None)  # F180
@@ -435,13 +444,14 @@ def main():
                 new, why = past_list1140(d, chs0, dur, sil) if key in past else (None, 'no list of Audible to compare with')  # F1140
                 if not new: from_text(job, sil)
                 return job, sil, new, why
-            new, why = CA.decide(chs0, dur, aud, sil)
-            if not new and ('do not line up' in why or 'too few measurable pauses' in why) and (lc := loose(d, chs0, dur, aud, sil, key)):
+            raw = A.chapter_raw1252(key, chs0)  # F1252: 'Part 1 - 26' were the file's parts, that counts here
+            new, why = CA.decide(raw, dur, aud, sil)
+            if not new and ('do not line up' in why or 'too few measurable pauses' in why) and (lc := loose(d, raw, dur, aud, sil, key)):
                 new, why = lc  # 2026-11-26: same master without telling pauses - Audible's chapters as listed (verified recording only)
             if not new and 'do not line up' in why and (pm := A.positional_marks(chs0, aud[0], dur)):
                 new, why = pm  # loop 2026-11-29 Insurgent: numbered marks that pair one by one with Audible's named chapters
             if not new: from_text(job, sil)  # F1150: Audible's own list that fits always wins
-            return job, sil, new, why
+            return job, sil, new and A.chapter_names1251(key, new), why
         except Exception as e:  # one book must never stop the check of all others
             logging.exception(f"   {title}: chapter check failed")
             return job, None, None, f'error: {type(e).__name__}: {e}'[:200]
@@ -459,6 +469,7 @@ def main():
                 if key in tkeys:  # F1150
                     t_new, t_why = texts.get(key) or (None, f"another list fits the file ({why})")
                     if t_new:
+                        t_new = A.chapter_names1251(key, t_new)  # F1251: compared with, and written as, the list the book gets
                         t_new = t_new if key in past or not A.same_chapters(t_new, chs0) else None  # the book has this very list: only its order goes
                         w_ = A.abs_set_chapters(d['id'], key, title, t_new, chs0, 'text_chapters') if t_new else True
                         if w_:
@@ -595,6 +606,8 @@ def main():
                 seen.pop(job[0], None)  # F180
                 st['failed'] = st.get('failed', 0) + 1; logging.exception(f"   {job[2]}: chapter check failed while writing ({type(e_).__name__})")
             finally:  # F1140: read, but nothing written: never without a decision
+                try: names(job[0], job[1], job[2], job[3])
+                except Exception as e_: logging.warning(f"   {job[2]}: chapter names not cleaned ({type(e_).__name__}: {e_})")
                 if job[0] in past:
                     try:
                         if st['written'] > was_[0]: past_settled1140(job[0])
@@ -607,7 +620,7 @@ def main():
     logging.info(f"Checked {st['checked']} books: {st['ok']} already fine, {st['written']} chapters {'planned' if A.DRY_RUN else 'written'}, "
                  f"{st['kept']} own chapters kept, {st['not_aligned']} not safely alignable, {st['unreadable']} audio not readable, "
                  f"{st['no_audible']} without Audible chapters, {st['locked']} locked, {st['no_asin']} without ASIN, "
-                 f"{st['redownload']} for a redownload (redownload.json)" + (f", {st['text']} lists from the text of the e-book {'would be ' if A.DRY_RUN else ''}taken (F1150)" if st.get('text') else '') + (f", {st['failed']} failed (see the log)" if st.get('failed') else ''))
+                 f"{st['redownload']} for a redownload (redownload.json)" + (f", {st['text']} lists from the text of the e-book {'would be ' if A.DRY_RUN else ''}taken (F1150)" if st.get('text') else '') + (f", {st['names']} with cleaned chapter names (F1251)" if st.get('names') else '') + (f", {st['failed']} failed (see the log)" if st.get('failed') else ''))
     if open_ch:  # F631: what the automatic alignment did with the review list
         done_ = sorted(k for k in auto if {RL.PAST_END if c.startswith(RL.PAST_END) else c for c in open_ch[k]} & SETTLED.get(k, set()))
         logging.info(f"Automatic chapter alignment (F631): {len(open_ch)} open chapter review entr{'y' if len(open_ch) == 1 else 'ies'}, {len(auto)} checked, "

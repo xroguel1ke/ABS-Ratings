@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
 COPY requirements-cover.txt .
 RUN pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: -r requirements-cover.txt
 
-COPY abs_ratings.py abs_series.py abs_undo.py abs_apply.py recorder.py year_source.py year_origin.py year_imprint.py source_state.py source_health.py missing_series.py abs_verify.py net_guard.py chapter_audio.py chapter_check.py embed_new.py new_books.py brake.py main_fields.py spoken_narrators.py ebook_meta.py ebook_content.py authors_meta.py stock_check.py ebook_match.py settle.py empty_entries.py ebook_replaced.py text_chapters.py cover_text.py cover_refused.json ./
+COPY abs_ratings.py abs_series.py abs_undo.py abs_apply.py recorder.py year_source.py year_origin.py year_imprint.py source_state.py source_health.py missing_series.py abs_verify.py net_guard.py chapter_audio.py chapter_check.py embed_new.py new_books.py brake.py main_fields.py spoken_narrators.py proven_editions.py ebook_meta.py ebook_content.py authors_meta.py stock_check.py ebook_match.py settle.py empty_entries.py ebook_replaced.py text_chapters.py cover_text.py cover_refused.json ./
 COPY webui ./webui
 
 ARG VERSION=dev

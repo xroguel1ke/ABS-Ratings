@@ -2198,6 +2198,7 @@ CO_AUTHORS889 = {}  # F889: {library_item: {'a': the co-authors added, 't': the 
 NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the number it replaced}}
 import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN against the stored answers
 import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
+import proven_editions as PE  # F1250: files the chain has proven to be a certain Audible edition
 CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
 YEAR_IMPRINT1107 = {}  # F1107: {library_item: {'y': year, 't': title, 'bad': the year it replaced, 'why'}} - decided with the imprint of the e-book
 SERIES_TEXT1210 = {}  # F1210: {library_item: fingerprint of the e-book's text the audiobook got in place of the publisher's series text}
@@ -2611,6 +2612,7 @@ def tag_narrators(item_data):
 def folder_narrators(item_data):
     """Narrators named in the book folder '1 - Fool's Errand - Nick Taylor' / '... - A + B' (the downloader's naming): the folder
     cannot be overwritten by an ABS match, so it is evidence when ABS narrator and ASIN were replaced together."""
+    if PE.proven(item_data): return []  # F1250: the proof beats the folder's name ({Trini Alvarado})
     base = str((item_data or {}).get('relPath') or '').replace('\\', '/').split('/')[-1]
     parts = [p.strip() for p in base.split(' - ')]
     from abs_series import is_role_credit as _irc, role_base as _rbase
@@ -4511,7 +4513,7 @@ def audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch, source=
     try:
         sil = CA.book_silences(item_data, SILENCE_CACHE_DIR)
         if sil is None: return False, 'the audio file cannot be read here'
-        new, why = CA.decide(abs_chs, abs_dur, aud_ch, sil)
+        new, why = CA.decide(raw_ := chapter_raw1252(key, abs_chs), abs_dur, aud_ch, sil)
         if not new and not verified and same_rec and ('do not line up' in why or 'too few measurable pauses' in why) \
                 and (tail_ := CA.trailing_silence(sil, abs_dur)) >= 60 and same_rec(abs_dur - tail_):
             # F692 (B0145UL4MI 'The Force Awakens': +249 s = 256 s of silence after the outro): runtime +-2 min + narrator once the
@@ -4519,11 +4521,12 @@ def audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch, source=
             logging.info(f"        ℹ️ Same recording without the file's {tail_:.0f} s of trailing silence (runtime + narrator)")
             verified = True
         if not new and verified and ('do not line up' in why or 'too few measurable pauses' in why):  # 2026-11-26: same master without telling pauses (Snow Crash): Audible's list as it is
-            new, why = (lambda r: r if r[0] else (None, why))(CA.loose_chapters(abs_chs, abs_dur, aud_ch, sil))
+            new, why = (lambda r: r if r[0] else (None, why))(CA.loose_chapters(raw_, abs_dur, aud_ch, sil))
     except Exception as e:  # the pause analysis is an extra: it never costs the book its other updates
         logging.warning(f"        ⚠️ Pause analysis failed: {type(e).__name__}: {e}"); return False, 'pause analysis failed'
 
     if not new: return False, why
+    new = chapter_names1251(key, new)
     if same_chapters(new, abs_chs):
         # night chapter run 2026-11-29 (Excalibur, Eulalia!, 'How to Break a Dragon's Heart'): Audible's list on the pauses was written
         # again on every run - the book has it already (no write; callers never write another list for SAME_CH_WHY)
@@ -4841,19 +4844,137 @@ def same_chapters(a, b, tol=0.5):
 
 def text_list1150(key, chs):
     """F1150: the book still has the list chapter_check took from the text of its e-book (after Audible's had failed on the file's pauses)."""
-    j = journal_last(key, 'chapters') or {}; return j.get('source') == 'text_chapters' and same_chapters(j.get('new') or [], chs, tol=1.0)
+    return chapter_source1251(key) == 'text_chapters' and same_chapters(journal_last(key, 'chapters').get('new') or [], chs, tol=1.0)
+
+
+def chapter_source1251(key):
+    """Who made the chapters we wrote last. An entry that only cleaned names (F1251) does not hide it: its field 'of' ('' = the list before it was not ours)."""
+    j = journal_last(key, 'chapters') or {}; return str(j.get('of' if j.get('source') == CH_NAMES1251 else 'source') or '')
+
+
+# --- F1251 / F1252: names of chapter marks without any information -------------------------------------------------------------------------------------
+CH_BOOK1251 = {}  # key -> (the audiobook's certain language, the words of its own title / series / authors): chapter_book1251, used by abs_set_chapters
+CH_WRITTEN1251 = set()  # keys whose chapters this run has written (or planned)
+CH_NAMES1251 = 'chapter_names1251'  # journal source: names only, no time ever moves
+_CHW1251 = {'chapter': ('Chapter', 'Kapitel'), 'kapitel': ('Chapter', 'Kapitel'), 'ch': ('Chapter', 'Kapitel'), 'part': ('Part', 'Teil'), 'pt': ('Part', 'Teil'), 'teil': ('Part', 'Teil'), '': ('Part', 'Teil'),
+            'track': ('Track', 'Track'), 'cd': ('CD', 'CD'), 'disc': ('Disc', 'CD'), 'disk': ('Disc', 'CD')}
+_CHN1251 = r'(chapter|kapitel|part|teil)\s*(\d{1,4})'
+RE_CHN1251 = re.compile(rf'(?i)^\W*(?:{_CHN1251}|(\d{{1,4}})\.\s*(chapter|kapitel|part|teil))(?:\s*[-–—,:]\s*{_CHN1251})?\W*$')
+_CHFILL1252 = frozenset('unabridged unabr unb ungekurzt ungekurzte by von the a an book books band vol volume teil part series saga novel'.split())
+
+
+def chapter_words1252(*texts):
+    """The words and numbers of titles / names, folded ("Zoe's" = 'zoes', 'Süskind' = 'suskind' and 'sueskind')."""
+    return {f for t in texts for g in (fold_accents, fold_translit) for f in re.findall(r'[^\W\d_]+|\d+', re.sub(r"['’‘´`]", '', g(str(t or ''))).lower())}
+
+
+def chapter_lang1251(key, iid, meta, dur, aud, path=None):
+    """The language the recording was certainly read in: the book's own language AND one proof - Audible's product of the ASIN with a common narrator, narrators
+    who read only this language in the library, the chain's transcript of this very file. Another language anywhere = None."""
+    l = map_language(meta.get('language') or '') if meta.get('language') else None
+    if l not in ('English', 'German'): return None
+    al = ((aud or {}).get('meta_raw') or {}).get('language'); n = lambda xs: narr_keys(xs or [])
+    if al and map_language(al) != l: return None
+    hd = SN.read(sys.modules[__name__]).get(iid) if path else None; heard = map_language(hd.get('language') or '') if hd and hd.get('language') and hd['path'] == path and not SN.other_file(hd, dur) else None
+    if heard and heard != l: return None
+    ns = [c for x in meta.get('narrators') or [] if (c := NARR_LANG801.get(name_key(x)))]
+    same = al and n(meta.get('narrators')) & n(aud.get('narrators_raw')) and (key not in FILLED_NARR or abs(float(dur or 0) - float(aud.get('runtime_sec') or 0)) <= 120)  # copied from Audible: the length has to say it
+    return l if heard or same or ns and key not in FILLED_NARR and all(set(c) == {l} for c in ns) and any(sum(c.values()) >= 2 for c in ns) else None
+
+
+def chapter_book1251(key, item_data, aud=None):
+    md, m = (item_data.get('media') or {}).get('metadata') or {}, item_data.get('media') or {}
+    if aud and (aud.get('related_edition') or str(aud.get('asin') or '').upper() != str(md.get('asin') or '').upper()): aud = None
+    nm = lambda v: [x.get('name') if isinstance(x, dict) else x for x in v or []]
+    CH_BOOK1251[key] = (chapter_lang1251(key, item_data.get('id'), md, m.get('duration'), aud, item_data.get('path')), md.get('title'),
+                        chapter_words1252(md.get('title'), md.get('subtitle'), *nm(md.get('series')), *nm(md.get('authors')), *[x.get('sequence') for x in md.get('series') or [] if isinstance(x, dict)]))
+
+
+def other_words1251(ts, lang):
+    """F1251 ('How to Train Your Dragon': an English recording with 'Kapitel 1' ...): a mark that is only a number gets the word of the book's language, whatever has
+    text of its own stays. Nothing at all when a name with text speaks the other language: then the book's language is in doubt."""
+    i = ('English', 'German').index(lang); other, o = ('kapitel', 'teil') if i == 0 else ('chapter', 'part'), ('German', 'English')[i]
+    rest = [t for t in ts if not RE_CHN1251.match(t)]
+    if any(re.match(rf'(?i)\W*(?:{"|".join(other)})\s*\d', t) for t in rest) or text_language('. '.join(rest)) == o: return ts
+    def new(t):
+        if not (m := RE_CHN1251.match(t)) or not {str(w).lower() for w in m.group(1, 4, 5) if w} & set(other): return t
+        w = lambda x: _CHW1251[x.lower()][i]
+        return f"{w(m[1] or m[4])} {m[2] or m[3]}" + (f" - {w(m[5])} {m[6]}" if m[5] else '')
+    return [new(t) for t in ts]
+
+
+def _title_said1252(left, title):
+    """The words are this title: two of its words, or all of it / of a part of it ('Twilight Company' of 'Battlefront: Twilight Company'). One word of a longer title is
+    none: 'Day 1' ... 'Day 9' in 'The Day of the Jackal' are its chapters."""
+    f = lambda x: [w for g in (fold_accents, fold_translit) if (w := set(re.findall(r'[^\W\d_]+|\d+', re.sub(r"['’‘´`]", '', g(x)).lower())) - _CHFILL1252)]
+    return len(left & set().union(*f(title))) > 1 or any(w <= left for x in [title, *re.split(r'\s*[:(–—]\s*|\s+-\s+', title)] for w in f(x))
+
+
+def file_marks1252(ts, lang, title, own):
+    """F1252 ('Isaac Asimov, Foundation and Earth (01 of 26)'): every mark is the same text with a number that runs from 1 to the last mark, and the text is only the book's
+    own title / series / author: 'Part 1' ... (the file's own word when it has one: 'Chapter 01', 'CD 01'). Also file codes that begin with the title's initials and count in
+    two steps without a gap ('WWC01S01', 'WWC01S02', 'WWC02S01' ...): what C and S mean is not known, so only the position is said. Everything else stays, also two marks
+    (chapter_audio.numbered_parts: they prove no series)."""
+    i, n = ('English', 'German').index(lang), len(ts); p = re.compile(r'\d+')
+    if n < 3 or not title or len({' '.join(p.sub('#', t).lower().split()) for t in ts}) != 1: return ts
+    cols = [[int(x) for x in c] for c in zip(*(p.findall(t) for t in ts))]; run = [j for j, c in enumerate(cols) if c == list(range(1, n + 1))]
+    if (codes := [re.fullmatch(r'([A-Za-z]{2,8})(\d+)([A-Za-z])(\d+)', t.strip()) for t in ts]) and all(codes):
+        ini = ''.join(w[0] for w in re.findall(r"[^\W\d_][\w'’]*", fold_accents(title))).lower(); a, b = cols[0][-1], cols[1][-1]
+        return [f"{_CHW1251[''][i]} {k + 1}" for k in range(n)] if len(ini) >= 2 and codes[0][1].lower().startswith(ini) and list(zip(*cols)) == [(x, y) for x in range(1, a + 1) for y in range(1, b + 1)] else ts
+    if not run or any(len(set(c)) > 1 for j, c in enumerate(cols) if j not in run): return ts
+    k = iter(range(len(cols))); t = p.sub(lambda m: '\0' if next(k) in run else m[0], ts[0]); t, total = re.subn(rf'\0\s*(?:of|von|/|-|–)\s*0*{n}(?!\d)', '\0', t, flags=re.I)
+    w = re.findall(r'(?i)(?<![^\W\d_])(chapter|kapitel|part|pt|teil|track|cd|disc|disk|ch)[\W_]*\0', t); t = re.sub(r'(?i)(?<![^\W\d_])(?:chapter|kapitel|part|pt|teil|track|cd|disc|disk|ch)([\W_]*\0)', r'\1', t)
+    left = [x for x in re.findall(r'[^\W\d_]+|\d+', re.sub(r"['’‘´`]", '', fold_accents(t)).lower())]
+    if len({x.lower() for x in w}) > 1 or not (left or total) or set(left) - own - _CHFILL1252 or left and not total and not _title_said1252(set(left), title): return ts
+    return [f"{_CHW1251[(w or [''])[0].lower()][i]} {x}" for x in range(1, n + 1)]
+
+
+def chapter_names1251(key, chs):
+    """F1251 / F1252: the list with clean names (the same times) or the list itself."""
+    lang, title, own = CH_BOOK1251.get(key) or (None, None, None)
+    if not lang or not chs: return chs
+    ts = [re.sub(r'\s+', ' ', str(c.get('title') or '')).strip() for c in chs]; new = other_words1251(file_marks1252(ts, lang, title, own), lang)
+    return chs if new == ts else [dict(c, title=t) for c, t in zip(chs, new)]
+
+
+def chapter_raw1252(key, chs):
+    """The list with the file's own names, when this rule wrote the present ones: that 'Foundation and Earth 01 - 26' are the parts of a download is a reason to take Audible's
+    list (chapter_audio.decide), 'Part 1 - 26' is none."""
+    e = journal_last(key, 'chapters') or {}; old, new = e.get('old') or [], e.get('new') or []
+    return [dict(c, title=o.get('title')) for c, o in zip(chs, old)] if e.get('source') == CH_NAMES1251 and len(old) == len(new) and same_chapters(new, chs) else chs
+
+
+def clean_chapters1251(iid, key, title, chs):
+    """The names of a book whose chapters stay as they are. -> its list now"""
+    new = chapter_names1251(key, chs)
+    if new is chs or not abs_set_chapters(iid, key, title, new, chs, CH_NAMES1251): return chs
+    logging.info(f"        🏷️ Chapter names{' (test run)' if DRY_RUN else ''}: '{chs[0].get('title')}' ... '{chs[-1].get('title')}' -> '{new[0]['title']}' ... '{new[-1]['title']}' ({len(new)} marks, no time moved)")
+    return new
+
+
+def undone_chapters1251(key, new):
+    """You undid this list - also when it was written with the names before F1251 ('Erebos - 001', now 'Teil 1')."""
+    if undone_before(key, 'chapters', new): return True
+    for s in _UNDONE_VAL.get((key, 'chapters_v'), ()):
+        try: l = [{'start': a, 'title': t} for a, t in json.loads(s)]
+        except (ValueError, TypeError): continue
+        if (c := chapter_names1251(key, l)) is not l and _undo_sig('chapters', c) == _undo_sig('chapters', new): return True
+    return False
 
 
 def abs_set_chapters(iid, key, title, new, old, source):
     """Write chapters (own ABS endpoint), journaled like every write; undo writes the old list back."""
     # audit 2026-11-28: one cached Audible chapter list carries tabs ('Chapter 1\t') - titles are written without control characters
     new = [dict(c, title=re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]', ' ', str(c.get('title') or ''))).strip()) for c in new]
+    if not str(source).startswith(('applied:', 'review', 'manual', 'book_page')) and (n1251_ := chapter_names1251(key, new)) is not new:
+        new = n1251_  # F1251: also what comes from Audible / the file, else both wrote in turn
+        if same_chapters(new, old, tol=0.001) and all(abs(float(a.get('end') or 0) - float(b.get('end') or 0)) <= 0.001 for a, b in zip(new, old)): return None
     # big run 2026-11-28 (HWFM 10: 'Opening Credits' 0 -> -21.8 s): a list with a negative time, an end before its start or starts that go
     # back is never written
     if not new or any(float(c.get('start') or 0) < 0 or float(c.get('end') or 0) < float(c.get('start') or 0) for c in new) \
             or any(float(b.get('start') or 0) < float(a.get('start') or 0) for a, b in zip(new, new[1:])):
         logging.warning(f"        ⚠️ Chapters for '{title}' not written: the new list has times that go back or below 0 s ({source})"); return False
-    if key and not str(source).startswith(('applied:', 'review', 'manual', 'book_page')) and undone_before(key, 'chapters', new):
+    if key and not str(source).startswith(('applied:', 'review', 'manual', 'book_page')) and undone_chapters1251(key, new):
         logging.info(f"        ↩️ Chapters for '{title}' not written: you undid this chapter list before ({source})"); return None  # F236; F340: None = a rule skip (falsy)
     if not DRY_RUN:
         try: r = abs_session.post(f"{ABS_URL}/api/items/{iid}/chapters", json={'chapters': new})
@@ -4867,7 +4988,8 @@ def abs_set_chapters(iid, key, title, new, old, source):
         if r.status_code != 200:
             logging.error(f"        ❌ Chapter update failed for '{title}' (HTTP {r.status_code}): {r.text[:150]}"); return False
     journal_change(iid, key, title, 'chapters', [{k: c.get(k) for k in ('start', 'end', 'title')} for c in old or []],
-                   [{k: c.get(k) for k in ('start', 'end', 'title')} for c in new], source)
+                   [{k: c.get(k) for k in ('start', 'end', 'title')} for c in new], source, **({'extra': {'of': chapter_source1251(key) if same_chapters((journal_last(key, 'chapters') or {}).get('new'), old, tol=1.0) else ''}} if source == CH_NAMES1251 else {}))
+    CH_WRITTEN1251.add(key)
     return True
 
 def foreign_recording882(abs_sec, narrators, aud, authors=()):
@@ -15036,6 +15158,8 @@ def process_queue(work_queue, history, failed, recheck):
                     abs_update(iid, key, title, {'asin': ov['asin']}, {'asin': asin}, 'manual')
                     asin = ov['asin']
                 if ov.get('asin'): tags = tags | {'lock_asin'}
+                if PE.take(sys.modules[__name__], key, item_data, tags, ov.get('asin')):  # F1250: as sure as an ASIN you gave
+                    asin = asin671_ = meta['asin']; tags = tags | {'lock_asin'}
                 # F679 (messy corpus b33: B0CJFNCVK7 kept '9781853166723' as ASIN, B002VEF4MC matched another book): an ISBN-13 in the ASIN
                 # field is no ASIN (Audible ASINs are 10 characters) - it moves to the empty ISBN field and the book is searched like one
                 # without ASIN (the normal verification decides). ISBN-10 shapes stay: many Audible ASINs ARE ISBN-10s ('3257694083')
@@ -18140,7 +18264,7 @@ def process_queue(work_queue, history, failed, recheck):
                             logging.info(f"        🔁 Cover download failed (try {n_}): quick mode retries it" + (" later" if (n_ < 8 or not has_cover) else " no more (24 h of tries) - the next regular check does"))
 
                     # Chapters (user 2026-11-10): Audible's chapters for poorly chaptered files of the SAME recording, only when they fit reliably
-                    chs0_ = (item_data.get('media') or {}).get('chapters') or []
+                    chs0_ = (item_data.get('media') or {}).get('chapters') or []; chapter_book1251(key, item_data, aud_data)  # F1251
                     if lib_ok_ and chs0_ and 'lock_chapters' not in tags and any(re.search(r'[\x00-\x1f\x7f]', str(c.get('title') or '')) for c in chs0_):
                         # audit 2026-11-28: 31 books carry tabs / line breaks in their chapter titles (from the files) - same times, clean titles
                         if abs_set_chapters(iid, key, title, [dict(c) for c in chs0_], chs0_, 'chapter_titles_cleaned'):
@@ -18209,7 +18333,7 @@ def process_queue(work_queue, history, failed, recheck):
                             logging.info("        ⚠️ The book has no chapters and Audible has none for it: review list")
                             add_review(key, title, 'chapters', poor, "the book has no chapters and Audible lists none for this product - add them in ABS (Edit > Chapters)")
                         elif poor and abs_dur and aud_ch:
-                            new_chs, why_c = match_chapters(abs_chs, abs_dur, aud_ch)
+                            new_chs, why_c = match_chapters(abs_chs, abs_dur, aud_ch); new_chs = chapter_names1251(key, new_chs)  # F1251: compared below with what the book has
                             aud_len_ = sum(x[1] for x in (aud_ch[0] or []))
                             if new_chs and poor == 'chapters end long before the file does' and aud_len_ and abs(aud_len_ - abs_dur) > max(300, 0.05 * abs_dur):
                                 # chapter loop 2026-11-15: 'Sherlock Holmes: The Definitive Collection' 9233 min, Audible's chapters 4318 min -
@@ -18228,7 +18352,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 # (loop 2026-11-29, Tanya 2: 13 marks = 13 of Audible's 16 starts, numbering shifted: the finer list wins)
                                 new_chs, why_c = None, "Audible's chapters have no names either"  # 'Chapter 1' for 'Chapter 1': nothing gained
                             if new_chs and (same_chapters(new_chs, abs_chs, tol=3.0) or (
-                                    same_chapters(new_chs, abs_chs, tol=30.0) and str((journal_last(key, 'chapters') or {}).get('source') or '') == 'chapter_check')):
+                                    same_chapters(new_chs, abs_chs, tol=30.0) and chapter_source1251(key) == 'chapter_check')):
                                 # (loop 2026-11-29: Excalibur again - the chapter check's list on the pauses is 3.3 s from Audible's intro-shifted
                                 # one, both wrote in turn. The chapter check measured the file: its list of the SAME chapters stays)
                                 # big run 2026-11-28 (Excalibur, Enemy of God, Four Past Midnight: Audible itself lists the 6 file parts): the same
@@ -18279,6 +18403,9 @@ def process_queue(work_queue, history, failed, recheck):
                             a_ok_, a_why_ = audio_chapters(iid, key, title, item_data, abs_chs, abs_dur, aud_ch)
                             if a_ok_: stats['chapters'] += 1; ch_done_ = True
                             else: logging.info(f"        ℹ️ Own chapters kept ({len(abs_chs)}, Audible {len(aud_ch[0])}): {a_why_}")
+
+                if MATCH_CHAPTERS and lib_ok_ and 'lock_chapters' not in tags and key not in CH_WRITTEN1251 and not dup_:  # F1251: its chapters stay - only their names
+                    chapter_book1251(key, item_data, aud_data); clean_chapters1251(iid, key, title, (item_data.get('media') or {}).get('chapters') or [])
 
                 # Hardcover: ratings only. Audible's clean title first, the ABS title as second comparison.
                 hc_targets = hc_target_titles(aud_data if not skip_meta else None, search_title, title, meta.get('subtitle'), meta.get('series'))
@@ -19533,7 +19660,7 @@ def main():
     LAST_WRITTEN.update(rw_json(LAST_WRITTEN_FILE) or {}); MANUAL_FIELDS.update(rw_json(MANUAL_FIELDS_FILE) or {})
     __import__('abs_series').set_typos909(spell_map790())  # F909
     FILLED_NARR.update(rw_json(FILLED_NARR_FILE) or [])
-    SN.load(sys.modules[__name__])  # F957
+    SN.load(sys.modules[__name__]); PE.load(sys.modules[__name__])  # F957 / F1250
     IDENTITY_DESC.update(rw_json(IDENTITY_DESC_FILE) or [])
     SHARED_DESC.update(rw_json(SHARED_DESC_FILE) or [])
     IDENTITY_META.update(rw_json(IDENTITY_META_FILE) or [])
@@ -19601,6 +19728,7 @@ def main():
         if 'audible' in SOURCE_DOWN: logging.error("🚨 Per-book part skipped: the Audible check failed (see above). The library task still runs.")
         if not ONLY_ITEMS and not DRY_RUN and (again_ := BR.reopen(sys_.modules[__name__], lambda k: k.split('_', 1)[0] in LIBRARY_IDS)):
             recheck.update({k: datetime.now(timezone.utc).isoformat(timespec='seconds') for k in again_}); rw_json(RECHECK_FILE, recheck); BR.taken(sys_.modules[__name__], again_)  # F922: held back before
+        if not ONLY_ITEMS and 'audible' not in SOURCE_DOWN: recheck.update({k: datetime.now(timezone.utc).isoformat(timespec='seconds') for k in PE.due(sys_.modules[__name__], history)})  # F1250
         run_libraries(history, failed, recheck)
         if net_guard.GAVE_UP: logging.error(f"🌐 Run stopped early - network outage: {', '.join(f'{h} ({w})' for h, (w, _t) in net_guard.GAVE_UP.items())}. Untouched books are done next run, no strikes.")
         try: group_confirm()

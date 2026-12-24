@@ -41,7 +41,7 @@ def _run(monkeypatch, books, prints=None, decide=(None, 'no safe alignment (test
     monkeypatch.setattr(A, 'DRY_RUN', False)
     monkeypatch.setattr(A, 'ABS_URL', 'http://abs.invalid'); monkeypatch.setattr(A, 'API_TOKEN', 'x'); monkeypatch.setattr(A, 'LIBRARY_IDS', ['L'])
     monkeypatch.setattr(A, 'setup_logging', lambda: None); monkeypatch.setattr(A, 'export_review', lambda: None)
-    monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda s, url, **k: _Resp({'results': [{'id': i} for i in byid]})})())
+    monkeypatch.setattr(A, 'abs_session', type('S', (), {'get': lambda s, url, **k: _Resp({'results': [{'id': i, 'media': byid[i].get('media')} for i in byid]})})())
     monkeypatch.setattr(CC, 'load_full_items', lambda sess, url, items: [(it, byid[it['id']], None) for it in items])
     monkeypatch.setattr(A, 'audible_chapters', lambda asin, dom: AUD)
     monkeypatch.setattr(A, 'redownload_flag', lambda *a, **k: None)

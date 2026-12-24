@@ -192,6 +192,9 @@ def hand_set(d, chs0, last):
     """Chapters that are neither the marks of the files nor the last list we wrote (last = journal entry): you set them in ABS."""
     import abs_ratings as A
     if len(chs0 or []) < 2: return False
+    if (last or {}).get('source') == A.CH_NAMES1251 and A.same_chapters(chs0, last.get('new') or [], tol=1.0):  # F1251 only cleaned the names: whose list was it before?
+        if last.get('of'): return False
+        chs0, last = last.get('old') or [], None
     marks, per = file_marks(d)
     if A.same_chapters(chs0, marks, tol=1.0) or A.same_chapters(chs0, (last or {}).get('new') or [], tol=1.0): return False
     return not (len(per) == len(chs0) and all(abs(a - float(c.get('start') or 0)) <= 1 for a, c in zip(per, chs0)))
