@@ -6031,6 +6031,20 @@ def drop_folder_only_series(ctx, records):
     return changed
 
 
+def first_series1323(ctx, records):
+    """F1323 / F1324 (first_run.series_plan) at the audiobooks: 'The Great Cleric: White-Collar ...' #11 is the folder's 'The Great Cleric' #11, 'Ile-Rien' #3 beside 'Fall of Ile-Rien' #1."""
+    import first_run as FR, ebook_meta as E
+    lock_, changed = {'lock_series', 'lock_all', 'lock_metadata'}, 0; ok_ = ctx.get('series_free') or (lambda key, series, cur: True)
+    plan = FR.series_plan([FR.row(r['id'], r['title'], r['authors'], r.get('language'), [(x['name'], x.get('sequence')) for x in r['series']], r.get('path'), not lock_ & r['tags'], ctx.get('mod'), FR.raw_now(f"{r['lib']}_{r['id']}", r.get('added'))) for r in records], umbrella_series692, E.clean_series818)
+    for r in records:
+        if r['id'] not in plan: continue
+        new, why = plan[r['id']]; new = [{'name': n, 'sequence': q or None} for n, q in new]
+        if not ok_(f"{r['lib']}_{r['id']}", new, r['series']): continue
+        if ctx['abs_update'](r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'first_series1323'):
+            changed += 1; r['series'] = new; logging.info(f"   📚 SERIES{' (DRY_RUN)' if ctx['dry_run'] else ''}: '{r['title']}': {why}")
+    return changed
+
+
 def fill_folder_series(ctx, records):
     """A book in a series folder 'Author/S/Book' without series S while EVERY other book of that folder (at least 2) has S and shares
     an author with it -> S is added without a number (user 2026-11-10: The Ambassador's Mission sat in 'Kyralia Universe' next to The
@@ -7351,6 +7365,7 @@ def run(ctx):
         ctx['series_tidied'] = tidy_series_entries(ctx, records)
         ctx['duplicate_series'] = drop_duplicate_series(ctx, records)
         ctx['folder_only_series'] = drop_folder_only_series(ctx, records)
+        if 'products' in ctx: ctx['first_series'] = first_series1323(ctx, records)  # the audiobooks; the e-books beside them: ebook_meta.first_series_pass1323
         ctx['folder_series'] = fill_folder_series(ctx, records)
         ctx['folder_numbers'] = fill_folder_numbers(ctx, records)
         ctx['subseries_numbers'] = fill_from_subseries(ctx, records)

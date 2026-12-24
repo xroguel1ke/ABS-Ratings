@@ -2198,6 +2198,7 @@ AUTHOR_NOTES = []  # Author spelling differences between ABS and Audible (report
 SERIES_ALIASES, SERIES_INDEX = {}, {}  # Loaded in main()
 CO_AUTHORS889 = {}  # F889: {library_item: {'a': the co-authors added, 't': the title then}}
 NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the number it replaced}}
+import first_run as FR  # F1320 - F1326: a new book is right after its first run
 import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN against the stored answers
 import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
 import proven_editions as PE  # F1250: files the chain has proven to be a certain Audible edition
@@ -2320,7 +2321,7 @@ def folder_name_only(lib, item_data, folder_series, aud_names):
     parts = [p.strip().lower() for p in str((item_data or {}).get('relPath') or '').replace('\\', '/').split('/') if p.strip()][:-1]
     fs, auds = str(folder_series or '').strip().lower(), {str(n).strip().lower() for n in aud_names if n}
     others = FOLDER_SERIES.get((lib, '/'.join(parts))) or []
-    return any(s & auds and fs not in s for s in others)
+    return any(s & auds and fs not in s for s in others if not FR.unfinished(s))  # F1321: a volume nobody has worked on yet proves nothing
 
 def folder_series_of(n, a, x, folder, same, book_variant=frozenset()):
     """F452: the book's only series n is its FOLDER series and Audible's series a is the same series under a longer name: a's words start
@@ -9751,7 +9752,12 @@ def search_audible_api(title, authors_list, duration, lang, raw_title=None, requ
                     confirmed = True; evidence.append('exact-runtime(no narrator in ABS)')
                 # regress 2026-11-17: a long title is no second signal here ('The Self-Sufficient Homestead Recipe Book' for '... Garden',
                 # another 'Strange Things in the Forest' recording) - narrator AND series / volume number AND title >= 0.95
-                if near_only and not (confirmed and narr_hit and (vol_hit or ser_hit) and t_score >= 0.95):
+                # F1325 (raw-import bench 2026-12-24, 'Collapse' {Michael Prichard}, 1631 against 1621 min): title, author AND the reader agree and
+                # the runtime is within 1 % - the same recording (a volume number of either side must not speak against it)
+                if near_only and narr_hit and bool(a_narr and c_narr and a_narr & c_narr) and t_score >= 0.95 and rt_off_ <= 0.01 * p['runtime_sec'] and not (f_nums and t_nums and not vol_hit) \
+                        and not (FR.edition_words(title) ^ FR.edition_words(found_title)) and not FR.other_volume(title, abs_series, found_title, (p.get('meta_raw') or {}).get('series'), _series_pairs):
+                    confirmed = True; evidence.append('runtime within 1 %')
+                elif near_only and not (confirmed and narr_hit and (vol_hit or ser_hit) and t_score >= 0.95):
                     logging.info(f"        ↪️ Rejected '{found_title}' [{cand}] (title {t_score:.2f}, author ✓, runtime off by "
                                  f"{abs(duration - p['runtime_sec']) / 60:.0f} min and not enough other evidence)")
                     continue
@@ -13178,8 +13184,8 @@ def note_listing_item(lib_id, it):
         with IO_LOCK: SOLO_AUTHORS[name_key(an_[0])] = SOLO_AUTHORS.get(name_key(an_[0]), 0) + 1
     fp_ = [p.strip().lower() for p in str(it.get('relPath') or '').replace('\\', '/').split('/') if p.strip()][:-1]
     if len(fp_) >= 2:
-        with IO_LOCK: FOLDER_SERIES.setdefault((lib_id, '/'.join(fp_)), []).append(
-            {sn_.strip().lower() for sn_, _ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)) if sn_})
+        with IO_LOCK: FOLDER_SERIES.setdefault((lib_id, '/'.join(fp_)), []).append(FR.Names(
+            {sn_.strip().lower() for sn_, _ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)) if sn_}, key, float(it.get('addedAt') or 0) / 1000))
     for sn_, q_ in split_series_name(md_.get('seriesName'), LIB_SERIES_NAMES.get(lib_id)):
         if sn_ and not __import__('abs_series').umbrella_series692(sn_):  # F692: no missing volumes of a franchise umbrella
             SERIES_BOOKS.setdefault((lib_id, sn_.lower()), []).append({'num': q_, 'title': md_.get('title'), 'asin': md_.get('asin'), 'key': key, 'subtitle': md_.get('subtitle'),
@@ -13511,11 +13517,12 @@ def swap_label664(lib_id, key, series, sub):
     return False
 
 
-def garbled_authors664(authors, aud_asin, summary):
+def garbled_authors664(authors, aud_asin, summary, folder_author=None):
     """F664: the author list with garbled Audible names repaired, None = nothing to repair. Only names WITHOUT an Audible author ASIN:
     (a) initials only ('G B', 'G. B.'; 2-3 letters) beside another author -> the ONE full name with those initials in the summary
     ('Steve Berry and Grant Blackwood return …'), else unchanged; (b) the surname doubled in front ('Singer Theresia Singer') ->
-    'Theresia Singer'."""
+    'Theresia Singer'. F1322 (raw-import bench 2026-12-24): 'Jerome K. Jerome' became 'K. Jerome' - a middle initial is no first name, and the
+    name of the author folder is a real one ('Ford Madox Ford')."""
     have = {name_key(x.get('name')) for x in aud_asin or [] if isinstance(x, dict) and x.get('asin')}
     txt = re.sub(r'<[^>]+>', ' ', str(summary or ''))
     out, ch = [], False
@@ -13529,7 +13536,8 @@ def garbled_authors664(authors, aud_asin, summary):
             c_ = {x for x in re.findall(pat, txt) if name_key(x) not in {name_key(y) for y in authors}}
             if len(c_) == 1:
                 out.append(c_.pop()); ch = True; continue
-        if (m := re.fullmatch(r"([A-ZÄÖÜ][\w'’-]+) ([A-ZÄÖÜ][\w'’.-]+) ([A-ZÄÖÜ][\w'’-]+)", a_)) and m.group(1) == m.group(3) and m.group(1) != m.group(2):
+        if (m := re.fullmatch(r"([A-ZÄÖÜ][\w'’-]+) ([A-ZÄÖÜ][\w'’.-]+) ([A-ZÄÖÜ][\w'’-]+)", a_)) and m.group(1) == m.group(3) and m.group(1) != m.group(2) \
+                and len(re.sub(r'\W', '', m.group(2))) > 1 and name_key(a_) != name_key(folder_author or ''):
             out.append(f"{m.group(2)} {m.group(1)}"); ch = True; continue
         out.append(a)
     return out if ch else None
@@ -17516,6 +17524,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 # the book has Audible's series AND the folder series ('Camp Half-Blood Chronicles' next to 'Percy Jackson' on vol. 3 and 4):
                                 # the folder series goes when the other volumes in the folder only carry Audible's series (user 2026-11-22)
                                 drop_fd = [b for b in bad_fd if folder_name_only(lib_id, item_data, b['name'], aud_names)]
+                                drop_fd = [b for b in drop_fd if not FR.own_count(b, folder_number666(item_data), base_list, FR.folder_sets(sys.modules[__name__], lib_id, item_data))]  # F1321
                                 if drop_fd:
                                     logging.info(f"        🔁 Series {', '.join(repr(b['name']) for b in drop_fd)} removed (only the folder name; the other volumes "
                                                  f"in this folder only carry {', '.join(repr(b['name']) for b in base_list if any(same(b['name'], n) for n in aud_names))})")
@@ -17544,6 +17553,8 @@ def process_queue(work_queue, history, failed, recheck):
                                 from abs_series import foreign_for_book as _ffb2
                                 keep_fd = [dict(b) for b in bad_fd if not (non_latin_name(b['name']) or _ffb2(b['name'], abs_updates.get('language') or lang))
                                            and not folder_name_only(lib_id, item_data, b['name'], [x['name'] for x in added])]
+                                keep_fd += [dict(b) for b in bad_fd if b not in keep_fd and FR.own_count(b, folder_number666(item_data), added, FR.folder_sets(sys.modules[__name__], lib_id, item_data))  # F1321
+                                            and not (non_latin_name(b['name']) or _ffb2(b['name'], abs_updates.get('language') or lang))]
                                 if keep_fd:  # an English folder series is a real (sub-)series ('Disciples of the Horned One' in 'Soul Force Saga'): it stays
                                     new_list += [b for b in keep_fd if b not in new_list]
                                     logging.info(f"        ℹ️ Series {', '.join(repr(b['name']) for b in keep_fd)} kept next to it (English/German folder series)")
@@ -17878,7 +17889,8 @@ def process_queue(work_queue, history, failed, recheck):
                             narr_filled_ = True  # F203: FILLED_NARR only after the write (copied from Audible: never evidence for Audible later)
                             log_updates.append(f"Narrators: -> {aud_narr}")
                     elif aud_narr and meta.get('narrators') and all(name_key(n_) in NARR_CAST_PH for n_ in meta['narrators'] if n_) \
-                            and abs_dur and aud_data.get('runtime_sec') and abs(abs_dur - aud_data['runtime_sec']) <= 120 \
+                            and abs_dur and aud_data.get('runtime_sec') and (abs(abs_dur - aud_data['runtime_sec']) <= 120
+                                                                             or FR.same_book_1pct(abs_dur, title, authors, aud_data, sys.modules[__name__])) \
                             and ((ppl_ := [n_ for n_ in aud_narr if n_ and name_key(n_) not in NARR_PLACEHOLDERS])
                                  or any(n_ and name_key(n_) in NARR_CAST_PH for n_ in aud_narr)):
                         # F431 (user decision 2026-12-03): the narrator field holds only the cast placeholder ('Full Cast' from the book folder) and
@@ -17953,6 +17965,12 @@ def process_queue(work_queue, history, failed, recheck):
                                 abs_updates['narrators'] = new_n_
                                 narr_filled_ = True  # F203: names copied from Audible are no evidence for Audible later
                                 log_updates.append(f"Narrators: {meta['narrators']} -> {new_n_} (Audible's whole cast of the same recording, like the series' other volumes)")
+                    elif lib_ok_ and aud_narr and meta.get('narrators') and 'lock_narrators' not in tags and FR.author_reads_too(meta['narrators'], aud_narr, authors, sys.modules[__name__]) \
+                            and FR.same_book_1pct(abs_dur, title, authors, aud_data, sys.modules[__name__]):
+                        # F1325 ('Holes' {Kerry Beyer}, 'The Splendid and the Vile' {John Lee}: more than 2 minutes, less than 1 % apart): the only reader Audible names beside
+                        # the book's is its own author (F435: the folder never names him)
+                        abs_updates['narrators'] = list(aud_narr)
+                        log_updates.append(f"Narrators: {meta['narrators']} -> {aud_narr} (the author reads too, the same recording on Audible)")
                     if lib_ok_ and 'lock_narrators' not in tags and not abs_updates.get('narrators') and not meta.get('narrators') \
                             and (tn_ := tag_narrators(item_data)):
                         # loop 2026-11-29 ('Dune' {George Guidall & Davina Porter}: no narrator in ABS, Audible has only other recordings;
@@ -18083,7 +18101,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # F664 (review300_g24 #28 B0HN58H5RN 'G B' beside Steve Berry, #277 B01N0QH2AO 'Singer Theresia Singer'): a garbled Audible
                     # author string without an Audible author ASIN on a NEW book (garbled_authors664)
                     if lib_ok_ and new_book and authors and 'lock_authors' not in tags and 'authors' not in abs_updates \
-                            and (ga664_ := garbled_authors664(authors, aud_data.get('authors_asin'), aud_data.get('summary'))):
+                            and (ga664_ := garbled_authors664(authors, aud_data.get('authors_asin'), aud_data.get('summary'), str(item_data.get('relPath') or '').replace('\\', '/').strip('/').split('/')[0])):
                         abs_updates['authors'] = [{'name': n_} for n_ in ga664_]
                         log_updates.append(f"Authors: {authors} -> {ga664_} (a garbled Audible author name: initials only / the surname doubled)")
                     # F678 (review300_g50 B0FHWSQNQ3 'Debra Pascali-Bonaro LCCE - AdvCD/BDT/PDT(DONA)'): a NEW book's author with a ' - '
@@ -18144,7 +18162,9 @@ def process_queue(work_queue, history, failed, recheck):
                         co_close_ = bool(lib_ok_ and abs_dur and aud_data.get('runtime_sec') and abs(abs_dur - aud_data['runtime_sec']) <= 300
                                          and _nn(meta.get('narrators')) & _nn(aud_data.get('narrators_raw'))
                                          and title_sim_head(title, aud_data.get('title_raw') or '') >= 0.9)
-                        if co_maybe and not co_ and 'lock_authors' not in tags and (same_recording(abs_dur, meta.get('narrators'), aud_data) or co_series_ or co_close_
+                        # F1326 (raw-import bench 2026-12-24, Unfettered III, From a Certain Point of View): one co-author with books of his own here
+                        # (co_) and the rest of Audible's list waited for the second run - both lists are worked off in one run now
+                        if co_maybe and 'lock_authors' not in tags and (same_recording(abs_dur, meta.get('narrators'), aud_data) or co_series_ or co_close_
                                                                  or (new_book and runtime_title671(abs_dur, meta.get('narrators') or folder_narrators(item_data), aud_data, title, asin671_))):
                             # F671 (live 'Unfettered [anthology]'): the recording verified by runtime + title + the import's ASIN / cast list
                             # import 2026-11-28 ('Dragons of Autumn Twilight': Weis only, Audible 'Margaret Weis, Tracy Hickman', file 26 min off):
@@ -18158,7 +18178,7 @@ def process_queue(work_queue, history, failed, recheck):
                             if role_: logging.info(f"        ℹ️ Not added as author yet: {', '.join(role_)} (credited as translator / illustrator / editor elsewhere - only this book's Hardcover entry naming them author adds them)")
                             # loop 2026-11-30 (F74): a role name elsewhere (Stephen King's forewords) can be a real co-author of THIS book (Road Rage,
                             # In the Tall Grass) - kept as a third list, added only when this book's Hardcover entry credits them as 'Author'
-                            co_late = ([a_ for a_ in dict.fromkeys(aud_auth_r_) if a_ in co_maybe or match_author(authors, a_)], [an for an in co_maybe if an not in role_], role_)
+                            co_late = ([a_ for a_ in dict.fromkeys(aud_auth_r_) if a_ in co_maybe or a_ in co_ or match_author(authors, a_)], [an for an in co_maybe if an not in role_], role_)
                         if co_ and 'lock_authors' not in tags and not abs_updates.get('authors') \
                                 and (same_recording(abs_dur, meta.get('narrators'), aud_data) or co_ser_ok(co_) or co_close_) \
                                 and all(len(a_.split()) >= 2 for a_ in authors):  # F387 (round 28): the 'Lucifer's Hammer' rule (co_close_) here too  # Towers of Midnight + Brandon Sanderson (another recording, 2026-11-28)
@@ -19855,6 +19875,15 @@ def ebook_series_task754(update, kinds):
     logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")
 
 
+def series_free1323(key, new, cur):
+    """F1323: neither your own series nor one that you or another rule took off this book."""
+    import ebook_meta
+    if ebook_meta.A is None: ebook_meta.A = sys.modules[__name__]
+    have = {str(x.get('name') or '').lower() for x in cur}
+    return 'series' not in (MANUAL_FIELDS.get(key) or {}) and not (OVERRIDES.get(key) or {}).get('ignore') and without_user_dropped_series(key, new, cur) == new \
+        and not any(ebook_meta.taken_off1161(key, ebook_meta.series_key732(x['name'])) for x in new if x['name'].lower() not in have)
+
+
 def closing_task1105():
     """F1105: the series & author task once more for the new e-books of this run, between their own steps and the passes over the stock (ebook_meta.run_task calls it; ONLY1105 keeps it
     to these books). It works on what the book steps have just written; before them it saw the raw import, and in quick mode it did not run at all."""
@@ -19915,6 +19944,7 @@ def main():
     GENRE_DROPS.update(rw_json(GENRE_DROPS_FILE) or {})
     USER_DROPS.update(rw_json(USER_DROPS_FILE) or {})  # F128
     NEW_PENDING.update(rw_json(NEW_PENDING_FILE) or [])
+    FR.start(sys.modules[__name__], history)
     PENDING_MANUAL.update(k for k in (rw_json(PENDING_MANUAL_FILE) or []) if isinstance(k, str))  # F519
     GENRE_SERIES_DROPS.update(rw_json(GENRE_SERIES_DROPS_FILE) or {})
     GENRE_LADDERS.update({k_: de_ladders_en(v_) for k_, v_ in (rw_json(GENRE_LADDERS_FILE) or {}).items()})  # F641: older German names
@@ -20073,6 +20103,7 @@ def main():
                 'library_nf': lambda l_: not library_fiction756(l_),  # F1103; ABS did not say which kind it is: 'History' stays
                 'kinds_out': kinds1081_, 'kinds_done': kinds_done1081_,  # F1081
                 'franchise_members': franchise_members692(),  # F692
+                'mod': sys.modules[__name__], 'series_free': series_free1323,  # F1323
                 'new_book_days': NEW_BOOK_DAYS,
                 'extra': {'author_notes': AUTHOR_NOTES, 'unmapped_genres': UNMAPPED_GENRES},
             })

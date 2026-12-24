@@ -23,6 +23,7 @@ def task(lib, monkeypatch, tmp_path):  # noqa: F811
     lib.known = lambda *ids: A.rw_json(sf, {**(A.rw_json(sf, track=False) or {}), **{i: {'t': now + 1, 'sv': E.SERIES_VERSION732, 'iv': E.ISBN_VERSION755, 'hv': E.HC_VERSION740} for i in ids}})
     monkeypatch.setattr(E, 'items', lambda l_: [x for _, x in lib.list(l_)])
     for n in ('twin_step', 'series_step732', 'hc_step', 'cover_step742'): monkeypatch.setattr(E, n, lambda *a, **k: None)
+    monkeypatch.setattr(E, 'tail1320', lambda *a, **k: {})  # F1320 cleans these titles in the book's own first step already; here the steps after it are looked at
     monkeypatch.setattr(E, 'load_year_journal', lambda: {}); monkeypatch.setattr(A, 'brake922', BRAKE); monkeypatch.setattr(A, 'EBOOK_LIBRARY_IDS', [EB]); monkeypatch.setattr(A, 'ONLY1105', None)
     for n in ('EBOOK_FAULTS_FILE', 'SPELL790_FILE'): monkeypatch.setattr(A, n, str(tmp_path / n))
     monkeypatch.setattr(A, 'TASK_FAILED', set()); monkeypatch.setattr(A.YO, 'ENABLED', False); monkeypatch.setattr(A, 'HC_STATE', {}); monkeypatch.setattr(A, 'HARDCOVER_ENABLED', False)

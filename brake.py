@@ -26,7 +26,7 @@ WHOLE = ('series_spelling788', 'rating_symbols')  # spelling only; 788 renames t
 RESTORE = ('ebook_moved803', 'ebook_fix837', 'reapply:')
 # these passes look at every book in every run: after a release they write by themselves, a second look at the book would only cost Hardcover requests
 EVERY_RUN = {'series_merge', 'author_normalize', 'genre_series', 'series_spelling', 'joined_narrators', 'genre_cleanup', 'tag_cleanup', 'language_consensus', 'shared_title_number',
-             'series_title_form', 'folder_number', 'duplicate_series', 'folder_only_series', 'folder_series', 'subseries_number', 'role_note_removed', 'role_credit_removed', 'franchise692',
+             'series_title_form', 'folder_number', 'duplicate_series', 'first_series1323', 'folder_only_series', 'folder_series', 'subseries_number', 'role_note_removed', 'role_credit_removed', 'franchise692',
              'year_pair877', 'year_imprint1107', 'clean_title879', 'number880', 'same_title867', 'side_credit868', 'audible_series905', 'publisher_author904', 'anthology1351', 'series_fixed860', 'series_web861', 'series_number859',
              'own_title852', 'author_order856', 'author_spelling856', 'litrpg846', 'year_series847', 'year_origin851', 'spelling790', 'joined_author872', 'title_spelling875', 'audio_cover853',
              'ebook_text_check', 'ebook_cover763', 'ebook_moved803', 'audible_authors698', 'main_fields924', 'ebook_twin725', 'desc_tidy940', 'desc_source942', 'spoken_narrator957', 'spoken_narrator1280', 'ebook_genres985', 'publisher_house1164', 'series_gap1161'}
