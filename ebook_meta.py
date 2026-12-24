@@ -13,6 +13,7 @@ CLI (in the container): python ebook_meta.py [--dry] [--limit N] [--all]"""
 import os, re, json, sys, logging, argparse, unicodedata, difflib, time, contextlib, hashlib, zlib, functools, marshal
 import cover_text as CT
 
+import apple_text  # F1310
 import main_fields as MF
 import settle as RL
 A = None  # the abs_ratings module (bound by run_task)
@@ -3153,6 +3154,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Fixed series list: failed ({type(e).__name__}: {e})")
         try: MF.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F924-F937
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Main fields: failed ({type(e).__name__}: {e})")
+        try: MF.isbn_volumes1311(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F1311
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 One ISBN on two volumes: failed ({type(e).__name__}: {e})")
         try: audible_series905([(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], dry, st)  # before the numbers and the twins: the e-books follow
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Series against Audible: failed ({type(e).__name__}: {e})")
         for l859_ in A.LIBRARY_IDS:
@@ -3203,6 +3206,10 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if new_only and getattr(getattr(A, 'YO', None), 'ENABLED', False):  # F851 / F1105: in a full run main() has it after this task
             try: origin_task851(list(A.LIBRARY_IDS) + list(lib_ids), dry)
             except Exception as e: bad1291_ += 1; logging.exception(f"Years of the originals failed: {e}"); A.TASK_FAILED.add('years of the originals failed')
+    if not new_only or fresh_:
+        # F1310: last of all, every title is settled; the closing steps above are the ones that clean it
+        try: apple_text.run(sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], state, faulty_, dry, st, only={i_['id'] for _, i_ in fresh_} if new_only else None)
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Texts from Apple Books: failed ({type(e).__name__}: {e})")
     if not new_only:
         if not dry and not A.DRY_RUN:
             try:  # F796: the full field check of what ABS holds now
@@ -3926,7 +3933,8 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
         try:
             nd_, dwhy, rev = desc_choice755(cur_d, lang, '', hdesc, '')
             if not nd_ and (rev or not A._plain_text(A.strip_rating_block(cur_d))):  # F770: then Apple Books, then the audiobook's paragraphs
-                ap_ = apple_description770(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], lang_of(em.get('language'))) if em.get('authors') else ''
+                ap_ = apple_description770(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], lang_of(em.get('language')), em.get('subtitle'), eb_series849(em, lid)) if em.get('authors') else ''
+                if ap_ and others792(_EB_TEXT792.get((lid, text_key792(ap_)), set()), key, em.get('title')): ap_ = ''  # F1310: it stands on another volume here
                 nd_, dwhy, rev = desc_choice755(cur_d, lang, own830(ap_), hdesc, own830(twm.get('description')))
         finally: _NARR755['rx'] = None
         review758(key, 'description', None)
@@ -5804,6 +5812,7 @@ def two_witnesses919(rows, ev):
         ('The Year of the Locust' 2018 -> 2023).
     'empty': the most frequent year with five or more editions and at most an eighth of that before it ('The Case-Book of Sherlock Holmes' 1847: 1, 1927: 59; 'The Fragile Threads
         of Power' 2022: 2, 2023: 17), else the first year with three when no later one has more than twice as many. Two editions only with Open Library.
+    F1303: 'file' also when Wikidata names the same first year; an Open Library year after the file's own does not stand against it.
     Review (measured against 2,057 books Wikidata knows): where Open Library names another year, Hardcover's first one was wrong 14 times of 14 and the most frequent one 26 of 60
     ('Sapiens': 15 editions of 1967; 'Day' stays 2006) -> left alone. Two first editions are right in 34 of 46, three in 64 of 65. A box set / collection has the volumes' years in
     its entry. 'lone': a book first published by its author, then by a house together with the audiobook, looks the same - so Open Library, or an audiobook's year that is neither
@@ -5823,7 +5832,8 @@ def two_witnesses919(rows, ev):
             if not c: continue
             lo, n = min(c), max(c.values()); best = next(iter(b)) if len(b := {z for z in c if c[z] == n}) == 1 else 0; first = max([v for z, v in c.items() if z > lo] or [0]) <= 2 * c[lo]; t = 0
             wd = {str(v) for q in g for v in evs[q[0]][1][:1] if v}; ol = {int(v) for q in g for v in evs[q[0]][1][1:2] if str(v or '').isdigit()}
-            if wd:
+            filed = evs[k][3] == ('', '') and not r[1] and y  # F1303: Wikidata names the same first year: it confirms the 'file' rule ('Das Lächeln der Fortuna' stayed 1999 once Wikidata's 1997 was known)
+            if wd and not (filed and wd == {str(lo)} and int(y) > lo):
                 if wd == {y} and len(ol) == 1 and int(y) not in known | auds and not theirs - {str(min(ol))} and (t := A.YS.contradicted919(int(y), x.get('eds'), min(ol)) or 0): kind, why = 'wd', f"Open Library and {c[t]} of Hardcover's editions, none of {y}"
             elif RE_OMNI759.search(str(r[2])) or any(re.search(r'\d\s*[-–&,]\s*\d', str(q or '')) for _, q in r[5]): continue
             elif not y:
@@ -5838,7 +5848,8 @@ def two_witnesses919(rows, ev):
             elif int(y) == lo and c[lo] == 1 and n >= 4 and best - lo >= 3 and theirs == {str(best)} and not x.get('trl') and not any(a < best for a in auds):
                 sure = lambda m: evs[m[0]][4].get('own') or m[1] and auds - {best} and evs[m[0]][3] != ('', '') and evs[m[0]][3][1] != str(best)  # a year none of our steps wrote
                 if ol == {best} or any(sure(m) for m in ms if year(m) == str(best)): t, kind, why = best, 'lone', f"{n} of Hardcover's editions and the other edition here; {y} is one lone entry"
-            if not t or kind != 'wd' and ol - {t} or str(t) in x.get('no', ()): continue
+            ol_ = (set() if wd == {str(t)} else {v for v in ol if v <= int(y)}) if t and kind == 'file' else ol  # F1303: a later year than the file's own is another reprint ('Tom Sawyer als Detektiv' 2009, Open Library 2016)
+            if not t or kind != 'wd' and ol_ - {t} or str(t) in x.get('no', ()): continue
             out[k] = (str(t), why, kind)
             if kind in ('wd', 'gap', 'file'): copies.update({m[0]: out[k] for m in ms if year(m) == y})  # its Hardcover entry may have no years of its own
     return {**{k: v for k, v in copies.items() if v[0] not in ev(k)[4].get('no', ())}, **out}
@@ -7557,17 +7568,30 @@ def comic_of778(title, name, genres=(), desc=''):
     return bool(RE_COMIC778.search(str(name or '')) or any(RE_COMIC778.search(str(g)) for g in genres or []) or re.search(r'(?i)\bgraphic novel\b', str(desc or '')))
 
 
+def apple_raw1310(title, authors, lang, store='', room=lambda: True):
+    """F1310: Apple's whole answer for this e-book, asked once per run (covers, F770 texts and the F1310 step share it) -> (answered, [entry]). A time-out, HTTP 403 / 429 or a used-up limit is no answer.
+    room(): False = the caller's own budget is used up, only an answer that is already here counts."""
+    k_ = ('raw', title, authors[0], lang, store)
+    if k_ in _APPLEHITS770: return True, _APPLEHITS770[k_]
+    if not store and (r_ := _APPLE853.get(('ebook', title, authors[0], lang))) is not None: return True, r_
+    if not room(): return False, []
+    r = _get750('https://itunes.apple.com/search', {'term': f"{clean_search_title(title) or title} {authors[0]}", 'media': 'ebook', 'entity': 'ebook',
+                                                     'limit': 10, 'country': store or ('de' if lang == 'german' else 'us')}, _APPLE750, APPLE_GAP)
+    try: res = r.json().get('results') if r is not None else None
+    except (ValueError, AttributeError): res = None
+    if not isinstance(res, list): return False, []
+    _APPLEHITS770[k_] = [x for x in res if isinstance(x, dict)]
+    return True, _APPLEHITS770[k_]
+
+
 def apple_hits770(title, authors, lang, store=''):
     """Apple Books entries that surely are this book: title core, author surname, no foreign tail / volume number / language -> [entry]."""
     ct = core_title(clean_search_title(title)); surs = {surname(x) for a in authors for x in author_list732(a)} - {''}
     if not ct or not surs: return []
     k_ = (title, authors[0], lang, store)
     if k_ in _APPLEHITS770: return _APPLEHITS770[k_]
-    r = _get750('https://itunes.apple.com/search', {'term': f"{clean_search_title(title) or title} {authors[0]}", 'media': 'ebook', 'entity': 'ebook',
-                                                     'limit': 10, 'country': store or ('de' if lang == 'german' else 'us')}, _APPLE750, APPLE_GAP)
-    if r is None: return []
-    try: res = r.json().get('results') or []
-    except ValueError: return []
+    ok, res = apple_raw1310(title, authors, lang, store)
+    if not ok: return []
     out = []
     for x in res:
         tt = core_title(x.get('trackName'))
@@ -7614,29 +7638,27 @@ RE_SHOP770 = re.compile(r"(?i)\b(?:this (?:book|ebook|e-book|edition|title) (?:h
                         r"complete (?:works|collection)|free (?:audio|ebook)|summary of|study guide|analysis of|unofficial|box(?:ed)? set|this is a reproduction|classics? (?:edition|collection|library)|vorliegende (?:übersetzung|ausgabe)|gemeinfrei|erste auflage|neu überarbeitet\w*|originalgetreu\w*|inhaltsverzeichnis)\b")
 
 
-def _two_stores770(title, authors, lang):
-    """The US store's entries, then the British one's (Pratchett, Reynolds ... have other publishers there) - asked only when needed."""
-    yield from apple_hits770(title, authors, lang)
-    yield from apple_hits770(title, authors, lang, 'gb')
-
-
-def apple_description770(title, authors, lang):
-    """F770: the publisher's description on Apple Books for a book whose own text speaks of the audiobook / is missing and Hardcover has none:
-    a print / e-book text by nature. Not a reprint shop's own ad ('This edition includes a table of contents', 'Study guide') -> HTML or ''."""
-    for x in apple_hits770(title, authors, lang) or [] if lang == 'german' else _two_stores770(title, authors, lang):
-        d_ = str(x.get('description') or '').strip()
-        if not d_ or RE_SHOP770.search(A._plain_text(d_)): continue
-        d_ = re.sub(r'(?i)<(?!/?(?:p|br|b|i|em|strong)\b)[^>]*>', ' ', d_)
-        if '<' not in d_: d_ = '<p>' + re.sub(r'\n\s*\n', '</p><p>', d_).replace('\n', '<br>') + '</p>'
-        d_ = re.sub(r"(?i)<(p|b|i|em|strong)\b[^>]*>\s*(?:at the publisher[’']s request,?\s*)?[^<]*?\b(?:DRM|digital rights management)\b[^<]*</\1>", '', d_)
-        d_ = re.sub(r"(?i)(?:at the publisher[’']s request,?\s*)?[^.<>]*\b(?:sold|provided|available)\s+without\s+(?:digital rights management|DRM)\b[^.<>]*\.?", '', d_)
-        # praise / backlist blocks at the end ('... — Library Journal', 'Witches Abroad Lords and Ladies') make it look cut off: they go
-        for _ in range(12):
-            if desc_ok755(d_, lang.capitalize() if lang else None): return d_
-            m_ = re.search(r'(?is)(?:<br\s*/?>|<p\b[^>]*>)(?:(?!<br\s*/?>|<p\b).)*$', d_)
-            if not m_ or m_.start() == 0 or _letters755(d_[:m_.start()]) < 250: break
-            d_ = re.sub(r'(?i)(?:\s|<br\s*/?>)+$', '', d_[:m_.start()])
+def apple_clean770(d_, lang, cut=True):
+    """Apple's description without its own notes (DRM) and without the praise / backlist blocks at its end -> HTML or '' (no good description). cut=False: only the notes."""
+    d_ = re.sub(r'(?i)<(?!/?(?:p|br|b|i|em|strong)\b)[^>]*>', ' ', d_)
+    if '<' not in d_: d_ = '<p>' + re.sub(r'\n\s*\n', '</p><p>', d_).replace('\n', '<br>') + '</p>'
+    d_ = re.sub(r"(?i)<(p|b|i|em|strong)\b[^>]*>\s*(?:at the publisher[’']s request,?\s*)?[^<]*?\b(?:DRM|digital rights management)\b[^<]*</\1>", '', d_)
+    d_ = re.sub(r"(?i)(?:at the publisher[’']s request,?\s*)?[^.<>]*\b(?:sold|provided|available)\s+without\s+(?:digital rights management|DRM)\b[^.<>]*\.?", '', d_)
+    if not cut: return d_
+    # praise / backlist blocks at the end ('... — Library Journal', 'Witches Abroad Lords and Ladies') make it look cut off: they go
+    for _ in range(12):
+        if desc_ok755(d_, lang.capitalize() if lang else None): return d_
+        m_ = re.search(r'(?is)(?:<br\s*/?>|<p\b[^>]*>)(?:(?!<br\s*/?>|<p\b).)*$', d_)
+        if not m_ or m_.start() == 0 or _letters755(d_[:m_.start()]) < 250: break
+        d_ = re.sub(r'(?i)(?:\s|<br\s*/?>)+$', '', d_[:m_.start()])
     return ''
+
+
+def apple_description770(title, authors, lang, sub='', series=()):
+    """F770: the publisher's description on Apple Books for a book whose own text speaks of the audiobook / is missing and Hardcover has none -> HTML or ''. Since F1310 with its matching and its checks of the
+    text (apple_text.find): this step had only the surname and any tail with 'story' / 'novel' (another Haddon's 'The Curious Incident', 'Tower: The Lost Story of Anna', a text of 'Books 1-6') and wrote first."""
+    return apple_text.find(sys.modules[__name__], {'title': title or '', 'sub': sub or '', 'authors': authors, 'series': list(series), 'lang': lang}, lambda: True)[1] if title and authors and lang else ''
+
 
 def _candidate_ok750(url):
     r = _get750(url)

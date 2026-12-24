@@ -3861,7 +3861,7 @@ def guard867(key, updates, old_meta, title=None, source=''):
         elif au_ and len(au_) != len(up['authors']):
             up['authors'] = au_
             if [nm_(a_) for a_ in au_] == [nm_(a_) for a_ in old_meta.get('authors') or []]: up.pop('authors')
-    return MF.guard(sys.modules[__name__], key, up, old_meta)
+    return MF.guard(sys.modules[__name__], key, up, old_meta, source)
 
 
 ONLY1105 = None  # F1105: the keys of the new e-books (and their audiobooks) while the closing steps run for them alone; None = every book
@@ -7982,7 +7982,7 @@ def audio_isbn_fallback(asin, aud, abs_dur, narrators, asin_from_search, key, cu
     if not (asin and aud and abs_dur and aud.get('runtime_sec') and abs(abs_dur - aud['runtime_sec']) <= 120): return None
     if not (same_recording(abs_dur, narrators, aud) or asin_from_search): return None
     i = normalize_isbn(audible_isbn(aud.get('asin') or asin, aud.get('domain')))
-    if not i or not isbn_checksum_ok(i) or i == str(asin).upper() or i == normalize_isbn(current_isbn) or (ISBN_OWNERS.get(i, set()) - {key}): return None
+    if not i or not isbn_checksum_ok(i) or i == str(asin).upper() or i == normalize_isbn(current_isbn) or (ISBN_OWNERS.get(i, set()) - {key}) or MF.refused1311(sys.modules[__name__], key, i): return None
     return i
 
 
@@ -19036,6 +19036,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # another library book owns (an ISBN is never given to a second book)
                     if new_id and len(new_id) == 13 and not isbn_group_fits(new_id, map_language(meta.get('language') or lang)):
                         logging.info(f"        ⛔ Goodreads ISBN {new_id} not taken (registration group does not fit the book language)"); new_id = None  # F272
+                    if new_id and MF.refused1311(sys.modules[__name__], key, new_id): new_id = None  # F1311: one Goodreads page for 'The Book of Lost Tales', Part I and Part II
                     if new_id and (not isbn_checksum_ok(new_id) or (ISBN_OWNERS.get(new_id, set()) - {key})):
                         logging.info(f"        ⛔ Goodreads ISBN {new_id} not taken ({'check digit wrong' if not isbn_checksum_ok(new_id) else 'it belongs to another book'})")
                         new_id = None

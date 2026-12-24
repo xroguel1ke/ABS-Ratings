@@ -588,7 +588,7 @@ def stock1082(A, E, books, aud):
     return out
 
 
-def guard(A, key, up, old):
+def guard(A, key, up, old, source=''):
     """What run() settled for this book is not written back (guard867). -> updates"""
     if 'publisher' in up and market_back1240(A, key, up['publisher']): up = {f: v for f, v in up.items() if f != 'publisher'}
     from ebook_meta import fold, series_key732
@@ -596,6 +596,7 @@ def guard(A, key, up, old):
     if e.get('was') and up.get('title') and fold(up['title']) == e['was'] and fold(old.get('title')) == fold(e.get('t')):  # F1082 / F1083
         up = {f: v for f, v in up.items() if f != 'title'}
     if fold(up.get('title') or old.get('title') or e.get('t')) != fold(e.get('t')): e = {}  # another book in this entry now
+    if e.get('ni') and up.get('isbn') and refused_in1311(A, e, up['isbn'], source): up = {f: v for f, v in up.items() if f != 'isbn'}  # F1311
     if isinstance(up.get('series'), list):
         q = lambda x: str(x.get('sequence') or '').strip(); ent = lambda L: sorted((str(x.get('name')), q(x)) for x in L or [] if isinstance(x, dict))
         s = [{**x, 'sequence': None} if isinstance(x, dict) and q(x) and series_key732(x.get('name')) in NO_NUMBER else x for x in up['series']]
@@ -624,7 +625,7 @@ def guard(A, key, up, old):
 
 
 def load(A):
-    STATE.clear(); d = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); ok = {'t': str, 'so': list, 'nar': dict, 'num': dict, 's': list, 'gr': str, 'was': str, 'so1': bool, 'off': dict, 'noau': list, 'ord': list}
+    STATE.clear(); d = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); ok = {'t': str, 'so': list, 'nar': dict, 'num': dict, 's': list, 'gr': str, 'was': str, 'so1': bool, 'off': dict, 'noau': list, 'ord': list, 'ni': list}
     # only what has the right form: guard() stands in every write of the run
     STATE.update({k: {f: v for f, v in e.items() if isinstance(v, ok.get(f, ()))} for k, e in (d.items() if isinstance(d, dict) else ()) if isinstance(e, dict)})
     NO_NUMBER.clear(); NO_NUMBER.update(x for x in (STATE.get('no_number') or {}).get('s') or () if isinstance(x, str))
@@ -724,13 +725,100 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     STATE.clear(); STATE.update(new)
 
 
+# ---------------------------------------------------------------- F1311: one ISBN on two volumes
+SRC_ISBN1311 = 'isbn_volumes1311'
+SRC_OWN1311 = ('isbn_fix', 'isbn_fill_print', 'ebook_isbn_pub755', 'ebook_hc725')  # writes that take the number from the edition list of the book itself
+_NO1311 = {w: i for i, ws in enumerate(('1 i one eins', '2 ii two zwei', '3 iii three drei', '4 iv four vier', '5 v five fünf', '6 vi six sechs'), 1) for w in ws.split()}
+
+
+def vol1311(A, t):
+    """The number at the end of a title ('..., Part II' -> 2, 'Vol. 11' -> 11), None without one. '(1 of 2)' is half of a recording, no volume."""
+    m = A.RE_VOLTAIL849.search(t := str(t or '').strip())
+    if not m or not m.start() or re.search(r'(?i)\d\s*(?:of|von|/)\s*\d', m[0]): return None
+    w = re.findall(r'\w+', m[0].lower())[-1]; return int(w) if w.isdigit() else _NO1311.get(w)
+
+
+def other_volume1311(A, E, a, b):
+    """Two books are two volumes: another number in a series both are in (and none where they stand at the same number), or - no common series - the same author and title with another number at the end ('..., Part I' / '..., Part II').
+    a, b: (title, authors, [(series, number)]). Another edition, a translation, a volume beside its omnibus ('1-3') are no proof."""
+    na, nb = ({E.series_key732(n): x for n, q in s if (x := A.num849(q)) is not None} for s in (a[2], b[2])); both = na.keys() & nb.keys()
+    # one book, whatever the numbers say: a counting that differs ('The Gunslinger' 0 / 1, Narnia by year or by story, e-book against audiobook), 'Oathbringer' 3 beside 'Oathbringer (Part 1 of 2)' 3.1, an omnibus beside its first volume
+    if E.RE_OMNI759.search(str(a[0])) or E.RE_OMNI759.search(str(b[0])): return False
+    core = lambda t: E.fold(A.RE_VOLTAIL849.sub('', re.sub(r'\s*[(\[][^()\[\]]*[)\]]\s*$', '', str(t or '').strip()))); ca, cb = core(a[0]), core(b[0]); sers = {E.fold(n) for n, _ in (*a[2], *b[2])}
+    if E.fold(a[0]) == E.fold(b[0]) and E.fold(a[0]): return False
+    if both and ca and cb and (ca == cb or f' {ca} ' in f' {cb} ' or f' {cb} ' in f' {ca} ') and not {ca, cb} & sers and E.same_volume767(a[0], b[0]) and not (vol1311(A, a[0]) and vol1311(A, b[0]) and vol1311(A, a[0]) != vol1311(A, b[0])): return False
+    if both and any(int(na[k]) == int(nb[k]) and na[k] != nb[k] and ca == cb for k in both): return False
+    if both: return all(na[k] != nb[k] for k in both)
+    x, y = vol1311(A, a[0]), vol1311(A, b[0]); cut = lambda t: str(t).strip()[:A.RE_VOLTAIL849.search(str(t).strip()).start()]
+    return bool(x and y and x != y and E.fold(cut(a[0])) == E.fold(cut(b[0])) and any(E.same_author761(p, q) for p in a[1] for q in b[1]))
+
+
+def refused_in1311(A, e, isbn, source=''):
+    """The number was taken off this book. The book's own edition list may bring it back - not when the lists of two volumes both have it ('<isbn>!'): each filling step looks at its own kind of books only,
+    so the audiobook of volume 1 and the e-book of volume 2 would get it again in every run and lose it again here."""
+    import ebook_meta as E; E.A = E.A or A  # the audiobooks are written before the e-book task binds it
+    i = E.isbn13_755(isbn); return bool(i) and (i in e.get('ni', ()) and source not in SRC_OWN1311 or f'{i}!' in e.get('ni', ()))
+
+
+def refused1311(A, key, isbn): return refused_in1311(A, STATE.get(key) or {}, isbn)
+
+
+def isbn_volumes1311(A, E, ebooks, audio, dry, st, only=None):
+    """F1311 (2026-12-24, audiobooks 'The Book of Lost Tales, Part I' and 'Part II' with 9781442027503, both from the tags of their files: no source of the tool ever wrote it, so no journal line). The book step
+    only compares books with two different ASINs, these have none. One ISBN on two volumes: it stays on the volume whose own Hardcover book lists it as an edition (kept answers or our own journal, no request), or that you gave it / locked it on;
+    is that not exactly one volume, it goes from all of them - an empty field is filled by the next step that knows the edition. 'ni' in main_fields924.json: this number does not come back to this book (Goodreads
+    has one page for both parts, a rescan reads the tag again), except from its own edition list. only: the item ids of an import run; the old volume is then judged by the next full run."""
+    Q = __import__('abs_series'); md = lambda it: (it.get('media') or {}).get('metadata') or {}; by, no = {}, {}
+    for l_, it in [*audio, *ebooks]:
+        m, k = md(it), f"{l_}_{it['id']}"; i = E.isbn13_755(m.get('isbn')) if m.get('isbn') else None
+        if not i: continue
+        by.setdefault(i, []).append((k, it, (m.get('title') or '', E.author_list732(m.get('authorName')), E.eb_series849(m, l_))))
+        if i in (e := STATE.get(k) or {}).get('ni', ()) and E.fold(e.get('t')) == E.fold(m.get('title')): no.setdefault(i, set()).add(k)
+    groups = {i: v for i, v in by.items() if i in no or any(other_volume1311(A, E, x[2], y[2]) for n, x in enumerate(v) for y in v[n + 1:])}
+    if not groups: return st
+    if not E._KEEP855['path'] and only is not None: E.open_answers855()  # an audiobook import runs before the e-book task has opened them
+    def note(k, t, i, both=False): e = {**(STATE.get(k) or {}), 't': t}; e['ni'] = sorted({*e.get('ni', ()), i, *([f'{i}!'] if both else [])}); STATE[k] = e
+    hids, kept = {}, set()
+    for h, e in E.kept_editions1011():
+        if e.get('isbn_13'): kept.add(str(h))
+        for i in {E.isbn13_755(e.get(f)) for f in ('isbn_13', 'isbn_10') if e.get(f)} & groups.keys(): hids.setdefault(i, set()).add(str(h))
+    changed = False
+    for i, v in groups.items():
+        hid = lambda k: str((A.HC_CACHE.get(k) or {}).get('id') or '')
+        # the list is not kept: the tool has written the number from it ('Mushoku Tensei' 11, 9781648275289; on volume 5 it is a tag of the file and volume 5's own list does not have it)
+        lists = {k for k, *_ in v if hid(k) in hids.get(i, ()) or hid(k) not in kept and (j := A.journal_last(k, 'isbn') or {}).get('source') in SRC_OWN1311 and E.isbn13_755(j.get('new')) == i}
+        yours = {k for k, it, _ in v if held_(A, Q, k, it, 'isbn') or A.yours981(k, 'isbn', md(it).get('isbn')) or '' in A._UNDONE_VAL.get((k, 'isbn'), ())}
+        own = yours or lists; mine = [x for x in v if x[0] in own]; two = False
+        if any(other_volume1311(A, E, x[2], y[2]) for n, x in enumerate(mine) for y in mine[n + 1:]): two = not yours; own = yours  # both volumes list it: nothing is proven
+        mine = [x for x in v if x[0] in own]
+        for k, it, b in v:
+            if k in own: continue
+            rest = [x for x in mine or v if x[0] != k and other_volume1311(A, E, b, x[2])]
+            if not rest and (mine or k not in no.get(i, ())): continue  # the other edition of the owner's volume
+            if only is not None and it['id'] not in only:
+                if not dry and not A.DRY_RUN and k not in no.get(i, ()): note(k, b[0], i, two); changed = True  # an old book is not written to in an import run: the next full run does it
+                continue
+            try:
+                em = (f_ := E.full(it['id']))['media']['metadata']
+                if em.get('title') != b[0] or E.isbn13_755(em.get('isbn')) != i or held_(A, Q, k, it, 'isbn', f_['media'].get('tags')): continue
+                if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'isbn': ''}, em, SRC_ISBN1311)): continue
+            except Exception as e: logging.warning(f"   📚 '{b[0]}': ISBN not checked ({type(e).__name__}: {e})"); continue
+            st['isbn1311'] = st.get('isbn1311', 0) + 1
+            logging.info(f"   📚 '{b[0]}': ISBN {i} removed (" + (f"it is '{mine[0][2][0]}'" if mine else f"also on another volume: '{rest[0][2][0]}'" if rest else 'taken off before') + ')')
+            if dry or A.DRY_RUN: continue
+            md(it)['isbn'] = ''; A.ISBN_OWNERS.get(A.normalize_isbn(em.get('isbn')), set()).discard(k)
+            note(k, em.get('title'), i, two); changed = True
+    if changed: A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), STATE)
+    return st
+
+
 def new_audio(A, keys):
     """The audiobooks of a single-book / quick run ('<lib>_<item>') before their metadata go into the files: the e-book task comes after that, or not at all."""
     if A.recorder.RECORD_DIR or A.recorder.REPLAY_DIR: return {}  # recordings know nothing of these listings
     import ebook_meta as E
     E.A = A; st = {}; ls = lambda libs: [(l_, i_) for l_ in libs for i_ in E.items(l_)]
     ids = {k.partition('_')[2] for k in keys if k.partition('_')[0] in A.LIBRARY_IDS}; run(A, E, ls(A.EBOOK_LIBRARY_IDS), ls(A.LIBRARY_IDS), A.DRY_RUN, st, only=ids)
-    if ids: now = ls(A.LIBRARY_IDS); nobody1017(A, E, now, A.DRY_RUN, st, ids); publishers(A, E, [], now, A.DRY_RUN, st, ids)  # F1010 / F1012 / F1017: the first result, before the embed
+    if ids: now = ls(A.LIBRARY_IDS); isbn_volumes1311(A, E, ls(A.EBOOK_LIBRARY_IDS), now, A.DRY_RUN, st, ids); nobody1017(A, E, now, A.DRY_RUN, st, ids); publishers(A, E, [], now, A.DRY_RUN, st, ids)  # F1010 / F1012 / F1017: the first result, before the embed
     return st
 
 

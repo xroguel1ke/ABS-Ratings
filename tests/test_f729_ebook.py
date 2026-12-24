@@ -1162,7 +1162,7 @@ def test_f770_apple_description(monkeypatch):
     plot = 'The old woman tells the children the story of the frozen kingdom and its lost queen, and the boy sets out to find her. ' * 2
     ent = [{'trackName': 'X Book', 'artistName': 'A B', 'description': 'This edition includes a table of contents. ' + plot}, {'trackName': 'X Book', 'artistName': 'A B', 'description': plot}]
     asked = []
-    monkeypatch.setattr(E, 'apple_hits770', lambda t, a, l, store='': asked.append(store) or (ent if store == '' else [])); monkeypatch.setattr(A, 'description_is_reviews', lambda d: False)
+    monkeypatch.setattr(E, 'apple_raw1310', lambda t, a, l, store='', room=None: asked.append(store) or (True, ent if store == '' else [])); monkeypatch.setattr(A, 'description_is_reviews', lambda d: False)
     d = E.apple_description770('X Book', ['A B'], 'english')
     assert 'frozen kingdom' in d and 'table of contents' not in d and asked == ['']            # a reprint shop's ad is skipped, one store is enough
     ent[1]['description'] = 'Narrated by Hugh Fraser. ' + plot
@@ -1172,7 +1172,7 @@ def test_f770_apple_description(monkeypatch):
 def test_f770_apple_tail(monkeypatch):
     plot = 'The old woman tells the children the story of the frozen kingdom and its lost queen, and the boy sets out to find her. ' * 4
     x = {'trackName': 'X Book', 'artistName': 'A B', 'description': plot + '<br><br>“Captivating. The best of the series.”— Library Journal<br>Witches Abroad<br>Lords and Ladies'}
-    monkeypatch.setattr(E, 'apple_hits770', lambda t, a, l, store='': [x]); monkeypatch.setattr(A, 'description_is_reviews', lambda d: False)
+    monkeypatch.setattr(E, 'apple_raw1310', lambda t, a, l, store='', room=None: (True, [x])); monkeypatch.setattr(A, 'description_is_reviews', lambda d: False)
     d = E.A._plain_text(E.apple_description770('X Book', ['A B'], 'english')); assert d.endswith('find her.') and 'Library Journal' not in d
     x['description'] = plot + "At the Publisher's request, this title is sold without DRM (Digital Rights Management)."
     assert 'DRM' not in E.apple_description770('X Book', ['A B'], 'english')
