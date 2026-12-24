@@ -272,7 +272,7 @@ def test_other_passes_keep_it_only_audibles_own_list_replaces_it(lib):
 
 def test_the_module_is_in_the_image_and_runs_before_the_embed():
     r = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); assert all(' spoken_narrators.py ' in open(os.path.join(r, f)).read() for f in ('Dockerfile', '.github/workflows/docker.yml'))
-    s = open(A.__file__, encoding='utf-8').read(); assert s.index('MF.new_audio(') < s.index('SN.run(') < s.index('try: embed_new_books()') and s.index('    SN.load(') > s.index('    FILLED_NARR.update(rw_json(')
+    s = open(A.__file__, encoding='utf-8').read(); assert s.index('MF.new_audio(') < s.index('SN.run(') < s.rindex('embed_step1330(') and s.index('    SN.load(') > s.index('    FILLED_NARR.update(rw_json(')
     import brake; assert SN.SOURCE in brake.EVERY_RUN
 
 

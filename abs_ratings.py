@@ -4100,6 +4100,8 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if field in WATCH_FIELDS and not DRY_RUN:
             with IO_LOCK: LAST_WRITTEN.setdefault(key, {})[field] = {'ours': listing_value(field, new), 'old': listing_value(field, (old_meta or {}).get(field))}
     if tags is not None: journal_change(iid, key, title, 'tags', old_tags, tags, source, extra)
+    if 'genres' in (updates or {}) and not DRY_RUN and GENRE_CLEANUP and str(key).split('_', 1)[0] in LIBRARY_IDS and not str(source).startswith(('genre_cleanup', 'litrpg846', 'applied:', 'manual', 'review', 'book_page')):
+        with IO_LOCK: GENRES_LATE.add(key)  # F1332
     if not DRY_RUN and key:
         with IO_LOCK: OUR_WRITTEN.add(key)
     if key and isinstance((updates or {}).get('series'), list): numbers_note915(key, updates['series'])
@@ -4249,6 +4251,43 @@ def embed_new_books():
                 logging.warning(f"   ⚠️ '{title}': the subtitle came back after the embed - the file still has the old tag")
             order_shrunk1340(key, new_)  # F1340: ABS has measured the written file: a shorter one is noted, a later run orders it
         except Exception as e: logging.warning(f"   ⚠️ '{title}': state after the embed not read ({type(e).__name__})")
+
+def embed_step1330(final):
+    """F1330 (bench of 566 raw audiobooks, 2026-12-24: 'title', 'series', 'authors' or 'narrators' of 20 and some field of 150 changed after the embed - ABS was right, the file kept the old value
+    and gives it back when it is scanned as a new book): the metadata go into the files at the END of the run, after the passes of the e-book task over all books (same_title867, clean_title879,
+    number_pass859, main fields ...) and the years of the originals. Nothing is lost by the wait: a run that is stopped before this point leaves the book out of embedded.json, the web UI's quick
+    mode starts a run for it (up to 24 h after the import), and a step that fails in between does not keep it from being embedded. final=False (F550): the series task did not finish."""
+    if not final:
+        if embed_on(): logging.info("   🏷️ Metadata not embedded: the series & library task did not finish in this run (it may still change series / authors) - tried again at the next quick-mode poll")
+        return
+    try: keep_own_writes(embed_new_books)  # its rescan stamps the books: their fingerprints once more, only these
+    except Exception as e: logging.exception(f"Embedding the metadata failed: {e}")
+
+def embed_waits1330():
+    """F1330: does a new audiobook of this run still wait for its embed? The e-book task then takes 40 due e-books at most, as when another import waits (F799): 300 of them would keep the file open for an hour."""
+    if not embed_on(): return False
+    done_ = EN.load(EN.embedded_file(SCRIPT_DIR))
+    return any(k not in done_ and (r_ := RESULTS.get(k) or {}).get('run') == RUN_ID and r_.get('status') != 'error' for k in ONLY_ITEMS)
+
+GENRES_LATE = set()  # F1332: audiobooks whose genres were written after the genre clean-up of this run (genre_series, ebook_fill812, the book steps when no library task follows)
+
+def genres_late1332():
+    """F1332 (6 of 207 new audiobooks, 2026-12-24: 'Epopeyas', 'Acción y aventura' on 'Voidknight Ascension', one glued line 'Black & African American, Freedom & Security, ...' on "At Canaan's Edge"):
+    the genre clean-up stands before the fill from the series and from the e-book, what these brought stayed until the next run. Once more, for the books written since; the others only give the counts.
+    -> books changed"""
+    if not GENRE_CLEANUP or DRY_RUN or recorder.RECORD_DIR or recorder.REPLAY_DIR: return 0
+    with IO_LOCK: only_ = {k for k in GENRES_LATE if ONLY1105 is None or k in ONLY1105}; GENRES_LATE.difference_update(only_)  # F1105: the others when the gate is open again
+    if not only_: return 0
+    try:
+        import abs_series, ebook_meta
+        ebook_meta.A = sys.modules[__name__]
+        n_ = abs_series.genres_again1332({'session': abs_session, 'abs_url': ABS_URL, 'abs_update': abs_update, 'dry_run': DRY_RUN, 'genre_max': GENRE_MAX, 'audible_genres': AUD_GENRES, 'genre_ladders': GENRE_LADDERS, 'genre_de_en': de_genre_en,
+            'genre_blocked': genre_blocked756, 'library_nf': lambda l_: not library_fiction756(l_), 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}},
+            [(l_, i_) for l_ in LIBRARY_IDS for i_ in ebook_meta.items(l_)], only_)
+        logging.info(f"   🏷️ Genres of {len(only_)} new book(s) looked at once more: {n_} changed")
+        return n_
+    except Exception as e:
+        logging.warning(f"   🏷️ Genres of the new books not cleaned once more ({type(e).__name__}: {e}) - next run"); return 0
 
 def refresh_own_fingerprints():
     """Check of the run 2026-11-15: 1884 'manual updates' after a run that changed genres / tags of most books - the fingerprints were
@@ -11761,16 +11800,29 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
     return True
 
 
-def year_backfill690(update):
+def listing_facts690(it):
+    md_ = (it.get('media') or {}).get('metadata') or {}
+    return {'genres': md_.get('genres'), 'language': md_.get('language'), 'id': it['id'], 'title': str(md_.get('title') or '').strip(), 'year': md_.get('publishedYear'), 'tags': sorted(item_tags(it)),  # F690
+            'authors': [a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()], 'added': float(it.get('addedAt') or 0) / 1000}
+
+
+def year_backfill690(update, only=None):
     """F690: the library pass - every listed book the per-book part did not handle gets the first-publication year from the cached / live
     answers (live within YEAR_LOOKUPS_PER_RUN, so the library spreads over days). Writes only with YEAR_WD_LIBRARY=true (books added in
-    the last NEW_BOOK_DAYS always); every change it would make goes to reports/year_plan690.tsv."""
-    if not YS.ENABLED or not LISTING690 or ONLY_ITEMS: return
+    the last NEW_BOOK_DAYS always); every change it would make goes to reports/year_plan690.tsv.
+    F1334: only = the new audiobooks of a run for single books. It left them all out, so a book whose own step had asked nobody (no sure match) or had asked with the raw title got its year in the
+    next run over the library. Judged as that run will: with the values ABS holds now, also a book whose own step has decided; no list, no pass over the cached entries."""
+    if not YS.ENABLED or not (LISTING690 or only) or ONLY_ITEMS and only is None or only is not None and (recorder.RECORD_DIR or recorder.REPLAY_DIR): return  # recordings know no answers for this step
     from abs_series import expand_locks as _xl
-    if n809_ := YS.wd_backfill809(): logging.info(f"   📅 Years: Wikidata's descriptions read for {n809_} cached entries (F809)")
-    keys_ = [k for k in LISTING690 if k not in DONE690]
-    random.shuffle(keys_)
-    keys_.sort(key=lambda k: 'wd_ts' not in YS.cached(k))  # cached answers first (no budget), the rest in random order
+    if only is not None:
+        import ebook_meta; ebook_meta.A = sys.modules[__name__]; want_ = set(only)
+        now_ = {k: listing_facts690(i_) for l_ in dict.fromkeys(k.partition('_')[0] for k in only) if l_ in LIBRARY_IDS for i_ in ebook_meta.items(l_) if (k := f"{l_}_{i_['id']}") in want_}
+        LISTING690.update(now_); keys_ = [k for k in dict.fromkeys(only) if k in now_ and (RESULTS.get(k) or {}).get('status') not in ('ignored', 'error')]
+    else:
+        if n809_ := YS.wd_backfill809(): logging.info(f"   📅 Years: Wikidata's descriptions read for {n809_} cached entries (F809)")
+        keys_ = [k for k in LISTING690 if k not in DONE690]
+        random.shuffle(keys_)
+    keys_.sort(key=lambda k: ('wd_ts' not in YS.cached(k), time.time() - LISTING690[k]['added'] > NEW_BOOK_DAYS * 86400))  # cached answers first (no budget), then the new books (F1331: a block or a used-up budget had left them out), the rest in random order
     plan_, n_ = [], 0
     for k_ in keys_:
         if net_guard.any_down(): break
@@ -11800,6 +11852,7 @@ def year_backfill690(update):
             if update(f_['id'], k_, f_['title'], {'publishedYear': str(y_)}, meta_, src_):
                 logging.info(f"   📅 {f_['title']}: year '{cur_}' -> '{y_}' (first publication; {why_}){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
     YS.save()
+    if only is not None: return
     try:
         with open(os.path.join(REPORT_DIR, 'year_plan690.tsv'), 'w', encoding='utf-8') as fh_:
             fh_.write('title\tauthor\told\tnew\tsource\twhy\tkey\n')
@@ -13221,8 +13274,7 @@ def note_listing_item(lib_id, it):
                 from collections import Counter as _C
                 NARR_LANG801.setdefault(n_, _C())[KEY_LANG[key]] += 1
     KEY_DUR[key] = (it.get('media') or {}).get('duration')
-    LISTING690[key] = {'genres': md_.get('genres'), 'language': md_.get('language'), 'id': it['id'], 'title': str(md_.get('title') or '').strip(), 'year': md_.get('publishedYear'), 'tags': sorted(item_tags(it)),  # F690
-                       'authors': [a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()], 'added': float(it.get('addedAt') or 0) / 1000}
+    LISTING690[key] = listing_facts690(it)
     if t_ := normalize_title_text(md_.get('title') or ''): TITLE_OWNERS.setdefault((lib_id, t_), set()).add((key, _first_author(md_.get('authorName'))))
     if i_ := normalize_isbn(md_.get('isbn')): ISBN_OWNERS.setdefault(i_, set()).add(key)
     if (an_ := [a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()]) and len(an_) == 1:
@@ -20054,6 +20106,7 @@ def main():
                 if not DRY_RUN: export_review()  # F1133
                 save_source_caches(force=True); YS.save()
             except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
+            keep_own_writes(genres_late1332)  # F1332: an audiobook of the stock whose gaps this run has filled from its new e-book
             if AUTHOR_META and (eb_st_ or {}).get('keys1105'):  # F773 / F1105: photo + biography of their authors
                 try:
                     import authors_meta
@@ -20140,6 +20193,7 @@ def main():
                 'review_file': os.path.join(SCRIPT_DIR, 'merge_review.json'), 'shared_desc_file': SHARED_DESC_FILE, 'summary_index': SUMMARY_INDEX,
                 'author_links': {n: sorted(a) for n, a in AUTHOR_LINKS.items()},
                 'remove_role_credits': REMOVE_ROLE_CREDITS, 'new_rules_library': NEW_RULES_LIBRARY, 'new_book_days': NEW_BOOK_DAYS, 'genre_cleanup': GENRE_CLEANUP, 'audible_genres': AUD_GENRES, 'genre_drops': GENRE_DROPS, 'genre_series_drops': GENRE_SERIES_DROPS, 'user_genre_drops': {k_: v_.get('genres') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('genres')}, 'user_tag_drops': {k_: v_.get('tags') for k_, v_ in USER_DROPS.items() if isinstance(v_, dict) and v_.get('tags')}, 'genre_ladders': GENRE_LADDERS, 'genre_votes984': {k_: v_['gva'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gva')}, 'genre_votes1167': votes1167(), 'genre_de_en': de_genre_en, 'genre_blocked': genre_blocked756, 'author_seed': {a_: n_ / 2 for a_, n_ in author_seed769(EBOOK_LIBRARY_IDS).items()} if EBOOK_LIBRARY_IDS else None, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3),
+                'genres_late': GENRES_LATE,  # F1332
                 'genre_hc': {**{k_: v_['gv'] for k_, v_ in HC_CACHE.items() if isinstance(v_, dict) and v_.get('gv')}, **GENRE_HC}, 'classics_years646': classics_years646(), 'genre_max': GENRE_MAX, 'book_languages': list(BOOK_LANGUAGES), 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES), 'aud_authors': {k_: v_['compare']['Autor'][1] for k_, v_ in list(RESULTS.items()) if isinstance(v_, dict) and isinstance(v_.get('compare'), dict) and isinstance(v_['compare'].get('Autor'), list) and len(v_['compare']['Autor']) > 1 and v_['compare']['Autor'][1]},  # F676: each book's Audible author list (remove_role_credits)
                 'products': {k_: (a_.get('asin'), [(x_.get('name'), x_.get('part')) for x_ in (a_.get('meta_raw') or {}).get('series') or [] if isinstance(x_, dict)], a_.get('runtime_sec')) for k_, v_ in SOURCE_STATE.items() if isinstance(v_, dict) and isinstance(a_ := v_.get('aud'), dict)},  # F1117
                 'journal': journal_change,
@@ -20181,6 +20235,9 @@ def main():
             wait_for_abs_scan('the main fields')
             MF.new_audio(sys.modules[__name__], ONLY_ITEMS)
         except Exception as e: logging.warning(f"Main fields of the new books failed ({type(e).__name__}: {e})")
+        try: keep_own_writes(lambda: year_backfill690(abs_update, ONLY_ITEMS))  # F1334: with the title of now, before the passes that compare the years of both editions
+        except Exception as e: logging.warning(f"First-publication years of the new books skipped ({type(e).__name__}: {e})")
+    if LIBRARY_IDS: keep_own_writes(genres_late1332)  # F1332: before the e-books take the genres over
     if LIBRARY_IDS and not SERIES_ONLY and not stats['aborted_ratelimit']:  # F957: before the embed, too
         try:
             import sys as sys_
@@ -20198,11 +20255,6 @@ def main():
             wait_for_abs_scan('the e-books of these audiobooks')
             keep_own_writes(lambda: ebook_meta.twins_now1092(sys_.modules[__name__], ONLY_ITEMS, os.path.join(SCRIPT_DIR, 'ebook_state.json'), DRY_RUN))
         except Exception as e: logging.warning(f"E-books of these audiobooks failed ({type(e).__name__}: {e})")
-    if series_due_ and not series_done_:  # F550: not final - quick mode starts another run for the book (within 24 h)
-        if embed_on(): logging.info("   🏷️ Metadata not embedded: the series & library task did not finish in this run (it may still change series / authors) - tried again at the next quick-mode poll")
-    else:
-        try: embed_new_books()  # user decision 2026-12-06: after the series task (it may still rename a series), before the fingerprints
-        except Exception as e: logging.exception(f"Embedding the metadata failed: {e}")
     try: refresh_own_fingerprints()
     except Exception as e: logging.warning(f"Fingerprint refresh failed: {e}")
     if MISSING_SERIES and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and USE_AUDIBLE_API and 'audible' not in SOURCE_DOWN:
@@ -20229,6 +20281,8 @@ def main():
             if ebook_meta.origin_task851(list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN) and not DRY_RUN:
                 rw_json(LAST_WRITTEN_FILE, LAST_WRITTEN); refresh_own_fingerprints()  # our own writes are no 'manual update' in the next run
         except Exception as e: logging.exception(f"Years of the originals failed: {e}"); TASK_FAILED.add('years of the originals failed')
+    keep_own_writes(genres_late1332)  # F1332: what the e-book task has filled; the fingerprints were taken before it (its writes were 'manual updates' in the next run)
+    embed_step1330(not series_due_ or series_done_)  # F1330: the last step that touches a book; the author task below writes to no book and may take long
     if AUTHOR_META and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F773: photo + biography of new authors (after every author merge)
         try:
             import authors_meta, sys as sys_

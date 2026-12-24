@@ -424,7 +424,7 @@ def _fresh(e, field):
 
 
 def budget_left():
-    return max(0, LOOKUPS_PER_RUN - _STATE['live'])
+    return max(0, LOOKUPS_PER_RUN - _STATE.get('live', 0))
 
 
 def _get(url, params, accept, free=False):

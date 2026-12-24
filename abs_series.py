@@ -1818,6 +1818,25 @@ def load_full_items(sess, url, items, workers=3):
     return [(it, full[it['id']], None) if it['id'] in full else (it, *single.get(it['id'], (None, 'not loaded'))) for it in items]
 
 
+def record_of(lib, d):
+    """The series task's record of one fully loaded item."""
+    media = d.get('media') or {}
+    md = media.get('metadata') or {}
+    raw_tags = (d.get('tags') or []) + (media.get('tags') or []) + (md.get('tags') or [])
+    return {
+        'id': d['id'], 'lib': lib, 'title': md.get('title') or '?', 'path': d.get('relPath') or '',
+        'authors': [a.get('name') if isinstance(a, dict) else a for a in (md.get('authors') or []) if a],
+        'narrators': md.get('narrators') or [], 'asin': md.get('asin'), 'isbn': md.get('isbn'), 'publisher': md.get('publisher'), 'year': md.get('publishedYear'), 'subtitle': md.get('subtitle'),
+        'series': [{'name': s.get('name'), 'sequence': s.get('sequence')} for s in (md.get('series') or []) if s.get('name')],
+        'media_tags': list(media.get('tags') or []), 'tags': expand_locks({t.strip() for t in raw_tags if isinstance(t, str)}),
+        'description': md.get('description') or '', 'language': md.get('language'), 'genres': md.get('genres') or [],
+        'cover': media.get('coverPath'), 'duration': media.get('duration'), 'added': d.get('addedAt'),
+        # F692: the audio files' subtitle tag (ABS puts it back into an emptied subtitle at every scan)
+        'tag_subtitle': next((str(((f or {}).get('metaTags') or {}).get('tagSubtitle') or '').strip() for f in media.get('audioFiles') or []
+                              if str(((f or {}).get('metaTags') or {}).get('tagSubtitle') or '').strip()), ''),
+    }
+
+
 def collect_records(ctx):
     """Load every book of the configured libraries with full metadata (ABS only)."""
     sess, url = ctx['session'], ctx['abs_url']
@@ -1839,22 +1858,7 @@ def collect_records(ctx):
                 # code loop 2026-12-01 (F158): a book that did not load was simply missing - the index, review lists, outliers and the
                 # report were rebuilt from a PARTIAL library (like F150 for a whole library): same stop, next run retries
                 logging.warning(f"   Could not load item {it.get('id')}: {err}"); ctx['_load_failed'] = f"{lib} (item {it.get('id')})"; continue
-            media = d.get('media') or {}
-            md = media.get('metadata') or {}
-            if d.get('mediaType', 'book') != 'book': continue
-            raw_tags = (d.get('tags') or []) + (media.get('tags') or []) + (md.get('tags') or [])
-            records.append({
-                'id': d['id'], 'lib': lib, 'title': md.get('title') or '?', 'path': d.get('relPath') or '',
-                'authors': [a.get('name') if isinstance(a, dict) else a for a in (md.get('authors') or []) if a],
-                'narrators': md.get('narrators') or [], 'asin': md.get('asin'), 'isbn': md.get('isbn'), 'publisher': md.get('publisher'), 'year': md.get('publishedYear'), 'subtitle': md.get('subtitle'),
-                'series': [{'name': s.get('name'), 'sequence': s.get('sequence')} for s in (md.get('series') or []) if s.get('name')],
-                'media_tags': list(media.get('tags') or []), 'tags': expand_locks({t.strip() for t in raw_tags if isinstance(t, str)}),
-                'description': md.get('description') or '', 'language': md.get('language'), 'genres': md.get('genres') or [],
-                'cover': media.get('coverPath'), 'duration': media.get('duration'), 'added': d.get('addedAt'),
-                # F692: the audio files' subtitle tag (ABS puts it back into an emptied subtitle at every scan)
-                'tag_subtitle': next((str(((f or {}).get('metaTags') or {}).get('tagSubtitle') or '').strip() for f in media.get('audioFiles') or []
-                                      if str(((f or {}).get('metaTags') or {}).get('tagSubtitle') or '').strip()), ''),
-            })
+            if d.get('mediaType', 'book') == 'book': records.append(record_of(lib, d))
     return records
 
 
@@ -4910,10 +4914,11 @@ _FOREIGN_GENRE = re.compile(r"(?i)(?:acci[oó]n|aventuras?\b|fantas[ií]a\b|ficc
                             r"apocalyptique|premier contact|passage [àa] l|dystopie|litt[ée]rature|science-fiction,)")  # F499: French
 
 
-def normalize_genres(ctx, records):
+def normalize_genres(ctx, records, only=None):
     """Genre hygiene (audit 2026-11-09: 659 genres, 128 books with the same genre twice in another spelling): spellings of one genre
     become the library's most used spelling, a genre listed twice in one book once; number-only genres (timestamps like
-    '1750488324482') and genres in a non-Latin script on English/German books are removed. Order kept, lock_genres respected."""
+    '1750488324482') and genres in a non-Latin script on English/German books are removed. Order kept, lock_genres respected.
+    only (F1332): the books it may write; the counts are always those of the whole library."""
     from collections import Counter
     abs_update, dry = ctx['abs_update'], ctx['dry_run']
     split_ = lambda g: [x.strip() for x in re.split(r'\s*;\s*|\s*\|\s*|\s+/\s+|(?<=\S):(?=\S)', g) if x.strip()]
@@ -5016,7 +5021,7 @@ def normalize_genres(ctx, records):
                 if rare and len(out) - len(rare) >= 3: props[i] = (r, [g for g in out if g not in rare]); moved = True
             if not moved: break
     for r, out in props:
-        if out and out != r['genres']:
+        if out and out != r['genres'] and (only is None or f"{r['lib']}_{r['id']}" in only):
             if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'genres': out}, {'genres': r['genres']}, 'genre_cleanup'):
                 changed += 1
                 gone = [g for g in r['genres'] if g not in out]
@@ -5033,11 +5038,27 @@ FULL_CAST_RE = re.compile(r'(?i)full[\s-]*cast|dramati[sz](?:ed|ation)|audio\s*d
 RE_DESC_FULL_CAST703 = re.compile(r'(?i)\b(?:a|this|the)\s+full[-\s]cast\s+(?:audio\s+)?(?:edition|production|recording|dramati[sz]ation|performance|audiobook)\b')
 
 
-def manage_tags(ctx, records):
+def genres_again1332(ctx, listing, keys):
+    """F1332: normalize_genres once more at the end of a run for the audiobooks (keys) whose genres were written after it. The counts come from the listing [(library id, item)]; only these books are
+    loaded. A theme among the genres ('Dragons & Mythical Creatures') becomes a tag here as in the library task: the next one no longer finds it among the genres. -> books changed"""
+    recs, mine = [], []
+    for l_, it in listing:
+        me_ = it.get('media') or {}; m = me_.get('metadata') or {}; k = f"{l_}_{it['id']}"
+        if k in keys:
+            try: mine.append(record_of(l_, ctx['session'].get(f"{ctx['abs_url']}/api/items/{it['id']}", params={'expanded': 1}).json())); recs.append(mine[-1]); continue
+            except Exception as e: logging.warning(f"   🏷️ '{m.get('title')}': genres not cleaned once more ({type(e).__name__}: {e}) - next run")
+        recs.append({'id': it['id'], 'lib': l_, 'title': m.get('title') or '?', 'genres': m.get('genres') or [], 'tags': expand_locks({t.strip() for t in me_.get('tags') or [] if isinstance(t, str)}), 'language': m.get('language'), 'series': []})
+    if not mine: return 0
+    only = {f"{r['lib']}_{r['id']}" for r in mine}; before = {id(r): list(r['genres']) for r in mine}; n = normalize_genres(ctx, recs, only)
+    if new_ := [r for r in mine if r['genres'] != before[id(r)] and r.get('_themes')]: manage_tags(ctx, recs, {f"{r['lib']}_{r['id']}" for r in new_})
+    return n
+
+
+def manage_tags(ctx, records, only=None):
     """Tags (user 2026-11-15): genre copies go (ABS put Audible's categories into the tags - filter by genre instead), themes that are
     no genres come in as English tags ('Dragons', 'Magic'), 'Full Cast' only for a real full cast (marked as full cast / dramatized /
     Hörspiel / GraphicAudio, or 5+ narrators - two narrators are no full cast). lock_* tags and the user's own tags stay; 'Audible 4.5+'
-    is set per book (ratings)."""
+    is set per book (ratings). only (F1332): the books it may write."""
     from collections import Counter
     abs_update, dry = ctx['abs_update'], ctx['dry_run']
     managed = (set(_THEME_TAG.values()) - NO_THEME_TAGS) | {'Full Cast'} | {f'Audible {lim}+' for lim in RATING_TAGS} | {f'Hardcover {lim}+' for lim in HC_RATING_TAGS}
@@ -5062,7 +5083,7 @@ def manage_tags(ctx, records):
     tdrops = {k: {str(x).lower() for x in v} for k, v in (ctx.get('user_tag_drops') or {}).items() if v}  # F351: tags you removed
     changed = 0
     for r in records:
-        if r['tags'] & {'lock_all', 'lock_metadata', 'lock_tags'}: continue
+        if r['tags'] & {'lock_all', 'lock_metadata', 'lock_tags'} or only is not None and f"{r['lib']}_{r['id']}" not in only: continue
         cur = [t for t in (r.get('media_tags') or []) if isinstance(t, str)]
         new = []
         for t in cur:
@@ -7386,6 +7407,7 @@ def run(ctx):
     ctx['narrators_split'] = split_joined_narrators(ctx, records)
     ctx['shared_desc'] = len(shared_descriptions(ctx, records))
     if ctx.get('genre_cleanup'):
+        if ctx.get('genres_late') is not None: ctx['genres_late'].clear()  # F1332: from here on
         ctx['genres_cleaned'] = normalize_genres(ctx, records)
         ctx['genres_series'] = series_genre_fill(ctx, records)
         ctx['tags_changed'] = manage_tags(ctx, records)

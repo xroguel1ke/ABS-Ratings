@@ -104,6 +104,7 @@ def test_written_genres_make_no_book_due(monkeypatch, world):
 
 
 def test_full_processing_keeps_when_audible_was_asked(monkeypatch, world):
+    monkeypatch.setitem(A.YS._STATE, 'stopped', None); monkeypatch.setattr(A.YS, '_get', lambda *a, **k: None)  # F1331: while the year sources are blocked a book that waits only for its year stays waiting
     lib, sf, done = world; asked = []; monkeypatch.setattr(E, 'audible_genres825', lambda *a: asked.append(1) or ([], True))
     s = A.rw_json(sf); s['b'].update(yp=True, pb='Junk'); A.rw_json(sf, s)
     for _ in range(3): E.run_task(A, ['EB'], sf)

@@ -208,7 +208,7 @@ def test_guard_source_wiring():
     assert g.index("elif 'subtitle' in abs_updates and not abs_updates['subtitle'] and meta.get('subtitle') and file_tag_subtitle(item_data):") < 900
     assert "abs_updates.pop('subtitle')" in g[:1600]  # the old guard stays for the other cases
     m = src[src.index('def main():'):]
-    assert m.index('embed_new_books()') < m.index('refresh_own_fingerprints()') and m.index('abs_series.run(') < m.index('embed_new_books()')
+    assert m.index('abs_series.run(') < m.index('ebook_meta.run_task(sys_.modules[__name__], EBOOK_LIBRARY_IDS, os.path.join(SCRIPT_DIR, \'ebook_state.json\'), EBOOK_PER_RUN') < m.rindex('embed_step1330(')  # F1330
 
 
 # ------------------------------------------------------------------ web UI: switch + quick mode retries

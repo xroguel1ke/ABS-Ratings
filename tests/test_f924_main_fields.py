@@ -249,7 +249,7 @@ def test_a_new_audiobook_is_right_before_its_metadata_go_into_the_file(lib, monk
     k = lib.add(AU, 'a', 'The End of the World', ['Christopher Golden'], asin='B0A', aud={'authors_raw': RAW}); old = lib.add(AU, 'b', 'The End of the World 2', ['Christopher Golden'], asin='B0B', aud={'authors_raw': RAW})
     monkeypatch.setattr(A, 'EBOOK_LIBRARY_IDS', [EB]); monkeypatch.setattr(E, 'items', lambda l_: [x for _, x in lib.list(l_)])
     MF.new_audio(A, [k, f'{EB}_b']); assert lib.out == [(k, 'authors', ['Christopher Golden', 'Brian Keene'])] and len(lib.md(old)['authors']) == 1  # only the book of this run
-    s = open(A.__file__, encoding='utf-8').read(); assert s.index('abs_series.run({') < s.index('MF.new_audio(') < s.index('try: embed_new_books()')
+    s = open(A.__file__, encoding='utf-8').read(); assert s.index('abs_series.run({') < s.index('MF.new_audio(') < s.rindex('embed_step1330(')
 
 
 # ------------------------------------------------------------------------------------------------ review 2026-12-23: books the rules must not hit
