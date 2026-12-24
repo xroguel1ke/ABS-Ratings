@@ -164,6 +164,13 @@ def stories1212(yr, cur, wd, ol, c, main=0):
     return (y, 'Wikidata and the imprint of the collection') if c[y] >= 2 and not other & page else None
 
 
+def omnibus1240(yr, cur, wd, ol, hc, c):
+    """F1240 ('His Dark Materials' 1-3: 2014 from the record of a German edition, the omnibus is of 2000): the imprint of a collection names the years of its volumes, not its own - so it proves only that the year
+    here is a reprint's: that one is nowhere on the page, Hardcover's first year is, three or more editions carry it (three times ours), none is older and no other source says otherwise. -> (year, why) or None"""
+    page = {v for k in KINDS for v in yr.get(k) or ()}; y = min(hc, default=0); S = wd | ol | hc | set(c)
+    return (y, "Hardcover's first year of the collection, on its imprint") if y in page and not cur & page and len(cur) == 1 and min(cur) > y + 1 and min(S) == y and not (wd | ol) - {y} and c[y] >= max(3, 3 * c[min(cur)]) else None
+
+
 def early1230(yr):
     """F1230: may this page alone fill an empty year before the book's Hardcover answer is there? Only 'first published': a copyright line can be a later edition's ('Swordheart' © 2020, really 2018)."""
     return (answer(yr) or (0, ''))[1] == 'first'
@@ -178,15 +185,19 @@ def again1230(yr, year, S):
     top = a[0] - (2 if a[1] in ('first', 'print') else 1); return top if min(S) <= top else a[0] + 1 if a[1] == 'c' and min(S) == a[0] + 1 else 0
 
 
-def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False):
+RE_REVISED1241 = re.compile(r'(?i)\b(?:revised|updated|expanded)(?:\W+and\W+|\W+)(?:revised|updated|expanded)\b|\brevised\W+edition\b')
+
+
+def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=False):
     """The first publication when the imprint can choose between the years the sources name -> (year, why) or None. cur: the years of the editions here (0 = empty), wd / ol / hc: years Wikidata, Open Library
     and Hardcover state, ey: Hardcover's edition years, aud: Audible's release of the recording.
     A copyright line proves that the text was there, no more: the author may have published it himself years before the publisher's file ('Daemon' © 2009, really 2006), and a book of January carries the
     year before ('The Darkling Child' © 2014, 2015). So an older year needs less than a younger one, and one year apart needs a second witness."""
-    if not yr or omnibus: return None
+    if not yr: return None
     a = answer(yr); top = time.gmtime().tm_year; cur, wd, ol, hc = ({int(v) for v in q if v} for q in (cur, wd, ol, hc)); empty = not cur
     c = Counter(int(v) for v in ey or () if str(v).isdigit() and 1450 <= int(v) <= top); most = max(c.values(), default=0); best = [v for v in c if c[v] == most]
     main = best[0] if len(best) == 1 and most >= 3 and 2 * most >= sum(c.values()) else 0
+    if omnibus: return omnibus1240(yr, cur, wd, ol, hc, c)
     if r := editions1212(yr, cur, hc, c) or stories1212(yr, cur, wd, ol, c, main): return r if not wd - {r[0]} and not (aud and r[0] > int(aud)) else None
     if not a: return None
     y, grade = a
@@ -196,7 +207,8 @@ def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False):
         S = wd | ol | hc | set(c)
         if y in S: return (y, 'the imprint and a source') if not wd - {y} and main in (0, y) and (y in wd | ol | hc or grade in ('first', 'print')) else None
         return (y, 'the imprint, no source has a year') if not S and y >= 1950 and grade in ('first', 'print', 'both', 'c') else None
-    if y not in cur | wd | ol | hc | set(c): return None
+    # F1241 ("Merlin's Tour of the Universe", 'Revised and Updated', 2024 everywhere, "first published 1989" in the file): the sources know only the revised edition - its own page names the first one
+    if y not in (S := cur | wd | ol | hc | set(c)) and not (revised and grade == 'first' and y < min(S)): return None
     for x in (cur | wd) - {y}:
         if x not in cur and cur == {y} and grade in ('first', 'print'): ok = True   # only Wikidata says otherwise ("Spinning Silver": the short story of 2016)
         elif y < x:

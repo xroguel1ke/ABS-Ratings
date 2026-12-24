@@ -1134,6 +1134,7 @@ def title_edition_cut639(t, lang=None):
         x = _eb642(x, lang) or x
         x = title_shop_cut644(x, lang)
     x = title_tail653(x)
+    if len(c_ := RE_EDITION1241.sub('', x).strip()) >= 2: x = c_
     # F675 (review300_g45 / g46 B0CY9X1XRJ 'got money? [ebook version]', B0FQ48J1SJ 'What The Heart Desires (Part 1) (BWWM, African American,
     # Interracial, and Multicultural)'): a format-version bracket and a bracket of genre keywords only go (2+ words stay)
     for re_ in (RE_FMT_BR675, RE_GENRE_BR675):
@@ -5669,6 +5670,14 @@ _EDITION580B = re.compile(r"(?i)(?:\s*[-–:,]\s*|\s+)(?:(?:movie|film|tv|netfli
                           r"(?:omnibus|special|(?:(?:\d+(?:st|nd|rd|th)|tenth|twentieth|twenty-fifth|fiftieth)\s+)?anniversary)\s+edition)\s*$")
 
 
+# F1241 ("Merlin's Tour of the Universe, Revised and Updated for the Twenty-First Century", 'Origins, Revised and Updated'): the note without brackets - behind a comma, colon or dash two of the words, or one of them with
+# 'edition' behind a comma. 'The Last Jedi: Expanded Edition' (a book of its own) and 'World Tour Edition' stay
+_ED_W1241 = r"(?:(?:newly|fully|completely|thoroughly)\s+)?(?:revised|updated|expanded|enlarged|corrected)"
+_ED_ONE1241 = _ED_W1241.replace("|expanded", "")  # alone behind a comma: not 'The Last Jedi, Expanded Edition' - a text of its own, as with the colon
+RE_EDITION1241 = re.compile(rf"(?i)(?:\s*[,:–]\s*|\s+-\s+)(?:an?\s+|the\s+)?{_ED_W1241}(?:(?:\s*,\s*(?:and\s+|&\s*)?|\s+and\s+|\s*&\s*){_ED_W1241})+(?:\s+edition)?(?:\s+for\s+(?:the|a)\s+[\w'’ -]{{3,40}})?\s*$"
+                            rf"|\s*,\s*(?:an?\s+|the\s+)?{_ED_ONE1241}\s+edition\s*$")
+
+
 def title_edition580(title):
     """F580 (field loop titles round 5, confirmation round 2; reverses round 34's F408 revert): a narrator / edition marker in brackets at
     the END of the title - '(Narrated by Stephen Fry)', '(Full-Cast Edition)', '(Dramatized Adaptation)', '(Unabridged)', '(Binaural)',
@@ -5677,7 +5686,7 @@ def title_edition580(title):
     from abs_series import _NARR_TAIL599
     t = s_ = (title or '').strip()
     # F599 (field loop titles round 11): also ' - Gesprochen von Rufus Beck' / ' - Gelesen von X' / ' - Narrated by X' without brackets
-    while (m := _EDITION580.search(s_) or _EDITION580B.search(s_) or _NARR_TAIL599.search(s_)) and s_[:m.start()].strip(): s_ = s_[:m.start()].strip()
+    while (m := _EDITION580.search(s_) or _EDITION580B.search(s_) or RE_EDITION1241.search(s_) or _NARR_TAIL599.search(s_)) and s_[:m.start()].strip(): s_ = s_[:m.start()].strip()
     return s_ if s_ != t and len(normalize_title_text(s_)) >= 2 else None
 
 
@@ -11387,7 +11396,7 @@ def eds840(key, title, genres, language, contributions=None):
             for k_, v in list(HC_CACHE.items()):
                 if not isinstance(v, dict) or not v.get('id') or not v.get('ey'): continue
                 for i_ in (str(v['id']), 's:' + str(YS.cached(k_).get('sig') or '')):
-                    if i_ != 's:' and len(v['ey']) > len(_EY840.get(i_) or []): _EY840[i_] = v['ey']
+                    if i_ != 's:' and len(v['ey']) > len(_EY840.get(i_) or []): _EY840[i_] = v['ey']; _EY840['y' + i_] = v.get('y')
                     if i_ != 's:': _EY840.setdefault('all' + i_, set()).update(int(y_) for y_ in v['ey'] if str(y_).isdigit())  # F919: of every entry
             for k_, v in list(RESULTS.items()):  # F919: Audible's release years of the book's recordings
                 if len(c_ := ((v or {}).get('compare') or {}).get('Jahr') or ()) > 1 and str(c_[1] or '').isdigit() and (s_ := YS.cached(k_).get('sig')): _EY840.setdefault('recs:' + s_, set()).add(int(c_[1]))
@@ -11395,7 +11404,7 @@ def eds840(key, title, genres, language, contributions=None):
     tr = None if contributions is None else any('translat' in str((c or {}).get('contribution') or '').lower() for c in contributions if isinstance(c, dict))
     ey_ = h.get('ey') or hid and _EY840.get(hid) or _EY840.get(sig_) or []
     if not hid and not ey_: return None
-    return {'ey': ey_, 'tr': tr, 'ln': is_light_novel(genres or [], titles=(title,)), 'en': (map_language(language) or 'English') == 'English',
+    return {'ey': ey_, 'hy': h.get('y') or hid and _EY840.get('y' + hid) or None, 'tr': tr, 'ln': is_light_novel(genres or [], titles=(title,)), 'en': (map_language(language) or 'English') == 'English',
             'all': (_EY840.get('all' + hid) or set() if hid else set()) | (_EY840.get('all' + sig_) or set()), 'rec': _EY840.get('rec' + sig_) or set()}
 
 

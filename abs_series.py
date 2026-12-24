@@ -1378,9 +1378,8 @@ ROLE_CREDIT_RE = re.compile(r'(?:\s+[-–—]\s*(?:\S.*?\s+[-–—]\s+)?(' + _R
 
 
 CREDIT_PREFIX_RE = re.compile(r'^\s*(?:(?:written|read|narrated)\s+)?by\s*:\s*|^\s*(?:von|author|autor(?:in)?)\s*:\s*', re.I)
-# F659 (Non-Fiction run 2026-12-12 #12 'Dr Paul Goldsmith', #16 'Dr. Elen Feuerriegel'; review300_g11 #41 'Dr. Nadine Burke Harris'): the doctor
-# title in front of a full name is no part of it (2+ words must remain: 'Dr. Seuss' stays)
-HONORIFIC659_RE = re.compile(r'^\s*Dr\.?\s+(?=[A-Z]\S*\s+\S)')
+# F659 / F994 / F1243 ('Dr Paul Goldsmith', 'Prof. Dr. med. Eva Muster'): the academic title in front of a full name is no part of it (2+ words must remain: 'Dr. Seuss' stays)
+RE_DR994 = re.compile(r'^\s*(?:(?:Dr|Prof|Professor|PD)\.?\s+(?:(?:med|phil|jur|theol|rer|nat|pol|habil|h|c)\.\s*)*)+(?=[^\W\d_a-z]\S*\s+\S)')
 
 def is_role_credit(name): return bool(name and ROLE_CREDIT_RE.search(name))
 
@@ -1424,7 +1423,7 @@ def fold_accents(s):
 def name_key(x):
     """Comparable person key: letters only, accents folded ('J.R.R. Tolkien' = 'JRR Tolkien'). A name in another script ('花澤香菜',
     'Иван') keeps its own characters - code loop 2026-11-30 (F96/F97): it folded to '' and matched every other such name."""
-    t = str(x or '')
+    t = RE_DR994.sub('', str(x or ''))  # F1243: 'Dr. Elen Feuerriegel' at Audible is our 'Elen Feuerriegel'
     k = re.sub(r'[^a-z]', '', fold_accents(t).lower()) or re.sub(r'\s+', '', t).lower()
     return NAME_TYPO909.get(k, k)
 
@@ -2138,8 +2137,8 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
             if isinstance(sp, str) and re.search(r'\s{2,}', sp.strip()) and sp not in fixes and not kept_apart(decisions, 'author', '', sp, ' '.join(sp.split())):
                 fixes[sp] = ' '.join(sp.split())
             bare = CREDIT_PREFIX_RE.sub('', sp).strip()
-            # F659b (regress merge batches 10/11 'Dr Tom Smith'): NOT here - this is the library-wide author rename; dropping 'Dr' from
-            # existing library authors is a library change that needs the user's OK. HONORIFIC659_RE stays for a later new-book-only use.
+            # F659b (regress merge batches 10/11 'Dr Tom Smith'): NOT here - this is the library-wide author rename; the titles
+            # ('Dr') go in main_fields.plain_names994 (F994 / F1243).
             if bare != sp and len(bare.split()) >= 2 and not kept_apart(decisions, 'author', '', sp, bare):
                 fixes[sp] = bare
     for key, spellings in count.items():
@@ -2900,15 +2899,32 @@ def genre_dups693(genres):
     return [g for g in genres if not (isinstance(g, str) and genre_key(g) == 'western')]
 
 
+PLACES1245 = frozenset(genre_key(x) for x in ('United States', 'Great Britain', 'Ireland', 'Russia', 'Europe', 'France', 'Germany', 'Italy', 'Spain', 'Greece', 'Austria', 'Poland', 'Scandinavia', 'China', 'Japan', 'India', 'Asia', 'Africa', 'Egypt',
+                                              'Americas', 'South America', 'Latin America', 'Canada', 'Mexico', 'Middle East', 'Israel & Palestine', 'Australia', 'Australia, New Zealand & Oceania', 'World'))
+
+
+def only_places1245(genres):
+    """F1245 ('King Noir' only 'United States', 'Flying Colours' only 'Great Britain'): a country or continent says where a book plays, alone it is no genre."""
+    g = [x for x in genres or [] if isinstance(x, str)]
+    return bool(g) and all(genre_key(x) in PLACES1245 for x in g)
+
+
+def places_last1245(genres):
+    """F1245 ('Great Britain', 'Historical Fiction'): the first genre says what kind of book it is, a place stands behind the others. Only when one is in front: nothing else changes its order."""
+    g = list(genres or []); p = [x for x in g if only_places1245([x])]
+    return [x for x in g if x not in p] + p if p and g[0] in p and len(p) < len(g) else genres
+
+
 def rebuild_genres(cur, ladders, gmax=6, extra_drop=None, hc=None):
     """See _rebuild_genres_core. F643: plus the 'nothing left' fallback (keep_dropped_genre643)."""
     res = _rebuild_genres_core(cur, ladders, gmax, extra_drop, hc)
     res = glued_genres664(res, ladders)  # F664: a glued entry the rebuild kept next to the genres Audible gave
     if any(g in _SENT664_BACK for g in res or [] if isinstance(g, str)): res = [_SENT664_BACK.get(g, g) if isinstance(g, str) else g for g in res]
-    if not [g for g in res or [] if not (isinstance(g, str) and genre_key(g) in PLACEHOLDER_GENRES643)]:
+    if only_places1245(res) or not [g for g in res or [] if not (isinstance(g, str) and genre_key(g) in PLACEHOLDER_GENRES643)]:
         fb_ = keep_dropped_genre643(writing_ladders664(ladders), extra_drop)  # F664: the writing leaves as the core saw them
+        if fb_ and only_places1245([fb_]): fb_ = keep_dropped_genre643(writing_ladders664(ladders), PLACES1245 | {str(x).lower() for x in extra_drop or ()}) or fb_
         if fb_: return [fb_]
-    return res
+    return places_last1245(res)
 
 
 def keep_dropped_genre643(ladders, extra_drop=None):
@@ -3953,6 +3969,7 @@ def fic_rescue660(ladders, summary=''):
     # F661B (review300_g15 5.3 'Die Ruhe nach dem Sturm', 'Valentinstag', 'Zauberberg 2', g16 #110 'The Queen of Hearts'): the novel shelf
     # 'Genre Fiction > Medical' reads like a non-fiction genre - as the only genre it is a topic too
     topic_ |= {genre_key('Medical') for l_ in fic if _nodes661(l_)[-2:] == ['Genre Fiction', 'Medical']}
+    topic_ |= {genre_key(canonical_genre(x) or x) for l_ in fic if 'World Literature' in l_ for x in l_[l_.index('World Literature') + 1:]}  # F1245: 'United States > Asian American & Pacific Islander'
     nfk_ = nodes_(nf) | topic_
     res_ = [g for g in rebuild_genres(['Audiobook'], lads, 6, None) if isinstance(g, str) and genre_key(g) not in PLACEHOLDER_GENRES643]
     if not res_ or any(genre_key(g) not in nfk_ for g in res_): return ladders
@@ -4461,7 +4478,9 @@ def series_genre_fill(ctx, records):
         if not isinstance(r.get('genres'), list) or not lad984_.get(key_(r)) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue
         oth_ = list({id(o): o for x in r['series'] if x.get('name') for o in by_series[(r['lib'], series_key(x['name']))] if o is not r and lad984_.get(key_(o)) and _auk669(r) & _auk669(o)}.values())
         for o in (r, *oth_): o['_k984'] = key_(o)
-        gone_ = lone_genres984(r, oth_, lad984_, ctx['genre_votes984'].get(key_(r)))
+        v_ = ctx['genre_votes984'].get(key_(r)) or [v for v in (ctx.get('genre_votes1167') or {}).get(key_(r)) or [] if isinstance(v, (list, tuple)) and len(v) > 1]
+        if key_(r) not in ctx['genre_votes984'] and max((int(v[1] or 0) for v in v_), default=0) < 2: v_ = None  # F1245 ('Thud!' was 'Romance'): its own entry has only the sums, the e-book's the names; single votes say nothing
+        gone_ = lone_genres984(r, oth_, lad984_, v_)
         if gone_ and (not r['genres'] or any(isinstance(g, str) and genre_key(g) not in gone_ and canonical_genre(g) for g in r['genres'])): lone984_[key_(r)] = gone_  # never its only genre
     hist1016_ = hist_fantasy1016(records, lad984_, ctx['genre_votes984'], key_) if lad984_ else {}
     for r in records:
@@ -4970,7 +4989,7 @@ def normalize_genres(ctx, records):
                 keep_ = set(sorted(out, key=lambda g: (cls_(g) if isinstance(g, str) else 1, 0 if isinstance(g, str) and genre_key(g) in aud_g else 1,
                                                        -cnt_all.get(genre_key(g) if isinstance(g, str) else '', 0)))[:gmax])
                 out = [g for g in out if g in keep_]  # the book's own order
-        props.append((r, out))
+        props.append((r, places_last1245(out)))
     if gmax:
         # rarity on the RESULT (a genre left on one book after the cap goes now, not one run later - stable in one run)
         aud_g = {genre_key(x) for x in ctx.get('audible_genres') or ()}

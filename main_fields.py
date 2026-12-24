@@ -14,7 +14,7 @@ WORLDS = set()  # F1084: worlds that are no subtitle ('warhammer 40 000')
 
 
 RE_MC994 = re.compile(r"\bMc(?!u|h(?!al|ar|at|en|ug))([a-z])(?=[a-z]{2,})")  # not 'Mchunu', 'Mcunu'; 'Maclean', 'Macey' are names of their own
-RE_DR994 = re.compile(r'^(?:Dr|Prof|Professor)\.?\s+(?:Dr\.?\s+)?(?=[^\W\d_]\S*\s+\S)')
+from abs_series import RE_DR994
 
 
 def mc_name994(name):
@@ -22,16 +22,16 @@ def mc_name994(name):
     a, _, b = str(name or '').partition(' '); return f'{a} {RE_MC994.sub(lambda m: "Mc" + m[1].upper(), b)}' if b else str(name or '')
 
 
-def plain_names994(names, here, writers=(), mc=True):
+def plain_names994(names, here, writers=(), mc=True, plain=False):
     """F994: the names of one book as the book itself proves them -> {spelling: the right one}. 'Mcenroe'; the doctor's title goes when the same person stands without it on
-    this book or on its other edition (here: 'Dr Brian Klaas' reads the book of Brian Klaas) - never on the title's word alone ('Dr. Seuss', 'Dr. Elen Feuerriegel'); mc: not for authors - ABS finds an author case-blind,
+    this book or on its other edition (here: 'Dr Brian Klaas' reads the book of Brian Klaas) - never on the title's word alone ('Dr. Seuss'), but in the non-fiction libraries (plain, F1243: 'Dr Paul Goldsmith') always: there it is no pen name; mc: not for authors - ABS finds an author case-blind,
     'Seanan McGuire' would be written over 'Seanan Mcguire' in every run. A reader one slip
     away from an author of the book (writers) is that author ('Feurriegel')."""
     from abs_series import one_slip909
     out = {}
     for n in names:
         x = mc_name994(n) if mc else n
-        if (p := RE_DR994.sub('', x)) != x and p in here: x = p
+        if (p := RE_DR994.sub('', x)) != x and (plain or p in here): x = p
         for a in writers:
             v, w = x.split(), a.split()
             if x.lower() != a.lower() and len(v) == len(w) >= 2 and v[:-1] == w[:-1] and min(len(v[-1]), len(w[-1])) >= 6 and one_slip909(v[-1].lower(), w[-1].lower()): x = a
@@ -459,6 +459,25 @@ def orders1101(A, E, books, aud, info):
     return out
 
 
+def wider1244(A, E, books):
+    """F1244 ("Two's Company" without a number in 'The First Law Trilogy', Hardcover: 'First Law World'): the stock has the narrow series twice, once as part of a wider one. A book without a number in our series a goes
+    to our series b when Hardcover names b for it and not a, and b holds every numbered volume of a (two or more) and others besides. Audible names a: it stays. -> {key: (a, b, Hardcover's number or None)}"""
+    from abs_series import umbrella_series692
+    P, vol, out = E.person_key871, {}, {}
+    who = lambda m: (E.core_title(m.get('title')), P((E.author_list732(m.get('authorName')) or [''])[0]))
+    for k, l_, _, m, ser in books:
+        for n, q in ser: vol.setdefault((l_, n), {}).setdefault(bool(q), set()).add(who(m))
+    for k, l_, _, m, ser in books:
+        for a, q in ser:
+            if q or umbrella_series692(a) or len(vol[l_, a].get(True, ())) < 2 or not (h := A.hc_facts(k)).get('id'): continue
+            says = [z for t in (str((((A.RESULTS.get(k) or {}).get('compare') or {}).get('Reihe') or ['', '', ''])[-1]), str(((E.answer_get855(E.key863(h['id'])) or {}).get('b') or ['', ''])[-1])) for z in E.source_series859(t)]
+            says += [(x.get('name'), '') for x in (((A.SOURCE_STATE.get(k) or {}).get('aud') or {}).get('meta_raw') or {}).get('series') or [] if isinstance(x, dict) and E.same_series859(x.get('name'), a)]
+            if any(E.same_series859(s, a) or E.same_series859(s, n) for s, _ in says for n, _ in ser): continue
+            b = {(n, p) for s, p in says for l2, n in vol if l2 == l_ and E.fold(n) == E.fold(s) and vol[l_, a][True] < vol[l2, n].get(True, set())}
+            if len(b) == 1: out[k] = (a, *next(iter(b)))
+    return out
+
+
 def order_kept1101(A, key, title, cur):
     """F1101: run() put this book's authors into the order cur - Audible's first name does not go in front again."""
     from ebook_meta import fold
@@ -556,6 +575,7 @@ def stock1082(A, E, books, aud):
 
 def guard(A, key, up, old):
     """What run() settled for this book is not written back (guard867). -> updates"""
+    if 'publisher' in up and market_back1240(A, key, up['publisher']): up = {f: v for f, v in up.items() if f != 'publisher'}
     from ebook_meta import fold, series_key732
     e = STATE.get(key) or {}
     if e.get('was') and up.get('title') and fold(up['title']) == e['was'] and fold(old.get('title')) == fold(e.get('t')):  # F1082 / F1083
@@ -626,11 +646,13 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     open991 = {E.series_key732(n) for *_, ser in books for n, q in ser if not q and not Q.umbrella_series692(n)} - NO_NUMBER  # the kept answers are read only for these series
     no991 = numbers991([(k, m.get('title'), {P(a) for a in E.author_list732(m.get('authorName'))}, ser, hc_pairs991(A, E, k)) for k, _, _, m, ser in books if keys(ser) & open991], doubt991, E.left_alone915, box991)
     p994 = {}  # F994: {folder / title and author: names of the edition}
+    nf1243 = lambda it: '/non_fiction' in str(it.get('path'))
     ed994 = lambda it, m: [E.folder_key739(it.get('path')), (E.core_title(m.get('title')), P(RE_DR994.sub('', (E.author_list732(m.get('authorName')) or [''])[0])))]
     for _, _, it, m, _ in books:
         for q in ed994(it, m):
             if q: p994.setdefault(q, set()).update([*names(m), *E.author_list732(m.get('authorName'))])
     p972 = partners972(A, E, books, aud)  # F972
+    wide = wider1244(A, E, books)
     new = {k: dict(e) for k, e in STATE.items() if k not in ('no_number', 'worlds') and now.get(k, E.fold(e.get('t'))) == E.fold(e.get('t'))}  # a book that is not listed keeps its entry
     for k, e in new.items():
         if any(held.get(E.fold(n), set()) - {E.fold(e['t'])} for n in e.get('so', ())) or e.get('so1') and k in named1085: e.pop('so'); e.pop('so1', None)  # another volume has come, or a source names it now: a real series
@@ -647,17 +669,18 @@ def run(A, E, ebooks, audio, dry, st, only=None):
                 ns = names(m); n2 = [n for n in ns if A.name_key(n) not in A.NARR_NONPERSON647] or ns
                 if ok and (x := missing_narrators(A, n2, a.get('narrators_raw'), A.folder_narrators(it), a.get('runtime_sec'), (it.get('media') or {}).get('duration'))): n2 = x
                 if k in one: n2 = list(dict.fromkeys(one[k].get(n, n) for n in n2))
-                if d994 := plain_names994(n2, here := {x for q in ed994(it, m) for x in p994.get(q, ())}, [RE_DR994.sub('', a) if RE_DR994.sub('', a) in here else a for a in E.author_list732(m.get('authorName'))]): n2 = list(dict.fromkeys(d994.get(n, n) for n in n2))
+                if d994 := plain_names994(n2, here := {x for q in ed994(it, m) for x in p994.get(q, ())}, [RE_DR994.sub('', a) if nf1243(it) or RE_DR994.sub('', a) in here else a for a in E.author_list732(m.get('authorName'))], plain=nf1243(it)): n2 = list(dict.fromkeys(d994.get(n, n) for n in n2))
                 if n2 != ns: up['narrators'] = n2; why.append('narrators as Audible, the folder and the other books of the cast show them')
                 if RE_ASIN.fullmatch(str(m.get('isbn') or '').strip()) and not m.get('asin') and (A.RESULTS.get(k) or {}).get('status') == 'not_found': up['isbn'] = ''; why.append('an ASIN is no ISBN')
             elif k in alien:
                 up['asin'] = ''; why.append(f"the ASIN of '{alien[k]}'")
                 if m.get('subtitle') and E.fold(alien[k]).endswith(E.fold(m['subtitle'])): up['subtitle'] = ''
-            if 'authors' not in up and (au := E.author_list732(m.get('authorName'))) and (a994 := plain_names994(au, {x for q in ed994(it, m) for x in p994.get(q, ())}, mc=False)):
+            if 'authors' not in up and (au := E.author_list732(m.get('authorName'))) and (a994 := plain_names994(au, {x for q in ed994(it, m) for x in p994.get(q, ())}, mc=False, plain=nf1243(it))):
                 up['authors'] = [{'name': n} for n in dict.fromkeys(a994.get(n, n) for n in au)]; why.append('the name as the book and its other edition write it')
             ser0, ser = ser, no991.get(k, ser)  # F991
             s2 = [(n, None if q and E.series_key732(n) in NO_NUMBER else q) for n, q in ser if k not in alone]
-            if s2 != ser0: up['series'] = [{'name': n, 'sequence': q} for n, q in s2]; why.append('only its own title' if k in alone else 'a collection without an order' if s2 != ser else "Hardcover's number, its series counts like ours")
+            if w_ := wide.get(k): s2 = [(w_[1], w_[2] or None) if n == w_[0] and not q else (n, q) for n, q in s2]
+            if s2 != ser0: up['series'] = [{'name': n, 'sequence': q} for n, q in s2]; why.append('only its own title' if k in alone else 'the wider series, as Hardcover has it' if w_ else 'a collection without an order' if s2 != ser else "Hardcover's number, its series counts like ours")
             cmp_ = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Titel') or []; hc = A.hc_facts(k)
             if (x := clean_title(t, [*cmp_[1:], hc.get('t'), re.sub(r'-', ' ', str(hc.get('slug') or ''))], [n for n, _ in ser], m.get('language'))) and not (E.fold(x) != E.fold(t) and editions[(l_, E.fold(x))] > 1): up['title'] = x; why.append('title as the sources have it')
             if (x := no_credit1089(up.get('title', t), False)) != up.get('title', t): up['title'] = x; why.append('without the credit of the file')  # F1089
@@ -729,7 +752,7 @@ def put(A, E, Q, k, it, m, up, why, new, nar, so, dry, st, num=None, more=None):
 # ---------------------------------------------------------------- F1010-F1014: the empty publisher and the empty year
 PUB_FILE = 'publisher1010.json'  # {library_item: {'q': what was asked, 'n': answers without a publisher, 't': time of the last one}}
 PUB_MAX, PUB_WAIT = 300, (30, 90, 180)  # books per run that ask Hardcover; days until a book without an answer is asked again
-SRC_PUB, SRC_BLOCK, SRC_HC, SRC_WRONG = 'publisher_audible1010', 'publisher_isbn1011', 'publisher_hc1012', 'publisher_house1164'
+SRC_PUB, SRC_BLOCK, SRC_HC, SRC_WRONG, SRC_MARKET = 'publisher_audible1010', 'publisher_isbn1011', 'publisher_hc1012', 'publisher_house1164', 'publisher_market1240'
 RE_SELF1011 = re.compile(r'(?i)independently published|self[- ]?published|createspace|kindle direct|\bkdp\b|amazon digital services|lulu|bookbaby|ingram')  # their number block belongs to thousands of authors
 HC_AUDIO1012 = ("query($ids:[Int!]){ books(where:{id:{_in:$ids}}){ id editions(where:{_or:[{reading_format_id:{_eq:2}}, {audio_seconds:{_gt:0}}]}, order_by:{users_count:desc_nulls_last}, limit:40){ "
                 "asin isbn_13 audio_seconds publisher{ name } language{ language } contributions{ contribution author{ name } } } } }")
@@ -909,6 +932,19 @@ def nobody1017(A, E, audio, dry, st, only=None):
     return st
 
 
+def other_market1240(E, pub, isbn, lang, count):
+    """F1240 ('His Dark Materials' in English with 'Carlsen', the record of the German edition; its number is Random House's): an English book with an English ISBN and a German house - three or more other books of it
+    here, all German. count: {publisher key: Counter(language)}, this book included. Not the other way round: 'Penguin' has 43 English books here and is the right house of 'Qwert' (978-3-328, Penguin Verlag)."""
+    c = count.get(E.pub_key761(pub)) or {}
+    return E.lang_of(lang) == 'english' and bool(re.match(r'978[01]|9798', E.isbn13_755(isbn) or '')) and c.get('german', 0) >= 3 and sum(c.values()) == c['german'] + 1
+
+
+def market_back1240(A, key, pub):
+    """F1240: the publisher this rule took off this book does not come back from a source (Hardcover's edition with the right number can hold the same wrong house: off and on in every run)."""
+    j = A.journal_last(key, 'publisher') or {}
+    return bool(pub) and j.get('source') == SRC_MARKET and A.listing_value('publisher', j.get('old')) == A.listing_value('publisher', pub)
+
+
 def publishers(A, E, ebooks, audio, dry, st, only=None):
     """F1010 - F1014 over the listing, only for books whose publisher (e-book: year) is empty; replaced is only an e-book's publisher of another group than its ISBN (F1164). First what is stored: Audible's record of the recording, the blocks of numbers.
     What is left asks Hardcover: 25 audiobooks or 100 ISBNs per request, 300 books per run, again after 30 / 90 / 180 days. only: the new books of a quick run (item ids)."""
@@ -943,6 +979,13 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
             if (p := audible_house1010(own, pub, names(m), {sk(n) for n in a.get('narrators_raw') or []}, dur, a.get('runtime_sec') or 0, list(sib.values()), moved)) and write(l_, it, {'publisher': p}, SRC_PUB, f"Audible {a.get('asin')}, the same narrators, {(a['runtime_sec'] - dur) / dur * 100:+.1f} % length"): continue
         hid = A.hc_facts(k).get('id')
         if hid and due1012(state, k, f"{hid}|{m.get('asin') or ''}", now): ask_a.append((k, l_, it, int(hid), None if moved else m.get('asin'), a.get('runtime_sec') if m.get('asin') and m.get('asin') == a.get('asin') else None))
+    count = {}
+    for l_, it in [*ebooks, *audio]:
+        if not empty(m := md(it)): count.setdefault(E.pub_key761(m['publisher']), Counter())[E.lang_of(m.get('language'))] += 1
+    for l_, it in ebooks:  # F1240: emptied here, the next lines fill it from the ISBN
+        k, m = f"{l_}_{it['id']}", md(it); was = m.get('publisher') or ''
+        if (only is None or it['id'] in only) and not empty(m) and other_market1240(E, was, m.get('isbn'), m.get('language'), count) and not A.yours981(k, 'publisher', was) and not held_(A, Q, k, it, 'publisher'):
+            write(l_, it, {'publisher': ''}, SRC_MARKET, f"all other books of this publisher here are German, the ISBN {m.get('isbn')} is not its", was)
     left = [(l_, it, i) for l_, it in ebooks if (only is None or it['id'] in only) and empty(md(it)) and (i := E.isbn13_755(md(it).get('isbn'))) and not held_(A, Q, f"{l_}_{it['id']}", it, 'publisher')]
     if left:
         hid = lambda l_, it: (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id') or it['id']; seen, wit = {}, {}
@@ -998,7 +1041,7 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
             if not isinstance(d, dict) or not isinstance(d.get('editions'), list): break
             if len(d['editions']) >= 400 and len(part) > 1: parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]; continue  # the list was cut off: a missing edition is no answer
             for k, l_, it, i in part:
-                m = md(it); p = hc_isbn_house1013(d['editions'], i, (A.HC_CACHE.get(k) or {}).get('id'), m.get('title'), none(m)); g, was = wrong.get(k) or ('', '')
+                m = md(it); p = hc_isbn_house1013(d['editions'], i, (A.HC_CACHE.get(k) or {}).get('id'), m.get('title'), none(m)); p = '' if market_back1240(A, k, p) else p; g, was = wrong.get(k) or ('', '')
                 if g:  # F1164
                     if not (p and family1164(p) == g): note(k, i)
                     elif write(l_, it, {'publisher': Q.house980(p)}, SRC_WRONG, f"Hardcover's edition with its ISBN {i}, a number of {g}", was): wrong.pop(k)

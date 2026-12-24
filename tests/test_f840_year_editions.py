@@ -81,7 +81,7 @@ def test_shared_index_and_volume(monkeypatch):
 
 def test_eds_of_the_other_copy(monkeypatch):
     monkeypatch.setattr(A, '_EY840', {}); monkeypatch.setattr(A, 'HC_CACHE', {'a': {'id': 7}, 'e': {'id': 7, 'ey': [2015] * 4}, 'x': {}}); monkeypatch.setattr(A, 'HC_PREFETCH', {7: {'contributions': [{'contribution': 'Translator'}]}})
-    assert A.eds840('a', 'T', ['Fantasy'], 'English') == {'ey': [2015] * 4, 'tr': True, 'ln': False, 'en': True, 'all': {2015}, 'rec': set()} and A.eds840('x', 'T', [], None) is None
+    assert A.eds840('a', 'T', ['Fantasy'], 'English') == {'ey': [2015] * 4, 'hy': None, 'tr': True, 'ln': False, 'en': True, 'all': {2015}, 'rec': set()} and A.eds840('x', 'T', [], None) is None
 
 
 def test_recheck_once_and_lies_sleeping(monkeypatch):

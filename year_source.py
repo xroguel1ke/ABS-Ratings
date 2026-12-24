@@ -301,6 +301,14 @@ def own_date1163(wd_cands, wy, oy, eds):
     return dy if n.get(dy, 0) >= 3 and n[dy] == max(n.values()) and not any(wy <= y < dy for y in n) else None
 
 
+def book_date1246(wd_cands, wy, hy, oy, eds):
+    """F1246 ('Effi Briest' 1894 -> 1895: the serial in a magazine and the book): one year apart nothing general decides between Wikidata and Hardcover, but here Wikidata's own date ('dy'), Hardcover's year of the book and half of its
+    editions (three or more) name the later one, and Open Library knows none. 'Little Women', 'The Lost Heir' (Hardcover's year is the early one), 'Stardust' stay.
+    An audiobook's own Hardcover answer often has no year: that of the entry the edition years come from (eds840 'hy') counts. -> the year or None"""
+    m, _ = main840(eds); hy = hy or (eds or {}).get('hy'); d = {int(w['dy']) for w in wd_cands or [] if isinstance(w, dict) and wy in (w.get('y') or []) and str(w.get('dy') or '').isdigit()}
+    return m if m and wy and str(hy or '').isdigit() and not oy and not (eds or {}).get('ln') and m == int(hy) == wy + 1 and d == {m} else None
+
+
 def lone1211(hy, eds, ay=None):
     """F1211 ('The Romanovs' 2016: Hardcover's editions 2012: 1, 2016: 13; Open Library repeats the 2012): one lone early edition is an advance entry when eight or more are of the most frequent later
     year, none lies between and the recording came out in that very year. Measured on the stock 2026-12-23: 90 such books have a year at Wikidata, 88 times the later one, twice a short story's, never the
@@ -332,6 +340,7 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=Non
         why840 = f"Wikidata {wq} says {wy}, most of Hardcover's editions {m840}"
         if m840 > wy and (eds or {}).get('tr') is not False: return None, 'unclear840', why840 + (' - a translation, the original may be older' if eds.get('tr') else ' - who translated it is not known')
         return m840, 'year_hc_ed840', why840
+    if y1246 := book_date1246(wd_cands, wy, hy, oy, eds): return y1246, 'year_hc_ed840', f"Wikidata's own date ({wq}), Hardcover's year and most of its editions say {y1246}, {wy} is the year before"
     if y1163 := own_date1163(wd_cands, wy, oy, eds): return y1163, 'year_hc_ed840', f"Wikidata's own date ({wq}), Open Library and Hardcover's editions say {y1163}, nothing is of {wy}"
     if y919 := contradicted919(wy, eds, oy, max_year): return y919, 'year_hc_ed840', f"Open Library and most of Hardcover's editions say {y919}, no edition is of Wikidata's {wy} ({wq})"
     if wy and m0 == oy == wy - 1 and str(cur or '').strip() == str(m0) and not (eds or {}).get('ln'):
