@@ -3995,7 +3995,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
     if 'publishedYear' in updates and source != 'year_origin851' and not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
         # F851: no other step moves the year away from the original's first publication (one place for all of them, else it flips in the next run)
         o851_ = origin_year851(key, (old_meta or {}).get('title') or title, (old_meta or {}).get('publishedYear')) or source != 'year_imprint1107' and imprint_year1107(key, (old_meta or {}).get('title') or title, (old_meta or {}).get('publishedYear'))  # F1107
-        if o851_ and str(updates['publishedYear'] or '').strip() != o851_:
+        if imprint_late1230(key, (old_meta or {}).get('publishedYear'), updates['publishedYear']) or o851_ and str(updates['publishedYear'] or '').strip() != o851_:
             updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'publishedYear'}
             if not updates and tags is None:
                 if written is not None: written['_undone'] = True  # refused by a rule, no ABS error
@@ -11291,6 +11291,16 @@ def imprint_year1107(key, title, cur=None):
     return None if not y_ or listing_value('publishedYear', y_) in _UNDONE_VAL.get((key, 'publishedYear'), ()) else y_
 
 
+def imprint_open1230(key, year):
+    """F1230: this year came from the imprint alone, and the sources that have one by now contradict it: the year steps treat it as empty."""
+    return bool(year) and str((YEAR_IMPRINT1107.get(key) or {}).get('open') or '') == str(year).strip()
+
+
+def imprint_late1230(key, year, new):
+    """F1230: the text is proven to exist in the imprint's year: it gives way to an older one (or the next year behind a mere copyright line, 'top'), never to a later edition's."""
+    return imprint_open1230(key, year) and str(new or '').strip().isdigit() and int(new) > int(YEAR_IMPRINT1107[key].get('top') or 9999)
+
+
 def origin_year851(key, title, cur=None):
     """F851: the original's proven year of this translated volume (year_origin.py, decided over the whole stock by ebook_meta.origin_task851), or
     None. Bound to the title it was decided for; your own year and a value you undid win."""
@@ -12236,6 +12246,32 @@ def lead1210(d):
     return t if len(_plain_text(t)) >= DESC_MIN_LEN else d
 
 
+# F1232 ('A Sorceress Comes to Call': '*The hardcover edition features a foil stamp on the casing and custom endpapers illustrated by the author.*'): how the printed book is made, or an order for its deluxe
+# edition, as a whole sentence at the beginning or the end. First the edition, then a word of advertising ('features', 'comes with' - not 'has': 'The first edition has a stained dust jacket'), then its make; a sentence that also speaks of the text ('This clothbound volume features ... and the story that ...') stays.
+_MADE1232 = (r"(?:(?:sprayed|stained|painted|gilded|gilt|deckled?|stencill?ed|printed|colou?red|patterned)(?:[- ]\w+)?[- ]edges?|foil(?:ed)?[- ](?:stamp\w*|accents?|cover\w*|cas(?:e|ing)\w*|jackets?|details?|edges?|lettering|title|press\w*|finish\w*|emboss\w*|effects?|on the (?:cover|cas(?:e|ing)|jacket|spine))|end ?papers?|ribbon (?:book)?mark(?:er|s)?|(?:de|em)boss(?:ed|ing)|slip-?case|dust ?jacket"
+             r"|farbschnitt|lesebändchen|vorsatz(?:papier|blatt)?|(?:gold|folien|relief)prägung|schutzumschlag|schuber)")
+_BOOK1232 = (r"(?!(?:an?|one|eine?)\s)(?:(?:the|this|our|each|every|all|die|diese|der|das)\s+)?(?:(?!(?:the|this|our|die|diese|der|das)\s)[\w'’-]+\s+){0,6}?(?:editions?|printings?|hardcovers?|hardbacks?|copies|ausgabe|(?:erst)?auflage|(?<=this )(?:book|volume)|(?<=dieses )buch)")
+RE_MAKE1232 = re.compile(rf"(?i){_BOOK1232}\b[^.!?]{{0,80}}?\b(?:features?|featuring|includes?|comes? (?:\w+ ){{0,2}}with|will (?:be|have|feature|include|come)|boasts?|(?:erscheint|kommt) (?:\w+ ){{0,3}}mit)\b[^.!?]*\b{_MADE1232}[^.!?]*[.!]")
+RE_ORDER1232 = re.compile(r"(?i)(?:pre-?)?order (?:your copy of )?(?:the|this|a|our)\b[^.!?]{0,40}?\b(?:deluxe|collector['’]?s['’]?|limited|special|signed|hardcover|sprayed[- ]edges?)\s+(?:\w+\s+)?edition\b[^.!?]*[.!]")
+RE_TEXT1232 = re.compile(r'(?i)\b(?:stor(?:y|ies)|tales?|novel\w*|poems?|essays?|interviews?|notes?|chapters?|epilogue|foreword|introduction|afterword|scenes?|bonus|content|geschichten?|roman\w*|kapitel|nachwort|vorwort|interview)\b')
+_INLINE1232 = r'(?:\s|\*|<(?:/?(?:p|b|strong|i|em)|br\s*/?)>)*'
+
+
+def make1232(d):
+    """The text without such a sentence at its beginning or end (up to three on each side)."""
+    said = lambda t: bool(RE_ORDER1232.fullmatch(t := re.sub(r'\s+', ' ', _plain_text(t)).strip(' *')) or RE_MAKE1232.fullmatch(t) and not RE_TEXT1232.search(t))
+    t, sent = d or '', r'(?:[^<>.!?*]|</?(?:i|em|b|strong)>){30,400}[.!]'
+    for _ in range(3):
+        m = re.match(rf'(?i)({_INLINE1232})({sent})(?=[\s*<]|$)(\**)', t)
+        if m and said(m[2]): t = m[1].replace('*', '') + ''.join(re.findall(r'<[^>]+>', m[2])) + t[m.end():]
+        cut = max((m.end() for m in re.finditer(r'(?i)</?p>|<br\s*/?>|[.!?…]["”’»)*]*(?:</(?:b|strong|i|em)>)*(?=\s)', re.sub(rf'(?i){_INLINE1232}$', lambda m: '\0' * len(m[0]), t))), default=0)
+        m = re.fullmatch(rf'(?is)({_INLINE1232})({sent})({_INLINE1232})', t[cut:]) if cut else None
+        if m and said(m[2]): t = t[:cut].rstrip() + ''.join(re.findall(r'<[^>]+>', m[0]))
+    if t == (d or ''): return d
+    while (n_ := re.sub(r'(?i)<(p|b|strong|i|em)>\s*</\1>|^(?:\s|<br\s*/?>)+|(?:\s|<br\s*/?>)+$|(?<=<p>)(?:\s|<br\s*/?>)+|(?:\s|<br\s*/?>)+(?=</p>$)', '', t)) != t: t = n_
+    return t if len(_plain_text(t)) >= DESC_MIN_LEN else d
+
+
 def tidy940(d):
     """F940 - F943 for a description without the rating block (build_description: every write of a text goes through here)."""
     if not d or len(d) > LONG940: return d
@@ -12243,7 +12279,7 @@ def tidy940(d):
     for _ in range(3):  # what one step takes off can show the next ('... From the Hardcover edition. Review ...')
         if (n_ := shop_text942(marks940(t))) == t: break
         t = n_
-    t = lead1210(t)
+    t = make1232(lead1210(t))
     if re.search(r'(?i)</p>\s*</p>', t): t = close_p940(t)
     # F943 a lost character ('What Do You Care ...': 'Feynman\ufffds curiosity', 'Nobel Laureate \ufffd possessed'): only the two certain places
     if '\ufffd' in t: t = re.sub(r"(?<=[A-Za-z])\ufffd(?=(?:s|t|re|ve|ll|d|m)\b)", '’', re.sub(r'(?<=[\w.,!?] )\ufffd(?= \w)', '–', t))

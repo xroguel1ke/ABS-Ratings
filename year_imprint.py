@@ -164,6 +164,20 @@ def stories1212(yr, cur, wd, ol, c, main=0):
     return (y, 'Wikidata and the imprint of the collection') if c[y] >= 2 and not other & page else None
 
 
+def early1230(yr):
+    """F1230: may this page alone fill an empty year before the book's Hardcover answer is there? Only 'first published': a copyright line can be a later edition's ('Swordheart' © 2020, really 2018)."""
+    return (answer(yr) or (0, ''))[1] == 'first'
+
+
+def again1230(yr, year, S):
+    """F1230: a year that came from this page while no source had one is judged again as if it were empty. S: the years the sources name by now. A source has an older one (the page is a later edition's), or all
+    begin one year after a mere copyright line (the registration). An older line further away stays: the author's own edition, which the sources do not know. One year earlier is no proof against
+    'first published' or this year's first edition: Hardcover's dates often lie a year too early ('And the Mountains Echoed' 2012 for 2013). -> the latest year a source may write instead, 0 = it stays"""
+    a = answer(yr)
+    if not a or not S or str(a[0]) != str(year): return 0
+    top = a[0] - (2 if a[1] in ('first', 'print') else 1); return top if min(S) <= top else a[0] + 1 if a[1] == 'c' and min(S) == a[0] + 1 else 0
+
+
 def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False):
     """The first publication when the imprint can choose between the years the sources name -> (year, why) or None. cur: the years of the editions here (0 = empty), wd / ol / hc: years Wikidata, Open Library
     and Hardcover state, ey: Hardcover's edition years, aud: Audible's release of the recording.

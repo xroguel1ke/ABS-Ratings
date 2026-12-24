@@ -427,6 +427,21 @@ LONG_FOREIGN = ('przedmowa', 'wydawnictwo', 'dadori', 'feltrinelli', 'debolsillo
 PUB_GERMAN = frozenset('heyne goldmann knaur blanvalet lubbe rowohlt suhrkamp ullstein droemer klettcotta lyx ubersetzt'.split())  # not alone: Piper (a name), Deutsch (Andre Deutsch, London)
 
 
+def cut1231(T, b):
+    """F1231 ('What Stalks the Deep': 'WHA' / 'STA' at the right edge, nothing else - a picture cut off in the e-book file): all large lettering but the author's name are beginnings of the title's words, two or
+    more, in the title's order, each reaching the right edge; none of these words nor its missing end stands anywhere. One such line is no proof: a misread or drawn last letter ('INKSPEL', 'UPROOT ED', 'FACT / FUL / NESS')
+    looks the same, and so does an ornamented first letter at the left edge ('EMONIC' / 'REE': seven volumes of 'Reborn as a Demonic Tree'). -> what tells it or None"""
+    big = [r for r in T.sure if r[4] >= max(80, 0.5 * T.tall) and not T._name(r, T.names)]
+    if b.get('audio') or len(big) < 2: return None
+    words, at, lost = [_k(w) for w in fold(b['t']).split()], -1, 0
+    for r in sorted(big, key=lambda r: r[3]):
+        k = _k(r[0]); n = next((n for n, w in enumerate(words) if n > at and len(w) > len(k) >= 2 and w.startswith(k)), None)
+        if n is None or k in words or r[1] < 90 or r[2] + 0.45 * len(k) * r[4] < 900: return None  # a letter is about 0.6 of its height wide, the picture 1.5 times as high as wide
+        if any(words[n] in a for a in T.all) or len(e := words[n][len(k):]) >= 2 and any(_k(q[0]).startswith(e) for q in T.x): return None
+        at = n; lost = max(lost, len(e))
+    return ' / '.join(r[0] for r in big) if lost >= 2 else None  # one letter off each line: misread, not cut off (20 of 230 right covers whose title fills the width would look like that)
+
+
 def judge(x, b, others=(), titles=()):
     """-> (code, what tells it) or None. b: {'t', 'sub', 'a', 's': [(name, number)], 'n', 'lang', 'pub', 'audio': bool}"""
     T = Text(x, b.get('a') or [])
@@ -442,6 +457,7 @@ def judge(x, b, others=(), titles=()):
         return 'adaptation', f'a film poster: {m[0]}'  # F1221: 'RED CLARK PRESENTS / GRAY MATTER' without our author; with him it may be the novel to the film
     if m := re.search(r'animprintof|isbn.*(?:newyork\d{5}|copyright|allrightsreserved)|(?:newyork\d{5}|copyright|allrightsreserved).*isbn', T.flat): return 'page', m.group(0)
     if not b.get('audio') and T.tall <= BLANK_TALL and (m := RE_BLANK.search(T.flat)): return 'page', m.group(0)
+    if w := cut1231(T, b): return 'cut', w
     if w := foreign(T, b, titles): return 'foreign', w
     if w := other_book(T, b, others): return 'other book', w
     if not b.get('audio') and (m := RE_READ.search(T.plain) or RE_AUDIO.search(T.flat)) and not RE_READ.search(own) and not RE_AUDIO.search(own): return 'audio', m.group(0)
@@ -514,7 +530,7 @@ def refused(data, books):
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 2  # a new number: every kept lettering is judged once more (nothing is read again)
+RULES = 3  # a new number: every kept lettering is judged once more (nothing is read again)
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
@@ -620,7 +636,7 @@ def book_of(m, hid, audio):
     return {'t': str(m.get('title') or ''), 'sub': m.get('subtitle'), 'a': au, 's': [(n, q) for n, q in se], 'n': na, 'lang': E.lang_of(m.get('language')), 'pub': m.get('publisher'), 'hid': str(hid or ''), 'audio': audio}
 
 
-CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK'}
+CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK', 'cut': 'TECH'}
 
 
 def verdict(data, b, im=None):
