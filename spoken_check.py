@@ -180,6 +180,7 @@ def drop_orders(A, k, asin):
     """The ASIN is another edition's: what was ordered or asked because the file does not have ITS length or chapters is void - the chain would load that edition over a complete file."""
     with A.IO_LOCK:
         if str(((A.rw_json(A.REDOWNLOAD_FILE) or {}).get(k) or {}).get('asin') or '').strip().upper() == asin: A.redownload_clear(k)
+        A.forget_short1360(k, asin)  # an order that still waits for its second reading, too
         q = A.rw_json(A.REVIEW_FILE) or []; n = 0
         for x in q if isinstance(q, list) else ():
             if isinstance(x, dict) and x.get('key') == k and x.get('kind') in ('incomplete', 'too_long', 'wrong_file', 'chapters') and x.get('status', 'open') == 'open': A._close698(x, 'resolved', f"compared with {asin}, another reader's edition"); n += 1

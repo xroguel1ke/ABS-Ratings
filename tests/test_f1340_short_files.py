@@ -1,4 +1,4 @@
-"""F1340 ('Transcendence', 2026-12-23): the mp3's header said 83,011 s at the import, 71,729 s could be decoded (the chain's m4b conversion). The chapter check moved the old
+"""F1340 ('Transcendence', 2026-12-23): a download cut off from the start, its mp3 header claimed 83,011 s, 71,729 s are in it (the import's tag clean-up set it right). The chapter check moved the old
 chapters onto the pauses and called the book settled: no order, no review entry, 3 h missing. A short length is noted first and ordered by a later run. No ABS, audio or network."""
 import json, os, sys, tempfile, time
 os.environ.setdefault('CONFIG_DIR', tempfile.mkdtemp()); os.environ.setdefault('DATA_DIR', tempfile.mkdtemp(prefix='f1340_'))

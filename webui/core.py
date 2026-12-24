@@ -1575,6 +1575,14 @@ def chain_dead1120(order, c):
     return str(order.get('updated') or '') > datetime.fromtimestamp(t).strftime('%Y-%m-%d %H:%M') or time.time() - t > CHAIN_DONE1120_S
 
 
+def whole1120(order, c):
+    """F1120: the chain has read the whole text in the file - nobody has to do anything. F1360: its answer stays for good with the length of that file ('dur', s); an order for a file of
+    another length (0.5 %, and the order knows whole minutes only) is work again."""
+    if c.get('status') != 'complete' or order.get('kind') not in ('incomplete', 'too_long'): return False
+    d, m = c.get('dur'), order.get('duration_min')
+    return not (isinstance(d, (int, float)) and isinstance(m, (int, float)) and d > 0 and m > 0) or abs(d / 60 - m) <= 0.005 * d / 60 + 0.5
+
+
 def chain_split(queue):
     """user 2026-11-26 ('as little as possible on the review list'): books whose FILE is the problem are the audiobook chain's job (redownload).
     Returns (queue without them, [books the chain works on], [books the chain could not improve]) - the last ones stay for the user."""
@@ -1587,7 +1595,7 @@ def chain_split(queue):
         if isinstance(c_.get('ts'), (int, float)):  # the chain writes epoch seconds
             c_['ts'] = datetime.fromtimestamp(c_['ts']).strftime('%Y-%m-%d %H:%M')
         e = dict(v, key=k, chain=c_)
-        if c_.get('status') == 'complete' and v.get('kind') in ('incomplete', 'too_long'): whole_.add(k); continue  # F1120: the whole text is read - nobody has to do anything
+        if whole1120(v, c_): whole_.add(k); continue
         # F296 (parallel review round 6): 'replaced' with an order updated AFTER the swap = the file is still bad - nobody works on it
         (gave_up if chain_dead1120(v, stt.get(k) or {}) else busy).append(e)
     # F355 (parallel review round 12): a book you discarded ('incomplete' / 'chapters' rejected) is no 'chain found nothing better' card, and a
@@ -1602,7 +1610,7 @@ def chain_split(queue):
         dead_, eb_ = chain_dead1120(v, stt.get(k) or {}), v.get('media') == 'ebook'
         if eb_ != dead_ or not eb_ and not any(x.get('key') == k and x.get('kind') in FILE_KINDS1118 for x in queue): continue
         c_ = dict(stt.get(k) or {})
-        if c_.get('status') == 'complete' and v.get('kind') in ('incomplete', 'too_long'): whole_.add(k); continue  # F1120
+        if whole1120(v, c_): whole_.add(k); continue
         if isinstance(c_.get('ts'), (int, float)): c_['ts'] = datetime.fromtimestamp(c_['ts']).strftime('%Y-%m-%d %H:%M')
         (gave_up if dead_ else busy).append(dict(v, key=k, chain=c_))  # F1120: an e-book order nobody could fulfil ('failed') is shown, too; an audiobook's dead order has its own entry on the list
     hidden = {e['key'] for e in busy}  # F356: gave-up books stay on the list too - their entries carry the discard button (the card has none)

@@ -5119,6 +5119,9 @@ def export_review():
         ip_ = rw_json(ITEM_PATHS_FILE, track=False); ip_ = ip_ if isinstance(ip_, dict) else {}
         # F1120 (The Three-Body Problem: its series folder was renamed after the order, the chain looked in the old one: 'path not found'): today's folder
         out = {k: dict(v, path=rel_path1118(k, ip_) or v.get('path'), fix='download', review=[]) for k, v in rd.items()}
+        hold_ = {k for k, v in (rw_json(short_file1340(), track=False) or {}).items() if isinstance(v, dict) and v.get('hold')}  # F1360: open again, its length is read a second time first
+        dec_ = rw_json(os.path.join(SCRIPT_DIR, 'review_decisions.json'), track=False) or {}  # (a discarded entry stays 'open' in the file until the next check of its book)
+        no1360 = lambda x: x.get('kind') in ('incomplete', 'too_long', 'wrong_file') and (dec_.get(f"{x['kind']}|{x['key']}|{x.get('candidate')}") or {}).get('action') == 'reject' or x.get('kind') == 'incomplete' and (x['key'] in hold_ or bool(x.get('second1360')))
         dlk_, user_ = {}, set()  # F698: per book the repair kind of its first download-able entry / a 'fix: user' you set on an entry
         for x in q:
             k = x['key']; e_ = {'kind': x.get('kind'), 'reason': x.get('reason'), 'candidate': x.get('candidate')}
@@ -5128,7 +5131,7 @@ def export_review():
                 out[k] = {'item_id': k.split('_', 1)[-1], 'title': x.get('title') or r.get('title'), 'authors': [r['author']] if r.get('author') else [],
                           'narrators': [], 'asin': r.get('asin'), 'path': rel_path1118(k, ip_), 'kind': x.get('kind'), 'reason': x.get('reason'),
                           'fix': 'user', 'since': str(x.get('ts') or '')[:16].replace('T', ' '), 'updated': str(x.get('ts') or '')[:16].replace('T', ' '), 'review': []}
-            if k not in dlk_ and (dk_ := download_kind698(x, r)): dlk_[k] = (dk_, x.get('reason'))
+            if k not in dlk_ and not no1360(x) and (dk_ := download_kind698(x, r)): dlk_[k] = (dk_, x.get('reason'))
             out[k]['review'].append(e_)
         for k, v in out.items():  # F323 (parallel review round 7): from ALL entries, not the first one (order decided download / user)
             if k in rd: continue
@@ -5161,13 +5164,14 @@ def export_review():
 def redownload_clear(key, kinds=None):
     """The book's file is fine now (chapters fit / complete): off the redownload list (kinds: only these kinds)."""
     if DRY_RUN: return
+    if kinds is None: forget_short1360(key)  # F1360: an order that waits for its second reading as well
     with IO_LOCK:
         cur = rw_json(REDOWNLOAD_FILE) or {}
         if key in cur and (kinds is None or cur[key].get('kind') in kinds):
             cur.pop(key); rw_json(REDOWNLOAD_FILE, cur)
 
-# --- F1340 (2026-12-24, 'Transcendence': the mp3's header said 83,011 s, 71,729 s could be decoded; seen when the chain made an m4b of it 12 min after our embed): a file
-# that is really shorter than Audible's edition of this very recording goes to the chain as 'incomplete', also when its chapters could be corrected
+# --- F1340 (2026-12-24, 'Transcendence': the download was cut off from the start, its mp3 header claimed 83,011 s, 71,729 s are in it; the tag clean-up of the import set the
+# header right, the chain's nightly m4b conversion lost nothing: 71,729.4 s before and after, measured 13:33): a file that is really shorter than Audible's edition of this very recording goes to the chain as 'incomplete', also when its chapters could be corrected
 SHRUNK1340_MAX = 10  # so many books do not lose audio between two runs: files ABS cannot see at the moment - nothing is ordered (constant)
 SHORT1340_WAIT = 3600  # s: the same short length must be read again this much later (a copy, conversion, embed or disk in the middle of something gives a short one for a while)
 SHORT1340_OLD = 5  # orders in 24 h for files that did not change (a chapter check of the whole library by hand found 26 at once); new and changed files are not limited
@@ -5178,12 +5182,15 @@ def missing1340(dur, core):
     return round((core - dur) / 60) if dur and core and core - dur > max(300, 0.01 * core) else None
 
 def order_open1340(key, dur, miss=None):
-    """No (second) order: the book has one (a 'chapters' order says nothing about the length), the chain has read the whole text of the book in this file (F1120), or
-    you discarded this very shortage on the review list (the same missing minutes +-2)."""
-    if (o_ := (rw_json(REDOWNLOAD_FILE, track=False) or {}).get(key)) and o_.get('kind') != 'chapters': return True
-    if ((rw_json(REDOWNLOAD_STATUS_FILE, track=False) or {}).get(key) or {}).get('status') == 'complete': return True
+    """No (second) order: the book has one (a 'chapters' order says nothing about the length), or none is wanted (settled1360)."""
+    return bool((o_ := (rw_json(REDOWNLOAD_FILE, track=False) or {}).get(key)) and o_.get('kind') != 'chapters') or settled1360(key, dur, miss)
+
+def settled1360(key, dur, miss=None, kind='incomplete'):
+    """The shortage is answered: the chain has read the whole text of the book in this file (F1120; settle.whole_text), or you discarded this very shortage on the review
+    list (the same missing minutes +-2). kind 'too_long' = the same for the minutes a file is longer."""
+    if RL.whole_text((rw_json(REDOWNLOAD_STATUS_FILE, track=False) or {}).get(key), dur): return True
     for q_, x in (rw_json(os.path.join(SCRIPT_DIR, 'review_decisions.json'), track=False) or {}).items() if miss else ():
-        if q_.startswith(f'incomplete|{key}|') and isinstance(x, dict) and x.get('action') == 'reject' and (m_ := q_.rsplit('|', 1)[1]).isdigit() and abs(int(m_) - miss) <= 2: return True
+        if q_.startswith(f'{kind}|{key}|') and isinstance(x, dict) and x.get('action') == 'reject' and (m_ := q_.rsplit('|', 1)[1]).isdigit() and abs(int(m_) - miss) <= 2: return True
     return any(isinstance(x, dict) and x.get('key') == key and RL.proven_complete(x, dur, None, [x.get('proved')]) for x in rw_json(REVIEW_FILE, track=False) or [])
 
 def same_edition1340(key, it, aud, res=None, length_fits=False):
@@ -5223,8 +5230,8 @@ def shrunk_why1340(miss, was, dur): return f"the file is {round(was - dur / 60)}
 
 def swapped1340(key, item_data):
     """Another file came (1984: Simon Prebble's 686 min replaced by another recording; ABS shows the old reader and ASIN until the book step has searched): its length says nothing about
-    the old one. The chapter check reads its pauses and decides. The same recording is: the stored print is of this very file (the chain's m4b conversion writes the new one itself,
-    'Transcendence'), nearly the same size (our embed), or no print and our embed wrote it last."""
+    the old one. The chapter check reads its pauses and decides. The same recording is: the stored print is of this very file (the chain's m4b conversion writes the new one itself),
+    nearly the same size (our embed), or no print and our embed wrote it last."""
     import embed_new as EN
     p_, now = (rw_json(os.path.join(SCRIPT_DIR, 'cache', 'chapter_files.json'), track=False) or {}).get(key), EN.file_print(item_data)
     if not p_: return not EN.embed_time1140(now, (EN.load(EN.embedded_file(SCRIPT_DIR)) or {}).get(key))
@@ -5235,19 +5242,76 @@ def swapped1340(key, item_data):
 
 def short_file1340(): return os.path.join(SCRIPT_DIR, 'short_files1340.json')  # the notes per book, and the times of the last orders for unchanged files
 
-def note_short1340(key, item_data, miss, why, was=None, old=False):
-    """The first reading of a short file: no order yet, shrunk_files1340 gives it in a later run when the length is still the same. True = noted (now or before)."""
+def note_short1340(key, item_data, miss, why, was=None, old=False, **way):
+    """The first reading of a short file: no order yet, shrunk_files1340 gives it in a later run when the length is still the same. True = noted (now or before). way = the facts of
+    short_order1360 (core, asins, review, hold): they go onto a note that stands without moving its time, and survive a new length."""
     dur, title = float(item_data['media']['duration']), (item_data['media'].get('metadata') or {}).get('title')
     with IO_LOCK:
         d_ = rw_json(short_file1340(), track=False) or {}; n_ = d_.get(key)
-        if n_ and abs(n_['dur'] - dur) <= 2 and not (n_.get('swapped') and not was): return not n_.get('swapped')  # (another file whose pauses the chapter check has read since: noted anew)
+        if n_ and abs(n_['dur'] - dur) <= 2 and not (n_.get('swapped') and not was):  # (another file whose pauses the chapter check has read since: noted anew)
+            new_ = {**{f: v for f, v in n_.items() if f != 'old' or old}, **way, 'miss': miss, 'why': why} if way and not n_.get('swapped') else n_
+            if new_ != n_ and not DRY_RUN: d_[key] = new_; rw_json(short_file1340(), d_)
+            return not n_.get('swapped')
         sw_ = bool(was) and swapped1340(key, item_data)
+        way = {} if sw_ else way or {f: n_[f] for f in ('core', 'asins', 'review', 'hold') if f in (n_ or {})}
         if DRY_RUN and sw_: return False
         logging.info(f"   {'↔️' if sw_ else '⏳'} '{title}': " + (f"another file, {round(dur / 60)} min instead of {was} - the chapter check compares it, no redownload for its length alone (F1340)" if sw_ else
                      f"{'would be handed' if DRY_RUN else 'goes'} to the audiobook chain for a redownload when a later run reads the same length ({why}) (F1340)"))
         if DRY_RUN: return True
-        d_[key] = {'dur': dur, 'ts': int(time.time()), 'miss': miss, 'why': why, 'title': title, **({'was': was} if was else {}), **({'old': True} if old else {}), **({'swapped': True} if sw_ else {})}
+        d_[key] = {'dur': dur, 'ts': int(time.time()), 'miss': miss, 'why': why, 'title': title, **({'was': was} if was else {}), **({'old': True} if old else {}), **({'swapped': True} if sw_ else {}), **way}
         rw_json(short_file1340(), d_); return not sw_
+
+def unchanged1360(key, item_data):
+    """F1340's 'old' for the book step: added more than 14 days ago, the audio of the last chapter check and the length of our last check. Its order counts for SHORT1340_OLD."""
+    import embed_new as EN
+    if time.time() - float((item_data or {}).get('addedAt') or 0) / 1000 < 14 * 86400: return False
+    p_, m_ = (rw_json(os.path.join(SCRIPT_DIR, 'cache', 'chapter_files.json'), track=False) or {}).get(key), (SOURCE_STATE.get(key) or {}).get('file_min')
+    return not (p_ and not EN.same_audio(p_, item_data)) and not (m_ and abs(float(m_) * 60 - float(item_data['media'].get('duration') or 0)) > 90)
+
+def short_order1360(key, item_data, miss, why, core, asin=None, review=None, hold=False, old=False):
+    """F1360: the older 'incomplete' orders (the book step: chapters and Audible's runtime are longer than the file; the chapter check: no usable chapters, Audible's last ones missing; a
+    review entry that opens again) came at the FIRST reading - a half finished copy was ordered again. Now they wait like F1340's, on the same notes. Their proof was given when they were
+    noted (core = Audible's length in s, asins = the product compared with), so the second reading asks for the length only: same_edition1340 would lose a cut-off new import whose
+    narrators were copied from Audible. -> 'ordered' (an order for this very file stands: renewed, 'since' stays - the chain opens a 'replaced' order again by its 'updated', The Runes of
+    the Earth), 'noted' or False (settled1360). An order for a file of another length stays as it is until the second reading. old = the file did not change (at most SHORT1340_OLD such
+    orders in 24 h: a change of the chapter rules must not order 44 old books in one night)."""
+    m_ = (item_data or {}).get('media') or {}; dur, own_ = float(m_.get('duration') or 0), (m_.get('metadata') or {}).get('asin')
+    if not dur or settled1360(key, dur, miss): return False
+    o_ = (rw_json(REDOWNLOAD_FILE, track=False) or {}).get(key) or {}
+    if o_.get('kind') == 'incomplete' and abs(float(o_.get('duration_min') or 0) - dur / 60) <= 1:
+        if review: add_review(key, (m_.get('metadata') or {}).get('title'), 'incomplete', str(miss), review)
+        redownload_flag(key, item_data, 'incomplete', why, missing_min=miss, **{f: o_[f] for f in ('f1340', 'was_min') if f in o_}); return 'ordered'
+    way = {'core': round(float(core), 1), 'asins': sorted({str(a).strip().upper() for a in (asin, own_) if a}), **({'review': review} if review else {}), **({'hold': True} if hold else {})}
+    return 'noted' if note_short1340(key, item_data, miss, why, old=old, **way) else False
+
+def forget_short1360(key, asin=None):
+    """The order of short_order1360 that still waits is void: the file is complete, or (asin) the product it was compared with is another reader's."""
+    if DRY_RUN: return
+    with IO_LOCK:
+        d_ = rw_json(short_file1340(), track=False) or {}; n_ = d_.get(key)
+        if isinstance(n_, dict) and n_.get('core') and (asin is None or asin in n_.get('asins', ())): d_.pop(key); rw_json(short_file1340(), d_)
+
+def again_short1360(key, v, dur, asin):
+    """The file of a waiting order has another length (the copy goes on, our embed), or the book another ASIN, than at the first reading: v = compared anew, waits anew; {} = the file is as
+    long as the edition; None = nothing changed, or nothing is known about the new ASIN yet (the book step asks)."""
+    other = asin and asin not in v.get('asins', ())
+    if not other and abs(dur - v['dur']) <= 2: return None
+    a_ = (SOURCE_STATE.get(key) or {}).get('aud') or {}
+    core = v['core'] if not other else _aud_lengths698(key, asin)[1] or (a_.get('runtime_sec') if str(a_.get('asin') or '').upper() == asin else None)
+    if not core: return None
+    if core - dur <= 300: return {}
+    miss, sub = round((core - dur) / 60), lambda s: s.replace(f"{v['miss']} min", f"{round((core - dur) / 60)} min", 1)
+    keep = {f: x for f, x in v.items() if f != 'old' or abs(dur - v['dur']) <= 2}  # (another length = the file changed: no old book)
+    return {**keep, 'dur': dur, 'ts': int(time.time()), 'miss': miss, 'core': core, 'asins': [asin] if other else v.get('asins', []), 'why': sub(v['why']), **({'review': sub(v['review'])} if v.get('review') else {})}
+
+def second_look1360(done=()):
+    """A run for new e-books only never loads the audiobooks, one for a new book only its own library (done), and by day there may be no other for hours: a waiting order whose hour is
+    over gets its second reading there, too (one listing per library, only when one is due; old books wait for the complete runs)."""
+    now = time.time(); due_ = {k.partition('_')[0] for k, v in (rw_json(short_file1340(), track=False) or {}).items() if isinstance(v, dict) and not v.get('swapped') and not v.get('old') and SHORT1340_WAIT <= now - (v.get('ts') or 0) < 7 * 86400}  # (7 days: the note of a book that is gone)
+    for lib_id in sorted(due_ & set(LIBRARY_IDS) - set(done)):
+        try:
+            if shrunk_files1340(lib_id, abs_session.get(f"{ABS_URL}/api/libraries/{lib_id}/items").json()['results']): export_review()  # (the chain reads review.json; the steps after this one may fail)
+        except Exception as e: logging.warning(f"Shorter files not checked ({type(e).__name__}: {e})")
 
 def order_shrunk1340(key, item_data, state=None, res=None):
     """ONE book, from its full item (book step, chapter check, after the embed: ABS measured the file anew): noted for an order. True = noted (test run: would be)."""
@@ -5271,17 +5335,26 @@ def shrunk_files1340(lib_id, items):
     locked = lambda it: 'lock_all' in item_tags(it)
     notes = {k: v for k, v in (rw_json(short_file1340(), track=False) or {}).items() if k in by_ and isinstance(v, dict)}
     hit_ = [k_ for k_, it in by_.items() if not locked(it) and shrunk1340(k_, it)]
-    if len(set(hit_) | {k_ for k_, v in notes.items() if v.get('was') and not v.get('swapped')}) > SHRUNK1340_MAX:
+    if len(set(hit_) | {k_ for k_, v in notes.items() if v.get('was') and not v.get('swapped') and abs(v['dur'] - dur_(by_[k_])) <= 2}) > SHRUNK1340_MAX:  # (F1360: notes whose file is whole again do not count - nothing would ever be ordered again, new imports neither)
         logging.warning(f"   ⚠️ {len(hit_)} audiobooks of library {lib_id} are much shorter than at the last check - files missing for ABS? No redownload is ordered (F1340)"); return 0
     for k_ in hit_:
         if (n_ := notes.get(k_)) and abs(n_['dur'] - dur_(by_[k_])) <= 2: continue
         try: order_shrunk1340(k_, full(k_))
         except Exception as e: logging.warning(f"   ⚠️ Shorter file of {k_} not checked ({type(e).__name__}: {e}) - next run again")
-    now, n_ord, gone = time.time(), 0, []
-    sent = [t for t in (rw_json(short_file1340(), track=False) or {}).get('_old') or [] if now - t < 86400]; n_old = len(sent)
+    now, n_ord, gone, anew = time.time(), 0, [], {}
+    sent = [t for t in (rw_json(short_file1340(), track=False) or {}).get('_old') or [] if -3600 < now - t < 86400]; n_old = len(sent)
+    for k_, v in notes.items():
+        if v['ts'] > now + 60: anew[k_] = dict(v, ts=int(now))  # noted with a clock that ran ahead (the server started with a wrong time): the hour begins now, not in a month
     for k_, v in sorted(notes.items(), key=lambda t: t[1].get('ts') or 0):
         it = by_[k_]
         if not dur_(it) or it.get('isMissing') or it.get('isInvalid'): continue  # not there at the moment: says nothing
+        if v.get('core') and not v.get('swapped'):  # F1360
+            asin_ = str(((it.get('media') or {}).get('metadata') or {}).get('asin') or '').strip().upper()
+            if (n_ := again_short1360(k_, v, dur_(it), asin_)) is not None:
+                if n_: anew[k_] = n_; logging.info(f"   ⏳ '{v.get('title')}': {round(dur_(it) / 60)} min now ({asin_ or 'no ASIN'}): {n_['why']} - the redownload order waits anew (F1360)")
+                else: gone.append(k_); logging.info(f"   ✅ '{v.get('title')}': {round(dur_(it) / 60)} min now, as long as its edition: no redownload order (F1360)")
+                continue
+            if asin_ and asin_ not in v.get('asins', ()): continue  # nothing known about the new ASIN yet
         if abs(dur_(it) - v['dur']) > 2: gone.append(k_); continue  # still changing, or whole again (a new short length is noted above)
         if v.get('swapped'):
             if k_ not in hit_: gone.append(k_)  # the book step has noted its length
@@ -5290,6 +5363,13 @@ def shrunk_files1340(lib_id, items):
         try:
             d = full(k_); aud = (SOURCE_STATE.get(k_) or {}).get('aud') or {}; dur, extra = dur_(d), {}
             if abs(dur - v['dur']) > 2 or d.get('isMissing'): continue
+            if v.get('core'):  # F1360: proven at the first reading, the length was all that waited
+                if settled1360(k_, dur, v['miss']): gone.append(k_); logging.info(f"   ℹ️ '{v.get('title')}': no redownload order, you discarded it or the whole text was read in this file (F1360)"); continue
+                logging.info(f"   🔁 '{v.get('title')}': {'would be handed' if DRY_RUN else 'handed'} to the audiobook chain for a redownload (incomplete: {v['why']}) (F1360)")
+                if v.get('review'): add_review(k_, v.get('title'), 'incomplete', str(v['miss']), v['review'])
+                redownload_flag(k_, d, 'incomplete', v['why'], missing_min=v['miss']); n_ord += 1; gone.append(k_)
+                if v.get('old'): sent.append(int(now))
+                continue
             if v.get('was'): s_ = shrunk1340(k_, d, was=v['was']); miss_, extra = (s_[0], {'was_min': s_[1]}) if s_ else (None, {})
             else: miss_ = missing1340(dur, _aud_lengths698(k_, aud.get('asin'))[1] or aud.get('runtime_sec'))
             if not miss_ or locked(d) or not v.get('was') and (not same_edition1340(k_, d, aud) or order_open1340(k_, dur, miss_)): gone.append(k_); continue
@@ -5297,11 +5377,15 @@ def shrunk_files1340(lib_id, items):
             redownload_flag(k_, d, 'incomplete', v['why'], missing_min=miss_, f1340=True, **extra); n_ord += 1; gone.append(k_)
             if v.get('old'): sent.append(int(now))
         except Exception as e: logging.warning(f"   ⚠️ Shorter file of {k_} not checked ({type(e).__name__}: {e}) - next run again")
-    if (gone or len(sent) != n_old) and not DRY_RUN:
+    lost = {k for k, v in (rw_json(short_file1340(), track=False) or {}).items() if isinstance(v, dict) and k.startswith(f'{lib_id}_') and k not in by_ and now - (v.get('ts') or 0) > 30 * 86400}  # the book left ABS a month ago (or has another id)
+    if (gone or anew or lost or len(sent) != n_old) and not DRY_RUN:
         with IO_LOCK:
             d_ = rw_json(short_file1340(), track=False) or {}
+            for k_ in lost: d_.pop(k_, None)
             for k_ in gone:
                 if (d_.get(k_) or {}).get('ts') == notes[k_].get('ts'): d_.pop(k_)  # (not one noted anew above)
+            for k_, v in anew.items():
+                if (d_.get(k_) or {}).get('ts') == notes[k_].get('ts'): d_[k_] = v
             d_['_old'] = sent; rw_json(short_file1340(), d_)
     if (left_ := sum(1 for k_, v in notes.items() if v.get('old') and k_ not in gone)): logging.info(f"   ⏳ {left_} older book(s) with a short file wait for their redownload order (at most {SHORT1340_OLD} in 24 h) (F1340)")
     return n_ord
@@ -9210,7 +9294,7 @@ def review_revalidate698(lib_id, items):
             if x.get('proved'): known_.setdefault(x['key'], []).append(x['proved'])
         REVAL698['checked'] += len(open_)
         groups_, closed_, rd_drop_ = {}, [(x, 'resolved', 'an e-book: nothing for the list of the audiobooks') for x in eb_] + [(x, 'resolved', 'the hold has ended: these changes are free, written, or dropped after 7 days (these books keep their values for 30 days)') for x in br_], set()
-        opened_, ask_ = [], []  # F1111 / F1112
+        opened_, ask_, read_ = [], [], False  # F1111 / F1112
         open_ids_ = {id(x) for x in open_} - {id(x) for x in noted_}
         for i_, x in enumerate(q):
             if id(x) in open_ids_ and (x.get('kind') in MERGE698 or (x.get('kind') == 'series' and RE_FOLDER698.match(str(x.get('candidate') or '')))):
@@ -9231,6 +9315,9 @@ def review_revalidate698(lib_id, items):
                 p_ = RL.proven_complete(x, float((listing_[x['key']].get('media') or {}).get('duration') or 0), chain_.get(x['key']), known_.get(x['key'], ()))
                 if p_ and x.get('proved') != p_ and not DRY_RUN: x['proved'] = p_
                 n_ = _noted1111(x, listing_[x['key']], p_)
+                if (s2_ := x.get('second1360')) and (d2_ := float((listing_[x['key']].get('media') or {}).get('duration') or 0)) and not DRY_RUN:  # F1360: the second reading of the entry's file
+                    if abs(d2_ - s2_['dur']) > 2 or s2_['ts'] > time.time() + 60: x['second1360'] = {'dur': d2_, 'ts': int(time.time())}; read_ = True
+                    elif time.time() - s2_['ts'] >= SHORT1340_WAIT: x.pop('second1360'); read_ = True
                 if n_ and x.get('status') != RL.NOTED: closed_.append((x, RL.NOTED, n_))
                 elif not n_ and x.get('status') == RL.NOTED: opened_.append(x)
                 continue
@@ -9244,12 +9331,20 @@ def review_revalidate698(lib_id, items):
             for x in opened_:
                 x.update(status='open', reopened=datetime.now(timezone.utc).isoformat(timespec='seconds'))
                 for f_ in ('closed_reason', 'closed_run', 'closed_by', 'closed_ts'): x.pop(f_, None)
+                m2_ = listing_[x['key']].get('media') or {}
+                if x.get('kind') == 'incomplete' and not _aud_lengths698(x['key'], (m2_.get('metadata') or {}).get('asin'))[1]:  # F1360: Audible's length is not cached, so nothing can be noted below: the entry itself waits
+                    x['second1360'] = {'dur': float(m2_.get('duration') or 0), 'ts': int(time.time())}
             for k_ in ask_:  # F1112: due now, not in 90 days
                 if isinstance(SOURCE_STATE.get(k_), dict): SOURCE_STATE[k_]['hardcover'] = {'st': 'missing', 'ts': '2000-01-01T00:00:00+00:00', 'misses': 0}
-            if closed_ or opened_: rw_json(REVIEW_FILE, q)
+            if closed_ or opened_ or read_: rw_json(REVIEW_FILE, q)
             if rd_drop_:
                 for k_ in rd_drop_: rd_.pop(k_, None)
                 rw_json(REDOWNLOAD_FILE, rd_)
+    for x in opened_:  # F1360: another file than the one the chain has read. Its length is read twice before the entry is an order (export_review)
+        it_ = listing_[x['key']]; md_ = (it_.get('media') or {}).get('metadata') or {}; core_ = _aud_lengths698(x['key'], md_.get('asin'))[1]
+        if x.get('kind') == 'incomplete' and x['key'] not in rd_ and core_ and (s_ := core_ - float((it_.get('media') or {}).get('duration') or 0)) > 300:
+            m_ = round(s_ / 60)
+            short_order1360(x['key'], it_, m_, f"the file is about {m_} min shorter than Audible's edition", core_, hold=True)
     REVAL698['reopened'] += len(opened_)
     for x in opened_: logging.info(f"   ℹ️ Review list: '{x.get('title')}' {x.get('kind')} '{x.get('candidate')}' {'would be ' if DRY_RUN else ''}open again")
     for x, st_, why_ in closed_:
@@ -12790,6 +12885,7 @@ def run_libraries(history, failed, recheck):
             except Exception as e: logging.warning(f"Review list re-check failed ({type(e).__name__}: {e}) - entries stay as they are")
             try: shrunk_files1340(lib_id, [it for k_, it in listed.items() if k_.startswith(lib_id + '_')])  # F1340: before the book step notes the new length
             except Exception as e: logging.warning(f"Shorter files not checked ({type(e).__name__}: {e})")
+        second_look1360(done={k.partition('_')[0] for k in only_})
         review_summary698()
         logging.info(f"Single-book mode: {', '.join(only_)}")
         return process_queue(batch, history, failed, recheck)
@@ -15839,7 +15935,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # with a metadata sync - a file that holds far more than its product goes on the review list here too
                         more_ = round((abs_dur - rt_s_) / 60)
                         logging.info(f"        ⚠️ The audio is {more_} min longer than Audible's edition ({round(rt_s_ / 60)} min): review list")
-                        add_review(key, title, 'too_long', str(more_), f"the audio is {more_} min longer than Audible's edition of {round(rt_s_ / 60)} min - content twice, a collection or another edition?")
+                        if not settled1360(key, abs_dur, more_, 'too_long'): add_review(key, title, 'too_long', str(more_), f"the audio is {more_} min longer than Audible's edition of {round(rt_s_ / 60)} min - content twice, a collection or another edition?")
 
                 # F659 (Non-Fiction run 2026-12-12 #40): neither an author nor a narrator of the matched product is confirmed - cover,
                 # description and genres are only FILLED from it, never overwritten
@@ -18470,7 +18566,7 @@ def process_queue(work_queue, history, failed, recheck):
                             # the product (content twice, a collection, another edition): review list
                             more_ = round((abs_dur - rt_) / 60)
                             logging.info(f"        ⚠️ The audio is {more_} min longer than Audible's edition ({round(rt_ / 60)} min): review list")
-                            add_review(key, title, 'too_long', str(more_), f"the audio is {more_} min longer than Audible's edition of {round(rt_ / 60)} min - content twice, a collection or another edition?")
+                            if not settled1360(key, abs_dur, more_, 'too_long'): add_review(key, title, 'too_long', str(more_), f"the audio is {more_} min longer than Audible's edition of {round(rt_ / 60)} min - content twice, a collection or another edition?")
                         elif rt_ and abs_dur and abs_dur - rt_ > DUP_MIN_EXCESS and CHAPTER_AUDIO:
                             dup_, dup_read_ = repeated_audio(item_data, abs_dur - rt_)
                             if dup_:
@@ -18479,9 +18575,11 @@ def process_queue(work_queue, history, failed, recheck):
                                 more_ = round((abs_dur - rt_) / 60); ch_dup_ = True
                                 why_d = (f"{dup_[1] / 60:.0f} min of audio from {format_time(dup_[0])} are in the file twice "
                                          f"({dup_[2]} pauses repeat {format_time(dup_[3])} later)")
-                                logging.info(f"        ⚠️ The audio is {more_} min longer than Audible's edition: {why_d} - review list + redownload")
-                                add_review(key, title, 'too_long', str(more_), f"the audio is {more_} min longer than Audible's edition of {round(rt_ / 60)} min: {why_d}")
-                                redownload_flag(key, item_data, 'too_long', f"the file is {more_} min longer than Audible's edition: {why_d}")
+                                if settled1360(key, abs_dur, more_, 'too_long'): logging.info(f"        ℹ️ The audio is {more_} min longer than Audible's edition: {why_d}, but you discarded that or the whole text was read in this file: no order (F1360)")
+                                else:
+                                    logging.info(f"        ⚠️ The audio is {more_} min longer than Audible's edition: {why_d} - review list + redownload")
+                                    add_review(key, title, 'too_long', str(more_), f"the audio is {more_} min longer than Audible's edition of {round(rt_ / 60)} min: {why_d}")
+                                    redownload_flag(key, item_data, 'too_long', f"the file is {more_} min longer than Audible's edition: {why_d}")
                             else: dup_settled_ = dup_read_
                         elif rt_ and abs_dur and abs_dur - rt_ <= DUP_MIN_EXCESS: dup_settled_ = True
                         poor = chapters_poor(abs_chs, abs_dur)
@@ -18493,9 +18591,10 @@ def process_queue(work_queue, history, failed, recheck):
                             # the chapters AND Audible's runtime say the book is longer than the file: the file probably lacks its end
                             # (incomplete download) - nothing is cut, the user is told (round 'chapters', 2026-11-10: 'The Long Way' -78 min)
                             miss_ = round((core_rt_ - abs_dur) / 60)
-                            logging.info(f"        ⚠️ The file seems incomplete: chapters and Audible's runtime are {miss_} min longer than the file - review list")
-                            add_review(key, title, 'incomplete', str(miss_), f"the audio file is {miss_} min shorter than its chapters and Audible's runtime - incomplete download or a shorter edition?")
-                            redownload_flag(key, item_data, 'incomplete', f"the file is {miss_} min shorter than Audible's edition and its own chapters", missing_min=miss_)
+                            r1360_ = short_order1360(key, item_data, miss_, f"the file is {miss_} min shorter than Audible's edition and its own chapters", core_rt_, asin, old=unchanged1360(key, item_data),
+                                                     review=f"the audio file is {miss_} min shorter than its chapters and Audible's runtime - incomplete download or a shorter edition?")
+                            logging.info(f"        ⚠️ The file seems incomplete: chapters and Audible's runtime are {miss_} min longer than the file - "
+                                         + {'ordered': 'review list, ordered already', 'noted': 'review list and redownload when a later run reads the same length (F1360)'}.get(r1360_, 'you discarded that, or the whole text was read in this file: nothing to do'))
                             ch_incomplete_ = True
                         elif poor and abs_dur and not (aud_ch := audible_chapters(asin, aud_data.get('domain'))) and poor in ('no chapters', 'a single chapter'):
                             logging.info("        ⚠️ The book has no chapters and Audible has none for it: review list")
@@ -19870,6 +19969,7 @@ def main():
     NB.begin(sys_.modules[__name__])  # F900
     BR.begin(sys_.modules[__name__])  # F922
     if EBOOK_ONLY:  # F744: quick mode, new e-books (the chain wrote their metadata.json from the audiobook): the e-book task, with the closing steps for these books (F1105)
+        second_look1360()
         if EBOOK_LIBRARY_IDS:
             eb_st_ = {}
             try:

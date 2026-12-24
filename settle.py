@@ -42,12 +42,19 @@ def hardcover(x, kept, aud):
     return None
 
 
+def whole_text(status, dur):
+    """F1360: the chain has read the whole text of the book in THIS file. Its answer stays for good since 2026-12-24 and carries the length of the file it read ('dur', seconds): a
+    length more than 0.5 % away is another file (the same limit as in the chain's status_keep.py). An answer without a length counts as before."""
+    if not (isinstance(status, dict) and status.get('status') == 'complete' and dur): return False
+    d = status.get('dur'); return not (isinstance(d, (int, float)) and d > 0) or abs(d - dur) <= 0.005 * d
+
+
 def proven_complete(x, dur, status, known=()):
     """F1120 (The Magicians' Guild, chain status 'complete' since 2026-12-23: the whole text of the e-book is read in the file): 'incomplete' / 'too_long' is
-    answered. The chain drops its status with the order, so the length of the proven file stays on the entry ('proved', known = the lengths on the book's
-    entries): another file is a question again. -> that length or None."""
+    answered. The chain dropped its status with the order (until F1360), so the length of the proven file stays on the entry ('proved', known = the lengths on the
+    book's entries): another file is a question again. -> that length or None."""
     if x.get('kind') not in ('incomplete', 'too_long') or not dur: return None
-    if isinstance(status, dict) and status.get('status') == 'complete': return round(dur)
+    if whole_text(status, dur): return round(dur)
     return next((p for p in known if isinstance(p, (int, float)) and abs(p - dur) <= 2), None)
 
 

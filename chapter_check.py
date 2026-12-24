@@ -309,6 +309,15 @@ def main():
         if A.pace1340(chs, aud, dur, core_len(aud), (d.get('media') or {}).get('chapters')): logging.info(f"{pre}: ℹ️ the file plays faster than Audible's edition, nothing is missing (F1340)"); return False
         if key not in short_ and A.note_short1340(key, d, miss, f"the file is about {miss} min shorter than Audible's edition of this recording", old=key not in fresh): short_.add(key)
         return key in short_
+    def lacks(key, d, dur, aud, miss, why, pre):
+        """F1360: the 'incomplete' order for unusable chapters or for Audible's last chapters: at the second reading of the length as well, an order that stands is renewed.
+        False = none (you discarded the shortage, or the chain has read the whole text in this file)."""
+        r = A.short_order1360(key, d, miss, why, core_len(aud), old=key not in fresh)
+        if r == 'ordered': ordered.add(key); st['redownload'] += 1
+        elif r: short_.add(key)
+        logging.info(f"{pre}: " + (f"🔁 the redownload order {'would be' if A.DRY_RUN else 'is'} renewed (incomplete: {why})" if r == 'ordered' else f"⏳ {why}: ordered when a later run reads the same length (F1360)" if r else
+                                   f"ℹ️ {why}, but you discarded that or the whole text was read in this file: no order"))
+        return bool(r)
 
     st = {'redownload': 0, 'checked': 0, 'no_asin': 0, 'locked': 0, 'no_audible': 0, 'ok': 0, 'written': 0, 'kept': 0, 'not_aligned': 0, 'unreadable': 0}
     todo, past = [], set()  # past (F1140): books whose chapters run past the end of the file
@@ -578,15 +587,14 @@ def main():
                     if poor and poor != 'only numbered chapters without names' and 'too few chapters' not in why and not stale_:  # ('Guns': one chapter is all there is)
                         # user 2026-11-26: unusable chapters that no Audible list fits - the FILE is the problem: handed to the chain
                         miss = round((core_len(aud) - dur) / 60)  # F294
-                        if miss >= 5:  # the file is shorter than Audible's edition: content is missing - the chain must check the runtime, not only chapters
+                        if core_len(aud) - dur > 300:  # (F1360: not from 4.5 min on - such a file counts as whole everywhere else) the file is shorter than Audible's edition: content is missing - the chain must check the runtime, not only chapters
                             # (2026-11-26 'Legends & Lattes': listed as 'chapters', the chain swapped in another 382-min file of a 439-min book)
-                            flag(key, d, 'incomplete', f"the file is about {miss} min shorter than Audible's edition ({poor})", pre, missing_min=miss)
+                            lacks(key, d, dur, aud, miss, f"the file is about {miss} min shorter than Audible's edition ({poor})", pre)
                         elif A.short_single698(dur, len(chs0)):
                             # F698 (4, Guns 48 min / The Road Virus Heads North 63 min): a short single story - one chapter is fine
                             logging.info(f"{pre}: ℹ️ short story ({round(dur / 60)} min): one chapter is fine - no download order (F698)")
                             clear_ok(key, dur, aud); complete(key, dur, aud); continue
-                        else: flag(key, d, 'chapters', f"{poor}; {why}", pre, full=True)  # F295: within 5 min of Audible's length
-                        st['redownload'] += 1
+                        else: flag(key, d, 'chapters', f"{poor}; {why}", pre, full=True); st['redownload'] += 1  # F295: within 5 min of Audible's length
                     elif 'kept' in why or sh >= 0.6: fits(key, d, dur, aud, pre, chs0)  # F215
                     else: clear_ok(key, dur, aud); complete(key, dur, aud)  # F1340: no chapter fits: nothing says it is this recording ('1984')
                     if 'kept' in why or sh >= 0.6:  # the own marks sit at the file's pauses
@@ -615,10 +623,8 @@ def main():
                     # F182 (parallel review 2026-12-02): by POSITION - with the file's own chapter names kept, no Audible title was 'kept'
                     lost = [c[2] for c in [x for x in aud[0] if float(x[1] or 0) >= 0.5][len(new):] if not RE_EXTRA.search(c[2] or '')]  # story chapters the file lacks (F214: 0-s part markers are not aligned)
                     gone = len(lost); miss = round((core_len(aud) - dur) / 60)  # F294
-                    if gone > 0 and miss >= 5:  # Audible's last chapters are not in the file: it lacks its end
-                        flag(key, d, 'incomplete', f"Audible's last {gone} chapter(s) are not in the file, about {miss} min shorter than Audible's edition", pre, missing_min=miss)
-                        st['redownload'] += 1
-                    else: clear_ok(key, dur, aud); complete(key, dur, aud); settled(key)
+                    if not (gone > 0 and core_len(aud) - dur > 300 and lacks(key, d, dur, aud, miss, f"Audible's last {gone} chapter(s) are not in the file, about {miss} min shorter than Audible's edition", pre)):  # it lacks its end
+                        clear_ok(key, dur, aud); complete(key, dur, aud); settled(key)
             except Exception as e_:
                 seen.pop(job[0], None)  # F180
                 st['failed'] = st.get('failed', 0) + 1; logging.exception(f"   {job[2]}: chapter check failed while writing ({type(e_).__name__})")
