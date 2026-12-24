@@ -458,6 +458,12 @@ def undone(aid, field):
     return any(f'|author:{aid}|{field}|' in str(x) for x in A._undone_ids())
 
 
+def as_jpeg1300(url):
+    """F1300 (runs 2026-12-23 / 24, Robert Jordan and five more: 'Invalid content type "application/octet-stream"'): photos uploaded to Hardcover are served without their type, ABS refuses them.
+    Hardcover's own picture service delivers the same photo as JPEG. -> address, '' for any other host."""
+    return f'https://img.hardcover.app/enlarge?url={url}&width=600&type=jpeg' if re.fullmatch(r'https://assets\.hardcover\.app/[\w./-]+', str(url or '')) else ''
+
+
 def write_author(lib, a, field, new, source, old=None):
     """The ONLY way this step writes to ABS: one field of one author object, journaled (item 'author:<id>'; abs_undo puts 'old' back: the old
     text / ID, or the picture removed / loaded again from 'old'). DRY_RUN: only the planned-changes file. -> True when ABS has the value."""
@@ -472,6 +478,7 @@ def write_author(lib, a, field, new, source, old=None):
                     if n_: time.sleep(PHOTO_WAIT * n_)
                     r = A.abs_session.post(f'{url}/image', json={'url': new}, timeout=120)
                     if r.status_code == 200 or 'content type' in r.text.lower(): break
+                if r.status_code != 200 and 'content type' in r.text.lower() and (as_ := as_jpeg1300(new)): r = A.abs_session.post(f'{url}/image', json={'url': as_}, timeout=120)
             else: r = A.abs_session.patch(url, json={FIELDS[field]: new}, timeout=60)
             got = (r.json() or {}).get('author') or {} if r.status_code == 200 else {}
             err = '' if got else f'HTTP {r.status_code}: {r.text[:150]}'

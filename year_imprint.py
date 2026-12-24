@@ -256,6 +256,8 @@ def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=Fa
     back = lambda v: (v in wd) + (v in ol) + (v == main)
     if empty:
         S = wd | ol | hc | set(c)
+        # F1302 ('The Exiled Earthborn' 2015, first 2013): the copyright line alone is a later publisher's when Hardcover's own year lies two years or more before it and has as many editions, two at least
+        if grade not in ('first', 'print') and len(hc) == 1 and (x := min(hc)) <= y - 2 and c[x] >= max(2, c[y]) and not wd - {x} and min(c) >= x - 1: return None  # which one it is the order of the series decides (year_order.first_year: 'The Final Day' 2017, not 2014)
         if y in S: return (y, 'the imprint and a source') if not wd - {y} and main in (0, y) and (y in wd | ol | hc or grade in ('first', 'print')) else None
         return (y, 'the imprint, no source has a year') if not S and y >= 1950 and grade in ('first', 'print', 'both', 'c') else None
     if asked and (w := later1270(y, grade, cur, wd, ol, hc, c, int(aud or 0))): return y, w

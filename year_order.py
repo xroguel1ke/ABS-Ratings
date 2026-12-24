@@ -52,10 +52,12 @@ def first_year(r, lo, hi):
     (from 2005 on ebook_meta.hc_year827 does it)."""
     c = r['c']
     if not c or not r['hc'] or r['wd'] or r['tr']: return None
-    y, n, top = min(c), sum(c.values()), max(c.values()); after = min((v for v in c if v > y), default=9999)
-    if y not in r['hc'] or r['ol'] - {y} or r['aud'] and y > r['aud']: return None
+    y, n, top = min(c), sum(c.values()), max(c.values()); after = min((v for v in c if v > y), default=9999); page = YI.answer(r['page'] or {})
+    # F1302 ('The Exiled Earthborn': editions 2013 twice and 2015 twice, volumes of 2012 and 2016 around it): Open Library's 2015 is the edition whose copyright line lies here, no word against the first one
+    copy = {page[0]} if page and r['sure'] and page[1] not in ('first', 'print') and page[0] >= y + 2 and c[y] == top >= 2 and None not in (lo, hi) else set()
+    if y not in r['hc'] or r['ol'] - {y} - copy or r['aud'] and y > r['aud']: return None
     if lo is not None and y < lo or hi is not None and y > hi: return None
-    close = lo is not None and y - lo <= 2 or hi is not None and hi - y <= 2; page = YI.answer(r['page'] or {})
+    close = lo is not None and y - lo <= 2 or hi is not None and hi - y <= 2
     if r['ln'] and not (c[y] == 1 and close and after - y >= 2): return None   # of a light novel only the lone early edition, the original's
     if c[y] == top and lo is not None and hi is not None and (y < 2005 or c[y] > 1): return y, f"Hardcover's first year, between the volumes around it ({lo}-{hi})"
     if close and after - y >= 2 and c[y] >= 2 and top <= 2 * c[y]: return y, "Hardcover's first year, next to the neighbour volume; the others are reprints"

@@ -112,7 +112,9 @@ def undo_author(sess, url, e, force=False):
         if r.status_code != 200: return 'skip', '⏭️ the author could not be read (ABS busy?) - skipped, undo again later'
         cur = r.json()
         if f == 'author_image':
-            if e.get('old'): r = sess.post(f"{base}/image", json={'url': e['old']}, timeout=120)
+            if e.get('old'):
+                r = sess.post(f"{base}/image", json={'url': e['old']}, timeout=120)
+                if r.status_code != 200 and 'content type' in r.text.lower() and (as_ := __import__('authors_meta').as_jpeg1300(e['old'])): r = sess.post(f"{base}/image", json={'url': as_}, timeout=120)  # F1300: an upload at Hardcover
             elif not cur.get('imagePath'): return 'ok', ''
             else: r = sess.delete(f"{base}/image", timeout=30)
         else:

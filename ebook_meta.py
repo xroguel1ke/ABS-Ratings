@@ -6042,7 +6042,7 @@ def order_plan1270(books, done, content, look, mates):
     def row(E_, page, sure, fixed):
         m0 = E_[0]['m']; cur = {y for x in E_ for y in num(x['cur'])}; lang = lang_of(m0.get('language')) or 'english'; ln = any(A.is_light_novel(x['m'].get('genres') or [], publisher=x['m'].get('publisher')) for x in E_)
         ks = [x['k'] for x in E_]; dec = [done[k]['y'] for k in ks if (done.get(k) or {}).get('y')]; origin = any(A.origin_year851(x['k'], x['m'].get('title'), x['cur']) for x in E_); own = any(x['own'] for x in E_)
-        fixed = fixed or own or any(k in done for k in ks)
+        fixed = fixed or own or any(k in done and not done[k].get('open') for k in ks)   # F1302: an open year is an empty one, the order may decide it ('The Exiled Earthborn' would have kept 2015)
         if dec: cur = {int(dec[0])}
         if not cur and not fixed and not any({'wd', 'ol'} <= x['q'].keys() for x in E_) and author_list732(m0.get('authorName')):
             q = A.YS.vol840(A.YS.lookup(ks[0], [m0.get('title')], author_list732(m0.get('authorName')), want_ol=True, live=left())[0]); E_[0].update(asked={'wd', 'ol'} <= q.keys(), wd=A.YS.wd_year(q.get('wd'))[0], ol=(q.get('ol') or {}).get('y'), q=q)
@@ -6068,7 +6068,7 @@ def order_plan1270(books, done, content, look, mates):
         if ((it.get('media') or {}).get('duration') or l_ in A.LIBRARY_IDS) and f"{l_}_{it['id']}" not in used: row([look(l_, it)], None, False, False)
     out = {}
     for i, (y, why) in YR.plan(rows).items():
-        if any(str(y) in A._UNDONE_VAL.get((x['k'], 'publishedYear'), ()) for x in keys[i]): continue
+        if any(str(y) in A._UNDONE_VAL.get((x['k'], 'publishedYear'), ()) for x in keys[i]) or any(y > int((done.get(x['k']) or {}).get('top') or 9999) for x in keys[i]): continue   # F1230: nothing later than 'top'
         for x in keys[i]: out[x['k']] = {'y': str(y), 't': A.YO.fold(x['m'].get('title')), 'e': keys[i][0]['k'], 'why': why, 'ord': YR.VERSION, **({'gone': 1} if rows[i]['gone'] else {})}
     return out
 
@@ -6083,6 +6083,7 @@ def imprint_pass1107(books, dry, st):
         if k not in by: continue
         if not d['y']: new[k] = d; continue  # your year: remembered, not touched
         m = by[k]['media']['metadata']; cur, bad = str(m.get('publishedYear') or '').strip(), {x: kept[k][x] for x in ('bad',) if x in (kept.get(k) or {})}
+        if not bad and cur and cur != d['y'] and (j_ := A.journal_last(k, 'publishedYear') or {}).get('source') == YI.SOURCE and str(j_.get('new') or '').strip() == cur: bad = {'bad': str(j_.get('old') or '').strip()}  # F1302: the rule's own 2015 is no witness, it would be back in the next run
         if cur == d['y']: new[k] = {**d, **bad}; continue
         if (kept.get(k) or {}).get('dry') and kept[k]['y'] == d['y']: new[k] = kept[k]; continue  # a dry run planned it at its start
         try:

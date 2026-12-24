@@ -738,12 +738,24 @@ def gate(m, hid, bad, audio=False, strict=True, readers=None):
 
 # ---- F1180: the stock and the new books
 SECONDS = 25  # per run and kind of library
+SECONDS_NIGHT = 300  # F1301: at night (02:00 - 05:00) nobody waits for the run; by day a new rule or picture list needs a dozen runs until every cover was judged again
+
+
+def night1301(t):
+    """F1301, review: may a run over the library go on after its SECONDS? Until 05:00 and as long as no import waits (asked like the text check, every 30 s: a new book is only taken when this run is over).
+    t = [time, answer] of the last look."""
+    if not 2 <= time.localtime().tm_hour < 5: return False
+    import ebook_content, types
+    try: return not ebook_content.Check.waiting(types.SimpleNamespace(A=A, asked_=t))
+    except Exception: return False
+
+
 UNREAD = '|unread'
 
 
 def look(rows, listed, state=None, audio=False, dry=False, only=(), skip=lambda k, i: False, seconds=None):
     """The covers that have not been judged yet (new book, new picture, new rules), the likely ones first. A bad one goes on the list -> {key: entry}. listed: the list (is changed)."""
-    t0, s, out, n, now = time.monotonic(), store(), {}, 0, int(time.time()); limit = SECONDS if seconds is None else seconds; ls_ = _list_sig()
+    t0, s, out, n, now = time.monotonic(), store(), {}, 0, int(time.time()); limit = SECONDS if seconds is None else seconds; asked = [0, False]; ls_ = _list_sig()
     sig = lambda i: f"{i.get('updatedAt')}|{(i.get('media') or {}).get('coverPath')}|{RULES + (RULES_AUDIO if audio else 0)}|{ls_}"
     books = {e['b'] for e in refused_list() if e.get('b')}
     def first(x):
@@ -751,9 +763,9 @@ def look(rows, listed, state=None, audio=False, dry=False, only=(), skip=lambda 
         return scope(m.get('title'), E.author_list732(m.get('authorName')), E.lang_of(m.get('language'))) not in books, bool(s['i'].get(x[1]['id'])), -float(x[1].get('addedAt') or 0)
     todo = [x for x in rows if x[1].get('id') and not x[1].get('isMissing') and E.shown_cover857(x[1].get('media')) and (s['i'].get(x[1]['id']) or [''])[0] != sig(x[1]) and not skip(*x)]
     if any((s['i'].get(x[1]['id']) or [''])[0] == sig(x[1]) + UNREAD for x in todo) and not able(): todo = [x for x in todo if (s['i'].get(x[1]['id']) or [''])[0] != sig(x[1]) + UNREAD]  # looked at without the reader: again when there is one
-    writes = None
+    writes = None; long = seconds is None and not only and not getattr(A, 'ONLY_ITEMS', None)   # the quick mode's run for new books does the e-book task, too (FOLLOW_UP_TASKS): the next import waits for it
     for lid, it in sorted(todo, key=first):
-        if time.monotonic() - t0 > limit: break
+        if (d_ := time.monotonic() - t0) > limit and not (long and d_ <= SECONDS_NIGHT and night1301(asked)): break
         if {'lock_all', 'lock_cover'} & __import__('abs_series').expand_locks(A.item_tags(it)): continue
         key = f"{lid}_{it['id']}"
         try: data = E._abs_cover763(it['id'])
