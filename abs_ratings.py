@@ -152,6 +152,7 @@ EBOOK_LIBRARY_IDS = [l.strip() for l in os.getenv('EBOOK_LIBRARY_IDS', '').repla
 EBOOK_PER_RUN = int(os.getenv('EBOOK_PER_RUN', '300') or 300)
 EBOOK_SERIES_AUDIO = os.getenv('EBOOK_SERIES_AUDIO', 'false').lower() == 'true'  # F730: e-book-only series -> their audiobooks on the missing list
 EBOOK_ONLY = os.getenv('EBOOK_ONLY', 'false').lower() == 'true'  # F744: the web UI's quick mode found new e-books only - just the e-book task
+EBOOK_TEXT_ONLY = os.getenv('EBOOK_TEXT_ONLY', 'false').lower() == 'true'  # F1290: the web UI's night job - only the files of the old e-books are read (ebook_content.stock)
 
 # DATA_DIR: where history, caches, logs and reports live (the container sets it to /config).
 SCRIPT_DIR = os.getenv('DATA_DIR') or os.path.dirname(os.path.abspath(__file__))
@@ -19708,6 +19709,15 @@ def main():
                 # F225 (parallel review round 3): the hours-old copy of last_written.json is never written back (GR writes no watched field)
                 rw_json(SOURCE_STATE_FILE, SOURCE_STATE); rw_json(GR_CACHE_FILE, GR_CACHE)
             rw_json(RESULTS_FILE, RESULTS)
+        return
+    if EBOOK_TEXT_ONLY:  # F1290: no backup, no summary, last_run.env stays the last scan's
+        if DRY_RUN or not EBOOK_LIBRARY_IDS: return
+        try:
+            import ebook_meta
+            wait_for_abs_scan('the files of the e-books', 120)
+            ebook_meta.text_task(sys.modules[__name__], EBOOK_LIBRARY_IDS); save_source_caches(force=True)
+        except Exception as e: logging.exception(f"Files of the e-books not checked: {e}"); sys.exit(1)  # the web UI waits before it tries again
+        logging.info(f"Errors: 0 | Duration: {format_time((datetime.now() - start_time).total_seconds())}")
         return
     import sys as sys_
     NB.begin(sys_.modules[__name__])  # F900

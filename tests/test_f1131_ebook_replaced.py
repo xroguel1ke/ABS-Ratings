@@ -25,7 +25,7 @@ def r(w, monkeypatch, tmp_path):
     w.say = lambda st, ts=1, note='': A.rw_json(A.REDOWNLOAD_STATUS_FILE, {'L_bad': {'status': st, 'ts': ts, 'note': note}})
     w.swap = lambda data, size=2000: (w.abs.files.__setitem__('bad', data), w.its['bad'].update(size=size))
     A.HC_CACHE['L_bad'] = {'id': 5}; w.its['bad']['media']['metadata'].update(isbn='9781111111113', publisher='Aldane Press', publishedYear='2003', subtitle='Collected Edition'); w.its['bad']['media']['coverPath'] = '/m/cover.jpg'
-    w.go(); assert list(w.json('faults.json')) == ['L_bad']; return w
+    w.go(); assert list(w.json('faults.json')) == ['L_bad']; E._HCF760['failed'] = False; return w   # F1291: the passes of this run asked Hardcover, there is none here
 
 
 def test_replaced_is_done_once_like_a_new_book(r):

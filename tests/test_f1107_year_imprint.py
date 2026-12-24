@@ -130,8 +130,8 @@ def test_read_in_the_same_pass_and_the_old_ones_in_the_budget(w):
     w.go(); s = w.json(C.FILE)['books']; assert s['L_new']['yr'] == {'c': [2011]} and s['L_new']['yv'] == Y.VERSION and w.read().count('new') == 1
     b = w.json(C.FILE); b['books']['L_old'] = {'s': C.Check.sig(w.its['old']), 'p': [len(w.abs.files['old']), w.its['old']['mtimeMs']], 'ver': C.VERSION, 'v': 'right', 'm': 'x'}; b['books']['L_new'].pop('yv'); b['books']['L_new'].pop('yr'); A.rw_json(str(w.tmp / C.FILE), b)
     w.go(); assert not w.read()                                                                                                   # not by day, also not the ones of the last 48 h
-    w.mp.setattr(C, 'night', lambda now=None: True); w.mp.setattr(C, 'PER_NIGHT', 1); w.go(); assert len(w.read()) == 1; w.go(); assert not w.read()
-    w.mp.setattr(C, 'PER_NIGHT', 1500); w.go(); assert len(w.read()) == 1 and all(w.json(C.FILE)['books'][k]['yr'] == {'c': [2011]} for k in ('L_old', 'L_new')); w.go(); assert not w.read()
+    w.mp.setattr(C, 'night', lambda now=None: True); w.mp.setattr(C, 'SEVERAL_NIGHT', 1); w.go(); assert len(w.read()) == 1; w.go(); assert not w.read()
+    w.mp.setattr(C, 'SEVERAL_NIGHT', 8000); w.go(); assert len(w.read()) == 1 and all(w.json(C.FILE)['books'][k]['yr'] == {'c': [2011]} for k in ('L_old', 'L_new')); w.go(); assert not w.read()
 
 
 def test_not_delivered_keeps_the_verdict(w):
@@ -144,13 +144,13 @@ def _years_only(w):   # L_old: judged 'right' before F1107, only its imprint is 
     w.mp.setattr(C, 'night', lambda now=None: True); w.go(); return w.json(C.FILE)['books']['L_old']
 
 
-@pytest.mark.parametrize('how', ['cut off', 'reader fails', 'other verdict'])
-def test_the_years_never_touch_the_verdict(w, how):
+@pytest.mark.parametrize('how', ['cut off', 'reader fails', 'verdict fails'])
+def test_one_of_the_two_fails_the_other_stands(w, how):
     w.go(); ok = epub('The Iron Tide', 'Ada Quill', front=IMP).read(); w.abs.files['old'] = ok[:len(ok) // 2] if how == 'cut off' else ok
     if how == 'reader fails': w.mp.setattr(Y, 'collect', lambda *a: 1 / 0)
-    if how == 'other verdict': w.mp.setattr(C, 'judge', lambda *a: 1 / 0)   # not asked again: nothing about the file or the book changed
-    e = _years_only(w); assert e['v'] == 'right' and e['m'] == 'x' and 'bad' not in e and 'f' not in e
-    assert e.get('yf') == 1 and 'yv' not in e if how == 'cut off' else e['yv'] == Y.VERSION and e.get('yr') == ({'c': [2011]} if how == 'other verdict' else None)
+    if how == 'verdict fails': w.mp.setattr(C, 'judge', lambda *a: 1 / 0)
+    e = _years_only(w); assert e['v'] == 'right' and (e['m'] == 'x') == (how != 'reader fails') and 'bad' not in e and 'f' not in e
+    assert e.get('yf') == 1 and 'yv' not in e if how == 'cut off' else e['yv'] == Y.VERSION and e.get('yr') == ({'c': [2011]} if how == 'verdict fails' else None) and e.get('mf') == (1 if how == 'verdict fails' else None)
 
 
 def test_given_up_after_three_tries(w):

@@ -190,6 +190,7 @@ def test_one_message_per_wave_whoever_ran_it(monkeypatch, tmp_path):
     go(); go(); go('review_new'); assert len(sent) == 1 and '312 more books' in sent[0]
     q.append(dict(q[0], candidate='r9')); dec['brake|brake_a / title|r9'] = {'action': 'accept'}; go(); assert len(sent) == 1  # decided already
     dec.clear(); go(); assert len(sent) == 2 and sent[1].count('\n') == 0
+    q.append(dict(q[0], candidate='r10', ctx={'source': 'ebook_text_check', 'field': 'file', 'n': 9, 'limit': 8})); go(); assert len(sent) == 2  # F1290: held download orders are no message
 
 
 def test_released_ebooks_are_due_again(run, monkeypatch):

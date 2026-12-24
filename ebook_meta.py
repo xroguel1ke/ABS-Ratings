@@ -436,6 +436,46 @@ def _hc_live855(query, variables=None, wait=60):
 _YIELD799 = {'t': 0.0, 'hit': False}
 
 
+PASSES1291, _PROGRAM1291 = 'ebook_passes1291.json', {}
+
+
+def program1291():
+    """F1291: a fingerprint of the program (its *.py and the shipped rule list): new rules since the last time? '' = not readable, counts as unchanged. Once per process."""
+    if 'fp' not in _PROGRAM1291:
+        try:
+            d = os.path.dirname(os.path.abspath(__file__)); h = hashlib.md5(); names = sorted(n for n in os.listdir(d) if n.endswith('.py') or n == 'cover_refused.json')
+            for n in names:
+                with open(os.path.join(d, n), 'rb') as f_: h.update(n.encode() + b'\0' + hashlib.md5(f_.read()).digest())
+            _PROGRAM1291['fp'] = h.hexdigest()[:16]
+        except OSError as e: _PROGRAM1291['fp'] = ''; logging.warning(f"   📕 Program files not readable ({e}) - taken for unchanged")
+    return _PROGRAM1291['fp']
+
+
+def passes_due1291():
+    """F1291 (2026-12-24, 'Camelot' kept its advertising subtitle after the deploy: no e-book was due, so none of the passes over the whole library ran): why a run over the library makes them although no e-book
+    is due: the program has changed since they last ran to their end, or that was too long ago (once every night; by day after 24 h: the stored answers of the audiobooks change, too). '' = not now."""
+    if getattr(A, 'ONLY_ITEMS', None): return ''
+    d = A.rw_json(os.path.join(A.SCRIPT_DIR, PASSES1291), track=False); d = d if isinstance(d, dict) else {}; fp = program1291()
+    try: age = time.time() - float(d.get('t') or 0)
+    except (TypeError, ValueError): age = 1e9
+    if fp and d.get('fp') != fp: return 'the program has changed'
+    return 'the last time was a day ago' if age > 86400 or age < -3600 or age > 4 * 3600 and night1190() else ''
+
+
+def passes_done1291(failed):
+    """Noted only when they ran to their end, none of them failed."""
+    if failed: logging.info(f"   📕 {failed} of the passes over all books failed: all of them once more in the next run over the library"); return
+    A.rw_json(os.path.join(A.SCRIPT_DIR, PASSES1291), {'fp': program1291(), 't': int(time.time())})
+
+
+def text_task(mod, lib_ids, dry=False):
+    """F1290: the night job of the web UI (EBOOK_TEXT_ONLY): nothing but the pass over the files of the old books (ebook_content.stock), with the same listings as the e-book task. Only from complete ones."""
+    global A
+    A = mod; import ebook_content
+    audio = {it['path']: (l_, it) for l_ in A.LIBRARY_IDS for it in items(l_)}; _AUDIO_BY750.clear(); _AUDIO_BY750.update(audio_index1092(audio))
+    c = ebook_content.Check(A, sys.modules[__name__], [(l_, it) for l_ in lib_ids for it in items(l_)], list(audio.values()), dry); c.stock(); A.BR.finish(A); return c
+
+
 def audio_waiting799():
     """F799 (2026-12-22: 47 new audiobooks waited up to 3 h without cover / text / rating behind 300 e-books): an audiobook that came after
     this process started is waiting for the next run. Asked at most once a minute (the 3 newest items per library)."""
@@ -2902,7 +2942,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             d940_ = texts_memo940(); memo940_ = d940_['k']; texts_(False)
             if not dry and not A.DRY_RUN: A.rw_json(os.path.join(A.SCRIPT_DIR, TEXTS_FILE940), d940_)
     except Exception as e: logging.warning(f"   📝 Descriptions: check failed ({type(e).__name__}: {e})")
-    if not due and not sweep_ and not (st.get('genres825') or st.get('texts940')) and (new_only or not any(text_due829(l_, i_, state, faulty_, now) for l_, i_ in all_) and not twins_waiting1092(all_, audio, by_title, state, faulty_)):  # genres written: the rest runs, its end keeps the state (else these books were due again, with Hardcover requests)
+    why1291_ = '' if new_only or due or sweep_ else passes_due1291()
+    if why1291_: logging.info(f"   📕 No e-book is due, all books are checked all the same: {why1291_}")
+    if not due and not sweep_ and not why1291_ and not (st.get('genres825') or st.get('texts940')) and (new_only or not any(text_due829(l_, i_, state, faulty_, now) for l_, i_ in all_) and not twins_waiting1092(all_, audio, by_title, state, faulty_)):  # genres written: the rest runs, its end keeps the state (else these books were due again, with Hardcover requests)
         if not dry: A.rw_json(state_file, state); save_review755(all_, listed == set(lib_ids))  # F825: when Audible was asked; F826: its review entries
         if text_ and not new_only: text_.stock()
         logging.info("📕 E-books: nothing due"); return st
@@ -3098,68 +3140,69 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: logging.warning(f"   📕 Series & author task for the new e-books failed ({type(e).__name__}: {e})")
         if new_only: ids1105_ = {k_.split('_', 1)[1] for k_ in keys_}
         else: A.ONLY1105 = None  # the passes of a full run are for every book
+    bad1291_ = 0
     if not new_only or fresh_:
         try: series_spelling788([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
-        except Exception as e: logging.warning(f"   📚 Series spelling failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Series spelling failed ({type(e).__name__}: {e})")
         try: p847_ = [(l_, i_) for l_ in lib_ids for i_ in items(l_)]; any(not series_years847(p847_, st, dry) for _ in range(3))  # F847: a corrected year is the neighbour of the next one
-        except Exception as e: logging.warning(f"   📕 Years against the series failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Years against the series failed ({type(e).__name__}: {e})")
         logging.info("   📕 Checking series, numbers and titles of all books against the kept answers ... (10 - 20 s)")
         try: own_titles852([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
-        except Exception as e: logging.warning(f"   ⚠️ own series name in titles: {type(e).__name__}: {e}")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   ⚠️ own series name in titles: {type(e).__name__}: {e}")
         try: fixed_series_pass860([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], dry, st)
-        except Exception as e: logging.warning(f"   📚 Fixed series list: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Fixed series list: failed ({type(e).__name__}: {e})")
         try: MF.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F924-F937
-        except Exception as e: logging.warning(f"   📚 Main fields: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Main fields: failed ({type(e).__name__}: {e})")
         try: audible_series905([(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], dry, st)  # before the numbers and the twins: the e-books follow
-        except Exception as e: logging.warning(f"   📚 Series against Audible: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Series against Audible: failed ({type(e).__name__}: {e})")
         for l859_ in A.LIBRARY_IDS:
             try: number_pass859(l859_, items(l859_), dry, st)  # the audiobooks first: the e-books take their numbers
-            except Exception as e: logging.warning(f"   📚 Series numbers: failed ({type(e).__name__}: {e})")
+            except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Series numbers: failed ({type(e).__name__}: {e})")
         try: ebook_numbers863([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
-        except Exception as e: logging.warning(f"   📕 Series against Hardcover: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Series against Hardcover: failed ({type(e).__name__}: {e})")
         try: new_only or sub_series1161([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
-        except Exception as e: logging.warning(f"   📚 Missing volumes of a series: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Missing volumes of a series: failed ({type(e).__name__}: {e})")
         try: series_pass858([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], ctx732, dry, st)  # fresh lists: series_spelling788 has just renamed series
-        except Exception as e: logging.warning(f"   📕 Series check: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Series check: failed ({type(e).__name__}: {e})")
         try: web_pass861([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
-        except Exception as e: logging.warning(f"   📕 Web versions: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Web versions: failed ({type(e).__name__}: {e})")
         all867_ = lambda: [(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)]
         try: user_alias_pass870(all867_(), dry, st)
-        except Exception as e: logging.warning(f"   📚 Joined series: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Joined series: failed ({type(e).__name__}: {e})")
         try: side_credit_pass868(all867_(), dry, st)
-        except Exception as e: logging.warning(f"   📚 Side credits: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Side credits: failed ({type(e).__name__}: {e})")
         try: same_title_pass867(all867_(), dry, st)
-        except Exception as e: logging.warning(f"   📚 Same titles: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Same titles: failed ({type(e).__name__}: {e})")
         try: number_pass880(all867_(), dry, st)
-        except Exception as e: logging.warning(f"   🔢 Series numbers: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   🔢 Series numbers: failed ({type(e).__name__}: {e})")
         try: clean_titles_pass879(all867_(), dry, st)
-        except Exception as e: logging.warning(f"   📚 Title cleaning: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Title cleaning: failed ({type(e).__name__}: {e})")
         try: year_pair_pass877(all867_(), dry, st)
-        except Exception as e: logging.warning(f"   📅 Years of both editions: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📅 Years of both editions: failed ({type(e).__name__}: {e})")
         try: publisher_authors_pass904(all867_(), dry, st)
-        except Exception as e: logging.warning(f"   📚 Publisher as author: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Publisher as author: failed ({type(e).__name__}: {e})")
         try: people_pass871([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
-        except Exception as e: logging.warning(f"   📚 Authors / narrators: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Authors / narrators: failed ({type(e).__name__}: {e})")
         try: author_pass856([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)  # F856
-        except Exception as e: logging.warning(f"   📕 Author order: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Author order: failed ({type(e).__name__}: {e})")
         try:  # F1092: after every step that writes titles, authors, series or genres of an audiobook in here
             a1092_ = {i_['path']: (l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)}; e1092_ = [(l_, i_) for l_ in lib_ids for i_ in items(l_)]; by1092_ = audio_index1092(a1092_)
             _AUDIO_BY750.clear(); _AUDIO_BY750.update(by1092_); index_hc833(a1092_.values()); genre_index1092(a1092_, e1092_)
             twin_pass1092(e1092_, a1092_, by1092_, links, journal, state, faulty_, dry, st)
-        except Exception as e: logging.warning(f"   📕 E-books like their audiobooks: failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📕 E-books like their audiobooks: failed ({type(e).__name__}: {e})")
         try: genre_pass985([(l_, i_) for l_ in lib_ids for i_ in items(l_) if f"{l_}_{i_['id']}" not in faulty_], dry, st)
-        except Exception as e: logging.warning(f"   📕 Genres of the e-books failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Genres of the e-books failed ({type(e).__name__}: {e})")
         try: litrpg_pass846([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
-        except Exception as e: logging.warning(f"   📚 LitRPG genre failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 LitRPG genre failed ({type(e).__name__}: {e})")
         try: MF.nobody1017(A, sys.modules[__name__], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)  # F1017
-        except Exception as e: logging.warning(f"   📚 Narrators without a name failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Narrators without a name failed ({type(e).__name__}: {e})")
         try: MF.publishers(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_) if f"{l_}_{i_['id']}" not in faulty_], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only={i_['id'] for _, i_ in fresh_} if new_only else None)  # F1010 - F1014, before the spelling
-        except Exception as e: logging.warning(f"   📚 Missing publishers failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Missing publishers failed ({type(e).__name__}: {e})")
         try: spelling_pass790([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)
-        except Exception as e: logging.warning(f"   📚 Publisher / narrator spelling failed ({type(e).__name__}: {e})")
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Publisher / narrator spelling failed ({type(e).__name__}: {e})")
         if new_only and getattr(getattr(A, 'YO', None), 'ENABLED', False):  # F851 / F1105: in a full run main() has it after this task
             try: origin_task851(list(A.LIBRARY_IDS) + list(lib_ids), dry)
-            except Exception as e: logging.exception(f"Years of the originals failed: {e}"); A.TASK_FAILED.add('years of the originals failed')
+            except Exception as e: bad1291_ += 1; logging.exception(f"Years of the originals failed: {e}"); A.TASK_FAILED.add('years of the originals failed')
     if not new_only:
         if not dry and not A.DRY_RUN:
             try:  # F796: the full field check of what ABS holds now
@@ -3178,6 +3221,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 snapshot803(l_, its, state, dry, st, restore=False)
             except Exception as e: logging.warning(f"   📕 State of the e-books not kept ({type(e).__name__}: {e})")
         A.rw_json(state_file, state)
+    if not new_only and not dry and not A.DRY_RUN: passes_done1291(bad1291_)  # F1291: before the files are read, that takes up to half an hour
     if text_ and not new_only: text_.stock()  # F1006
     if _KEEP855['hits']: st['hc_kept'] = _KEEP855['hits']  # F855: requests saved
     logging.info(f"📕 E-books done: {json.dumps(st, ensure_ascii=False)}")

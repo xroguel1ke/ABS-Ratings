@@ -29,7 +29,8 @@ EVERY_RUN = {'series_merge', 'author_normalize', 'genre_series', 'series_spellin
              'series_title_form', 'folder_number', 'duplicate_series', 'folder_only_series', 'folder_series', 'subseries_number', 'role_note_removed', 'role_credit_removed', 'franchise692',
              'year_pair877', 'year_imprint1107', 'clean_title879', 'number880', 'same_title867', 'side_credit868', 'audible_series905', 'publisher_author904', 'series_fixed860', 'series_web861', 'series_number859',
              'own_title852', 'author_order856', 'author_spelling856', 'litrpg846', 'year_series847', 'year_origin851', 'spelling790', 'joined_author872', 'title_spelling875', 'audio_cover853',
-             'ebook_cover763', 'ebook_moved803', 'audible_authors698', 'main_fields924', 'ebook_twin725', 'desc_tidy940', 'desc_source942', 'spoken_narrator957', 'spoken_narrator1280', 'ebook_genres985', 'publisher_house1164', 'series_gap1161'}
+             'ebook_text_check', 'ebook_cover763', 'ebook_moved803', 'audible_authors698', 'main_fields924', 'ebook_twin725', 'desc_tidy940', 'desc_source942', 'spoken_narrator957', 'spoken_narrator1280', 'ebook_genres985', 'publisher_house1164', 'series_gap1161'}
+ORDERS = {'ebook_text_check|file'}  # F1290: these rules order another file for a book (order()): a run with BRAKE=false is a wave of metadata, it releases no downloads
 RE_RATING_TAG = re.compile(r'(?:audible|hardcover) \d\.\d\+')
 
 
@@ -142,7 +143,7 @@ def begin(A):
         dec, change = A.rw_json(os.path.join(A.SCRIPT_DIR, 'review_decisions.json'), track=False), False
         dec = dec if isinstance(dec, dict) else {}
         for k, v in list(RUN.held.items()):
-            name = k.replace('|', ' / ')
+            name = k.replace('|', ' / '); on_ = ON or k in ORDERS
             if 'wave' in v:
                 try: age = _now() - datetime.fromisoformat(str(v.get('since')))
                 except ValueError: v['since'] = _now().isoformat(sep=' ', timespec='minutes'); age, change = timedelta(0), True  # a damaged date: the days count from today
@@ -152,16 +153,16 @@ def begin(A):
                 if x.get('action') == 'reject' and _now() - ts > timedelta(days=REJECT_DAYS):
                     del RUN.held[k]; change = True
                     logging.info(f"🛑 Brake: '{name}' was discarded {REJECT_DAYS} days ago - counted anew, it stops again when it is still wrong"); continue
-                if not x and age > timedelta(days=HOLD_DAYS) and (ON or A.ONLY_ITEMS):  # F1142
+                if not x and age > timedelta(days=HOLD_DAYS) and (on_ or A.ONLY_ITEMS):  # F1142
                     del RUN.held[k]; change = True; RUN.dropped[k] = RUN.dropped.get(k, 0) + 1
                     logging.warning(f"🛑 Brake: '{name}' was held for {HOLD_DAYS} days without an answer: {len(v.get('keys') or [])} changes dropped (time no. {RUN.dropped[k]} for this rule) - these books keep their values for {REJECT_DAYS} days, the rule is free for all others")
                     RUN.frozen[k] = {'until': (_now() + timedelta(days=REJECT_DAYS)).isoformat(timespec='seconds'), 'keys': {*(RUN.frozen.get(k) or {}).get('keys', ()), *(b for b in v.get('keys') or [] if isinstance(b, str))}}; continue
-                if x.get('action') != 'accept' and (ON or A.ONLY_ITEMS):
+                if x.get('action') != 'accept' and (on_ or A.ONLY_ITEMS):
                     logging.info(f"🛑 Brake: '{name}' is held since {v.get('since')} ({'you discarded it' if x else 'waits for you on the review list'})"); continue
                 again = [] if k.split('|', 1)[0] in EVERY_RUN else [b for b in v.get('keys') or [] if isinstance(b, str)]
                 RUN.reopen = sorted({*RUN.reopen, *again}); change = True
                 # a wave on purpose: what counted before it would stop the next run at once
-                RUN.held[k] = {'until': (ts + timedelta(days=RELEASE_DAYS) if ON else _now() + timedelta(hours=WINDOW_H)).isoformat(timespec='seconds')}
+                RUN.held[k] = {'until': (ts + timedelta(days=RELEASE_DAYS) if on_ else _now() + timedelta(hours=WINDOW_H)).isoformat(timespec='seconds')}
                 logging.info(f"🛑 Brake: '{name}' released" + (f", {len(again)} books are due again" if again else ''))
             if str(RUN.held[k].get('until') or '') < _now().isoformat(): del RUN.held[k]; change = True
         for k, v in list(RUN.frozen.items()):
@@ -277,6 +278,25 @@ def waits(A, key, source, field):
         if key in (RUN.frozen.get(rule) or {}).get('keys', ()) and 'until' not in (RUN.held.get(rule) or {}): RUN.out.setdefault(rule, set()).add(key); return True
         if 'wave' not in (RUN.held.get(rule) or {}): return False
         _leave(A, rule, key); return True
+
+
+@_safe(True)
+def order(A, key, source, field, n, most, example):
+    """F1290: a check of the old books wants to order another file for this one; n are ordered in the last 24 hours. True = it waits: noted, one entry on the review list for all of them."""
+    begin(A); rule = rule_of(source, field)
+    with A.IO_LOCK:
+        if 'until' in (h := RUN.held.get(rule) or {}): return False
+        if 'wave' not in h:
+            if n < most: return False
+            RUN.held[rule] = {'wave': A.RUN_ID, 'since': _now().isoformat(sep=' ', timespec='minutes'), 'limit': n, 'ex': [], 'keys': []}
+            logging.warning(f"🛑 Brake: '{source}' found {n} wrong files among the old books within {WINDOW_H} hours - the others are only noted, nothing is ordered for them until you decide (review list)")
+        _leave(A, rule, key, example); return True
+
+
+@_safe(False)
+def released(A, rule):
+    """You applied the entry of this rule on the review list."""
+    begin(A); return 'until' in (RUN.held.get(rule) or {})
 
 
 def short(A, field, v):

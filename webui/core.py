@@ -653,8 +653,8 @@ def brake_notify(s):
     """F922: one message per stopped wave, whoever ran it (scan, quick mode, Goodreads background, a run started by hand) - only the user can release it. After every run;
     a message that did not get out is sent after the next one."""
     if not set(notify_events(s)) & {'errors', 'review_new'}: return
-    sent = _load_json(BRAKE_SENT, {}); new = [x for x in open_queue() if x.get('kind') == 'brake' and x['id'] not in sent]
-    c = lambda x, k: (x.get('ctx') or {}).get(k)
+    sent = _load_json(BRAKE_SENT, {}); c = lambda x, k: (x.get('ctx') or {}).get(k)
+    new = [x for x in open_queue() if x.get('kind') == 'brake' and x['id'] not in sent and c(x, 'source') != 'ebook_text_check']  # F1290: held download orders change no book, nothing to decide in a hurry
     if new and notify(s, 'ABS Ratings: mass change stopped', '\n'.join(f"🛑 The rule '{c(x, 'source')}' wants to change the field '{c(x, 'field')}' of {c(x, 'n')} more books ({c(x, 'limit')} are changed already). "
                                                                       "Without your decision on the review list these changes are dropped after 7 days." for x in new), force=True):
         _save_json(BRAKE_SENT, {**sent, **{x['id']: datetime.now().isoformat(timespec='seconds') for x in new}})
@@ -751,7 +751,7 @@ def parse_env_summary():
 
 
 RUN_OVERRIDABLE = {'BATCH_SIZE', 'REFRESH_DAYS', 'HARDCOVER_ENABLED', 'SERIES_MERGE', 'AUTHOR_NORMALIZE', 'UPDATE_COVERS', 'REMOVE_ROLE_CREDITS', 'REMOVE_EMPTY_AUTHORS', 'ABS_BACKUP', 'REMOVE_RATINGS', 'BRAKE'}  # start dialog
-KIND_LABELS = {'full': 'Scan', 'series': 'Series & report only', 'chapters': 'Chapter check', 'item': 'Single book', 'undo': 'Undo', 'apply': 'Apply test run'}
+KIND_LABELS = {'full': 'Scan', 'series': 'Series & report only', 'chapters': 'Chapter check', 'item': 'Single book', 'texts': 'E-book files (night)', 'undo': 'Undo', 'apply': 'Apply test run'}
 
 
 def other_script_pids(own=None):
@@ -839,6 +839,7 @@ class RunManager:
             if kind == 'full' and only_items: extra['FOLLOW_UP_TASKS'] = 'true'  # selection run: merges + missing volumes afterwards
             if kind == 'full' and trigger == 'quick': extra['QUICK_RUN'] = 'true'  # 2026-12-06: only quick-mode runs embed metadata (EMBED_NEW_BOOKS)
             if kind == 'ebook': extra['EBOOK_ONLY'] = 'true'  # F744: quick mode found new e-books only
+            if kind == 'texts': extra.update(EBOOK_TEXT_ONLY='true', **_texts['env'])  # F1290
             env = script_env(s, extra)
             if (run_settings or {}).get('REMOVE_RATINGS'): env['REMOVE_RATINGS'] = run_settings['REMOVE_RATINGS']  # remove-ratings task
             if (run_settings or {}).get('REWRITE_RATING_SYMBOLS'): env['REWRITE_RATING_SYMBOLS'] = 'true'  # rewrite all rating symbols
@@ -931,6 +932,7 @@ class RunManager:
                     if len(keep_) != len(p_): _save_json(PENDING_FILE, keep_)
             except Exception: _loop_error('Pending jobs')
             if self.current is run: self.current = None  # F198: never the NEXT run's record
+            if run['kind'] == 'texts': texts_ended(run)  # F1290
         if run['kind'] in ('full', 'series'):
             notify_run(s, run)
             if s.get('GCAL_ENABLED'): calendar_sync(load_settings())  # never raises: a calendar problem must not touch the run
@@ -1117,7 +1119,7 @@ def scheduler_loop():
             _loop_error('Scheduler')
         # code loop 2026-12-01 (F138): the slot was planned AFTER these helpers - one that kept failing (weekly mail, an unreadable pending
         # file) stopped every scheduled scan without a word. Each helper on its own now, the schedule first
-        for name_, fn_ in (('Waiting jobs', start_pending), ('Quick mode', lambda: quick_poll(s)), ('Weekly summary', lambda: weekly_summary(s)),
+        for name_, fn_ in (('Waiting jobs', start_pending), ('Quick mode', lambda: quick_poll(s)), ('E-book files', lambda: texts_poll(s)), ('Weekly summary', lambda: weekly_summary(s)),
                            ('Log cleanup', lambda: cleanup_logs(s))):
             try: fn_()
             except Exception: _loop_error(name_)
@@ -1297,6 +1299,37 @@ def quick_poll(s):
     elif new_eb and time.time() - _quick.get('eb_t', 0) > 600:  # F744: at most every 10 min (a book the run cannot finish waits)
         _quick['eb_t'] = time.time()
         RUNNER.start('ebook', trigger='quick', label=f'Quick mode: {new_eb} new e-book(s)')
+
+
+_texts = {'next': 0, 'off': '', 'env': {}, 'open': (None, False)}  # F1290
+TEXTS_SLICE = 600
+
+
+def texts_poll(s):
+    """F1290: 02:00-05:00, while nothing else is to do: the files of the old e-books are read in portions of 10 minutes (abs_ratings.py with EBOOK_TEXT_ONLY). Between two portions the quick mode looks for
+    new books first; a portion ends by itself within 30 s when a new book arrives, and before the scheduled scan. Nothing starts when the state says that all files are read."""
+    import ebook_content as EC
+    now, every, day = time.time(), int(s.get('QUICK_MODE_MINUTES') or 0), datetime.now().strftime('%Y-%m-%d')
+    if not EC.night() or s.get('DRY_RUN') or not s.get('EBOOK_LIBRARY_IDS') or now < _texts['next'] or _texts['off'] == day or RUNNER.running(): return
+    if every > 0 and now - _quick['t'] >= every * 60: return
+    if [j for j in _load_json(PENDING_FILE, []) if isinstance(j, dict) and j.get('kind')]: return
+    p = os.path.join(CONFIG_DIR, EC.FILE)
+    try: sig = (os.path.getmtime(p), os.path.getsize(p), day)
+    except OSError: return  # no pass at all yet: the first whole-library run makes the file
+    if _texts['open'][0] != sig: _texts['open'] = (sig, EC.open_work(_load_json(p, {})))
+    if not _texts['open'][1]: return
+    end = min(now + TEXTS_SLICE, datetime.now().replace(hour=5, minute=0, second=0, microsecond=0).timestamp()); nxt = next_run_time(s)
+    if nxt: end = min(end, nxt.timestamp() - 30)
+    if end - now < 120: return
+    _texts['next'] = now + 60; _texts['env'] = {'EBOOK_TEXT_UNTIL': str(int(end)), 'EBOOK_TEXT_SINCE': str(int(_quick['t'] if every > 0 else now))}
+    RUNNER.start('texts', dry_run=False, trigger='schedule', label='E-book files (night)', run_settings={})
+
+
+def texts_ended(run):
+    """The quick mode looks at once; stopped by hand = not again in this night; failed or over at once = a pause of 15 minutes (ABS is away: backup, restart)."""
+    _quick['t'] = 0
+    if run.get('status') == 'stopped': _texts['off'] = datetime.now().strftime('%Y-%m-%d')
+    elif run.get('returncode') or time.time() - datetime.fromisoformat(run['start']).timestamp() < 60: _texts['next'] = time.time() + 900
 
 
 def _quick_state(outcome, **kw):
