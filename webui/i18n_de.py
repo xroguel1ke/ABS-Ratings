@@ -384,6 +384,8 @@ add({  # page tour 2026-11-08
     'A Hardcover page was found for the rating, but it does not match the Audible book well enough.': 'Für die Bewertung wurde eine Hardcover-Seite gefunden, sie passt aber nicht gut genug zum Audible-Buch.',
     'Series "%(s)s" looks wrong for this book.': 'Die Reihe „%(s)s“ sieht für dieses Buch falsch aus.',
     'Suggestion: %(c)s': 'Vorschlag: %(c)s',
+    'The recording itself names %(a)s as narrator(s).': 'Die Aufnahme selbst nennt %(a)s als Sprecher.',
+    'Apply: these narrators are written right away (can be undone). Discard: the narrators stay.': 'Übernehmen: Diese Sprecher werden sofort geschrieben (lässt sich rückgängig machen). Verwerfen: Die Sprecher bleiben.',
     'Apply: the ASIN is written with the next scan and locked. Discard: the book stays as it is and is not suggested again.': 'Übernehmen: Die ASIN wird beim nächsten Scan geschrieben und gesperrt. Verwerfen: Das Buch bleibt wie es ist, der Vorschlag kommt nicht wieder.',
     'Apply: this Hardcover page is used for the rating. Discard: no Hardcover rating for this book.': 'Übernehmen: Diese Hardcover-Seite wird für die Bewertung genutzt. Verwerfen: keine Hardcover-Bewertung für dieses Buch.',
     'Apply: the title is written right away (can be undone). Discard: the title stays.': 'Übernehmen: Der Titel wird sofort geschrieben (rückgängig machbar). Verwerfen: Der Titel bleibt.',

@@ -637,6 +637,8 @@ def explain_entry(x, res_all):
     elif kind == 'authors':
         what = T('Audible names %(a)s as author(s) of exactly this recording (same runtime and narrator).', a=cand)
         why = reason + ' ' + T('A person is never replaced automatically (pen names, editors, translations).')
+    elif kind == 'narrators':  # F1280
+        what, why = T('The recording itself names %(a)s as narrator(s).', a=cand), reason
     else:
         what, why = T('Suggestion: %(c)s', c=cand), reason
     does = {'asin': T('Apply: the ASIN is written right away (one scan of this book, locked). Discard: the book stays as it is and is not suggested again.'),
@@ -644,6 +646,7 @@ def explain_entry(x, res_all):
             'title': T('Apply: the title is written right away (can be undone). Discard: the title stays.'),
             'isbn': T('Apply: the ISBN is written right away (can be undone). Discard: the ISBN stays.'),
             'brake': T('Apply: the changes are right - the next scans write them. Discard: they stay held back for 30 days; the ones already written can be undone in the history. Without an answer they are dropped after 7 days.'),
+            'narrators': T('Apply: these narrators are written right away (can be undone). Discard: the narrators stay.'),
             'authors': T("Apply: Audible's authors are written right away (can be undone). Discard: the authors stay.")}.get(kind, T('Discard: the book stays as it is.'))
     return {'what': what, 'why': why, 'does': does}
 
@@ -704,7 +707,7 @@ def _queue_process(accept, reject):
         # F190 (parallel review 2026-12-02): 'apply' on a kind nothing writes (chapters, incomplete, description, ...) silently took the entry
         # off the list for good - it stays open (only 'discard' removes it)
         if x.get('kind') == 'brake': core.set_queue_decision(x['id'], 'accept'); continue  # F922: the next run reads the decision
-        if not x.get('candidate') or x.get('kind') not in ('asin', 'hardcover', 'title', 'authors', 'isbn'):
+        if not x.get('candidate') or x.get('kind') not in ('asin', 'hardcover', 'title', 'authors', 'narrators', 'isbn'):
             cant_ += 1; continue
         if x.get('candidate'):
             if x.get('kind') in ('asin', 'hardcover'):
@@ -712,14 +715,14 @@ def _queue_process(accept, reject):
                 if x['kind'] == 'asin' and (str(x.get('reason') or '').startswith('runtime (to the minute) and narrator match') or 'author differs' in str(x.get('reason') or '')):
                     ov_['identity'] = True
                 core.save_override(x['key'], ov_); keys.append(x['key'])
-            elif x.get('kind') in ('title', 'authors', 'isbn'):
+            elif x.get('kind') in ('title', 'authors', 'narrators', 'isbn'):
                 if x['kind'] == 'isbn' and not core.isbn_valid(x['candidate']): bad.append(x['candidate']); continue
                 iid = x['key'].split('_', 1)[1]
                 try: old = ((core.abs_get(core.load_settings(), f'/api/items/{iid}').json().get('media') or {}).get('metadata') or {}).get(x['kind'])
                 except Exception:  # F191: ABS not readable - the entry stays open (a plan with old=None was skipped as 'conflict')
                     unread_ += 1; continue
                 # (F241: the current ABS title read above is the 'old' value - the queue's stored title goes stale)
-                new = [{'name': n} for n in core.review_authors(x)] if x['kind'] == 'authors' else x['candidate']  # F511: 'Robert Downey, Jr.' is one author
+                new = [{'name': n} for n in core.review_authors(x)] if x['kind'] == 'authors' else core.review_authors(x, 'narrators') if x['kind'] == 'narrators' else x['candidate']  # F511: 'Robert Downey, Jr.' is one author
                 planned.append({'item': iid, 'key': x['key'], 'title': x.get('title'), 'field': x['kind'], 'old': old, 'new': new, 'qid': x['id']})  # F329: qid
         core.set_queue_decision(x['id'], 'accept')
     if bad: flash(T('%(c)s is no valid ISBN - nothing written.', c=', '.join(bad)), 'error')
@@ -801,7 +804,7 @@ def queue_action(qid, action):
             core.pend_items([item['key']])  # F116: started by the scheduler once the running scan is done
             flash(T('Saved. A scan is running right now: it is written for this book with the next scan.'), 'ok'); return redirect(url_for('review_page') + '#buecher')
         return redirect(url_for('run_view', run_id=new_id))
-    elif action == 'accept' and item.get('kind') in ('title', 'isbn', 'authors') and item.get('candidate'):
+    elif action == 'accept' and item.get('kind') in ('title', 'isbn', 'authors', 'narrators') and item.get('candidate'):
         # write through abs_apply.py (value check against ABS, journal, undo) - no new Audible request
         field = item['kind']
         rid = 'review-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f')  # F137
@@ -811,10 +814,10 @@ def queue_action(qid, action):
                 flash(T('%(c)s is no valid ISBN - nothing written.', c=item['candidate']), 'error'); return redirect(url_for('review_page') + '#buecher')
             try: old = ((core.abs_get(core.load_settings(), f'/api/items/{iid}').json().get('media') or {}).get('metadata') or {}).get('isbn')
             except Exception: flash(T('ABS not reachable.'), 'error'); return redirect(url_for('review_page') + '#buecher')
-        elif field == 'authors':
-            try: old = ((core.abs_get(core.load_settings(), f'/api/items/{iid}').json().get('media') or {}).get('metadata') or {}).get('authors')
+        elif field in ('authors', 'narrators'):
+            try: old = ((core.abs_get(core.load_settings(), f'/api/items/{iid}').json().get('media') or {}).get('metadata') or {}).get(field)
             except Exception: flash(T('ABS not reachable.'), 'error'); return redirect(url_for('review_page') + '#buecher')
-            item = dict(item, candidate=[{'name': n} for n in core.review_authors(item)])  # F511: ctx list / suffix-safe split
+            item = dict(item, candidate=[{'name': n} for n in core.review_authors(item)] if field == 'authors' else core.review_authors(item, field))  # F511: ctx list / suffix-safe split
         else:  # F479 (round 39): the CURRENT ABS title like _queue_process (F241) - the stored one made abs_apply skip it as a conflict
             try: old = ((core.abs_get(core.load_settings(), f'/api/items/{iid}').json().get('media') or {}).get('metadata') or {}).get('title')
             except Exception: flash(T('ABS not reachable.'), 'error'); return redirect(url_for('review_page') + '#buecher')

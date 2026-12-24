@@ -1089,6 +1089,17 @@ def num_of938(m, am):
     return bool(s_(m) & s_(am))
 
 
+def same_work1272(m, am):
+    """F1272 ('Empire of Silver' beside the audiobook 'Khan: Empire of Silver', 'He Who Fights with Monsters 1' beside 'He Who Fights with Monsters'): two entries of one series and number whose titles differ only by the
+    words before the colon or by that very number. Asked only for the same Hardcover book, language and author (hc_twin834)."""
+    if not num_of938(m, am): return False
+    long, short = sorted((str(m.get('title') or ''), str(am.get('title') or '')), key=lambda t: -len(fold(t))); a, b = fold(long), fold(short)
+    if not b or RE_OMNI759.search(long): return False
+    if len(b.split()) > 1 and fold(long.partition(': ')[2]) == b: return not re.search(r'(?i)\b(?:part|teil|book|volume|vol|band|episode|act)\b\W*(?:\d|one|two|three|four|five|eins|zwei|drei|[ivx]+\b)', long.partition(': ')[0])  # review: 'Part One: The Long War' is half of it
+    q = {n for _, n in re.findall(r'([^,]+?) #([\d.]+)', str(m.get('seriesName') or ''))}
+    return a.rpartition(' ')[0] == b and a.rpartition(' ')[2] in q and any(series_key732(n) == series_key732(short) for n, _ in re.findall(r'([^,]+?) #([\d.]+)', str(m.get('seriesName') or '')))
+
+
 def hc_twin834(key, m):
     """F834 (comparison 2026-12-22: 'The Maid's War: A Kingfountain prequel' stood in another folder as Muirwood #3, its audiobook is Kingfountain
     #0.5): no audiobook in the folder / by title, but exactly one of the SAME Hardcover book -> (library id, item) or None. Language, first author's
@@ -1098,10 +1109,11 @@ def hc_twin834(key, m):
     am = (tw[1].get('media') or {}).get('metadata') or {}; te, ta = (str(t.get('title') or '').replace('&', 'and').replace('½', '1/2') for t in (m, am)); x, y = core_title(te), core_title(ta)
     if not lang_of(m.get('language')) or lang_of(m.get('language')) != lang_of(am.get('language')): return None
     if x and x == fold(am.get('subtitle')) and fold(te) in fold((A.HC_CACHE.get(key) or {}).get('slug')) and num_of938(m, am): return tw  # F938: 'The Final Chapter' is 'The Romanovs' + that subtitle, series and number the same
-    if not x or not y or not (f' {x} ' in f' {y} ' or f' {y} ' in f' {x} ' or difflib.SequenceMatcher(None, x, y).ratio() >= 0.9): return None
+    whole = same_work1272(m, am)
+    if not x or not y or not whole and not (f' {x} ' in f' {y} ' or f' {y} ' in f' {x} ' or difflib.SequenceMatcher(None, x, y).ratio() >= 0.9): return None
     if not {surname(a) for a in author_list732(m.get('authorName'))} & {surname(a) for a in author_list732(am.get('authorName'))}: return None
     box = lambda t: (bool(RE_OMNI759.search(str(t or ''))), [x.lower() for x in re.findall(r'(?i)\b(?:part|teil|book|volume|band) (one|two|three|four|five|eins|zwei|drei|i{1,3}|iv|v)\b', str(t or ''))])  # review: 'Sammelband', 'Part One' beside the whole book
-    return tw if box(m.get('title')) == box(am.get('title')) and same_volume767(te, ta) else None
+    return tw if whole or box(m.get('title')) == box(am.get('title')) and same_volume767(te, ta) else None
 
 
 def twin_no_sub835(sub, title, am):
@@ -1474,6 +1486,7 @@ def year_step766(iid, key, em, tags, path, hc=None):
         if src_ == 'year_hc767' and cur_.isdigit() and int(y_) > int(cur_) and any(e_.get('source') == 'year_series847' and str(e_.get('new')) == cur_ for e_ in year_writes847(key)): return False
         if A.user_year666(key, cur_, False) or A.imprint_late1230(key, cur_, y_): return False
         if src_ == 'year_wikidata' and cur_.isdigit() and int(y_) == int(cur_) + 1 and (j_ := A.journal_last(key, 'publishedYear') or {}) and str(j_.get('source') or '').startswith('year_hc') and str(j_.get('new')) == cur_: return True  # F1106: also when the book is due
+        if not A.guard867(key, {'publishedYear': y_}, em, em.get('title'), src_): return True  # review of F1270 ('Challenger' 2024): refused there = nothing is written; it stood in the log as done and in the entry the run goes on with
         if not A.abs_update(iid, key, em.get('title'), {'publishedYear': y_}, em, src_): return A.BR.held(key, src_)  # F922: held = decided, no other source writes over it
         logging.info(f"   📕 '{em.get('title')}': year '{cur_}' -> '{y_}' (first publication: {why_})"); em['publishedYear'] = y_
     return True
@@ -5928,8 +5941,17 @@ def imprint_plan1107(books, kept, content):
         was = e.get('bad') if 'bad' in e else old if src == YI.SOURCE and new == cur else cur
         h, q = A.hc_facts(k), A.YS.vol840(A.YS.cached(k)); x = A.eds840(k, m.get('title'), m.get('genres'), m.get('language')) or {}
         if yours: out[k] = {'y': '', 't': A.YO.fold(m.get('title')), 'own': cur}
-        return {'k': k, 'm': m, 'now': cur, 'own': bool(own or yours), 'cur': was if ours and cur == ours else cur, 'wd': A.YS.wd_year(q.get('wd'))[0], 'ol': (q.get('ol') or {}).get('y'), 'hc': h.get('y'), 'ey': x.get('ey') or h.get('ey') or [], 'rev': any(YI.RE_REVISED1241.search(str(t or '')) for t in (m.get('title'), m.get('subtitle'), h.get('t'), h.get('slug'), (q.get('ol') or {}).get('t'))),
+        asked = 'wd' in q and len(q['wd'] or ()) == len(A.YS.cached(k).get('wd') or ())   # review: an entry whose labels are not known yet (vol840) is no 'knows nothing'
+        gone = same(e, m) and bool(e.get('gone')) or src == 'year_wikidata' and new == cur and asked and not A.YS.wd_year(q['wd'])[0]
+        return {'asked': asked, 'gone': gone, 'x': x, 'q': q, 'src': src, 'k': k, 'm': m, 'now': cur, 'own': bool(own or yours), 'cur': was if ours and cur == ours else cur, 'wd': A.YS.wd_year(q.get('wd'))[0], 'ol': (q.get('ol') or {}).get('y'), 'hc': h.get('y'), 'ey': x.get('ey') or h.get('ey') or [], 'rev': any(YI.RE_REVISED1241.search(str(t or '')) for t in (m.get('title'), m.get('subtitle'), h.get('t'), h.get('slug'), (q.get('ol') or {}).get('t'))),
                 'aud': [*(((A.RESULTS.get(k) or {}).get('compare') or {}).get('Jahr') or ()), '', ''][1]}
+    vols = {}  # review of F1270: the years of the original the pages of one translated series name, YI.repeated1270
+    def volume(m): return [((surname((author_list732(m.get('authorName')) or [''])[0]), series_key732(n)), float(q)) for n, q in A.split_series_name(m.get('seriesName') or '') if re.fullmatch(r'\d+(?:\.\d+)?', str(q or ''))]
+    for l_, it in books:
+        c = content.get(f"{l_}_{it['id']}") or {}
+        if (c.get('yr') or {}).get('t') and c.get('v') == 'right' and (a_ := YI.answer(c['yr'])) and a_[1] == 'first':
+            for s, q in volume(md(it)): vols.setdefault(s, {})[q] = a_[0]
+    def repeated(k, m): return bool(((content.get(k) or {}).get('yr') or {}).get('t')) and any(s in vols and YI.repeated1270(vols[s]) and q > min(vols[s]) for s, q in volume(m))
     for l_, it in books:
         k, m = f"{l_}_{it['id']}", md(it)
         if (it.get('media') or {}).get('duration') or l_ in A.LIBRARY_IDS: continue
@@ -5938,7 +5960,7 @@ def imprint_plan1107(books, kept, content):
             old_ = {q: e for q, e in kept.items() if e.get('e') == k and q in at}
             if all(same(e, md(at[q][1])) for q, e in old_.items()) and not any([look(*at[q])['own'] for q in old_]): out.update(old_)
             continue
-        if not c.get('yr') or c.get('v') != 'right': continue
+        if not c.get('yr') or c.get('v') != 'right' or repeated(k, m): continue
         tw = fo.get(folder_key739(it.get('path'))) or by.get(who(m)) or []; tw = [t for t in tw if who(md(t[1]))[1] == who(m)[1] or who(md(t[1]))[0] == who(m)[0]]
         if len(tw) > 1: continue
         E_ = [look(l_, it), *(look(*t) for t in tw)]; num = [str(q or '') for x in E_ for _, q in A.split_series_name(x['m'].get('seriesName') or '')]
@@ -5946,7 +5968,8 @@ def imprint_plan1107(books, kept, content):
         yr_ = lambda f: [int(x[f]) for x in E_ if re.fullmatch(r'\d{4}', str(x[f] or ''))]
         ey_ = max((x['ey'] for x in E_), key=len)
         r = YI.settle(c['yr'], [int(x['cur']) if re.fullmatch(r'\d{4}', x['cur'] or '') else 0 for x in E_], yr_('wd'), yr_('ol'), yr_('hc'), ey_, min(yr_('aud'), default=0),
-                      any(RE_OMNI759.search(str(x['m'].get('title') or '')) or '/' in str(x['m'].get('title') or '') for x in E_) or any(re.search(r'\d\s*[-–&,]\s*\d', q) for q in num), any(x['rev'] for x in E_))
+                      any(RE_OMNI759.search(str(x['m'].get('title') or '')) or '/' in str(x['m'].get('title') or '') for x in E_) or any(re.search(r'\d\s*[-–&,]\s*\d', q) for q in num), any(x['rev'] for x in E_),
+                      asked=any(x['asked'] for x in E_), novelized=any(YI.RE_NOVELIZED1270.search(str(x['m'].get('description') or '')) for x in E_))
         if r and any(str(r[0]) in A._UNDONE_VAL.get((x['k'], 'publishedYear'), ()) for x in E_): r = None
         if not any(x['cur'] for x in E_):  # F1230: only the imprint has a year
             S_ = {*yr_('wd'), *yr_('ol'), *yr_('hc'), *(int(v) for v in ey_ if str(v).isdigit() and 1450 <= int(v) <= time.gmtime().tm_year)}
@@ -5955,6 +5978,54 @@ def imprint_plan1107(books, kept, content):
         said.setdefault(E_[-1]['k'], []).append((r, [{'k': x['k'], 'y': str(r[0]), 't': A.YO.fold(x['m'].get('title')), 'e': k, 'why': r[1]} for x in E_] if r else []))
     for v in said.values():
         if len({r and r[0] for r, _ in v}) == 1: out.update({x.pop('k'): x for _, xs in v for x in xs})
+    import year_order as YR
+    def stays(k, e):  # a neighbour volume that left the library or a lost answer takes no decision back, only Wikidata, another title or year
+        x = look(*at[k]) if k in at and e.get('ord') == YR.VERSION and k not in out and same(e, md(at[k][1])) else None
+        return x and x['now'] == e['y'] and not x['own'] and not x['wd']
+    try: out.update(order_plan1270(books, out, {k: {**c, 'yr': None} if k in at and repeated(k, md(at[k][1])) else c for k, c in content.items()} if any(map(YI.repeated1270, vols.values())) else content, look, lambda it: fo.get(folder_key739(it.get('path'))) or by.get(who(md(it))) or []))
+    except Exception as e: logging.warning(f"   📅 Years against the order of their series: failed ({type(e).__name__}: {e})")
+    out.update({k: e for k, e in kept.items() if stays(k, e)})
+    return out
+
+
+def order_plan1270(books, done, content, look, mates):
+    """F1270 / F1271: the rows of year_order.plan from the stored answers -> decisions in the shape of imprint_plan1107 ('ord': decided here), one per edition, only for books that rule did not decide ('done').
+    look = the evidence of one edition (imprint_plan1107), mates = the audiobooks that belong to an e-book. A book without a year that Wikidata was never asked about is asked here (within the budget of the run):
+    'The Exiled Earthborn' waited for its next turn in the e-book task. The audiobook's and the e-book's year are decided together."""
+    import year_order as YR
+    md = lambda it: (it.get('media') or {}).get('metadata') or {}; num = lambda v: [int(v)] if re.fullmatch(r'\d{4}', str(v or '')) and int(v) > 1000 else []; used, rows, keys = set(), [], []
+    left = lambda: A.YS.budget_left() > 0
+    def row(E_, page, sure, fixed):
+        m0 = E_[0]['m']; cur = {y for x in E_ for y in num(x['cur'])}; lang = lang_of(m0.get('language')) or 'english'; ln = any(A.is_light_novel(x['m'].get('genres') or [], publisher=x['m'].get('publisher')) for x in E_)
+        ks = [x['k'] for x in E_]; dec = [done[k]['y'] for k in ks if (done.get(k) or {}).get('y')]; origin = any(A.origin_year851(x['k'], x['m'].get('title'), x['cur']) for x in E_); own = any(x['own'] for x in E_)
+        fixed = fixed or own or any(k in done for k in ks)
+        if dec: cur = {int(dec[0])}
+        if not cur and not fixed and not any({'wd', 'ol'} <= x['q'].keys() for x in E_) and author_list732(m0.get('authorName')):
+            q = A.YS.vol840(A.YS.lookup(ks[0], [m0.get('title')], author_list732(m0.get('authorName')), want_ol=True, live=left())[0]); E_[0].update(asked={'wd', 'ol'} <= q.keys(), wd=A.YS.wd_year(q.get('wd'))[0], ol=(q.get('ol') or {}).get('y'), q=q)
+        wd, ol, hc = ({y for x in E_ for y in num(x[f])} for f in ('wd', 'ol', 'hc')); ey = max((x['ey'] for x in E_), key=len); aud = min((y for x in E_ for y in num(x['aud'])), default=0)
+        weak = not fixed and any(x['asked'] for x in E_) and not wd and (not cur or not cur & {*hc, *(int(v) for v in ey if str(v).isdigit())})
+        orig = weak and (lang_of(A.YS.author_lang723((author_list732(m0.get('authorName')) or [''])[0], live=left()) or '') == lang if lang != 'english' else True)
+        tr = any(x['x'].get('tr') for x in E_) or any('translat' in str(a).lower() for x in E_ for a in ((A.SOURCE_STATE.get(x['k']) or {}).get('aud') or {}).get('authors_raw') or ()) or lang != 'english' and not orig
+        stated = None
+        if not cur and not fixed and wd:
+            for x in E_:
+                y, _, why = A.YS.decide(x['q'].get('wd'), x['hc'], x['q'].get('ol'), aud or None, eds=x['x'])
+                if y: stated = (int(y), why); break
+        nums = {(series_key732(n), int(float(q))) for x in E_ for n, q in A.split_series_name(x['m'].get('seriesName') or '', lib_series_names732(x['k'].split('_', 1)[0])) if re.fullmatch(r'\d+(?:\.0+)?', str(q or '')) and float(q) > 0}
+        if RE_OMNI759.search(str(m0.get('title') or '')) or '/' in str(m0.get('title') or ''): nums = set()
+        rows.append({'nums': sorted(nums), 'lang': lang, 'now': cur, 'page': page, 'sure': sure, 'wd': wd, 'ol': ol, 'hc': hc, 'ey': ey, 'aud': aud, 'asked': any(x['asked'] and (cur or {'wd', 'ol'} <= x['q'].keys()) for x in E_), 'ln': ln, 'tr': tr, 'orig': orig, 'stated': stated,
+                     'gone': any(x['gone'] for x in E_), 'fixed': fixed, 'known': origin or own or bool(dec)}); keys.append(E_)
+    for l_, it in books:
+        if md(it) and not (it.get('media') or {}).get('duration') and l_ not in A.LIBRARY_IDS:
+            k, m = f"{l_}_{it['id']}", md(it); c = content.get(k) or {}; tw = [t for t in mates(it) if surname((author_list732(md(t[1]).get('authorName')) or [''])[0]) == surname((author_list732(m.get('authorName')) or [''])[0]) or fold(md(t[1]).get('title')) == fold(m.get('title'))]
+            twice = any(f"{t[0]}_{t[1]['id']}" in used for t in tw); used.update(f"{t[0]}_{t[1]['id']}" for t in tw)
+            row([look(l_, it), *(look(*t) for t in tw)], c.get('yr') if c.get('v') in ('right', 'unclear') else None, c.get('v') == 'right', len(tw) > 1 or twice)
+    for l_, it in books:
+        if ((it.get('media') or {}).get('duration') or l_ in A.LIBRARY_IDS) and f"{l_}_{it['id']}" not in used: row([look(l_, it)], None, False, False)
+    out = {}
+    for i, (y, why) in YR.plan(rows).items():
+        if any(str(y) in A._UNDONE_VAL.get((x['k'], 'publishedYear'), ()) for x in keys[i]): continue
+        for x in keys[i]: out[x['k']] = {'y': str(y), 't': A.YO.fold(x['m'].get('title')), 'e': keys[i][0]['k'], 'why': why, 'ord': YR.VERSION, **({'gone': 1} if rows[i]['gone'] else {})}
     return out
 
 
@@ -6140,6 +6211,17 @@ def stuck_digit903(t, folder, ser, sources):
     return m[1]
 
 
+def hyphen1272(t, hc, names):
+    """F1272 ('The Peoples of Middle Earth' -> 'The Peoples of Middle-earth'): the hyphen a source lost - Hardcover has the same words with it and the name of the book's own series writes that word so, too. Hardcover
+    alone proves nothing ('Zee Locked-In', 'Wolf-Speaker'). -> title or None"""
+    w = lambda x: re.findall(r"[^\W_]+(?:-[^\W_]+)+", str(x or '')); low = {x.lower() for n in names for x in w(n)}; a, b = (re.sub(r'\s+', ' ', str(x or '').replace('’', "'")).strip() for x in (t, hc))
+    miss = [x for x in w(b) if x not in w(a)]
+    if not miss or any(x.lower() not in low for x in miss): return None
+    out = a
+    for x in miss: out = re.sub(rf"(?<!\w){re.escape(x.replace('-', ' '))}(?!\w)", lambda _: x, out, flags=re.I)
+    return out if out == b else None
+
+
 def clean_title879(t, ser, au, folder, hc, file_t, lang='', others=0, slug='', twin='', named=0):
     """F879 (the user's series, read volume by volume 2026-12-22): what is not the book's title goes - never without a second witness or an own number.
     'X-Wing 09: Starfighters Of Adumar' (folder and Hardcover: 'Starfighters of Adumar'), 'Tom Clancy Code of Honor' (Hardcover: 'Code of Honor', Clancy is no
@@ -6147,7 +6229,7 @@ def clean_title879(t, ser, au, folder, hc, file_t, lang='', others=0, slug='', t
     The Grand Game 10', 'Arcane Kingdom Online: The Fallen City (A LitRPG Adventure, Book 3)', 'Legend of the Arch Magus Adamantite' (two or more other volumes
     without the series name), '...: Sequel to The War of the Worlds', 'Die Rueckkehr der Zwerge 01', 'Three men on the bummel'. ser [(name, number)];
     others: volumes of the series whose title does not hold its name, named: other titles that do; file_t: a function, only asked when needed (reads the file). -> the title or None."""
-    Q = __import__('abs_series'); t0 = t = re.sub(r'\s+', ' ', str(t or '')).strip(); hc = re.sub(r'\s*\((?:light )?novel\)$', '', str(hc or '').strip(), flags=re.I)
+    Q = __import__('abs_series'); raw = str(t or ''); t0 = t = re.sub(r'\s+', ' ', raw).strip(); hc = re.sub(r'\s*\((?:light )?novel\)$', '', str(hc or '').strip(), flags=re.I)
     real = lambda x: bool(x) and len(fold(x)) > 2 and Q._real_title810(x) and not re.search(r'(?i)\b(?:book|vol(?:ume)?|band|part|teil|season|arc|omnibus|box ?set|collection|trilogy)\b', x)
     nums = {num(q) for _, q in ser} - {''}; names = [n for n, _ in ser if len(series_key732(n)) > 3]; caps_ = lambda x: len(re.findall(r'\b[A-Z]', x)) / max(1, len(x.split()))
     if real(hc) and fold(hc) != fold(t) and f' {fold(hc)} ' in f' {fold(t)} ' and fold(folder) == fold(hc):
@@ -6181,7 +6263,7 @@ def clean_title879(t, ser, au, folder, hc, file_t, lang='', others=0, slug='', t
             and fold(m[1]) in (fold(hc), fold(str(slug or '').replace('-', ' '))): return m[1]
     if m := re.match(r'^(.+\D) 0([1-9])$', t): return f'{m[1]} {m[2]}'
     if lang_of(lang) == 'english' and hc and fold(hc) == fold(t) and len(t.split()) >= 3 and re.match('[A-Z]', t) and caps_(t) < 0.35 and caps_(hc) >= 0.5: return hc
-    return None
+    return hyphen1272(t, hc, [n for n, _ in ser]) or (t if t and t != raw else None)  # F1272: 'Terminus ' - blanks at the ends and double ones
 
 
 def series_titles890(rows):
@@ -6303,6 +6385,12 @@ def clean_titles_pass879(books, dry, st):
             if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, old, up, em, 'clean_title879'):
                 new[k] = {'t': t_, 'b': old}; st['clean_title'] = st.get('clean_title', 0) + 1; logging.info(f"   📚 '{old}' -> '{t_}' (series name / label / advert in the title)")
         except Exception as e: logging.warning(f"   📚 '{k}': title cleaning failed ({type(e).__name__}: {e})")
+    for k, l_, m, _ in rows:  # F1272: the same blanks in the other one-line fields (abs_update writes none, a file's tags bring them)
+        try:
+            up = {f: ' '.join(m[f].split()) for f in ('subtitle', 'publisher') if isinstance(m.get(f), str) and m[f] != ' '.join(m[f].split())}; tags = Q.expand_locks({x.strip() for x in by[k]['media'].get('tags') or [] if isinstance(x, str)}) if up else set()
+            up = {f: v for f, v in up.items() if not {'lock_all', 'lock_metadata', f'lock_{f}'} & tags and f not in (A.MANUAL_FIELDS.get(k) or {})}
+            if up and (dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, m.get('title'), up, full(by[k]['id'])['media']['metadata'], 'clean_title879')): st['clean_title'] = st.get('clean_title', 0) + 1
+        except Exception as e: logging.warning(f"   📚 '{k}': blanks failed ({type(e).__name__}: {e})")
     if new != kept and not dry and not A.DRY_RUN: A.rw_json(path, new)
     A.CLEAN_TITLE879.clear(); A.CLEAN_TITLE879.update(new)
 

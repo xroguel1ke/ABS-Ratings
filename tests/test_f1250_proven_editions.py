@@ -76,6 +76,10 @@ def test_abs_scans_the_new_file_after_the_proof(run):
     PE.STATE.clear(); A.rw_json(str(run.dir / PE.STATE_FILE), {}); run(); later(90000); run.item['media']['audioFiles'][0]['metadata']['size'] = 99000000; assert run()[0][0] == PE.SOURCE
 
 
+@pytest.mark.parametrize('s', [0.9, 0.948, 1])
+def test_f1281_similarity(run, s): run.put(similarity=s); assert run()[0][0] == PE.SOURCE  # the importer's limit; different recordings reach 0.28
+
+
 def test_an_undone_asin_ends_the_proof(run):
     run.put(); run(); assert PE.proven(run.item); run.md['asin'] = None; assert PE.proven(run.item) is None and A.folder_narrators(run.item) == ['Trini Alvarado'] and not PE.take(A, KEY, run.item, set())
 
@@ -106,7 +110,7 @@ def test_heard_name_that_contradicts(run):
     run.md['narrators'] = A.SN.Heard(['Trini Alvarado']); run.put(); assert PE.doubt(A, KEY, run.md, set(), ENTRY, {'title_raw': "Daja's Book", 'authors_raw': ['Tamora Pierce'], 'narrators_raw': CAST, 'runtime_sec': 19560, 'meta_raw': {'language': 'english'}}, 19560.0)
 
 
-@pytest.mark.parametrize('k', [{'raw': '{"i-1": {"abs'}, {'raw': '[]'}, {'raw': '{"i-1": 3}'}, {'similarity': 0.94}, {'similarity': '0.99'}, {'runtime_diff': -0.09}, {'complete': False}, {'complete': None}, {'position': 20000}, {'asin': '9781234567897'}, {'abs_id': 'x'}, {'duration': None}, {'path': ''}, {'date': 1}])
+@pytest.mark.parametrize('k', [{'raw': '{"i-1": {"abs'}, {'raw': '[]'}, {'raw': '{"i-1": 3}'}, {'similarity': 0.89}, {'similarity': '0.99'}, {'runtime_diff': -0.09}, {'complete': False}, {'complete': None}, {'position': 20000}, {'asin': '9781234567897'}, {'abs_id': 'x'}, {'duration': None}, {'path': ''}, {'date': 1}])
 def test_unsound_entry_has_no_effect(run, k): run.put(**k); assert PE.read(A) == {} and not any(s == PE.SOURCE for s, _ in run()) and run.state() == {} and PE.due(A, [KEY]) == []
 
 

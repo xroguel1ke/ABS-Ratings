@@ -1499,10 +1499,10 @@ def queue_id(x): return f"{x.get('kind')}|{x.get('key')}|{x.get('candidate')}"
 _NAME_SUFFIX_RE = re.compile(r'(?i)(jr|sr|ii|iii|iv|ph\.?\s?d|m\.?\s?d)\.?')
 
 
-def review_authors(x):
+def review_authors(x, field='authors'):
     """F511 (review 2026-12-06): the author list of an 'authors' review entry - ctx['authors'] (stored by abs_ratings.py since F511), else
     the candidate split on commas; a bare suffix (Jr., Sr., II, III, IV, PhD, MD) belongs to the name before it ('Robert Downey, Jr.' made 2 authors)."""
-    lst = (x.get('ctx') or {}).get('authors')
+    lst = (x.get('ctx') or {}).get(field)  # field: also the 'narrators' of F1280
     if isinstance(lst, list) and lst and all(isinstance(n, str) for n in lst) and any(n.strip() for n in lst):
         return [n.strip() for n in lst if n.strip()]
     out = []

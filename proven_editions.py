@@ -9,7 +9,7 @@ of the chain (other ASIN, date or file) again; 'open' = Audible gave no answer, 
 import json, logging, os, re, time, unicodedata
 
 FILE, STATE_FILE, SOURCE = 'proven_editions.json', 'proven1250.json', 'proven_edition1250'
-MIN_SIMILARITY, MIN_TITLE, MAX_DIFF, SAME_S, AGAIN = 0.95, 0.7, 0.08, 1.0, 86400
+MIN_SIMILARITY, MIN_TITLE, MAX_DIFF, SAME_S, AGAIN = 0.90, 0.7, 0.08, 1.0, 86400  # F1281: 44 pairs of different recordings 0.16 - 0.28, the same recording 0.948 / 0.96, nothing between
 WAIT = 14 * 86400  # an entry about another file / an ASIN another book has: ABS may not have scanned the new file yet, the chain may not have cleared the double yet
 MAX_TAGS = 16_000_000  # bytes our own embed may add or take away (cover, tags, chapter marks)
 STATE = {}
@@ -130,9 +130,11 @@ def take(A, key, item, tags, own_asin=None):
         if not A.USE_AUDIBLE_API or 'audible' in A.SOURCE_DOWN: return False
         aud = A.get_audible_data(e['asin'], md.get('language'))
         if not isinstance(aud, dict) or not aud.get('title_raw') or str(aud.get('asin') or e['asin']).upper() != e['asin']: return no('Audible gave no record of it, asked again later', 'open')
-        if (why := doubt(A, key, md, tags, e, aud, dur)): return no(why)
-        ns = names(A, aud); up = {} if asin else {'asin': e['asin']}; wr = {}
+        back = e['asin'] in A.SN.refuted(key)  # F1280 had taken this ASIN off, somebody else is heard: Audible's own sample in the file says it is this recording all the same (one reader under two names) - the ASIN comes back, the heard name stays
+        if (why := doubt(A, key, {**md, 'narrators': []} if back else md, tags, e, aud, dur)): return no(why)
+        ns = [] if back else names(A, aud); up = {} if asin else {'asin': e['asin']}; wr = {}
         if ns and 'narrators' not in held and not A.narr_keys(md.get('narrators')) & A.narr_keys(ns): up['narrators'] = ns
+        if back and not A.DRY_RUN: A.SN.SET[key] = {f: v for f, v in A.SN.SET[key].items() if f != 'x'}; A.SN.save(A)
         if up and not A.abs_update(item['id'], key, md.get('title'), up, dict(md), SOURCE, written=wr): return no('nothing was written', 'open')
         if 'asin' in up and not wr.get('asin'): return no('the ASIN was not written', 'open')
         wr = {f: v for f, v in wr.items() if f in up}; was = {f: md.get(f) for f in wr}; md.update(wr)

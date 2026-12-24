@@ -322,6 +322,14 @@ def lone1211(hy, eds, ay=None):
     return b if b in {int(y) for y in (ay, *(eds.get('rec') or ())) if str(y or '').isdigit()} else None
 
 
+def second1270(wd_cands, wy, eds):
+    """F1270 ('Murder in the Mews' 1936 -> 1937, 'Burning Chrome' 1982 -> 1986): Wikidata has two entries with this title and author, the short story and the later book named after it; the earliest year won. Hardcover's
+    clear main year names the other entry and no edition or only a stray one the first (7 books of the stock: 'Ender's Game', 'The Gunslinger', 'Excalibur' ... all right). -> (year, entry) or None"""
+    m, n = main840(eds)
+    if not wy or not m or m <= wy or (eds or {}).get('ln') or n.get(wy, 0) * 10 > n[m]: return None
+    return next(((m, w.get('q')) for w in wd_cands or [] if isinstance(w, dict) and w.get('l') and not w.get('x') and min(w.get('y') or [0]) == m), None)
+
+
 def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=None):
     """(year, source, why) by the F690 order, or (None, None, why) = the existing Hardcover / Audible logic decides, or (None, 'unclear840', why) =
     the sources contradict each other: the year that stands there stays (cur = that year).
@@ -330,6 +338,7 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=Non
     hi = int(max_year) if max_year else time.gmtime().tm_year
     wy, wq = wd_year(wd_cands, max_year); m0 = main840(eds)[0]
     if wy and m0 and wy < m0 and (p_ := wd_year([dict(w, dy=0) for w in wd_cands if isinstance(w, dict)], max_year))[0] == m0: wy, wq = p_  # F840: a description's earlier year against Wikidata's own date AND Hardcover's main year ('Stardust': the 1998 comic, the novel is from 1999)
+    if (s_ := second1270(wd_cands, wy, eds)) and s_[0] <= hi: wy, wq = s_
     hy = int(hc_year) if str(hc_year or '').strip().isdigit() else None
     oy = (ol or {}).get('y') if isinstance(ol, dict) else None
     agree = bool(hy and oy and hy == oy and MIN_YEAR <= hy <= hi)

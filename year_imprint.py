@@ -188,17 +188,68 @@ def again1230(yr, year, S):
 RE_REVISED1241 = re.compile(r'(?i)\b(?:revised|updated|expanded)(?:\W+and\W+|\W+)(?:revised|updated|expanded)\b|\brevised\W+edition\b')
 
 
-def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=False):
+RE_NOVELIZED1270 = re.compile(r'(?i)\bnoveli[sz]ation of\b')
+
+
+def edition1270(yr, cur, wd, ol, hc, c):
+    """F1270 ('Reincarnated as the Last of My Kind: Volume 4' 2024, e-book and translation © 2022; 'Dual Class 3' 2026, edition of 2025): a year only Open Library has (no edition at Hardcover, nothing at Wikidata)
+    that is later than this very edition cannot be the first publication: the edition's year. -> (year, why) or None"""
+    E = {int(v) for q in 'bter' for v in yr.get(q) or ()}; page = {int(v) for q in KINDS for v in yr.get(q) or ()}
+    if not E or yr.get('x') or wd or hc or c or len(ol) != 1: return None
+    b, o = max(E), min(ol); return (b, "the imprint: the year of this edition, Open Library's is later") if o in cur and o > b == max(page) and not any(v < b for v in cur) and o - b <= 2 else None
+
+
+def original1270(yr, a, S, wd):
+    """F1270 / F1271 ('Yami-hara' and 'Solo Leveling, Vol. 8' without a year, 'Facing Infinity' 2025): the page of a translation names the original's first publication and the translation's own year; every source has
+    a later year, so all of them know the translation only. Of 26 such pages with a year at Wikidata 24 name the same one, two are a year late.
+    Review: a translation older than every source is another volume's page ('Sphären der Macht' = 'The Broken Eye', 2014: it carries the page of volume 2, original 2012, translation 2013). -> (year, why) or None"""
+    if not a or a[1] != 'first' or wd or not S or not yr.get('t') or a[0] > min(yr['t']) or min(S) <= a[0] or max(yr['t']) < min(S): return None
+    return a[0], 'the imprint: first publication of the original, the sources know the translation'
+
+
+def repeated1270(vols):
+    """Review of F1270 ('Solo Leveling' 1-8, "First published in Korea in 2017" in all eight; its last volume was written in 2018): the publisher repeats the line of the first volume. vols: {number: year of the original the
+    page of a translation names}: four volumes or more, all of ONE year - it says nothing about the volumes after the first. Of the 20 translated series of the stock with such pages none has more than four of one year and
+    none of four or more only one ('Night Angel' 1-3: 2008, right)."""
+    return len(vols) >= 4 and len(set(vols.values())) == 1
+
+
+def later1270(y, grade, cur, wd, ol, hc, c, aud):
+    """F1270: the imprint's year against an EARLIER one of a weak Hardcover entry (all counted against Wikidata's years 2026-12-24; Wikidata was asked and knows nothing of this book).
+    'The Hanging Tree' 2015 -> 2016: two editions carry the earlier year, eight or more (four times as many) the imprint's, none lies between (Open Library often repeats the early one: 'Malorie'). One lone
+        edition is F1211's case: there the first publisher's can be the lone one ('The Lords of the North', 'The Mad Ship').
+    'Cosmology' 1995 -> 2001: two books in one entry: the page has copyright AND edition of its year, three editions or more and not fewer than the other year's (60 of 60).
+        Review: Wikidata knows hardly any book its author published first; such a one has this very shape ('Spark of the Everflame' 2021: 1, 2023: 11; F1211), so the other year has three editions, too, and lies five years back.
+    Review: an announcement (the first and the last case) is not older than three years.
+    'Maul' 2012 -> 2014: Hardcover's own year of the book is the imprint's and the recording's, too; its editions begin with entries from the announcement. -> why or None"""
+    if len(cur) != 1 or (x := min(cur)) in wd or y <= x or wd - {y}: return None
+    top = max(c.values(), default=0)
+    if y - x <= 3 and c[x] == 2 and c[y] == top >= 8 and list(c.values()).count(top) == 1 and not any(x < v < y for v in c): return f"the imprint and {c[y]} of Hardcover's editions; {x} is two early entries"
+    if grade == 'print' and y - x >= 5 and c[y] >= c[x] >= 3: return f"the imprint: copyright and edition of {y}; Hardcover's {x} is another book in the same entry"
+    return f"the imprint, Hardcover's own year and the recording; its editions of {x} are announcements" if y - x <= 3 and hc == {y} and aud == y and c[y] and not (x in ol and c[x]) else None
+
+
+def novelized1270(yr, cur, hc, c, aud):
+    """F1270 ('Black Coffee' 1929 -> 1998): the book says it is the novelization of a play or film, so Wikidata's year is that work's: Hardcover's own year, which is that of half of its editions, when the
+    imprint names nothing older than the year before. -> (year, why) or None"""
+    if len(hc) != 1: return None
+    h = min(hc); page = {int(v) for q in 'cfo' for v in yr.get(q) or ()}   # not the publisher's own ('Copyright © 1982 HarperCollins' on every page of theirs)
+    return (h, "the novelization's year (imprint and Hardcover), the earlier one is the play's or the film's") if page and min(page) in (h - 1, h) and cur and max(cur) < h - 1 and c[h] >= 3 and 2 * c[h] >= sum(c.values()) and not (aud and h > aud) else None
+
+
+def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=False, asked=True, novelized=False):
     """The first publication when the imprint can choose between the years the sources name -> (year, why) or None. cur: the years of the editions here (0 = empty), wd / ol / hc: years Wikidata, Open Library
     and Hardcover state, ey: Hardcover's edition years, aud: Audible's release of the recording.
     A copyright line proves that the text was there, no more: the author may have published it himself years before the publisher's file ('Daemon' © 2009, really 2006), and a book of January carries the
-    year before ('The Darkling Child' © 2014, 2015). So an older year needs less than a younger one, and one year apart needs a second witness."""
+    year before ('The Darkling Child' © 2014, 2015). So an older year needs less than a younger one, and one year apart needs a second witness. asked: Wikidata has answered (nothing known is not the same as not asked); novelized: the description calls it a novelization."""
     if not yr: return None
     a = answer(yr); top = time.gmtime().tm_year; cur, wd, ol, hc = ({int(v) for v in q if v} for q in (cur, wd, ol, hc)); empty = not cur
     c = Counter(int(v) for v in ey or () if str(v).isdigit() and 1450 <= int(v) <= top); most = max(c.values(), default=0); best = [v for v in c if c[v] == most]
     main = best[0] if len(best) == 1 and most >= 3 and 2 * most >= sum(c.values()) else 0
     if omnibus: return omnibus1240(yr, cur, wd, ol, hc, c)
     if r := editions1212(yr, cur, hc, c) or stories1212(yr, cur, wd, ol, c, main): return r if not wd - {r[0]} and not (aud and r[0] > int(aud)) else None
+    S0 = cur | wd | ol | hc | set(c)
+    if r := (novelized and novelized1270(yr, cur, hc, c, int(aud or 0))) or asked and (edition1270(yr, cur, wd, ol, hc, c) or original1270(yr, a, S0, wd)): return r if r[0] <= top and not (aud and r[0] > int(aud)) else None
     if not a: return None
     y, grade = a
     if y > top or aud and y > int(aud): return None   # a book is not younger than its recording
@@ -207,6 +258,7 @@ def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=Fa
         S = wd | ol | hc | set(c)
         if y in S: return (y, 'the imprint and a source') if not wd - {y} and main in (0, y) and (y in wd | ol | hc or grade in ('first', 'print')) else None
         return (y, 'the imprint, no source has a year') if not S and y >= 1950 and grade in ('first', 'print', 'both', 'c') else None
+    if asked and (w := later1270(y, grade, cur, wd, ol, hc, c, int(aud or 0))): return y, w
     # F1241 ("Merlin's Tour of the Universe", 'Revised and Updated', 2024 everywhere, "first published 1989" in the file): the sources know only the revised edition - its own page names the first one
     if y not in (S := cur | wd | ol | hc | set(c)) and not (revised and grade == 'first' and y < min(S)): return None
     for x in (cur | wd) - {y}:

@@ -160,3 +160,12 @@ def test_f511_accept_via_queue_decide_old_entry(started, monkeypatch):
     assert r.status_code in (302, 303)
     kind, kw, _ = started[-1]
     assert kind == 'apply' and _planned(kw['undo_args'])[0]['new'] == [{'name': 'Robert Downey, Jr.'}]
+
+
+def test_f1280_accept_narrators(started, monkeypatch):  # both ways to accept: the plain names, with today's value to compare with
+    import abs_ratings as A
+    monkeypatch.setattr(core, 'abs_get', lambda s, path, *a, **k: _Resp({'narrators': ['Wrong Guy']})); _entry_from_script(['X'])
+    for n, post in (('9a', lambda x: client().post(f"/queue/{x['id']}/accept")), ('9b', lambda x: client().post('/queue-decide', data={'accept': json.dumps([x['id']]), 'reject': '[]'}))):
+        A.add_review(f'lib_{n}', 'Some Book', 'narrators', 'Robert Downey, Jr., Jane Doe', 'the recording names them', ctx={'narrators': ['Robert Downey, Jr.', 'Jane Doe']})
+        assert post(next(x for x in core.open_queue() if x['key'] == f'lib_{n}')).status_code in (302, 303)
+        kind, kw, _ = started[-1]; p = _planned(kw['undo_args'])[0]; assert kind == 'apply' and p['field'] == 'narrators' and p['new'] == ['Robert Downey, Jr.', 'Jane Doe'] and p['old'] == ['Wrong Guy']

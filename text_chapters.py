@@ -41,7 +41,7 @@ def load(data_dir):
             if st.st_size > MAX_BYTES: e['bad'] = 'the file is too big'; continue
             with open(p, encoding='utf-8') as f: v = json.load(f)
             if not isinstance(v, dict) or not isinstance(v.get('chapters'), list) or not (v.get('path') or v.get('asin')): e['bad'] = 'not the agreed form (asin / path, chapters)'
-            else: e['d'] = v
+            else: e['d'] = {**v, '_t': int(st.st_mtime)}
         except (OSError, ValueError, RecursionError) as x: out.setdefault(n, {'f': ''})['bad'] = f'not readable ({type(x).__name__})'
     return out
 
@@ -200,6 +200,14 @@ def hand_set(d, chs0, last):
     return not (len(per) == len(chs0) and all(abs(a - float(c.get('start') or 0)) <= 1 for a, c in zip(per, chs0)))
 
 
+def embedded_since(v, d, dur, size):
+    """F1280: only our own embed has written the file since the chain looked at it (a corrected narrator goes into the tags): the same audio, the list still counts. Other rules: proven_editions.same_file."""
+    import abs_ratings as A, proven_editions as PE
+    if not v.get('_t'): return False
+    e = {'path': d.get('path') or '', 'duration': dur, 'audio_bytes': size, 'date': time.strftime('%Y-%m-%d', time.localtime(v['_t']))}
+    return bool(_norm(e['path'])) and not PE.same_file(A, f"{d.get('libraryId')}_{d.get('id')}", d, e)
+
+
 def judge(v, d, dur, chs0, sil, aud=None, last=lambda: None):
     """(new list, why) / (None, reason): is it this very file, is the list sound, and is it better than what the book has?"""
     import abs_ratings as A, chapter_audio as CA, chapter_check as CC
@@ -208,7 +216,7 @@ def judge(v, d, dur, chs0, sil, aud=None, last=lambda: None):
     try: vd, vb, size = float(v.get('duration') or 0), int(v.get('audio_bytes') or 0), sum(int(x) for x in size)
     except (TypeError, ValueError): return None, 'length or size of the audio file unknown'
     if not vd or not vb or not size: return None, 'length or size of the audio file unknown'
-    if abs(vd - dur) > SAME_S or vb != size: return None, f'made for another audio file ({vd:.0f} s, {vb} bytes; the book has {dur:.0f} s, {size} bytes)'
+    if abs(vd - dur) > SAME_S or vb != size and not embedded_since(v, d, vd, vb): return None, f'made for another audio file ({vd:.0f} s, {vb} bytes; the book has {dur:.0f} s, {size} bytes)'
     new, why = chapter_list(v, dur, sil, aud)
     if not new: return None, why
     share = CA.on_pause_share(chs0, sil)

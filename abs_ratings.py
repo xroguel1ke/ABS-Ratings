@@ -2613,7 +2613,7 @@ def tag_narrators(item_data):
 def folder_narrators(item_data):
     """Narrators named in the book folder '1 - Fool's Errand - Nick Taylor' / '... - A + B' (the downloader's naming): the folder
     cannot be overwritten by an ABS match, so it is evidence when ABS narrator and ASIN were replaced together."""
-    if PE.proven(item_data): return []  # F1250: the proof beats the folder's name ({Trini Alvarado})
+    if PE.proven(item_data) or SN.replaced(item_data): return []  # F1250 / F1280: the proof beats the folder's name ({Trini Alvarado}, {Sean Barrett})
     base = str((item_data or {}).get('relPath') or '').replace('\\', '/').split('/')[-1]
     parts = [p.strip() for p in base.split(' - ')]
     from abs_series import is_role_credit as _irc, role_base as _rbase
@@ -3895,9 +3895,9 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
     if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877', 'year_imprint1107', 'co_author889', 'side_credit868', 'main_fields924')) and (key in CO_AUTHORS889 or key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880 or key in MF.STATE or MF.NO_NUMBER and updates.get('series')):
         updates = guard867(key, updates, old_meta or {}, title, source)
         if not updates and tags is None: return True
-    if key in SN.SET and 'narrators' in updates and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):  # F957: also for main_fields924
-        updates = SN.guard(sys.modules[__name__], key, updates, old_meta or {}, title, str(source))
-        if not updates and tags is None: return True
+    if key in SN.SET and ('narrators' in updates or 'asin' in updates) and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):  # F957: also for main_fields924
+        asin1280_ = 'asin' in updates; updates = SN.guard(sys.modules[__name__], key, updates, old_meta or {}, title, str(source))
+        if not updates and tags is None: return not asin1280_  # F184: a refused ASIN is not written, nothing may be taken from its product
     if isinstance(updates.get('genres'), list) and updates['genres'] and key and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):
         # a write that turns the entry into another book (F731 repair of swapped metadata): only the new title counts, not what stood there before
         if updates.get('title') and (old_meta or {}).get('title') and not _related846(old_meta['title'], updates['title']):
@@ -3954,6 +3954,10 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             if (gain_ := nn_(updates['series']) - nn_((old_meta or {}).get('series'))) and gain_ <= nn_(e_.get('old')) - nn_(e_.get('new')): return False
         if not updates and tags is None: return True
     if not str(source).startswith(('applied:', 'review', 'manual', 'book_page')):
+        for f_ in ('title', 'subtitle', 'publisher'):  # F1272 ('Terminus ', so at Hardcover): no blanks at the ends, no double ones, from no source
+            if isinstance(updates.get(f_), str) and (v_ := ' '.join(updates[f_].split())) != updates[f_]:
+                updates = dict(updates, **{f_: v_}) if v_ != ((old_meta or {}).get(f_) or '') else {k_: x_ for k_, x_ in updates.items() if k_ != f_}
+                if not updates and tags is None: return True
         # F693 (user 2026-12-15): names without inner double spaces ('Daniel José  Older'), no 'Western' next to 'Westerns' (Lonesome Dove)
         sp693_ = lambda n_: ' '.join(n_.split()) if isinstance(n_, str) else n_
         for f_ in ('authors', 'narrators'):
@@ -8845,6 +8849,7 @@ def review_drop_applied(lib_id, items):
     same = {'authors': lambda c, md: bool(people(c)) and people(c) == people(md.get('authorName')),
             'title': lambda c, md: bool(normalize_title_text(c)) and normalize_title_text(c) == normalize_title_text(md.get('title') or ''),
             'isbn': lambda c, md: bool(normalize_isbn(c)) and normalize_isbn(c) == normalize_isbn(md.get('isbn')),
+            'narrators': lambda c, md: bool(people(c)) and people(c) == people(md.get('narratorName')),  # F1280
             'asin': lambda c, md: bool(c) and str(c).strip().upper() == str(md.get('asin') or '').strip().upper()}
     with IO_LOCK:
         q = rw_json(REVIEW_FILE) or []
@@ -9262,6 +9267,7 @@ def search_audible_api(title, authors_list, duration, lang, raw_title=None, requ
         to_check = candidates[:len(extra_candidates or []) + max(6, 12 if only_queries else 0)]
         aud_prefetch_asins(host, [c_ for c_ in to_check if (host, c_) not in AUD_PREFETCH])  # speed 2026-11-15: one request, not one per candidate
         for cand in to_check:
+            if cand in SN.refuted(SEARCH_CTX.get('key')): logging.info(f"        ↪️ Skipped [{cand}] (the recording names another narrator than this edition)"); continue  # F1280
             p = get_audible_api(cand, domain)
             owners_ = (ASIN_OWNERS.get(cand, set()) - {SEARCH_CTX['key']}) if SEARCH_CTX.get('key') else set()
             if owners_ and isinstance(p, dict) and p.get('runtime_sec') and not any(KEY_DUR.get(o) and abs(KEY_DUR[o] - p['runtime_sec']) <= 120 for o in owners_):
@@ -11481,6 +11487,8 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
         logging.info(f"        ✓ Year {y_} = the first publication ({why_})"); return True
     if not write_ok:
         logging.info(f"        ℹ️ Year '{cur_}' -> '{y_}' not written: a library book, YEAR_WD_LIBRARY is off ({why_})"); return False
+    if not guard867(key, {'publishedYear': str(y_)}, meta or {}, title, src_):  # review of F1270 ('Challenger' 2024): settled with its audiobook; abs_update writes nothing, but the log and the entry the run goes on with had 2025
+        logging.info(f"        ✓ Year {cur_} stays: settled with the other edition ({why_})"); return True
     if (update or abs_update)(iid, key, title, {'publishedYear': str(y_)}, meta, src_):
         logging.info(f"        📅 Year: '{cur_}' -> '{y_}' (first publication; {why_}){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
         meta['publishedYear'] = str(y_)  # later steps (Classics check F421) see the year just written
@@ -15149,7 +15157,7 @@ def process_queue(work_queue, history, failed, recheck):
                     with IO_LOCK: NEW_PENDING.add(key)
                 from abs_series import expand_locks
                 tags = expand_locks(item_tags(item_data))
-                meta = item_data['media']['metadata']; SN.mark(sys.modules[__name__], key, meta)  # F957
+                meta = item_data['media']['metadata']; SN.mark(sys.modules[__name__], key, meta, (item_data.get('media') or {}).get('duration'))  # F957
                 sub_start669_ = str(meta.get('subtitle') or '')  # F669b: the subtitle at the start of this book's run (meta is updated in place)
                 title = meta.get('title')
                 # also for lock_cover / lock_all (spin-up chat 2026-11-19): the image stays byte for byte the same, only where ABS keeps it changes
@@ -15226,7 +15234,7 @@ def process_queue(work_queue, history, failed, recheck):
                     search_title = meta['series'][0].get('name') or search_title
                 asin_from_search = False
                 narr_filled_ = False  # F203
-                aud_rejected_ = False  # F185: this run decided the product behind the ASIN is another book / edition
+                aud_rejected_ = not asin and bool(SN.refuted(key))  # F185: this run decided the product behind the ASIN is another book / edition; F1280: the recording did, its ratings go
                 aud_other_book_ = False  # F360: per book (it stayed True for every later book of the worker)
                 folder_fix = None  # set by folder_volume_conflict() below
                 num_conflict = False  # set below: ABS and Audible title = the same series title with another number
@@ -19843,7 +19851,7 @@ def main():
     if LIBRARY_IDS and not SERIES_ONLY and not stats['aborted_ratelimit']:  # F957: before the embed, too
         try:
             import sys as sys_
-            keep_own_writes(lambda: SN.run(sys_.modules[__name__], ONLY_ITEMS))
+            keep_own_writes(lambda: (SN.run(sys_.modules[__name__], ONLY_ITEMS), __import__('spoken_check').run(sys_.modules[__name__], ONLY_ITEMS)))  # F1280: the books that have a narrator
         except Exception as e: logging.warning(f"Narrators from the recordings failed ({type(e).__name__}: {e})")
     if LIBRARY_IDS and not SERIES_ONLY and (FILL_COVERS or UPDATE_COVERS) and not stats['aborted_ratelimit']:  # F853: covers of the audiobooks without an Audible edition - before the embed (it takes the cover into the file)
         try:
