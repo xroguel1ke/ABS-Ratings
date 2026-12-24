@@ -2107,6 +2107,11 @@ def letter_variant676(a, b):
     return 0 < d_ <= 2
 
 
+def mid_key1370(k):
+    """author_key without single letters in the middle ('kerrie l hughes' -> 'kerrie hughes')."""
+    w = k.split(); return ' '.join(x for i, x in enumerate(w) if not (len(x) == 1 and 0 < i < len(w) - 1))
+
+
 def find_author_fixes(records, decisions=None, links=None, role_names=(), initials=False, seed=None):
     """Spelling variants of the same author ('R. A. Salvatore' / 'R.A. Salvatore'): a spelling with accents wins over the same name
     without them, otherwise the spelling used by more books (tie: alphabetical). Returns ({variant: canonical}, counts, review list).
@@ -2204,9 +2209,15 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
     # Proof 3 (loop 2026-11-29: 'Michael T Anderle' on 7 and 'Michael Anderle' on 4 Animus books - all co-written, so Proof 1 never saw
     # one Audible author record): two spellings that differ only by a middle initial AND appear in the same series are one person ->
     # the spelling of more books. Never with a role name.
+    # F1370 ('Paranormal Payback': Jim Butcher + Kerrie L. Hughes, 'Heroic Hearts': Jim Butcher + Kerrie Hughes): the same co-author on two books proves
+    # it like a series. Both are role names (Audible: '- editor') - one of them alone (a translator) still blocks; on a tie the form with the initial
+    # stays, it says more. Two different initials are two people (father and son), and so are two names on one book.
     if initials:
-        mid_ = lambda k: ' '.join(w for i, w in enumerate(k.split()) if not (len(w) == 1 and 0 < i < len(k.split()) - 1))
-        ser_ = defaultdict(set)
+        mid_ = mid_key1370
+        ser_ = defaultdict(set); co_ = defaultdict(set)
+        for r in records:
+            ks_ = {author_key(a) for a in r['authors']}
+            for a in ks_: co_[a] |= ks_ - {a}
         for r in records:
             for a in r['authors']:
                 for x in r.get('series') or []: ser_[author_key(a)].add(str((x or {}).get('name') or '').strip().lower())
@@ -2215,14 +2226,15 @@ def find_author_fixes(records, decisions=None, links=None, role_names=(), initia
         for k in count:
             if len(k.split()) >= 2: by_mid[mid_(k)].append(k)
         for m_, ks in by_mid.items():
-            if len(ks) < 2 or any(k in roles_ for k in ks): continue
-            big = max(ks, key=lambda k: (sum(count[k].values()), k))
+            if len(ks) < 2 or any(k in roles_ for k in ks) and not all(k in roles_ for k in ks): continue
+            if len({k for k in ks if k != m_}) > 1: continue  # 'John A Smith' / 'John B Smith'
+            big = max(ks, key=lambda k: (sum(count[k].values()), k != m_, k))
             canon = max(count[big], key=count[big].get)
             for k in ks:
-                if k == big or not (ser_[k] & ser_[big]) - {''}: continue
+                if k == big or k in co_[big] or not (co_[k] & co_[big] or not roles_ & {k, big} and (ser_[k] & ser_[big]) - {''}): continue
                 for sp in count[k]:
                     if sp not in fixes and not kept_apart(decisions, 'author', '', sp, canon):  # F206
-                        fixes[sp] = canon; logging.info(f"   Middle initial, same series: '{sp}' -> '{canon}'")
+                        fixes[sp] = canon; logging.info(f"   Middle initial, same series / co-author: '{sp}' -> '{canon}'")
     # Proof 2: author in another script (e.g. Japanese) <-> Latin-script author: only if both have a book with the IDENTICAL title and a shared narrator
     # (the same work credited under two spellings). Sharing a series is NOT enough (series can have several real authors).
     by_author = defaultdict(list)
@@ -6402,7 +6414,7 @@ def remove_role_credits(ctx, records, known_roles=()):
         plain_ = {author_key(x.strip()) for x in aud_.split(',') if x.strip() and not is_role_credit(x.strip())}
         if ctx.get('lead_editors'): plain_ |= ctx['lead_editors'].get(__import__('ebook_meta').core_title(r['title'])) or set()  # F924: the editors of this very anthology are its authors
         drop = [a for i, a in enumerate(r['authors']) if is_role_credit(a) or (i > 0 and author_key(a) in roles and author_key(a) not in first
-                                                                      and author_key(a) not in plain_)]
+                                                                      and author_key(a) not in plain_ and mid_key1370(author_key(a)) not in {mid_key1370(p) for p in plain_})]  # F1370: Audible's 'Kerrie Hughes - editor' is our 'Kerrie L. Hughes'
         keep = [a for a in r['authors'] if a not in drop]
         if drop and not keep and all(EDITOR_ROLE_RE.search(a) for a in drop) and new_rule_ok(ctx, r):
             # audit 2026-11-28 ('Ellen Datlow - author/editor', the only name of an anthology): the editor IS the book's author - the name

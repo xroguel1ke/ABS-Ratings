@@ -183,15 +183,33 @@ def missing_narrators(A, have, raw, folder, runtime, duration):
     return list(dict.fromkeys(own.get(k(n), n) for n in raw))
 
 
-def same_people(rows, known=()):
+RE_CAST1370 = re.compile(r"(?:[Rr]ead|[Nn]arrated|[Pp]erformed) by ((?:(?:(?:[A-ZÀ-Þ]\.){1,3}|[A-ZÀ-Þ][\w'’-]*)\s){1,3}[A-ZÀ-Þ][\w'’-]+)\s*(?=<|[,;.]|\n|$)")
+
+
+def cast_texts1370(books):
+    """[(publisher, description)] -> {publisher key: {names its own cast lists print}} ('Rod Reyes, read by Henry Leyva' in the text of 'Daisy Jones & The Six', Random House Audio)."""
+    from abs_series import spell_key790
+    out = {}
+    for p, d in books:
+        if p and 'by ' in (d := str(d or '')) and (n := set(RE_CAST1370.findall(html.unescape(d)))): out.setdefault(spell_key790(p), set()).update(n)
+    return out
+
+
+def same_people(rows, known=(), casts=None):
     """F932 ('Will M. Watt' / 'Will Watt', 'Gary Sinese' / 'Gary Sinise'): one narrator in two spellings - a middle name or initial more, or one slip - only on a book
     that proves it: two colleagues of its cast, or its series together with a colleague, also stand beside the other spelling; for a slip the series and the author. Never
     two names that stand on one book, only a spelling that more books have, and a full middle name is never taken off ('John Rafter Lee' is not John Lee). A name with its middle part ('Will M. Watt') proved on two books is that person on every book (known: proved in earlier runs, {spelling: the
-    other}); a shorter one ('Justin James') may be somebody else elsewhere. rows [(key, narrators, series keys, author keys)] -> {key: {spelling: the one most books have}}."""
+    other}); a shorter one ('Justin James') may be somebody else elsewhere. rows [(key, narrators, series keys, author keys[, publisher key])] -> {key: {spelling: the one most books have}}.
+    F1370: a book read by one person alone has no colleagues to prove anything ('The Forever War' George Wilson, 'Forever Peace' George K. Wilson; 'Camelot' Phillip Stevens between two books of Philip Stevens): there
+    the same series, author AND publisher, both read alone, prove a middle initial and also two real first names a letter apart. One book against one ('Upgrade': Henry Levya) counts only with a cast list
+    (casts: cast_texts1370) of the SAME publisher that prints the other form, for two neighbours swapped in a surname nobody else here has. 'Jennifer Kim' / 'Lim', 'Dean Robertson' / 'Robertson Dean' are no pair at all."""
     from abs_series import one_slip909, two_names909
     n_, by, cast, ser, out = collections.Counter(), {}, {}, {}, {}
-    for k, ns, s, au in rows:
+    solo, last = {}, collections.defaultdict(set); rows = [(*r, '')[:5] for r in rows]
+    for k, ns, s, au, pub in rows:
         for n in ns:
+            last[n.split()[-1].lower() if n.split() else ''].add(n)
+            if len(ns) == 1 and pub: solo.setdefault(n, set()).update((x, a, pub) for x in s for a in au)
             n_[n] += 1; cast.setdefault(n, set()).update(x for x in ns if x != n); ser.setdefault(n, set()).update((x, a) for x in s for a in au)
             w = n.split()
             if len(w) > 1: by.setdefault((w[0][:1].lower(), len(w[0])), set()).add(n); by.setdefault(w[-1].lower(), set()).add(n)
@@ -200,13 +218,21 @@ def same_people(rows, known=()):
         if sorted((len(x), len(y))) == [2, 3] and x[0] == y[0] and x[-1] == y[-1] and not (len(x) == 3 and len(x[1]) > 1): return 'middle'
         if len(x) == len(y) and sum(p != q for p, q in zip(x, y)) == 1:
             p, q = next((p, q) for p, q in zip(x, y) if p != q)
-            if min(len(p), len(q)) >= 5 and one_slip909(p, q) and (x[0] == y[0] or not two_names909(p, q)): return 'slip'
-    for k, ns, s, au in rows:
+            if min(len(p), len(q)) >= 5 and one_slip909(p, q): return 'slip' if x[0] == y[0] or not two_names909(p, q) else 'names'
+    def printed(n, o, pub):  # F1370: one book each - the publisher of this very book prints the other form elsewhere
+        x, y = n.lower().split(), o.lower().split(); a, b = x[-1], y[-1]
+        return n_[n] == 1 and x[:-1] == y[:-1] and len(a) >= 5 and a != b and sorted(a) == sorted(b) and one_slip909(a, b) and last[a] == {n} and o in (casts or {}).get(pub, ()) and not any(n in c for c in casts.values())
+    for k, ns, s, au, pub in rows:
         for n in ns:
             w = n.split()
             if len(w) < 2: continue
             for o in sorted((by.get((w[0][:1].lower(), len(w[0])), set()) | by.get(w[-1].lower(), set())) - {n}):
-                if n_[o] <= n_[n] or o in cast[n] or not (how := kin(n, o)): continue
+                if o in cast[n] or not (how := kin(n, o)): continue
+                if n_[o] <= n_[n]:
+                    if pub and n_[o] == n_[n] and printed(n, o, pub): out.setdefault(k, {})[n] = o
+                    continue
+                if len(ns) == 1 and pub and {(x, a, pub) for x in s for a in au} & solo.get(o, set()): out.setdefault(k, {})[n] = o; continue
+                if how == 'names': continue
                 shared = len((set(ns) - {n}) & cast[o]); line = bool({(x, a) for x in s for a in au} & ser[o])
                 if shared >= 2 or line and (shared or how == 'slip'): out.setdefault(k, {})[n] = o
     hits = collections.Counter((n, o) for v in out.values() for n, o in v.items()); sure = {**dict(known), **{n: o for (n, o), c in hits.items() if c >= 2 and len(n.split()) > len(o.split())}}
@@ -280,10 +306,18 @@ RE_PITCH1261 = re.compile(rf"(?:[Tt]he|[Aa]n?)\s+(?:{_ORD1261},?\s+(?:and\s+(?:f
                           r"(tale|novel|book|instal?ment|adventure|thriller|story|mystery|volume|entry)(?:\s+in\s+the\s+series)?\s*[.!]?")
 
 
+# F1371 ('The Ember Blade': 'A breathtaking fantasy adventure'): praise, the shelf and a word for 'book', nothing else, written like a sentence. 'epic' alone is a shelf here ('An epic fantasy adventure' stays like
+# 'An Epic Portal Fantasy'), and a kind the shelf words do not know stays as a genre label ('A LitRPG Adventure', 'A thrilling LitRPG adventure', 'A gripping first contact novel')
+_PRAISE1371 = _ADJ1261.replace('epic|', '').replace('exciting|', '')[:-1] + r'|captivating|riveting|mesmeri[sz]ing|pulse-pounding)'
+_SHELF1371 = r'(?:new|epic|dark|young adult|fantasy|historical|crime|mystery|science[- ]fiction|sci-fi|psychological|suspense|horror|space opera|romantic)'
+RE_PITCH1371 = re.compile(rf"(?:[Tt]he|[Aa]n?)\s+(?:(?:absolutely|utterly|truly|completely)\s+)?{_PRAISE1371}(?:,?\s+(?:and\s+)?(?:{_PRAISE1371}|exciting))*,?\s+(?:{_SHELF1371}\s+){{0,3}}"
+                          r"(?:tale|novel|book|adventure|thriller|story|mystery|fantasy|romance|read|debut|page-turner|saga|series)\s*[.!]?")
+
+
 def pitch1261(sub):
     """F1261 (import 2026-12-24 'Camelot': Audible's 'The second epic Arthurian tale by the Sunday Times bestselling author of Lancelot' was cut to its first half): only a number, praise and 'tale / novel /
     instalment ...' in small letters. Without praise only the bare 'The second novel'. 3,444 subtitles of the library, the sources and the journal: this one. -> bool"""
-    return bool(RE_PITCH1261.fullmatch(re.sub(r'\s+', ' ', str(sub or '')).strip()))
+    s = re.sub(r'\s+', ' ', str(sub or '')).strip(); return bool(RE_PITCH1261.fullmatch(s) or RE_PITCH1371.fullmatch(s))
 
 
 def blurb993(sub):
@@ -643,7 +677,8 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     p1082 = stock1082(A, E, books, aud); named1085 = p1082.pop(None, ())  # the works a source puts into a series
     alone = title_series([(k, m.get('title'), ser) for k, _, _, m, ser in books], aud_no | hc_no)
     seen = collections.Counter((n, o) for e in STATE.values() for n, o in (e.get('nar') or {}).items())
-    one = same_people([(k, names(m), keys(ser), {P(a) for a in E.author_list732(m.get('authorName'))}) for k, _, _, m, ser in books if k in aud], {n: o for (n, o), c in seen.items() if c >= 2 and len(n.split()) > len(o.split())})
+    one = same_people([(k, names(m), keys(ser), {P(a) for a in E.author_list732(m.get('authorName'))}, Q.spell_key790(m.get('publisher') or '')) for k, _, _, m, ser in books if k in aud],
+                      {n: o for (n, o), c in seen.items() if c >= 2 and len(n.split()) > len(o.split())}, cast_texts1370([(m.get('publisher'), m.get('description')) for k, _, _, m, _ in books if k in aud]))
     once = {}
     for k, _, _, m, _ in books:
         if k in aud and RE_ASIN.fullmatch(str(o := (A.journal_last(k, 'isbn') or {}).get('old') or '')): once.setdefault(o, set()).add(E.fold(m.get('title')))
@@ -711,7 +746,7 @@ def run(A, E, ebooks, audio, dry, st, only=None):
                 if p.get('noau') and 'authors' not in up and len(au := [x for x in E.author_list732(m.get('authorName')) if P(x) not in p['noau']]) < len(E.author_list732(m.get('authorName'))) and au:
                     up['authors'] = [{'name': x} for x in au]; more['authors'] = {'noau': sorted(A.name_key(x) for x in E.author_list732(m.get('authorName')) if P(x) in p['noau'])}; why.append('who wrote the radio play is not the author')
                 if p.get('order') and 'authors' not in up: up['authors'] = [{'name': x} for x in p['order']]; more['authors'] = {'ord': [A.name_key(x) for x in p['order']]}; why.append('authors in the order the other volumes / Hardcover and the e-book file name them')
-            if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t)) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
+            if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t)) or E.RE_NOVEL_OF1371.fullmatch(sub) and E.sub_series761(sub, [{'name': n} for n, _ in ser]) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
                 if not x and (RE_ED_ONLY.match(sub) or blurb993(sub) or not no_credit1089(sub)): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
                 up['subtitle'] = x; why.append('subtitle without label / repeat')
             if w972 := bool(sub) and 'subtitle' not in up and wrong_sub972(A, E, k, it, m, aud, *p972): up['subtitle'] = ''; why.append("Hardcover's subtitle of another book")

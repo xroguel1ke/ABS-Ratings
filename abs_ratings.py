@@ -4808,14 +4808,42 @@ def abs_link_order(cur, new):
     return surv + [n for n in new if n not in surv]
 
 
-def abs_author_order(iid, key, title, cur, new, source):
+RELINK_FILE1375 = 'author_relink1375.json'  # {book: the author order being written right now}: only a run that was stopped in between leaves an entry (ebook_meta.relink_repair1375)
+
+
+def relink_note1375(key, iid=None, title='', cur=None, new=None):
+    """F1375 review: noted BEFORE the co-authors are unlinked, taken out when they are back (cur=None). A run that is stopped between the two calls left the book with its first author alone, and nothing said so."""
+    p_ = os.path.join(SCRIPT_DIR, RELINK_FILE1375)
+    with IO_LOCK:
+        d_ = rw_json(p_, track=False) or {}
+        if cur is None and key not in d_: return
+        if cur is None: d_.pop(key)
+        else: d_[key] = {'id': iid, 't': title, 'cur': list(cur), 'new': list(new), 'ts': int(time.time())}
+        rw_json(p_, d_)
+
+
+def link_authors1375(iid, new, have=1):
+    """The authors new are linked one call after the other (the first `have` are on the book): two co-authors in ONE call can get the same millisecond, too, and their order is chance again. -> how many are on the book"""
+    for n_ in range(have + 1, len(new) + 1):
+        for i_ in range(3):
+            try:
+                if abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'authors': [{'name': n} for n in new[:n_]]}}, timeout=30).status_code == 200: break
+            except requests.exceptions.RequestException: pass
+            time.sleep(2 * (i_ + 1))
+        else: return n_ - 1
+    return len(new)
+
+
+def abs_author_order(iid, key, title, cur, new, source, firm=False):
     """Writes the author ORDER new (same names as cur): the co-authors are unlinked and linked again, so they come after the main author.
     The main author himself is never unlinked. ABS deletes an author only when he has no books AND no ASIN, description or photo - such an
-    empty entry comes back by name with the second write. Journaled as ONE change cur -> new (an undo never leaves only the main author)."""
-    if cur == new or (sorted(cur) != sorted(new) and abs_link_order(cur, new) == new): return False  # F400: also a rename / addition up front
+    empty entry comes back by name with the second write. Journaled as ONE change cur -> new (an undo never leaves only the main author).
+    firm (F1375): the order is right but ABS does not hold it (both links from one millisecond) - linked again although nothing changes, then without a journal line."""
+    if cur == new and not firm or (sorted(cur) != sorted(new) and abs_link_order(cur, new) == new): return False  # F400: also a rename / addition up front
     if str(source).startswith('author_order') and MF.order_kept1101(sys.modules[__name__], key, title, cur): return False  # F1101: Audible's first name would come back in the next run
     if listing_value('authors', new) in _UNDONE_VAL.get((key, 'authors'), ()) or brake922(key, title, {'authors': (cur, new)}, source): return False
     if not DRY_RUN:
+        relink_note1375(key or iid, iid, title, cur, new)
         try: r = abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'authors': [{'name': new[0]}]}}, timeout=30)
         except requests.exceptions.RequestException as e_: r = e_
         if isinstance(r, Exception) or r.status_code != 200:
@@ -4823,25 +4851,20 @@ def abs_author_order(iid, key, title, cur, new, source):
             # journal entry. The full old list is linked again before giving up
             for i_ in range(3):
                 try:
-                    if abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'authors': [{'name': n} for n in cur]}}, timeout=30).status_code == 200: break
+                    if abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'authors': [{'name': n} for n in cur]}}, timeout=30).status_code == 200: relink_note1375(key or iid); break  # else the note stays: the next run looks at the book again
                 except requests.exceptions.RequestException: pass
                 time.sleep(2 * (i_ + 1))
             logging.error(f"        ❌ ABS update failed for '{title}' ({getattr(r, 'status_code', type(r).__name__)}): {str(getattr(r, 'text', r))[:200]}"); return False
-        for i_ in range(3):
-            try:
-                r = abs_session.patch(f"{ABS_URL}/api/items/{iid}/media", json={'metadata': {'authors': [{'name': n} for n in new]}}, timeout=30)
-                if r.status_code == 200: break
-            except requests.exceptions.RequestException: pass
-            time.sleep(2 * (i_ + 1))
-        else:
-            # the co-authors are off the book: journaled as that change, so the history / undo brings them back
-            logging.error(f"        ❌ '{title}': the co-authors {new[1:]} could not be linked again - undo the 'authors' change in the history")
-            journal_change(iid, key, title, 'authors', [{'name': n} for n in cur], [{'name': new[0]}], source); return False
-    journal_change(iid, key, title, 'authors', [{'name': n} for n in cur], [{'name': n} for n in new], source)
+        if (n_ := link_authors1375(iid, new)) < len(new):
+            # the co-authors are off the book: journaled as that change, so the history / undo brings them back; F1375: the note stays, the next run links them again by itself
+            logging.error(f"        ❌ '{title}': the co-authors {new[n_:]} could not be linked again - the next run tries it (or undo the 'authors' change in the history)")
+            journal_change(iid, key, title, 'authors', [{'name': n} for n in cur], [{'name': n} for n in new[:n_]], source); return False
+    if cur != new: journal_change(iid, key, title, 'authors', [{'name': n} for n in cur], [{'name': n} for n in new], source)
     if not DRY_RUN:
         with IO_LOCK:
             LAST_WRITTEN.setdefault(key, {})['authors'] = {'ours': listing_value('authors', new), 'old': listing_value('authors', cur)}
             OUR_WRITTEN.add(key)
+        relink_note1375(key or iid)
     return True
 
 def same_chapters(a, b, tol=0.5):
@@ -12557,12 +12580,29 @@ _BLURB942 = r'Product Description|From the (?:Inside Flap|Back Cover|Publisher)'
 # a header is a line of its own, stands behind the end of a sentence, or is glued to the text ('From Publishers WeeklyMurders on ...'); 'Great fun. -From Booklist' is a source line
 _OPEN942 = r'(?:<(?:b|strong|i|em|br\s*/?|p)>\s*)*'
 RE_HEAD942 = re.compile(
-    rf'(?P<h>{_PRESS942}|{_BLURB942})(?=\s*(?:</(?:b|strong|i|em|p)>|<br)|\s*["“”\'‘]|\s*[A-Z])'
+    rf'(?P<h>{_PRESS942}|(?<![a-z,] )From Amazon\.com(?=: )|{_BLURB942})(?::(?=\s+[<"“”\'‘A-Z\d])|(?=\s*(?:</(?:b|strong|i|em|p)>|<br)|\s*["“”\'‘]|\s*[A-Z]))'  # F1372: 'From Library Journal: It is 1537' is our own form of a kept review ('Carrie' has one of Amazon)
     r'|(?:(?<=[.!?…"”’)] )|(?<=[.!?…"”’)])|(?<=<br>)|(?<=<br />)|(?<=<p>)|(?<=</p>)|(?<=<b>)|(?<=<strong>)|^)\s*(?P<r>Editorial Reviews?(?:Review)?|Reviews?)(?=["“‘\'][A-Z“\w]|[A-Z][a-z]|\s*(?:</(?:b|strong)>\s*)?<br)'
     r'|(?:(?<=[.!?…"”’)] )|(?<=[.!?…"”’)>A-Z])|^)(?P<a>About the Authors?)(?=[A-Z]|\s+[A-Z]|\s*(?:</(?:b|strong)>\s*)?<br)'
     r'|(?<=[.!?] )(?P<f>From)(?=(?:The|In|A|An|This|When)\b)')
 RE_RIGHTS942 = re.compile(r'(?i)\s*(?:Copyright|\(c\)|©)\s*(?:©|\(c\))?\s*(?:\d{4}\s+)?(?:Reed Business Information|American Library Association|Cahners Business Information|Kirkus Associates|Libri GmbH|Booklist)'
                           r'(?:, a division of Reed Elsevier Inc\.|, Inc\.|, LP\.?|\.)?(?:\s*All rights reserved\.?)?')
+
+
+# F1372: a review of the shop's own staff is signed ('... a shelf full of them. --Therese Littleton', 'Carrie': '--Simon Leake'); '"Funny." -- Sam Sykes' is a quote with its source and stays
+RE_SIGN1372 = re.compile(r'(?<=[.!?…)])\s*--[A-Z][a-z]+ (?:[A-Z]\. )?[A-Z][a-z]+(?=\s*(?:</?p>\s*|<br\s*/?>\s*)*$)')
+RE_MAKER1372 = re.compile(r"(?i)^\W*since (?:his|her|their) (?:first|debut) (?:novel|book)\b")  # 'UR': the blurb only says who Stephen King is
+
+
+def signed1372(t):
+    """The text ends with the name of the shop's reviewer behind a paragraph of its own words (no short unquoted praise with its source)."""
+    m = RE_SIGN1372.search(t or '')
+    return bool(m and len(_plain_text(re.split(r'(?i)<br\s*/?>|</?p>', t[:m.start()])[-1])) >= 200)
+
+
+def weak1372(t):
+    """A blurb that says too little to stand alone in front of a review: a line ('Little Women': 'Grade 7-12-Louisa May Alcott's story about ...') or only the author's career ('UR')."""
+    p = _plain_text(t)
+    return len(p) < 200 or len(p) < 600 and bool(RE_MAKER1372.search(p))
 
 
 def shop_parts942(d):
@@ -12572,7 +12612,7 @@ def shop_parts942(d):
     out, pos, kind, head = [], 0, 'blurb', ''
     for m in ms:
         out.append((kind, head, d[pos:m.start()])); pos = m.end(); head = (m.group('h') or m.group('r') or m.group('a') or m.group('f')).strip()
-        kind = 'author' if m.group('a') else 'review' if m.group('r') else 'press' if m.group('f') or re.fullmatch(_PRESS942, head) else 'blurb'
+        kind = 'author' if m.group('a') else 'review' if m.group('r') else 'press' if m.group('f') or re.fullmatch(_PRESS942 + r'|From Amazon\.com', head) else 'blurb'
     return out + [(kind, head, d[pos:])] if ms else []
 
 
@@ -12583,10 +12623,12 @@ def shop_text942(d):
     if len(parts) == 2 and parts[1][0] == 'author' and re.match(r'\s', parts[1][2]): parts = []  # 'About the Author Rick Riordan ...' as a paragraph of its own under a clean text stays
     if not parts:
         t = RE_RIGHTS942.sub('', d)
+        if signed1372(t): t = RE_SIGN1372.sub('', t)
         return t if t == d or len(_plain_text(t)) >= 60 else d
     plain = lambda t: _plain_text(t); own = lambda t: len(re.findall(r'\w', re.sub(r'["“][^"“”]*["”]|(?<!\w)[\'‘][^\'‘’]{30,}[\'’](?!\w)', ' ', plain(t))))  # letters outside quotes
     def trim(t):
         t = re.sub(rf'(?i)^(?:{_BR940}|</?(?:b|strong|i|em|p)>)+|(?:{_BR940}|<(?:b|strong|i|em|p)>|</p>)+$', '', RE_RIGHTS942.sub('', t))
+        if signed1372(t): t = RE_SIGN1372.sub('', t)
         for g in ('b', 'strong', 'i', 'em'):
             n_ = len(re.findall(rf'(?i)<{g}>', t)) - len(re.findall(rf'(?i)</{g}>', t)); t = t + f'</{g}>' * n_ if n_ > 0 else f'<{g}>' * -n_ + t
         return close_p940(f'<p>{t}</p>') if re.search(r'(?i)</?p\b', t) else t
@@ -12595,14 +12637,16 @@ def shop_text942(d):
     blurbs = [(h, t) for k, h, t in parts if (k == 'blurb' or plot(k, t)) and own(t) >= 90]
     if blurbs:
         first = trim(blurbs[0][1]); more = [trim(t) for h, t in blurbs[1:] if h.startswith('Review')]
-        # a short blurb says little ('UR': only who Stephen King is; 'The Wizard Hunters', 'The Willows in Winter'): the first trade review that tells the story stays
+        # a blurb that says nothing about the book ('UR': only who Stephen King is): the first trade review that tells the story stays (F1372: not behind a real one, 'The Wizard Hunters')
         # behind it - up to the sentence that judges the recording ('listeners can easily follow Holter Graham's narration')
-        if not more and len(plain(first)) < 600:
+        if not more and weak1372(first):
             for k, h, t in parts:
                 t = trim(re.split(r'(?<=[.!?])\s+(?=[A-Z][^.!?<]*\b(?:listeners?|audiobooks?)\b)|(?<=[a-z])Reviews?(?=[A-Z])', t)[0]) if k == 'press' else ''
+                if re.search(r'(?i)\b(?:this|latest|new|audio) recording\b|cassettes?\b', plain(t)): continue  # F1372 'Little Women': the review of a tape set says nothing about the book
                 if own(t) >= 200 and plain(t)[:60] != plain(first)[:60]: more = [f"{'From Amazon.com' if h.startswith('Amazon') else h}: {t}"]; break
         return '<br><br>'.join([first] + more)
     kept = [(h, trim(t)) for k, h, t in parts if k != 'author' and len(plain(t)) >= 40]
+    if kept and own(kept[0][1]) >= 300: kept = kept[:1]  # F1372 ('London', 'Dissolution'): one review says what the book is about
     if not kept: return d if not (a_ := trim(parts[-1][2])) else re.sub(r'(About the Authors?)(?=[A-Z])', r'\1: ', d)
     return '<br><br>'.join([kept[0][1]] + [f'{h}: {t}' if h.startswith('From ') else t for h, t in kept[1:]])
 
@@ -12701,7 +12745,8 @@ def fault942(html, lang=None):
     if not t or len(html) > LONG940: return ''
     l_ = map_language(lang) if lang else None; tl = text_language(t) if l_ in _LANG_WORDS else None
     if tl and tl != l_: return 'language'
-    if (p_ := shop_parts942(html)) and not any(k == 'blurb' and len(_plain_text(x)) >= 100 for k, _, x in p_) and any(k == 'press' for k, _, _ in p_): return 'press'
+    # F1372: a signed review and a blurb that needs a review behind it are no blurb: the text of the other edition instead ('In Green's Jungles', 'UR', 'Little Women')
+    if (p_ := shop_parts942(html)) and not any(k == 'blurb' and len(_plain_text(x)) >= 100 and not signed1372(x) and not weak1372(x) for k, _, x in p_) and any(k == 'press' for k, _, _ in p_): return 'press'
     if re.match(r'(?i)(?:please note that the following|about the authors?\b(?!:? the ))', t) or t.count('Delphi Classics') >= 2: return 'junk'
     return 'cut' if cut944(html) else ''
 

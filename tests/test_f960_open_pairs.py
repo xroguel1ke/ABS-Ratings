@@ -161,7 +161,7 @@ def test_f960_review_rules():
     assert P('2013', '2012', c, h=r, aud='2013') == {'h': '2012'} and not P('2013', '2012', c, ol=2013, h=r, aud='2013')  # And the Mountains Echoed, The Blood Mirror
     assert not P('2010', '2009', {2009: 16, 2010: 8}, h={'last': ('', ''), 'ol_asked': False}, e={'ol_asked': False}, aud='2010')  # Horns: Open Library first
     assert not P('2016', '2012', {2012: 1}, h={'last': ('audible_meta', '2016')}, aud='2016')  # The Hidden Kingdom: 2013
-    assert P('2021', '2017', hc=2017, ol=2018, h={'last': ('audible_meta', '2021')}, aud='2021') == {'h': '2017'} and not P('2021', '2020', {2020: 2}, ol=2021, h=r, aud='2021')  # Dark Imperium; Teresa
+    assert P('2021', '2017', hc=2017, ol=2018, h={'last': ('audible_meta', '2021')}, aud='2021') == {'h': '2017'} and not P('2021', '2020', {2020: 2}, ol=2021, h=r, aud='2021', file='2021')  # Dark Imperium; F1374: 'Teresa' (its file is of 2020) has its year now, without the file it stays open
     assert not P('2006', '2010', {2006: 1}, aud='2006') and P('2006', '2010', {2006: 2}, aud='2006') == {'e': '2006'} and not P('2006', '2010', hc=0, aud='2006')  # The Road Virus Heads North: 1999
     assert not P('2010', '2009', {2010: 14}, aud='2010', file='2010', h=r, e={'last': (HC, '2009')})  # Matterhorn: no edition has the e-book's year
     v = {'veto': lambda y: 1998}
