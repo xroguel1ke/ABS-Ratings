@@ -1124,8 +1124,8 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
         if not empty(m := md(it)): count.setdefault(E.pub_key761(m['publisher']), Counter())[E.lang_of(m.get('language'))] += 1
     for l_, it in ebooks:  # F1240: emptied here, the next lines fill it from the ISBN
         k, m = f"{l_}_{it['id']}", md(it); was = m.get('publisher') or ''
-        if (only is None or it['id'] in only) and not empty(m) and other_market1240(E, was, m.get('isbn'), m.get('language'), count) and not A.yours981(k, 'publisher', was) and not held_(A, Q, k, it, 'publisher'):
-            write(l_, it, {'publisher': ''}, SRC_MARKET, f"all other books of this publisher here are German, the ISBN {m.get('isbn')} is not its", was)
+        if (only is None or it['id'] in only) and not empty(m) and ((o_ := other_market1240(E, was, m.get('isbn'), m.get('language'), count)) or E.abroad1413(was, m.get('isbn'))) and not A.yours981(k, 'publisher', was) and not held_(A, Q, k, it, 'publisher'):
+            write(l_, it, {'publisher': ''}, SRC_MARKET, f"{'all other books of this publisher here are German' if o_ else 'a house of another country (F1413)'}, the ISBN {m.get('isbn')} is not its", was)
     left = [(l_, it, i) for l_, it in ebooks if (only is None or it['id'] in only) and empty(md(it)) and (i := E.isbn13_755(md(it).get('isbn'))) and not held_(A, Q, f"{l_}_{it['id']}", it, 'publisher')]
     if left:
         hid = lambda l_, it: (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id') or it['id']; seen, wit = {}, {}
@@ -1181,7 +1181,7 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
             if not isinstance(d, dict) or not isinstance(d.get('editions'), list): break
             if len(d['editions']) >= 400 and len(part) > 1: parts[:0] = [part[:len(part) // 2], part[len(part) // 2:]]; continue  # the list was cut off: a missing edition is no answer
             for k, l_, it, i in part:
-                m = md(it); p = hc_isbn_house1013(d['editions'], i, (A.HC_CACHE.get(k) or {}).get('id'), m.get('title'), none(m)); p = '' if market_back1240(A, k, p) else p; g, was = wrong.get(k) or ('', '')
+                m = md(it); p = hc_isbn_house1013(d['editions'], i, (A.HC_CACHE.get(k) or {}).get('id'), m.get('title'), none(m)); p = '' if market_back1240(A, k, p) or E.abroad1413(p, i) else p; g, was = wrong.get(k) or ('', '')
                 if g:  # F1164
                     if not (p and family1164(p) == g): note(k, i)
                     elif write(l_, it, {'publisher': Q.house980(p)}, SRC_WRONG, f"Hardcover's edition with its ISBN {i}, a number of {g}", was): wrong.pop(k)

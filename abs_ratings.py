@@ -1218,7 +1218,7 @@ def hc_early_year665(hy, edition_years, aud_year):
     return fy, f"{hy_} rests on {c0} edition(s), {len(rec)} are from {min(rec)}-{max(rec)} (Audible's recording {ay_})"
 
 
-def narrator_coauthor665(name, narrators, aud_asin=None, hc=None):
+def narrator_coauthor665(name, narrators, aud_asin=None, hc=None, others=()):
     """F665 (live imports 2026-12-12/13: Tesla + 'Cassandra Campbell', Long Walk to Freedom + 'Sharon Gelman' - '👥 co-author on Audible
     for this recording'): why an Audible co-author of a NEW book is no author, else None. Never for a name with an Audible author page
     (ASIN), books of their own in the library or an 'Author' credit on this book's cross-checked Hardcover entry (author-narrators: Kelly
@@ -1232,6 +1232,7 @@ def narrator_coauthor665(name, narrators, aud_asin=None, hc=None):
     roles_ = bool((hc or {}).get('_cc_ok') and cs_ and any('contribution' in c for c in cs_))  # old answers without roles prove nothing
     hc_names_ = {name_key(((c.get('author') or {}).get('name')) or '') for c in cs_}
     if roles_ and k in {name_key(((c.get('author') or {}).get('name')) or '') for c in cs_ if (c.get('contribution') or 'Author') == 'Author'}: return None
+    if roles_ and FR.credited1420(name, [(((c.get('author') or {}).get('name')) or '', c.get('contribution') or 'Author') for c in cs_], others): return None  # F1420: the same person in another spelling
     if k in {name_key(n_) for n_ in narrators or [] if n_}: return 'a narrator of this book'
     if narr_fold(name) in NARR_SPELL: return 'a narrator in this library, no books of their own'
     if roles_ and any((c.get('contribution') or 'Author') == 'Author' for c in cs_) and k not in hc_names_:
@@ -2308,6 +2309,7 @@ def search_series(lib, series):
         out.append(x)
     return out
 
+AUTHOR_FORMS1420 = {}  # F1420: author spelling -> number of library books
 SOLO_AUTHORS = {}  # author_key -> number of library books that list ONLY this author (co-author evidence, author loop 2026-11-15)
 SERIES_AUTHOR_N = {}  # F312: (lib, series name lower, author key) -> number of books of the series that credit the author
 SERIES_AUTHORS = {}  # (lib, series name lower) -> keys of ALL authors of its books (a co-author already credited in the series, 2026-11-28)
@@ -10909,13 +10911,13 @@ def hc_result(book, source):
             'description': str(book.get('description') or '').strip(),
             'genre_votes': votes_,
             'series': [(re.sub(r'\s*\([^)]*\)\s*$', '', ((book.get('featured_series') or book.get('cached_featured_series') or {}).get('series') or {}).get('name') or ''),
-                        (book.get('featured_series') or book.get('cached_featured_series') or {}).get('position'))]}
+                        hc_position1414(book.get('featured_series') or book.get('cached_featured_series') or {}))]}
 
 def hc_agrees_number(key, series_name, number):
     """Hardcover's featured series of the book (bulk prefetch) is this series with this number."""
     b = HC_PREFETCH.get(hc_facts(key).get('id'))
     fs = (b or {}).get('featured_series') or (b or {}).get('cached_featured_series') or {}
-    name, pos = re.sub(r'\s*\([^)]*\)\s*$', '', ((fs.get('series') or {}).get('name') or '')), fs.get('position')
+    name, pos = re.sub(r'\s*\([^)]*\)\s*$', '', ((fs.get('series') or {}).get('name') or '')), hc_position1414(fs)
     try: same_n = pos is not None and float(pos) == float(number)
     except (TypeError, ValueError): same_n = False
     return bool(name and same_n and title_similarity(name, series_name or '') >= 0.85)
@@ -10991,11 +10993,18 @@ def own849(titles, names):
     return out - {''}
 
 
+def hc_position1414(fs):
+    """F1414 review: Hardcover's position 0 is a number only when the librarian's own text beside it ('details') begins with 0 ('0', '0.0', '0: Prequel', '0-4'); without one ('Rescue Run', 'Regia Occulta', the
+    'Warhammer 40,000' novels: 42 of the 115 kept books at position 0) or with 'Short Story' / 'ss-15' it stands for 'no number'. An answer without that field stays as it is. -> position or None"""
+    p = (fs or {}).get('position')
+    return None if num849(p) == 0 and 'details' in fs and not re.match(r'\s*#?0', str(fs.get('details') or '')) else p
+
+
 def hc_series849(b):
     """[Hardcover series name lower, position] of a book as Hardcover answers it, or None."""
     fs = (b or {}).get('featured_series') or (b or {}).get('cached_featured_series') or {}
     n_ = re.sub(r'\s*\([^)]*\)\s*$', '', ((fs.get('series') or {}).get('name') or '')).strip().lower()
-    return [n_, float(fs['position'])] if n_ and num849(fs.get('position')) is not None else None
+    return [n_, float(p_)] if n_ and num849(p_ := hc_position1414(fs)) is not None else None
 
 
 def hc_facts(key):
@@ -11189,7 +11198,7 @@ def hc_part_of_ours(targets, book):
 def hc_series_check(book, abs_series):
     """True/False if Hardcover's main series is one of the ABS series and the number matches/differs, else None."""
     fs = book.get('featured_series') or book.get('cached_featured_series') or {}
-    pos, name = fs.get('position'), re.sub(r'\s*\([^)]*\)\s*$', '', ((fs.get('series') or {}).get('name') or ''))
+    pos, name = hc_position1414(fs), re.sub(r'\s*\([^)]*\)\s*$', '', ((fs.get('series') or {}).get('name') or ''))
     if pos is None or not name: return None
     verdict = None
     for s_name, seq in abs_series:  # a book can be in several orders ('[publication order]', '[chronological order]')
@@ -13300,6 +13309,8 @@ def note_listing_item(lib_id, it):
     LISTING690[key] = listing_facts690(it)
     if t_ := normalize_title_text(md_.get('title') or ''): TITLE_OWNERS.setdefault((lib_id, t_), set()).add((key, _first_author(md_.get('authorName'))))
     if i_ := normalize_isbn(md_.get('isbn')): ISBN_OWNERS.setdefault(i_, set()).add(key)
+    for a_ in {a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()}:
+        with IO_LOCK: AUTHOR_FORMS1420[a_] = AUTHOR_FORMS1420.get(a_, 0) + 1
     if (an_ := [a.strip() for a in str(md_.get('authorName') or '').split(',') if a.strip()]) and len(an_) == 1:
         with IO_LOCK: SOLO_AUTHORS[name_key(an_[0])] = SOLO_AUTHORS.get(name_key(an_[0]), 0) + 1
     fp_ = [p.strip().lower() for p in str(it.get('relPath') or '').replace('\\', '/').split('/') if p.strip()][:-1]
@@ -19287,7 +19298,7 @@ def process_queue(work_queue, history, failed, recheck):
                         nar665_ = list(meta.get('narrators') or []) + list(folder_narrators(item_data) or []) + list((aud_data or {}).get('narrators_raw') or [])
                         for an in list(add_):
                             # F917: a book that is not new - only the names an earlier run took off this book
-                            if (w665_ := (narrator_coauthor665(an, nar665_, (aud_data or {}).get('authors_asin'), hc_data) if new_book else None) or coauthor_again917(an, key, nar665_, (aud_data or {}).get('authors_asin'), hc_data)):
+                            if (w665_ := (narrator_coauthor665(an, nar665_, (aud_data or {}).get('authors_asin'), hc_data, co_late[0]) if new_book else None) or coauthor_again917(an, key, nar665_, (aud_data or {}).get('authors_asin'), hc_data)):
                                 logging.info(f"        ℹ️ Not added as author: {an} ({w665_})")
                                 add_.remove(an); drop665_.add(an)
                     for an in co_late[2]:
@@ -19300,7 +19311,7 @@ def process_queue(work_queue, history, failed, recheck):
                         lead_ = editor_lead(base_, order_, (aud_data or {}).get('authors_raw')) if lib_ok_ else []
                         new_a = lead_ + author_map669(base_, order_) \
                             + [a_ for a_ in base_ if a_ not in lead_ and not any(match_author([a_], b_) for b_ in order_)]
-                        new_a = list(dict.fromkeys(new_a))
+                        new_a = list(dict.fromkeys(FR.library_form1420(a_, AUTHOR_FORMS1420) if a_ in add_ and a_ not in base_ else a_ for a_ in new_a))  # F1420: written like in the library
                         if new_book: new_a = narr_as_author685(new_a, co_late[0], (aud_data or {}).get('narrators_raw'))  # F685
                         if new_a != base_ and abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new_a]}, {'authors': [{'name': n_} for n_ in base_]}, 'audible_meta'):
                             auth_wr_ = True

@@ -322,6 +322,14 @@ def lone1211(hy, eds, ay=None):
     return b if b in {int(y) for y in (ay, *(eds.get('rec') or ())) if str(y or '').isdigit()} else None
 
 
+def late1415(wy, hy, eds):
+    """F1415 (import 2026-12-24 'The Adventure of Johnnie Waverly': Wikidata's only date is 1979, a later print; Hardcover's year is 1923 with editions of 1923, 1923, 1939 and 1940): Wikidata's year is later than EVERY edition Hardcover
+    knows, by two years or more, so it is no first publication; Hardcover's own year is its earliest edition and two or more editions carry it. veto840 wants a clear main year (three editions, half of all) and was silent.
+    One lone early edition is often an announcement or another book: then nothing changes. -> the year or None"""
+    ey = [int(y) for y in (eds or {}).get('ey') or [] if str(y).isdigit() and int(y) >= MIN_YEAR]
+    return hy if wy and hy and ey and not (eds or {}).get('ln') and not (eds or {}).get('tr') and (eds or {}).get('en') and len(ey) < 60 and max(ey) <= wy - 2 and min(ey) == hy and ey.count(hy) >= 2 else None
+
+
 def second1270(wd_cands, wy, eds):
     """F1270 ('Murder in the Mews' 1936 -> 1937, 'Burning Chrome' 1982 -> 1986): Wikidata has two entries with this title and author, the short story and the later book named after it; the earliest year won. Hardcover's
     clear main year names the other entry and no edition or only a stray one the first (7 books of the stock: 'Ender's Game', 'The Gunslinger', 'Excalibur' ... all right). -> (year, entry) or None"""
@@ -351,6 +359,7 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=Non
         return m840, 'year_hc_ed840', why840
     if y1246 := book_date1246(wd_cands, wy, hy, oy, eds): return y1246, 'year_hc_ed840', f"Wikidata's own date ({wq}), Hardcover's year and most of its editions say {y1246}, {wy} is the year before"
     if y1163 := own_date1163(wd_cands, wy, oy, eds): return y1163, 'year_hc_ed840', f"Wikidata's own date ({wq}), Open Library and Hardcover's editions say {y1163}, nothing is of {wy}"
+    if y1415 := late1415(wy, hy, eds): return y1415, 'year_hc_ed840', f"Wikidata {wq} says {wy}, later than every edition Hardcover knows; the first ones are of {y1415}"
     if y919 := contradicted919(wy, eds, oy, max_year): return y919, 'year_hc_ed840', f"Open Library and most of Hardcover's editions say {y919}, no edition is of Wikidata's {wy} ({wq})"
     if wy and m0 == oy == wy - 1 and str(cur or '').strip() == str(m0) and not (eds or {}).get('ln'):
         # F840 review: one year apart, Hardcover's main year AND Open Library against Wikidata - 4 of 6 right (House of Open Wounds 2023, Magic's Price 1990,

@@ -5939,6 +5939,7 @@ def fill_folder_numbers(ctx, records):
         # F248 (parallel review round 4): '1636 - The Saxon Uprising' = the title '1636: The Saxon Uprising' - no series number 1636
         if re.match(rf'^\s*0*{re.escape(m.group(1))}\b', r.get('title') or ''): continue
         num = _n(float(m.group(1)))
+        if num == '0' and {'ebooks', 'non_fiction_books'} & set(parts): continue  # F1414: the chain's '00 - ' on an e-book means that no number is known ('Rescue Run' in 'Pern/00 - ...' would get its #0 back in every run)
         if folder_nums.get((r['lib'], parts[-3].lower(), parts[-2].lower()), []).count(m.group(1)) != 1: continue
         new, did = [], None
         for s in r['series']:

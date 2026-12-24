@@ -139,7 +139,7 @@ def test_credits():
     assert A.narrator_coauthor665('Zach Weinersmith', ['Kelly Weinersmith', 'Zach Weinersmith'], [], hc3) is None
     assert A.narrator_coauthor665('Zach Weinersmith', ['Zach Weinersmith'], [], {'_cc_ok': True, 'contributions': [{'contribution': 'Narrator', 'author': {'name': 'Zach Weinersmith'}}]}) == 'a narrator of this book'
     # only blocks an ADD on a new book - authors already in ABS are never removed by it
-    assert "narrator_coauthor665(an, nar665_," in SRC and 'hc_data) if new_book else None)' in SRC  # older books: test_f917_coauthor_again.py
+    assert "narrator_coauthor665(an, nar665_," in SRC and 'hc_data, co_late[0]) if new_book else None)' in SRC  # older books: test_f917_coauthor_again.py
     # #17 How to Die in Space 1094175323: narrator 'Paul M. Sutter' (= author) replaced by Audible's 'Paul M. Sutter PhD'
     assert A.narr_degree665('Paul M. Sutter PhD') == 'Paul M. Sutter'
     assert A.narr_degree665('Jane Doe, Ph.D.') == 'Jane Doe' and A.narr_degree665('John Smith MD') == 'John Smith'

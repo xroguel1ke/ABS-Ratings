@@ -85,4 +85,4 @@ def test_f972_every_way_in_asks():
     """The second writer of 'hardcover_subtitle' (F669) and the e-books' Hardcover step ask, too."""
     d = os.path.dirname(os.path.abspath(A.__file__)); r = open(os.path.join(d, 'abs_ratings.py'), encoding='utf-8').read(); e = open(os.path.join(d, 'ebook_meta.py'), encoding='utf-8').read()
     at = r.index("elif hs669_ and nb_sub_"); assert 'hc_sub_unbacked972(hs669_' in r[at:at + 700] and 'sub_dropped672(key, hs669_)' in r[at:at + 700]
-    at = e.index('hs = A.hc_subtitle_fill666(hc'); assert 'MF.sub_backed(hs' in e[at:at + 2500] and 'A.sub_dropped672(key, hs)' in e[at:at + 2500]
+    at = e.index('hs = hc_sub1411(hc'); assert 'MF.sub_backed(hs' in e[at:at + 2500] and 'A.sub_dropped672(key, hs)' in e[at:at + 2500]

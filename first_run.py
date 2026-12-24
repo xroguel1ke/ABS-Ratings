@@ -1,4 +1,4 @@
-"""F1320 - F1326, F1380 - F1404: a new book is right after its FIRST run (raw-import bench 2026-12-24: 740 books of the library as ABS showed them right after the
+"""F1320 - F1326, F1380 - F1404, F1410 - F1420: a new book is right after its FIRST run (raw-import bench 2026-12-24: 740 books of the library as ABS showed them right after the
 import, or with nothing but their folder name). Pure functions; the callers are abs_ratings, abs_series and ebook_meta. Without a proof every
 function answers "nothing to change"."""
 import functools, re
@@ -221,6 +221,49 @@ def genre_tail(t, ser):
     return None
 
 
+def tagline1410(t, ser):
+    """F1410 ('Settlement Stone 2: A LitRPG Fantasy', 'Savannah: A LitRPG Adventure (System Universe Book 3)', '12 Miles Below IV: The Mite Forge: (A Progression Fantasy Epic)'): the publisher's genre line behind a title.
+    The title loses it (clean_search_title, F736) and the library keeps it as subtitle - Audible gives the same line to 278 of 290 audiobooks of such files -, but it was thrown away. Only a line with a word of
+    the shelf's own kind ('LitRPG', 'Progression' ...); an own series' name in it is a label, and so is a line about the series ('A Xanxia Cultivation Series'). ser [{'name', 'sequence'}] -> (title, line) or None"""
+    g = mod().title_tagline579(re.sub(r':\s*(?=\()', ' ', str(t or '')), ser)
+    if not g or not set(_w(g[1])) & (_STRONG | {'xianxia', 'wuxia'}) or _numbered(g[1]) or len(_w(g[1])) < 3 or _w(g[1])[-1] in ('series', 'saga') or any(set(_w(x['name'])) - _ART and set(_w(x['name'])) - _ART <= set(_w(g[1])) for x in ser or []): return None
+    return g[0], g[1]
+
+
+RE_NOVEL1411 = re.compile(r"(?i)an?\s+(?:epic\s+)?(?:novel|story|tale)\s+of\s+\S.*")
+
+
+def novel_line1411(sub, ser):
+    """F1411: in a novel Hardcover's subtitle field holds whatever some edition carried ('A Discworld Big Comic', 'Three body', 'The Gathering Storm' on 'Storm Front', 'Where TikTok's Faerie Obsession Began': of 119 fills on the
+    fiction stock 40 were wrong). Only the kind that says what the book is about is taken: 'A Story of the French Revolution', 'A Novel of World War II'. Not about its own series ('A Novel of the Dreseden Files'). -> bool"""
+    import difflib
+    if not RE_NOVEL1411.fullmatch(str(sub or '').strip()) or re.search(r'[(:|/]|\bintroducing\b', str(sub), re.I) or _numbered(sub): return False
+    ws = [w for w in _k(sub) if len(w) > 3 and w not in _LABEL]
+    return not any(difflib.SequenceMatcher(None, w, x).ratio() >= 0.8 for w in ws for x in (y for n, _ in ser for y in _k(n) if len(y) > 3 and y not in _LABEL))
+
+
+_ROMANCE1412 = set('le la les il el los las una unas uno une un des du de del della di et y mundodisco historia'.split())
+
+
+def foreign_sub1412(sub, lang):
+    """F1412 (the files of the Discworld e-books: 'Mécomptes de fées', 'Le faucheur', 'Trois soeurcières', 'una historia del mundodisco', 'Выпуск No1', 'Zwei Romane in einem Band' on the English novels): the subtitle in the
+    file of an ENGLISH book is in another language: another script, French / Spanish / Italian or German function words and no English one. A name ('La Brea') is none: one such word alone counts only in front ('Omnes una Manet Nox', Latin, stays), of two words the second small. -> bool"""
+    import abs_series as Q
+    s = str(sub or '').strip(); w = re.findall(r"[^\W\d_]+", s.lower())
+    if not w or lang != 'english': return False
+    if not Q.is_latin(s): return True
+    if set(w) & (mod()._OWN_EN674 - {'in', 'an'} | {'a', 'as', 'novel', 'story', 'book', 'tales', 'stories', 'new', 'world'}): return False
+    de = [x for x in w if x in ('der', 'die', 'das', 'und', 'von', 'vom', 'zum', 'zur', 'ein', 'eine', 'einem', 'einen', 'einer', 'eines', 'zwei', 'romane', 'roman', 'band', 'mit', 'im')]
+    ro = [x for x in w if x in _ROMANCE1412]
+    return len(set(de)) >= 2 or len(set(ro)) >= 2 or w[0] in ro and (len(w) >= 3 or re.search(r'\s[a-zà-ÿ]', s) is not None) or len(w) >= 2 and re.search(r'[èêàùçœ]', s.lower()) is not None or bool(ro) and len(w) >= 3 and re.search(r'[é]', s.lower()) is not None
+
+
+def label_sub1412(sub, ser):
+    """F1412 ('A Tiffany Aching Novel' on 'Discworld: Tiffany Aching' #1): the kind-of-book line of the part of a series behind the colon; 'A Discworld Big Comic' on the novel. -> bool"""
+    m = re.fullmatch(r"(?i)(?:an?|the)\s+(.+?)\s+(?:novel|book|story|adventure|mystery|(big )?comic)", str(sub or '').strip())
+    return bool(m) and any(re.search(r'(?i)comic$', str(sub)) and _k(m[1]) in (_k(n), _k(str(n).split(': ', 1)[0])) for n, _ in ser) or bool(m) and any(': ' in str(n) and _k(m[1]) == _k(str(n).split(': ', 1)[1]) for n, _ in ser)
+
+
 # ------------------------------------------------------------------------------------------------ F1380 - F1382: the folder's own title, labels in front, one form per series
 def _k(x):
     import abs_series as Q
@@ -347,6 +390,52 @@ def forms1382(rows):
     return out, same
 
 
+def one_too_many1419(names, hc_authors, folder_author, title, mates, key):
+    """F1419: the file names one author too many. Hardcover's book of this title names two or more of them and not this one ('Casual Farming 3': Ahmet Nergiz beside Wolfe Locke and Mike Caliban); or it names one, the folder's, and
+    the other name wrote ANOTHER volume of the series alone ('Solo Command' by Allston: 'Michael A. Stackpole' of the X-Wing volumes 1-4; 'Dragonsblood': Anne McCaffrey). Not on Hardcover's word alone: it knows one author for 45 of
+    our 337 e-books with several ('Dragons of Autumn Twilight' without Hickman, 'The Long Cosmos' without Baxter) - none of them passes. mates: [(title, {author keys})] of the series, key: name -> key. -> new list or None"""
+    w = {key(a) for a in hc_authors or [] if a}; me = {key(a) for a in names}; more = me - w
+    if not w or not more or not w < me: return None
+    if len(w) < 2 and not (key(folder_author) in w and all(any(e in o and not w & o and t != title for t, o in mates) for e in more)): return None
+    return [n for n in names if key(n) in w]
+
+
+_VOL1418 = {'vol', 'volume', 'book', 'band', 'part', 'final', 'light', 'novel', 'the', 'a', 'an'}
+
+
+def forms1418(rows, want):
+    """F1418, what forms1382 leaves ('Path of the Berserker II', 'Cinnamon Bun (Volume Two)' without a label in common; 'Alicization Exploding' = 'Sword Art Online 16', 'Town of Strife I' = 'Spice and Wolf, Vol. 8',
+    'Part 5 - Avatar of a Goddess Volume 3' = 'Ascendance of a Bookworm: Part 5, Volume 3'): three or more other volumes from #2 on, ALL of them called by one form with their own number (whole stock: 518 volumes the same,
+    of the real exceptions - 'A Journey of Two Lifetimes', Mushoku Tensei 28, 'Short Story Chronicles' - none passes below). The book must say itself which volume it is: series, number and label words are its whole title
+    (roman and written numbers count), or Hardcover's title of the book holds this title, the series and the number; with two numbers ('Part 5, Volume 3') the same labels with their numbers stand in it.
+    rows [(key, title, [(series, number)], audiobook?, language, Hardcover's title)], want: the keys of new books -> {key: (title, subtitle or '')}"""
+    grp, out = {}, {}; held = {}; fold_ = lambda x: re.sub(r'\s*[(\[](?:light |web )?novel[)\]]', '', str(x or ''), flags=re.I)
+    for r in rows:
+        for n, q in r[2]:
+            if re.fullmatch(r'\d+', _q(q)): grp.setdefault((r[3], r[4], ' '.join(_k(n))), []).append((r, n, _q(q)))
+    for g in grp.values():
+        mine = [x for x in g if x[0][0] in want and int(x[2]) >= 2]
+        if not mine or len(g) < 4: continue
+        for r, n, q in mine:
+            oth = [(re.sub(r'\s+', ' ', str(x[0][1])).strip(), x[2]) for x in g if x[0][0] != r[0] and int(x[2]) >= 2 and x[0][0] not in want]; t = re.sub(r'\s+', ' ', str(r[1] or '')).strip()
+            if len(oth) < 3 or len({z for _, z in oth}) < 3 or q in {z for _, z in oth}: continue
+            one = {re.sub(rf'(?<![\d.]){z}(?![\d.])', '\0', o, count=1) if re.search(rf'(?<![\d.]){z}(?![\d.])$', o) else o for o, z in oth}; w = _k(t); new = ''; tail = ''
+            if len(one) == 1 and '\0' in (f := next(iter(one))):
+                new = f.replace('\0', q); base = set(_k(f.replace('\0', ' '))) | set(_k(n)) | _VOL1418
+                head, _, rest = t.partition(': ') if not f.startswith(t.partition(': ')[0] + ':') else (t, '', '')
+                num_ = lambda ws: [x for x in ws if x not in base]
+                own = len(set(_k(f.replace('\0', ' '))) - _VOL1418 - set(_k(head))) == 0 and [_num(x) or x for x in num_(_k(re.sub(r'(?i)\s*\(premium\)$', '', head)))] == [q]
+                h = _k(fold_(r[5])); said = len(w) >= 2 and h and q in h and set(_k(f.replace('\0', ' '))) - _VOL1418 <= set(h) and f' {" ".join(x for x in w if x != "the")} ' in f' {" ".join(x for x in h if x != "the")} ' and _k(t) != h
+                if own: tail = rest if rest and _real(rest) and (not _numbered(rest) or len(_k(RE_VOL1380.sub('', rest))) > 2) else ''
+                elif said and not set(_k(f.replace('\0', ' '))) - _VOL1418 <= set(w): tail = t
+                else: new = ''
+            elif len(two := {re.sub(r'\d+', '\0', o) for o, _ in oth}) == 1 and (f := next(iter(two))).count('\0') == 2 and f.endswith('\0'):
+                labs = [m.lower() for m in re.findall(r'([A-Za-z]+)\.? \0', f)]; got = [re.findall(rf'(?i)\b{x}\.? (\d+)\b', t) for x in labs]
+                if len(labs) == 2 and all(x in _VOL1418 for x in labs) and all(len(x) == 1 for x in got) and len(re.findall(r'\d+', t)) == 2: new = f.replace('\0', got[0][0], 1).replace('\0', got[1][0], 1)
+            if new and new != t and new.lower() not in {o.lower() for o, _ in oth}: out[r[0]] = (new, tail)
+    return out
+
+
 def title1320(t, ser, folder='', hc='', hc_series=(), others=0, parent='', mates=(), mates_f=(), authors=(), folder1st=True):
     """F1320: the title of an e-book WITHOUT an audiobook, freed of what its file or folder put behind (or before) it. ser [(series, number)], folder: the title in the
     folder name, hc: the title of the matched Hardcover book ('' = none: only what needs no witness), hc_series its (name, number), others: volumes of the series
@@ -432,6 +521,32 @@ def typo1383(authors, folder, count):
         x, y = sorted((w[0], fw[0]), key=len)
         if len(y) - len(x) == 1 and any(y[:j] + y[j + 1:] == x for j in range(len(y))) or len(x) == len(y) and (sum(p != q for p, q in zip(x, y)) == 1 or sorted(x) == sorted(y) and sum(p != q for p, q in zip(x, y)) == 2): return [*a[:i], folder, *a[i + 1:]]
     return None
+
+
+def person1420(name):
+    """'Elio M. García Jr' -> ('elio', 'garcia', ('m',), 'jr'): first name, the rest without middle initials, the initials, Jr / Sr. None without a written-out first and last name ('V. E. Schwab')."""
+    w = _k(re.sub(r"[.,]", ' ', re.sub(r"['’]", '', str(name or '')))); suf = w.pop() if len(w) > 2 and w[-1] in ('jr', 'sr', 'junior', 'senior', 'ii', 'iii') else ''
+    if len(w) < 2 or len(w[0]) < 2 or len(w[-1]) < 2: return None
+    return w[0], ' '.join(x for x in w[1:] if len(x) > 1), tuple(x for x in w[1:] if len(x) == 1), {'junior': 'jr', 'senior': 'sr'}.get(suf, suf)
+
+
+def same_person1420(a, b):
+    """F1420: two spellings of one person: accents, a middle initial or 'Jr' on one side only. Two DIFFERENT initials or suffixes, another letter ('Brian Greene' / 'Brian Keene') or a whole middle name are two people. -> bool"""
+    a, b = person1420(a), person1420(b)
+    return bool(a and b) and a[:2] == b[:2] and (not a[2] or not b[2] or a[2] == b[2]) and (not a[3] or not b[3] or a[3] == b[3])
+
+
+def credited1420(name, credits, others=()):
+    """F1420 ('Elio M. García Jr' at Audible, 'Elio M. García' at Hardcover, 'The Rise of the Dragon'; 'Michael T Anderle' / 'Michael Anderle', 'Raid'): Hardcover's entry of this very book names this person as Author in another
+    spelling. Exactly one of ALL its people (any role) and none of the book's other authors may fit: father and son, both credited, are not joined. credits [(name, role)] -> bool"""
+    fit = [(n, r) for n, r in credits if same_person1420(name, n)]
+    return len({n for n, _ in fit}) == 1 and all(r == 'Author' for _, r in fit) and not any(o != name and same_person1420(name, o) for o in others)
+
+
+def library_form1420(name, forms):
+    """The spelling this library already uses for the person ('Michael T Anderle' or 'Michael Anderle'); forms {spelling: books}. Two people who both fit (Jr and Sr) say nothing. -> name"""
+    if name in forms or not (fit := [n for n in forms if same_person1420(name, n)]): return name
+    return max(fit, key=lambda n: (forms[n], n)) if all(same_person1420(x, y) for x in fit for y in fit) else name
 
 
 def typo_name1403(a, b):
