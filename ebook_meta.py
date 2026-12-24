@@ -15,6 +15,7 @@ import cover_text as CT
 
 import apple_text  # F1310
 import main_fields as MF
+import anthologies as AN  # F1351
 import settle as RL
 A = None  # the abs_ratings module (bound by run_task)
 
@@ -1541,7 +1542,7 @@ def file_author990(key, em, hc, it, tags=()):
     ours, ha = [x.get('name') for x in em.get('authors') or [] if x.get('name')], [a for a in (hc or {}).get('authors') or [] if a]; P = person_key871; O = {P(a) for a in ours}
     if not ours or not ha or O & {P(a) for a in ha} or {'lock_all', 'lock_metadata', 'lock_authors'} & set(tags) or 'authors' in (A.MANUAL_FIELDS.get(key) or {}): return None
     if _n759(em.get('title')) not in _hc_forms759(hc.get('title')) and not (hc.get('isbn_hit') and _words(em.get('title')) & _words(hc.get('title'))): return None
-    if RE_FORMAT762.search(f"{hc.get('title')} {hc.get('subtitle') or ''}") or RE_YOURS990.match(str((A.journal_last(key, 'authors') or {}).get('source') or '')): return None
+    if RE_FORMAT762.search(f"{hc.get('title')} {hc.get('subtitle') or ''}") or RE_YOURS990.match(src_ := str((A.journal_last(key, 'authors') or {}).get('source') or '')) or src_ == AN.SOURCE: return None  # F1351: the file still names the contributor
     tw = _same_twin({'title': em.get('title'), 'authorName': ', '.join(ours)}, _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, it.get('path'))[0]
     if tw and O & {P(a) for a in author_list732(((tw[1].get('media') or {}).get('metadata') or {}).get('authorName'))}: return None
     own = file_authors871(it) or []; F = {P(a) for a in own}
@@ -3186,6 +3187,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Publisher as author: failed ({type(e).__name__}: {e})")
         try: people_pass871([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Authors / narrators: failed ({type(e).__name__}: {e})")
+        try: AN.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_) if f"{l_}_{i_['id']}" not in faulty_], dry, st, [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)])  # F1351: after the authors above, whose kept answers name the roles
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Anthologies: failed ({type(e).__name__}: {e})")
         try: author_pass856([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], st, dry)  # F856
         except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Author order: failed ({type(e).__name__}: {e})")
         try:  # F1092: after every step that writes titles, authors, series or genres of an audiobook in here
@@ -5343,7 +5346,8 @@ RE_PERSON871 = re.compile(r"[^\W\d_][\w'’.\-]*(?:\s+[^\W\d_][\w'’.\-]*){1,4}
 
 
 def hc_books871(ids):
-    """F871: {id: [title, [authors]]} of many Hardcover books and whether all were answered - 100 per request, kept per book 20-34 days (as hc_series863)."""
+    """F871: {id: [title, [authors]]} of many Hardcover books and whether all were answered - 100 per request, kept per book 20-34 days (as hc_series863).
+    F1351: beside it 'r' = [[name, role]] of everybody the record names (answers from before have none); the lists themselves stay authors only."""
     out, ask, all_ = {}, [], True; key_ = lambda i: 'aut871:' + hashlib.sha1(HC_BOOK871.encode()).hexdigest()[:8] + f':{i}'
     for i in sorted({int(x) for x in ids if x}):
         d_ = answer_get855(key_(i))
@@ -5354,10 +5358,17 @@ def hc_books871(ids):
         if not isinstance(d_, dict) or not isinstance(d_.get('books'), list): all_ = False; break  # no answer: nothing kept, the rest in the next run
         got = {b['id']: [str(b.get('title') or ''), [str((c.get('author') or {}).get('name') or '').strip() for c in b.get('contributions') or [] if isinstance(c, dict) and str(c.get('contribution') or 'author').strip().lower() == 'author']]
                for b in d_['books'] if isinstance(b, dict) and b.get('id')}
+        rl_ = {b['id']: AN.roles(b.get('contributions')) for b in d_['books'] if isinstance(b, dict) and b.get('id')}
         for i in part:
-            answer_put855(key_(i), {'b': got.get(i) or []}, spread=f'aut871:{i % 24}')
+            answer_put855(key_(i), {'b': got.get(i) or [], **({'r': rl_[i]} if rl_.get(i) else {})}, spread=f'aut871:{i % 24}')
             if i in got: out[i] = got[i]
     return out, all_
+
+
+def kept_roles1351(i):
+    """The kept answer of hc_books871 for one book -> (authors, [[name, role]] or None = not noted yet), or None. No request."""
+    d_ = answer_get855('aut871:' + hashlib.sha1(HC_BOOK871.encode()).hexdigest()[:8] + f':{i}')
+    return (d_['b'][1], d_.get('r')) if d_ and d_.get('b') else None
 
 
 @text_cache950

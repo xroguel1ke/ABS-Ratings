@@ -680,13 +680,22 @@ add({'Closed automatically': 'Automatisch erledigt',  # F698
 # --- F900: self-check of new books (overview + review list) ---
 add({
     'New books': 'Neue Bücher', 'Appears after the first new book has been processed.': 'Erscheint, sobald das erste neue Buch bearbeitet ist.',
-    'Last 7 days': 'Letzte 7 Tage', 'Last 100 books': 'Letzte 100 Bücher', 'no new books': 'keine neuen Bücher',
-    '%(x)s of %(y)s right at once (%(z)s %%)': '%(x)s von %(y)s direkt richtig (%(z)s %%)', '%(x)s of %(y)s (%(z)s %%)': '%(x)s von %(y)s (%(z)s %%)',
-    'Right at once = title, author, series and narrator did not have to be corrected later.': 'Direkt richtig = Titel, Autor, Reihe und Sprecher mussten später nicht mehr korrigiert werden.',
-    'Not counted, last 100 books': 'Nicht mitgezählt, letzte 100 Bücher', 'subtitle, year or publisher corrected': 'Untertitel, Jahr oder Verlag korrigiert',
-    'only the spelling corrected': 'nur die Schreibweise korrigiert', 'changed by you': 'von dir geändert', 'series only renamed, joined or added': 'Reihe nur umbenannt, zusammengelegt oder ergänzt',
+    # F1350
+    'The last 100 new books of each kind': 'Die letzten 100 neuen Bücher jeder Art', 'Audiobooks': 'Hörbücher', 'E-books': 'E-Books', 'Audiobook': 'Hörbuch', 'E-book': 'E-Book',
+    'Was wrong': 'War falsch', 'Filled later': 'Später ergänzt', 'Of these changed by you': 'Davon von dir geändert', 'Changed later': 'Später geändert', 'First value': 'Erster Wert', 'Value now': 'Wert jetzt',
+    'Changed by': 'Geändert durch', 'By field': 'Nach Feld', 'By week': 'Nach Woche', 'Week from': 'Woche ab', 'Not counted': 'Nicht mitgezählt', 'you': 'du', 'the tool': 'das Programm',
+    'Counted: title, author, series with number, and narrator, when they changed within 14 days after the import. Was wrong = another value stood there first. Filled later = it was empty first.':
+        'Gezählt werden Titel, Autor, Reihe mit Nummer und Sprecher, wenn sie sich in den ersten 14 Tagen nach dem Import geändert haben. War falsch = zuerst stand dort ein anderer Wert. Später ergänzt = es war zuerst leer.',
+    'New audiobooks are getting worse: %(x)s of the last %(y)s came in with a wrong title, author, series or narrator. Up to 5 is normal. You need not do anything for these books, they are corrected already.':
+        'Neue Hörbücher werden schlechter: %(x)s der letzten %(y)s kamen mit falschem Titel, Autor, falscher Reihe oder falschem Sprecher an. Bis zu 5 sind normal. Für diese Bücher musst du nichts tun, sie sind schon korrigiert.',
+    'New e-books are getting worse: %(x)s of the last %(y)s came in with a wrong title, author, series or narrator. Up to 5 is normal. You need not do anything for these books, they are corrected already.':
+        'Neue E-Books werden schlechter: %(x)s der letzten %(y)s kamen mit falschem Titel, Autor, falscher Reihe oder falschem Sprecher an. Bis zu 5 sind normal. Für diese Bücher musst du nichts tun, sie sind schon korrigiert.',
+    "the book's other edition (audiobook / e-book)": 'die andere Ausgabe des Buchs (Hörbuch / E-Book)', 'the folder name': 'der Ordnername', 'the file itself': 'die Datei selbst',
+    'a check of the whole series': 'eine Prüfung der ganzen Reihe', 'a rule for spelling and form': 'eine Regel für Schreibweise und Form', 'another rule of the tool': 'eine andere Regel des Programms',
+    'subtitle, year or publisher corrected': 'Untertitel, Jahr oder Verlag korrigiert',
+    'only the spelling corrected': 'nur die Schreibweise korrigiert', 'series only renamed, joined or added': 'Reihe nur umbenannt, zusammengelegt oder ergänzt',
     'file replaced later': 'Datei später ersetzt', 'the missing fields are filled now': 'die fehlenden Angaben sind jetzt da', 'something is still missing': 'es fehlt noch etwas',
-    'Corrected later': 'Später korrigiert', 'Before → after': 'Vorher → nachher', 'By import day': 'Nach Importtag', 'Day': 'Tag', 'Right at once': 'Direkt richtig',
+    'Right at once': 'Direkt richtig',
     'Date': 'Datum', 'empty': 'leer', 'Details missing': 'Angaben fehlen', 'Still empty one day after the import: %(f)s': 'Einen Tag nach dem Import noch leer: %(f)s',
     'No source had it so far. Add it in ABS if you know it; the entry goes by itself as soon as it is filled.': 'Bisher hatte es keine Quelle. Trag es in ABS ein, wenn du es weißt; der Eintrag verschwindet von selbst, sobald es ausgefüllt ist.',
 })

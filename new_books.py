@@ -2,12 +2,17 @@
 The result of a new book's FIRST complete processing is kept (new_books.json) and compared with what Audiobookshelf holds in later runs:
 'corrected later' = the tool itself had to change title, authors, series / number or narrators afterwards. Fields that are still empty after
 24 hours go to the review lists that exist already. Only reads the listings a run loads anyway (note) and the tool's own writes (wrote);
-never asks anybody, never changes metadata. main() calls begin() and finish(); the web UI reads summary()."""
+never asks anybody, never changes metadata. main() calls begin() and finish(); the web UI reads summary().
+F1350 (2026-12-24: 'soon nobody watches it'): the figures per kind of book (last 100, per week) and field, split into 'was wrong' and 'filled later', your own changes
+included and shown apart; a clear line in the log when more than ALARM of the last 100 were wrong. No message, no entry on the review list."""
 import difflib, html, json, logging, os, re, sys, threading, time, unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 FILE = 'new_books.json'
 KEEP_DAYS, WAIT_HOURS = 90, 24
+LATE_DAYS = 14  # F1350: a later change is a new rule of the program going over old books, no fault of the import
+LAST, ALARM = 100, 5  # F1350: more than ALARM of the LAST new books of a kind with a wrong main field = the line in the log
+WEEKS, MAX_BOOKS = 60, 4000  # F1350: the state file stays small: weekly figures that outlive the books; after a mass import the oldest books go
 MAIN = ('title', 'authors', 'series', 'narrators')  # the figure; subtitle, year and publisher are counted on their own
 SIDE = ('subtitle', 'year', 'publisher')  # F974: the subtitle too; an empty one is no gap (most books have none)
 GAPS = ('title', 'authors', 'narrators', 'cover', 'language', 'description', 'genres', 'year', 'publisher')
@@ -16,7 +21,7 @@ GAP_NAMES = {'title': 'title', 'authors': 'author', 'narrators': 'narrator', 'co
 REASON = f'still missing {WAIT_HOURS} hours after the import: '
 KIND, CANDIDATE = 'missing', 'new_book'
 RE_YOURS = re.compile(r'applied:(?!\d{8}-)|manual|review|series_page|book_page')  # journal sources of your own decisions in the web UI ('applied:<date>-...' = the tool's own test run, released by you)
-MERGES = ('series_merge', 'duplicate_series', 'series_spelling', 'user_alias870')  # journal sources that only join / rename series
+MERGES = ('series_merge', 'duplicate_series', 'series_spelling', 'user_alias870', 'series_page')  # journal sources that only join / rename series ('series_page' = you)
 # the steps that judge one book; the first run they appear in is the one that processed it (_earlier)
 BOOK_STEPS = ('ratings', 'audible_meta', 'hardcover_meta', 'audible_authors698', 'ebook_twin725', 'ebook_fields733', 'ebook_series732', 'ebook_hc725')
 JOURNAL = {'publishedYear': 'year', 'authors': 'authors', 'narrators': 'narrators', 'series': 'series', 'title': 'title', 'subtitle': 'subtitle', 'publisher': 'publisher', 'language': 'language',
@@ -178,9 +183,14 @@ def clean(d):
     books = d.get('books') if isinstance(d.get('books'), dict) else {}
     num = lambda v: isinstance(v, (int, float)) and 0 <= v < 1e13  # (NaN is no number here)
     ok = lambda k, r: '_' in k and isinstance(r, dict) and isinstance(r.get('first'), dict) and num(r.get('t')) and num(r.get('added')) and num(r.get('pos') or 0) \
-        and isinstance(r.get('fix', {}), dict) and all(isinstance(x, dict) and num(x.get('d') or 0) for x in r.get('fix', {}).values()) \
+        and isinstance(r.get('fix', {}), dict) and all(isinstance(x, dict) and num(x.get('d') or 0) and num(x.get('d0') or 0) for x in r.get('fix', {}).values()) \
         and all(isinstance(r.get(f, []), list) and all(isinstance(g, str) for g in r.get(f, [])) for f in ('open', 'miss'))
-    return {'since': d['since'] if num(d.get('since')) else 0, 'pos': int(d['pos']) if num(d.get('pos')) else 0, 'books': {k: r for k, r in books.items() if ok(k, r)}}
+    out = {'since': d['since'] if num(d.get('since')) else 0, 'pos': int(d['pos']) if num(d.get('pos')) else 0, 'books': {k: r for k, r in books.items() if ok(k, r)}}
+    day = lambda x: isinstance(x, str) and re.fullmatch(r'\d{4}-\d\d-\d\d', x)
+    whole = lambda t: isinstance(t, dict) and all(num(t.get(x)) for x in COUNTS) and isinstance(t.get('fields'), dict) and all(isinstance(t['fields'].get(f), dict) and all(num(t['fields'][f].get(x)) for x in COUNTS[2:]) for f in MAIN)
+    weeks = {w: v for w, v in d['weeks'].items() if day(w) and isinstance(v, dict) and all(k in ('a', 'e') and whole(t) for k, t in v.items())} if isinstance(d.get('weeks'), dict) else {}
+    told = {k: v for k, v in d['told'].items() if k in ('a', 'e') and isinstance(v, list) and len(v) == 2 and day(v[0]) and num(v[1])} if isinstance(d.get('told'), dict) else {}
+    return {**out, **({'weeks': weeks} if weeks else {}), **({'told': told} if told else {}), **({'cut': d['cut']} if num(d.get('cut')) else {})}  # F1350
 
 
 def begin(A, now=None):
@@ -287,7 +297,7 @@ def series_kept(first, now_, entries, names=()):
     """The book is still in the series of its first result under the same number: series were only renamed as a whole, joined, or another one came on top.
     A number the book did not have before is a correction."""
     cur = str(first or '')
-    for e in sorted([*names, *(e for e in entries if e.get('source') in MERGES)], key=lambda e: _ts(e.get('ts'))):
+    for e in sorted([*names, *(e for e in entries if str(e.get('source') or '').removeprefix('applied:') in MERGES)], key=lambda e: _ts(e.get('ts'))):
         if e.get('field') == 'series_name': cur = _renamed(cur, e.get('old'), e.get('new')); continue
         old, new = ([(str(x['name']), str(x.get('sequence') or '')) for x in e.get(w) or [] if isinstance(x, dict) and x.get('name')] if isinstance(e.get(w) or [], list) else [] for w in ('old', 'new'))
         for n, q in old:
@@ -317,7 +327,7 @@ def _compare(A, books, view, faults, now):
             if x == 'subtitle' and x not in f: continue  # first result noted before F974
             lv = level(x, f.get(x), v[x], _splitter(A, key.split('_', 1)[0]))
             if not lv: fix.pop(x, None)
-            elif (fix.get(x) or {}).get('b') != v[x] or fix[x].get('lv') not in (lv, 'joined'): ask.append(x)
+            elif (fix.get(x) or {}).get('b') != v[x] or fix[x].get('lv') not in (lv, 'joined') or x in MAIN and lv == 'content' and 's' not in fix[x]: ask.append(x)  # 's': entries from before F1350
         if ask: todo[key] = ask
     if not todo: return late
     jr, names = _journal(A, {k: books[k] for k in todo})
@@ -331,9 +341,15 @@ def _compare(A, books, view, faults, now):
             es = jr.get((key, x)) or []; lv = level(x, f.get(x), v[x], sp)
             here = [e for e in names if e.get('lib') in (None, key.split('_', 1)[0])]
             by = who(x, f.get(x), v[x], es, here, sp)
-            if x == 'series' and lv == 'content' and by == 'tool' and series_kept(f.get(x), v[x], es, here): lv = 'joined'
-            r['fix'][x] = {'a': f.get(x) or '', 'b': v[x], 'lv': lv, 'by': by, 'd': (_ts(es[-1].get('ts')) if by == 'tool' and es else 0) or now}
-            if lv == 'content' and by == 'tool' and x in MAIN: late.append((key, x))
+            if x == 'series' and lv == 'content' and series_kept(f.get(x), v[x], es, here): lv = 'joined'  # F1350: by you, too - renaming / merging a series on the series page is your decision, no error of the import
+            old = r['fix'].get(x) or {}; kept = old.get('b') == v[x] and old.get('lv') == lv and old.get('by') == by  # only its source was asked for
+            r['fix'][x] = {'a': f.get(x) or '', 'b': v[x], 'lv': lv, 'by': by, 'd': old['d'] if kept and old.get('d') else (_ts(es[-1].get('ts')) if es and (by == 'tool' or not level(x, _joined(x, es[-1].get('new')), v[x], sp)) else 0) or now}  # yours too: a change on day 13 noticed by the run of day 15
+            if lv == 'content' and x in MAIN:
+                made = [e for e in es if level(x, _joined(x, e.get('old')), _joined(x, e.get('new')), sp) == 'content'] or es or here  # the write that changed the content, not a spelling rule after it
+                r['fix'][x]['s'] = str(made[-1].get('source') or '')[:40] if by == 'tool' and made else ''
+                if old.get('lv') == 'content' and not kept: r['fix'][x]['d0'] = _when(old)  # wrong since then: another change by a later rule makes the import no better
+                elif old.get('d0'): r['fix'][x]['d0'] = old['d0']
+            if lv == 'content' and by == 'tool' and x in MAIN and not kept: late.append((key, x))
     return late
 
 
@@ -385,16 +401,25 @@ def finish(A, history=(), done=True, now=None):
     finally: RUN.reset()
 
 
+def _moved(r, v, eb):
+    """F1350: the same book under a new id (moved to another folder or library: Audiobookshelf makes a new entry) - its values, title and authors as they stood last, and for an audiobook the
+    same length. It keeps its first result: else its error would vanish and the corrected book count as 'right at once'. Another length = a new edition = a new book."""
+    last = lambda f: (r.get('fix') or {}).get(f, {}).get('b') or r['first'].get(f)
+    return bool(r.get('eb')) == bool(eb) and not r.get('rep') and bool(v['title']) and all(level(f, last(f), v[f]) != 'content' for f in ('title', 'authors')) \
+        and (eb or bool(r['first'].get('dur') and v['dur']) and abs(r['first']['dur'] - v['dur']) <= 60)
+
+
 def _finish(A, history, done, now):
     if not RUN.on or A.DRY_RUN: return
     if not done or A.stats['aborted_ratelimit'] or A.LISTING_FAILED or A.net_guard.GAVE_UP or A.SERIES_ONLY or (A.ONLY_ITEMS and not A.FOLLOW_UP_TASKS) \
             or set(LATER_STEPS) & set(A.TASK_FAILED):
         logging.debug('New books: this run was not complete - nothing noted'); return
     with LOCK: state, view, seen = RUN.state, dict(RUN.view), dict(RUN.seen)
-    before, books = json.dumps(state, sort_keys=True), state['books']
+    before, books, gone = json.dumps(state, sort_keys=True), state['books'], {}
     for k in list(books):
         lib, iid = k.split('_', 1)
-        if now - books[k]['t'] > KEEP_DAYS * 86400 or lib in seen and iid not in seen[lib]: del books[k]
+        if now - books[k]['t'] > KEEP_DAYS * 86400: del books[k]
+        elif lib in seen and iid not in seen[lib]: gone[k] = books.pop(k)
     faults = A.rw_json(A.EBOOK_FAULTS_FILE, track=False) or {}
     late = _compare(A, books, view, faults, now)
     ebooks = A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_state.json'), track=False) or {}
@@ -405,6 +430,7 @@ def _finish(A, history, done, now):
         # an audiobook counts as processed when it is in the history or has a strike (a new release without ratings gets one per run: up to 5 runs would have
         # corrected it unseen), an e-book when its steps have run ('sv'; a skipped file has none)
         if not ((ebooks.get(iid) or {}).get('sv') and k not in faults if eb else k in history and not A.EBOOK_ONLY): continue
+        if was := next((g for g, r in gone.items() if _moved(r, v, eb)), None): books[k] = gone.pop(was); continue
         books[k] = {'t': now, 'added': v['added'], 'v': os.getenv('CODE_VERSION') or '', 'eb': eb, 'pos': pos, 'miss': gaps(v, eb), 'fix': {},
                     'first': {f: x for f, x in v.items() if f != 'added'}}
         new.append(k)
@@ -415,6 +441,11 @@ def _finish(A, history, done, now):
     for k, r in books.items():
         if k in view: r['open'] = gaps(view[k], r.get('eb'))
     added, closed = _review(A, books, view, now)
+    if weeks := _weeks(state, now): state['weeks'] = weeks
+    if len(books) > MAX_BOOKS:  # the oldest go and count as stock from now on, else the next run would take them in again as new
+        state['cut'] = sorted((r['added'] for r in books.values()), reverse=True)[MAX_BOOKS - 1]; state['since'] = max(state['since'], state['cut'])
+        for k in [k for k, r in books.items() if r['added'] < state['cut']]: del books[k]
+    _alarm(state, now)
     if json.dumps(state, sort_keys=True) != before: A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), state)
     if fresh or late or added or closed:
         w = summary(state, now)['week']
@@ -425,28 +456,94 @@ def _finish(A, history, done, now):
 
 
 # ---------------------------------------------------------------- the figures
-def _late(r): return [f for f in MAIN if (x := (r.get('fix') or {}).get(f)) and x.get('lv') == 'content' and x.get('by') == 'tool']
+COUNTS = ('n', 'ok', 'wrong', 'filled', 'you')
+
+
+def _when(x): return float(x.get('d0') or x.get('d') or 0)
+
+
+def _late(r):
+    """The main fields changed in content within LATE_DAYS after the import - by the tool or by you."""
+    return [f for f in MAIN if (x := (r.get('fix') or {}).get(f)) and x.get('lv') == 'content' and _when(x) <= r['added'] / 1000 + LATE_DAYS * 86400]
+
+
+def reason(field, x):
+    """'filled' = the first result had nothing there (a series: no number, 'Threshold Universe' -> 'Threshold Universe #3'), 'wrong' = another value stood there."""
+    a, b = str(x.get('a') or '').strip(), str(x.get('b') or '').strip()
+    if not a: return 'filled'
+    if field == 'series' and all(any(_near(n, m) and (not q or _num(q) == _num(p)) for m, p in _parts(b)) for n, q in _parts(a)): return 'filled'
+    return 'wrong'
+
+
+def _judged(r): return not r.get('rep') or bool(_late(r))  # a replaced file whose first result was right until then cannot be judged any more
+
+
+def table(rows):
+    """F1350: how many of these books were right at once, had a wrong main field, or only an empty one filled later; 'you' = of the changed ones those with a change of yours."""
+    out = {**dict.fromkeys(COUNTS, 0), 'fields': {f: dict.fromkeys(COUNTS[2:], 0) for f in MAIN}}
+    for r in rows:
+        if not _judged(r): continue
+        fs = _late(r); why = {reason(f, r['fix'][f]) for f in fs}; you = {f for f in fs if r['fix'][f].get('by') == 'you'}
+        out['n'] += 1; out['wrong' if 'wrong' in why else 'filled' if why else 'ok'] += 1; out['you'] += bool(you)
+        for f in fs: out['fields'][f][reason(f, r['fix'][f])] += 1; out['fields'][f]['you'] += f in you
+    return out
+
+
+def _kind(k_r): return 'e' if k_r[1].get('eb') else 'a'
+
+
+def _last(rows, kind):
+    """The newest LAST books of a kind that can be judged. rows: newest first."""
+    return [x for x in rows if _kind(x) == kind and _judged(x[1])][:LAST]
+
+
+def _monday(ms):
+    d = datetime.fromtimestamp(ms / 1000).date(); return d - timedelta(days=d.weekday())
+
+
+def _weeks(state, now):
+    """{Monday: {'a' / 'e': table}}: counted anew while all books of the week are kept, afterwards as they were noted."""
+    # the day after the border: during the border day (a Monday) that day's books go one by one, and the week would be counted anew without them
+    by, whole = {}, datetime.fromtimestamp(max(now - KEEP_DAYS * 86400, (state.get('cut') or 0) / 1000)).date() + timedelta(days=1)
+    for x in state['books'].items(): by.setdefault(_monday(x[1]['added']), {}).setdefault(_kind(x), []).append(x[1])
+    out = {w: v for w, v in (state.get('weeks') or {}).items() if w < whole.isoformat()}
+    for m, v in by.items():
+        if m >= whole or m.isoformat() not in out: out[m.isoformat()] = {k: table(r) for k, r in v.items()}
+    return dict(sorted(out.items())[-WEEKS:])
+
+
+def _alarm(state, now):
+    """The line in the log (F1350): once a day while it stays so, and at once when it gets worse. Never a message, never the review list."""
+    rows = sorted(state['books'].items(), key=lambda x: -x[1]['added']); told, day = dict(state.get('told') or {}), datetime.fromtimestamp(now).strftime('%Y-%m-%d')
+    for kind, name in (('a', 'audiobooks'), ('e', 'e-books')):
+        t = table([r for _, r in _last(rows, kind)])
+        if t['wrong'] <= ALARM: told.pop(kind, None); continue
+        if (told.get(kind) or [''])[0] == day and told[kind][1] >= t['wrong']: continue
+        told[kind] = [day, t['wrong']]
+        logging.info(f"🆕 ⚠️ New {name} are getting worse: {t['wrong']} of the last {t['n']} came in with a wrong value (" + ', '.join(f"{f} {t['fields'][f]['wrong']}" for f in MAIN if t['fields'][f]['wrong'])
+                     + f"), more than {ALARM} is too many - the list is on the overview page under 'New books'")
+    state.pop('told', None)
+    if told: state['told'] = told
 
 
 def window(rows):
-    """Counts of some books. A replaced file whose first result was right until then cannot be judged any more: left out."""
-    n = [r for r in rows if not r.get('rep') or _late(r)]; ok = sum(1 for r in n if not _late(r))
+    """Counts of some books (the line in the log, the small print of the page)."""
+    n = [r for r in rows if _judged(r)]; ok = sum(1 for r in n if not _late(r))
     has = lambda r, fields, **kw: any(f in fields and all(x.get(a) == b for a, b in kw.items()) for f, x in (r.get('fix') or {}).items())
     return {'n': len(n), 'ok': ok, 'pct': 0 if not n else 100 if ok == len(n) else min(99, round(100 * ok / len(n))), 'replaced': len(rows) - len(n),
-            'joined': sum(1 for r in n if has(r, ('series',), lv='joined')), 'you': sum(1 for r in n if has(r, MAIN, lv='content', by='you')), 'spelling': sum(1 for r in n if has(r, MAIN + SIDE, lv='spelling', by='tool')),
+            'joined': sum(1 for r in n if has(r, ('series',), lv='joined')), 'spelling': sum(1 for r in n if has(r, MAIN + SIDE, lv='spelling', by='tool')),
             'side': sum(1 for r in n if has(r, SIDE, lv='content', by='tool')), 'open': sum(1 for r in n if set(r.get('open') or []) & set(IMPORTANT))}
 
 
 def summary(state, now=None):
-    """{'week', 'last': counts of the last 7 days / 100 books, 'days': [(day, counts)], 'list': the corrected books of both, newest first}."""
-    now = now or time.time(); rows = sorted(clean(state)['books'].items(), key=lambda x: -x[1]['added'])
-    week, last, n = [x for x in rows if now - x[1]['added'] / 1000 <= 7 * 86400], [], 0
-    for x in rows:  # the newest 100 that can be judged
-        if n == 100: break
-        last.append(x); n += not x[1].get('rep') or bool(_late(x[1]))
-    days, day = {}, lambda ms: datetime.fromtimestamp(ms / 1000).strftime('%Y-%m-%d')
-    for _, r in rows: days.setdefault(day(r['added']), []).append(r)
-    out = [{'key': k, 'title': r['first'].get('title') or '', 'eb': bool(r.get('eb')), 'field': f, 'before': r['fix'][f].get('a') or '', 'after': r['fix'][f].get('b') or '',
-            'ts': datetime.fromtimestamp(float(r['fix'][f].get('d') or 0), timezone.utc).isoformat(timespec='seconds')} for k, r in {**dict(week), **dict(last)}.items() for f in _late(r)]
-    return {'week': window([r for _, r in week]), 'last': window([r for _, r in last]), 'days': [(d, window(v)) for d, v in days.items()][:30],
+    """{'week': counts of the last 7 days, 'last': of the last 100 books of each kind together, 'kinds': [{'eb', 'last': table, 'bad'}], 'weeks': [(Monday, {'a' / 'e': table})] newest first,
+    'list': the changed books of the last 7 days and the last 100 of each kind, newest first}."""
+    now = now or time.time(); state = clean(state); rows = sorted(state['books'].items(), key=lambda x: -x[1]['added'])
+    week, last = [x for x in rows if now - x[1]['added'] / 1000 <= 7 * 86400], {k: _last(rows, k) for k in 'ae'}
+    kinds = [{'eb': k == 'e', 'last': (t := table([r for _, r in last[k]])), 'bad': t['wrong'] > ALARM} for k in 'ae']
+    keep = lambda k: [r for x, r in rows if _kind((x, r)) == k and (not last[k] or r['added'] >= last[k][-1][1]['added'])]  # with the replaced files among them
+    out = [{'key': k, 'title': r['first'].get('title') or '', 'eb': bool(r.get('eb')), 'field': f, 'before': r['fix'][f].get('a') or '', 'after': r['fix'][f].get('b') or '', 'why': reason(f, r['fix'][f]),
+            'by': r['fix'][f].get('by') or 'tool', 'source': str(r['fix'][f].get('s') or ''), 'ts': datetime.fromtimestamp(float(r['fix'][f].get('d') or 0), timezone.utc).isoformat(timespec='seconds')}
+           for k, r in {**dict(week), **dict(last['a']), **dict(last['e'])}.items() for f in _late(r)]
+    return {'week': window([r for _, r in week]), 'last': window([*keep('a'), *keep('e')]), 'kinds': kinds, 'weeks': sorted(_weeks(state, now).items(), reverse=True),
             'list': sorted(out, key=lambda x: x['ts'], reverse=True)}

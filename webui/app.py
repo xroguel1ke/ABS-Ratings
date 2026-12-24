@@ -58,6 +58,14 @@ FIELD_NAMES = {'entry': 'Empty entry', 'asin': 'ASIN', 'title': 'Title', 'subtit
 
 
 def field_label(f): return T(FIELD_NAMES.get(f, f))
+# F1350: where the later value of a new book came from, in plain words (the journal's source stands in the tooltip); the first pattern that fits
+NEW_SOURCES1350 = ((r'^(?:reapply:)?(?:audible|asin|online|proven)', 'Audible'), (r'hardcover|_hc', 'Hardcover'), (r'twin', "the book's other edition (audiobook / e-book)"), (r'folder', 'the folder name'),
+                   (r'^(?:file|spoken|ebook_opf|ebook_content)', 'the file itself'), (r'series|number|umbrella|franchise', 'a check of the whole series'), (r'spelling|normalize|clean|title_form|own_title|bare_title|order', 'a rule for spelling and form'))
+
+
+def new_source1350(x):
+    if x.get('by') == 'you': return T('you')
+    return T(next((n for rx, n in NEW_SOURCES1350 if re.search(rx, x['source'])), 'another rule of the tool')) if x.get('source') else T('the tool')
 
 
 def human_value(v, field=''):
@@ -123,6 +131,7 @@ def diff_value(v, other, field='', new=False):
 
 app.jinja_env.filters['hvd'] = diff_value
 app.jinja_env.globals['field_label'] = field_label
+app.jinja_env.globals['new_source'] = new_source1350
 
 # Scan result line as people read it. The stored summary ('Proc: 25 | New: 3 | ManUpd: 0 | ... | ⚠️ Goodreads blocked') stays as it is
 # (notifications use it); here zeros are left out, the short keys get words and warnings get their own line without emoji.

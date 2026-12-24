@@ -51,6 +51,7 @@ class World:
 
 @pytest.fixture
 def w(tmp_path, monkeypatch):
+    monkeypatch.setattr(NB, 'LATE_DAYS', 36500)  # F1350: the runs here have an invented time, their journal lines the real one
     x = World(tmp_path, monkeypatch); x.run(T0, [item('stock', T0 - 999)])
     yield x
     NB.RUN.reset(); A._UNDONE_VAL.clear()
@@ -78,7 +79,7 @@ def test_corrected_later_by_the_tool(w):
     w.run(T0 + 2 * H, [item(), item('2')])
     w.run(T0 + 5 * H, [item(), item('2')], writes=[('A_1', 'narrators', ['Scott Brick'], ['Simon Vance'], 'audible_meta')])
     s = NB.summary(w.state(), T0 + 6 * H)
-    assert (s['week']['ok'], s['week']['n'], s['week']['pct']) == (1, 2, 50) and s['last']['n'] == 2 and s['days'][0][1]['ok'] == 1
+    assert (s['week']['ok'], s['week']['n'], s['week']['pct']) == (1, 2, 50) and s['last']['n'] == 2 and s['weeks'][0][1]['a']['ok'] == 1
     assert [(x['title'], x['field'], x['before'], x['after']) for x in s['list']] == [('Dune', 'narrators', 'Scott Brick', 'Simon Vance')]
     w.run(T0 + 9 * H, [item(), item('2')])  # back to the first value: nothing was wrong with it
     assert w.week(T0 + 9 * H)['ok'] == 2
@@ -114,7 +115,7 @@ def test_your_change_counts_as_yours(w):
           writes=[('A_3', 'title', 'Chosen', 'CHOSEN', 'title_spelling875')])  # yours, only spelled differently by the tool
     f = w.state()['books']
     assert f['A_1']['fix']['title']['by'] == f['A_2']['fix']['authors']['by'] == f['A_3']['fix']['title']['by'] == 'you'
-    k = w.week(T0 + 5 * H); assert (k['ok'], k['n'], k['you']) == (3, 3, 3)
+    s = NB.summary(w.state(), T0 + 5 * H); t = s['kinds'][0]['last']; assert (t['ok'], t['n'], t['you'], t['wrong']) == (0, 3, 3, 3) and {x['by'] for x in s['list']} == {'you'}  # F1350: they count, too
 
 
 def test_who():
@@ -346,7 +347,7 @@ def test_the_result_of_a_stopped_first_run_is_the_first_result(w, monkeypatch):
     b = w.state()['books']
     assert b['A_1']['first']['title'] == 'Dune' and b['A_1']['fix']['title']['by'] == 'tool' and b['A_1']['fix']['title']['b'] == 'Dune Messiah'
     assert b['A_2']['first']['series'] == 'Dune #2' and not b['A_2']['fix'] and b['A_3']['fix']['title']['by'] == 'you' and b['A_4']['first']['title'] == 'Children of Dune' and not b['A_4']['fix']
-    k = w.week(t); assert (k['ok'], k['n']) == (3, 4)
+    k = w.week(t); assert (k['ok'], k['n']) == (2, 4)  # A_1 by the tool, A_3 by you (F1350)
     w.run(t + H, [item('1', t - H, title='Dune Messiah')]); assert w.book()['fix']['title']['by'] == 'tool'
 
 
@@ -393,9 +394,9 @@ def test_overview_block(w, ui):
     w.run(now - 2 * H, [item('1', now - 3 * H, title='Dune <b>'), item('2', now - 3 * H)])
     w.run(now - H, [item('1', now - 3 * H, title='Dune <b>', narratorName=''), item('2', now - 3 * H)], writes=[('A_1', 'narrators', ['Scott Brick'], ['Simon Vance'], 'x')])
     h = ui('/', 'de')
-    assert '<h2 id="newbooks">Neue Bücher</h2>' in h and h.count('<b>1 von 2 direkt richtig (50 %)</b>') == 2 and 'Später korrigiert (1)' in h
-    assert 'Dune &lt;b&gt;' in h and 'Scott Brick → Simon Vance' in h
-    assert '1 of 2 right at once (50 %)' in ui('/', 'en')
+    assert '<h2 id="newbooks">Neue Bücher</h2>' in h and '<td>Hörbücher</td><td class="num">2</td><td class="num">1</td><td class="num">1</td>' in h and 'Später geändert (1)' in h
+    assert 'Dune &lt;b&gt;' in h and '<td class="small">Scott Brick</td><td class="small">Simon Vance</td><td class="small">War falsch</td>' in h
+    assert 'Changed later (1)' in ui('/', 'en')
     (w.tmp / NB.FILE).write_text('{"books'); ui('/', 'de')  # a damaged file does not break the page
 
 
