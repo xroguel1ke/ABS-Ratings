@@ -9902,6 +9902,34 @@ def audience_now1450(key, own, series, authors, votes=None):
     except Exception as e: logging.debug(f"   F1450: {key}: {type(e).__name__}: {e}"); return set()
 
 
+
+RE_COLLECTION1461 = re.compile(r'(?i)\b(?:collections?|collected|library|classics|editions?|sammlung|bibliothek|gesamtausgabe|werke|works)\b')
+
+
+def form_fill1460(key, m, lid, cur, ok):
+    """F1460: a book with nothing but its form ('Light Novel') gets what most volumes of its series tell, else Hardcover's readers by their own thresholds (votes_genres985); the form stays. A volume with only a form counts
+    for nothing, two others are needed. F1461 ('The Yoru Sumino Collection': eight novels that share only their author, 'Fantasy' on three of them; 'Ripping Someone Open Only Makes Them Bleed' is none): a series named
+    after its author or called a collection holds separate books: only the genres a reader of this very book names, too. -> (genres, where from) or ([], '')"""
+    import abs_series as S
+    gk = S.genre_key; votes = (A.HC_CACHE.get(key) or {}).get('gva'); au = [n for a in author_list732(m.get('authorName')) for n in {fold(a), surname(a)} if len(n) >= 5]  # 'Sanderson Curiosities': the surname alone, too
+    tell = lambda g: gk(g) not in S.FORMS1460 | S.PLACES1245 | S.AUDIENCE_GENRES | S.KIDS845 | S.GENERIC_GENRES; tells = lambda gs: any(map(tell, gs)); own = {gk(g) for g in cur}
+    lead = lambda gs: sorted(gs, key=lambda g: g != next(filter(tell, gs)))  # what it tells stands first: 'Light Novel' is on every volume, 'Fantasy' perhaps on nine of ten
+    def named():
+        out = set()
+        for v in votes or []:
+            try: t, n = str(v[0]), int(v[1] or 0)
+            except (TypeError, ValueError, IndexError): continue
+            if n > 0: out |= {gk(t), gk(S.canonical_genre(A.apply_genre_rules(A.de_genre_en(t)) or t) or t)}
+        return out
+    for n, _ in sorted(A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid)), key=lambda x: not x[1]):
+        k = series_key732(n); vs = [v for v in _SER_GENRES761.get(k) or () if v and not S.only_forms1460(v)]
+        if len(vs) < 2: continue
+        g = [x for x in ok(series_genres761([n], {k: vs})) if gk(x) not in S.FORMS1460 or gk(x) in own]
+        if S.RE_PUB_COLLECTION659.match(n) or RE_COLLECTION1461.search(n) or any(f' {a} ' in f' {fold(n)} ' for a in au): n_ = named(); g = [x for x in g if gk(x) in n_ | own]
+        if tells(g): return lead(g), 'of its series, the form stays'
+    g = ok(votes_genres985(votes)); return (lead(g), "Hardcover's readers, the form stays") if tells(g) else ([], '')
+
+
 def genre_pass985(books, dry, st):
     """F985 (2026-12-23: 21 e-books without a genre, 18 of them processed and emptied afterwards when ABS read the file again): every e-book of the stock in every run, from the listing, no request outside. An empty
     one: the audiobook of its folder, the other volumes of its series, Hardcover's stored votes. Two names of one genre become one (F983); what the series check took off the audiobook (F984) goes here too."""
@@ -9937,6 +9965,12 @@ def genre_pass985(books, dry, st):
             if not tw and why != "Hardcover's readers" and gk_(new) & aud_:  # F1454: lent now, taken off in the next run
                 votes_ = A.votes1167() if votes_ is None else votes_; off = audience_now1450(key, [], A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid)), author_list732(m.get('authorName')), votes_.get(key))
                 new = [g for g in new if S.genre_key(g) not in (off | S.KIDS845 if 'childrensaudiobooks' in off else off)] or new
+        if S.only_forms1460(new) and not _same_twin(m, {}, _AUDIO_BY750, {}, it.get('path'))[0] and not hc_twin834(key, m):  # F1460; one with an audiobook follows that (twin_pass1092, its own series fill)
+            drop = A.user_dropped(key, 'genres'); got, w_ = form_fill1460(key, m, lid, new, lambda gs: [x for x in ebook_genres752(gs) if not A.genre_blocked756(x, lid) and S.genre_key(x) not in drop and x.lower() not in drop])
+            if gk_(got) & aud_:  # F1454, as above
+                votes_ = A.votes1167() if votes_ is None else votes_; off = audience_now1450(key, [], A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid)), author_list732(m.get('authorName')), votes_.get(key))
+                got = [g for g in got if S.genre_key(g) not in (off | S.KIDS845 if 'childrensaudiobooks' in off else off)]
+            if got: keep_ = [g for g in new if S.genre_key(g) not in gk_(got)]; new = [*(got[:max(1, A.GENRE_MAX - len(keep_))] if A.GENRE_MAX else got), *keep_]; why = w_
         new = S.places_last1245(new)
         if not new or new == cur or 'genres' in (A.MANUAL_FIELDS.get(key) or {}) or cur and A.yours981(key, 'genres', cur): continue
         f_ = full(it['id']); em = f_['media']['metadata']; tags = S.expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})

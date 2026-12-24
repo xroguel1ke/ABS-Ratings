@@ -2925,6 +2925,17 @@ def only_places1245(genres):
     return bool(g) and all(genre_key(x) in PLACES1245 for x in g)
 
 
+
+FORMS1460 = frozenset(genre_key(x) for x in ('Light Novel', 'Short Stories', 'Anthologies', 'Anthologies & Short Stories'))
+
+
+def only_forms1460(genres):
+    """F1460 ('How a Realist Hero Rebuilt the Kingdom: Volume 20', only 'Light Novel' left when F1454 took the children's genre off): the form of a book says nothing about what it tells. Not 'Classics', 'Poetry' (Audible's
+    own and only word for many books), not 'LitRPG' (a kind of story), not an audience."""
+    g = [x for x in genres or [] if isinstance(x, str)]
+    return any(genre_key(x) in FORMS1460 for x in g) and all(genre_key(x) in FORMS1460 | PLACES1245 for x in g)
+
+
 def places_last1245(genres):
     """F1245 ('Great Britain', 'Historical Fiction'): the first genre says what kind of book it is, a place stands behind the others. Only when one is in front: nothing else changes its order."""
     g = list(genres or []); p = [x for x in g if only_places1245([x])]

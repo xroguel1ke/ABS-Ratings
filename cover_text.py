@@ -341,6 +341,11 @@ GERMAN = frozenset('der die das und nicht aus dem eine einer eines ist mit von f
 
 GENERIC = frozenset('book books buch band teil volume vol novel novels roman romane litrpg gamelit progression fantasy adventure adventures story stories tale tales series saga trilogy omnibus collection complete edition isekai cultivation part one two three four five six seven eight nine ten first second third last new light'.split())
 
+# F1462 ('Reckless', 2026-12-25: a green sticker 'SPECIAL SNEAK PREVIEW!' on the cover in the file): the picture of an advance edition. Only as lines of its own; three of our covers promise a 'sneak peek' of another
+# book, that is the final cover: nothing is said as soon as anything on it may announce something inside
+RE_PREVIEW1462 = re.compile(r'(?:^|\|)special\|*[a-z]?sneak\|*p?review[iltj1]?(?:\|(?!of|from|for|inside|in|at|to|on|chapter)|$)')  # review: at 300 - 400 px width the same sticker reads 'PREVIEWI', 'PREVIEWT', 'REVIEW': a small copy of it was taken as the better cover
+RE_INSIDE1462 = re.compile(r'nclud|featur|inside|bonus|plus|contain|with|dontmiss|chapter|excerpt|sequel|next|continue|coming|peek|previewof')
+
 
 def alone1220(T, b, o, new, ours):
     """F1220: o stands in the library, and is the only other volume named on the cover. An omnibus of the series' name (#1-3) or a list of the volumes names several."""
@@ -486,6 +491,7 @@ def judge(x, b, others=(), titles=()):
     for r in T.sure:
         if RE_PROGRAM.search(_plain(r[0])) and not RE_PROGRAM.search(own): return 'program', r[0]
     if (m := RE_PROOF.search(T.flat)) : return 'proof', m.group(0)
+    if (m := RE_PREVIEW1462.search(T.plain)) and 'sneakpreview' not in own and not RE_INSIDE1462.search(T.flat): return 'proof', m.group(0).strip('|').replace('|', ' ')
     if (m := RE_STAGE.search(T.flat)) and not RE_STAGE.search(own):
         by = T.flat[m.end():]; ours = [w for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]
         if not m.group(0).startswith('basedon') or any(0 <= by.find(w) <= 2 for w in ours): return 'adaptation', m.group(0)  # 'based on a story by Haden Blackman': a novel to a game
@@ -567,8 +573,8 @@ def refused(data, books):
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 3  # a new number: every kept lettering is judged once more (nothing is read again)
-RULES_AUDIO = 1  # added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again
+RULES = 4  # a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again
+RULES_AUDIO = 0  # added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
