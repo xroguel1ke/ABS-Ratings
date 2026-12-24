@@ -15463,6 +15463,59 @@ def urgent_order844(urgent, history, failed):
     return out[:cut_] + out[n_:n_ + keep_] + out[cut_:n_] + out[n_ + keep_:] if n_ > cut_ >= 0 else out
 
 
+def hc_hits1431(title, author):
+    """F1431: one Hardcover search -> [(title, [authors])]; None = no answer (that proves nothing)."""
+    if not HARDCOVER_ENABLED: return None
+    try: d = hc_query("query($q:String!){ search(query:$q, query_type:\"Book\", per_page:8, page:1){ results } }", {'q': f'{title} {author}'})
+    except Exception as e: logging.info(f"        ℹ️ F1431: Hardcover gave no answer ({type(e).__name__})"); return None
+    if not isinstance(r_ := ((d or {}).get('search') or {}).get('results'), dict): return None
+    return [(str(b.get('title') or ''), [a for a in hc_authors(b) if a]) for h in r_.get('hits') or [] if (b := h.get('document') or {})]
+
+
+def online1431(ours, folder, title):
+    """F1431 for an audiobook: Hardcover has this title by the folder's author - and, asked for the file's author, none by him. The second question is the point: 'Iron Fist' exists several times, and the chain loads the wrong one just then.
+    Such a file keeps its author, so that Audible finds the recording that really lies there. Two requests at most."""
+    h = hc_hits1431(title, folder)
+    return bool(h) and FR.online1431([ours], folder, title, h) and (o := hc_hits1431(title, ours)) is not None and FR.online1431([ours], folder, title, [*h, *o])
+
+
+def held1430(key, field, tags, cur):
+    """A lock, a value of yours."""
+    return bool({f'lock_{field}', 'lock_metadata', 'lock_all'} & set(tags)) or field in (MANUAL_FIELDS.get(key) or {}) or yours981(key, field, cur)
+
+
+def first_people1430(iid, key, title, item_data, meta, tags, authors, new=True):
+    """F1430 - F1432 for an audiobook in its first run: 'Iron Fist' came with 'NLS BARD Program' as author and narrator; Hardcover's book was refused six times for its author, and title, text, ratings and the e-book of the
+    folder were lost with it. A finished book comes here only while such a credit stands in it ('Elen Feuerriegel, The Great Courses'). The folder's names stand BEFORE the searches; Audible's verified product still overrules them. Never over a lock or a value you set. -> the authors to go on with"""
+    p_ = [x for x in str((item_data or {}).get('relPath') or '').replace('\\', '/').strip('/').split('/') if x.strip()]
+    if len(p_) < 2: return authors
+    ser_ = [s_.get('name') for s_ in meta.get('series') or [] if isinstance(s_, dict)] + p_[1:-1]; ft_ = re.sub(r'\s*\{[^{}]*\}', '', re.sub(r'^\d+(?:[.-]\d+)*\s+-\s+', '', p_[-1])).strip()
+    ha_, hn_ = held1430(key, 'authors', tags, meta.get('authors')), held1430(key, 'narrators', tags, meta.get('narrators')); n0_ = list(meta.get('narrators') or [])
+    a_, n_, why_ = FR.people1430(authors, n0_, p_[0], folder_narrators(item_data), title, ser_, (), ft_)
+    f_ = FR.folder_person1430(p_[0], title, ser_)
+    if not a_ and new and not ha_ and not meta.get('asin') and f_ and len(authors or []) == 1 and ft_ and FR.fits1431(title, ft_) and not FR.akin1430(authors[0], f_) and online1431(authors[0], f_, ft_):  # several people in an anthology are its writers
+        a_ = [f_]; why_.append(f"authors {authors} -> {a_} (F1431: the folder's author, and so says Hardcover for this title)")
+    if n_ and meta.get('asin') and not a_ and not any(FR.nobody1430(x_, True) for x_ in n0_): n_ = None  # 'read by the author', and there is an ASIN: its product says who reads, the folder may be a guess
+    up_ = {**({'authors': [{'name': x_} for x_ in a_]} if a_ and not ha_ else {}), **({'narrators': n_} if n_ and not hn_ else {})}; wr_ = {}
+    if not up_ or not abs_update(iid, key, title, up_, meta, 'first_people1430', written=wr_) or not (DRY_RUN or wr_): return authors  # refused (you undid it) or no answer of ABS: the old names are what stands there
+    up_ = {k_: wr_.get(k_, v_) for k_, v_ in up_.items() if DRY_RUN or k_ in wr_}; meta.update(up_)
+    logging.info(f"      -> 👤 {'; '.join(w_ for w_ in why_ if w_.split(' ', 1)[0] in up_)}{' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+    if 'narrators' in up_ and not DRY_RUN and n_ != [x_ for x_ in n0_ if x_ in n_]:
+        with IO_LOCK: FILLED_NARR.add(key)  # the folder's name is no second witness for a recording
+    if 'authors' not in up_: return authors
+    if not DRY_RUN and (SOURCE_STATE.get(key) or {}).get('hardcover', {}).get('st') in ('missing', 'paused'): SOURCE_STATE[key].pop('hardcover')  # it was searched with the wrong name ('Iron Fist' had to wait 20 h for the next question)
+    return [x_.get('name') if isinstance(x_, dict) else x_ for x_ in up_['authors']]
+
+
+def folder_reader1432(iid, key, title, item_data, meta, tags):
+    """F1432: the first run is over, neither the file nor Audible named a reader - the folder's {narrator}. Only now: an empty field takes Audible's names without a question. FILLED_NARR: the name proves no recording."""
+    n_ = [x_ for x_ in folder_narrators(item_data) if not FR.nobody1430(x_)] if re.search(r'\}\s*$', str((item_data or {}).get('relPath') or '')) else []; wr_ = {}
+    if n_ and not held1430(key, 'narrators', tags, meta.get('narrators')) and abs_update(iid, key, title, {'narrators': n_}, meta, 'first_people1430', written=wr_) and (DRY_RUN or 'narrators' in wr_):
+        meta['narrators'] = wr_.get('narrators') or n_; logging.info(f"        👤 Narrators: (empty) -> {n_} (F1432: the folder names the reader)")
+        if not DRY_RUN:
+            with IO_LOCK: FILLED_NARR.add(key)
+
+
 def process_queue(work_queue, history, failed, recheck):
     total = len(work_queue)
     if HARDCOVER_ENABLED: hc_prefetch([f"{it['_lib']}_{it['id']}" for it in work_queue], *([m_] if (m_ := [it['_hc_eb'] for it in work_queue if it.get('_hc_eb')]) else []))
@@ -15591,6 +15644,7 @@ def process_queue(work_queue, history, failed, recheck):
                                      f"{' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         if DRY_RUN or 'title' in wr_fp_: meta['title'] = title = fp_[0]  # review: only a title ABS really got
                         if ser_fp_ and (DRY_RUN or 'series' in wr_fp_): meta['series'] = ser_fp_
+                if new_book or any(map(FR.nobody1430, authors)) or any(FR.nobody1430(n_, True) for n_ in meta.get('narrators') or []): authors = first_people1430(iid, key, title, item_data, meta, tags, authors, new_book)  # F1430: before anything is searched with these names
                 messy = parse_messy_title(title, [s_.get('name') for s_ in (meta.get('series') or [])])  # a one-word series prefix counts when it IS the ABS series ('Heist 01 Heist')
                 search_title = messy['title'] if messy else title
                 if messy: logging.info(f"      -> 🧹 Messy title detected ({messy['kind']}), searching as '{search_title}'")
@@ -19400,7 +19454,8 @@ def process_queue(work_queue, history, failed, recheck):
                                         hc_data, y690_dec_, user_year666(key, meta.get('publishedYear'), bool(item.get('_user_year666'))),
                                         bool(hc_data) or hc_status == 'not_found')
                     authors = [a_.get('name') if isinstance(a_, dict) else a_ for a_ in meta.get('authors') or []] or authors
-                elif recent_ and new_book and not hc_data:
+                if new_book and not meta.get('narrators') and not narr_filled_: folder_reader1432(iid, key, title, item_data, meta, tags)
+                if recent_ and not (ver691_ and not lang_conflict) and new_book and not hc_data:
                     # F691: no online source verified this import - title and author stay (they must not be empty), noted for the review
                     logging.info("        ℹ️ F691: title / author / year are the file tags' values - no verified online source this run")
                 gr_title = (aud_data or {}).get('title_raw') or search_title  # Audible's clean title searches best

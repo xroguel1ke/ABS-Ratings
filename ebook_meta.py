@@ -1576,6 +1576,16 @@ def series_ours990(em, hc, new):
     return any((x := {P(a) for a in b[1]}) & O and not x & N for b in (hc_books871(ids)[0].values() if ids else ()))
 
 
+def folder_author1431(key, em, it, tags=()):
+    """F1431 for a new e-book without a Hardcover book: its author is a person who shares nothing with the folder's -> the folder's author, when Hardcover has a book of exactly the folder's title by him and none by the file's.
+    One request. A wrong file under the same title ('Eclipses') is meant too: only with the folder's author does ebook_content see that the text is by somebody else ('our author is nowhere in it') and order the right one. Another title: folder_mismatch. Never a finished book, a lock, a value of yours. -> name or None"""
+    ref = folder_ref733(it); ours = [x.get('name') for x in em.get('authors') or [] if x.get('name')]; ser = [s.get('name') for s in em.get('series') or [] if s.get('name')]
+    if not ref or not ours or not FR.fresh1382(it.get('addedAt')) or {'lock_all', 'lock_metadata', 'lock_authors'} & set(tags) or 'authors' in (A.MANUAL_FIELDS.get(key) or {}) or RE_YOURS990.match(str((A.journal_last(key, 'authors') or {}).get('source') or '')): return None
+    f = FR.folder_person1430(ref[0], ref[1], ser)
+    if not f or len(ours) != 1 or FR.akin1430(ours[0], f) or not FR.fits1431(em.get('title'), ref[1]) or removed889(key, f): return None  # several people in an anthology are its writers
+    return f if FR.online1431(ours, f, ref[1], A.hc_hits1431(ref[1], f) or ()) else None
+
+
 RE_YOURS990 = re.compile(r'manual|applied:|review|book_page|series_page|user|undo')
 
 
@@ -1608,6 +1618,9 @@ def hc_step(lid, iid, st):
     _HCF760['failed'] = False
     had_ = (A.HC_CACHE.get(key) or {}).get('id')
     hc, ok, why = hc_match762(key, em, f_.get('path'), targets, clean_)
+    if not ok and not _HCF760['failed'] and (na_ := folder_author1431(key, em, f_, tags)) and A.abs_update(iid, key, title, {'authors': [{'name': na_}]}, em, 'first_people1430'):
+        logging.info(f"   📚 '{title}': authors {', '.join(authors)} -> {na_} (F1431: the folder's author, and so says Hardcover for this title)")
+        st['people'] = st.get('people', 0) + 1; em = dict(em, authors=[{'name': na_}]); authors = [na_]; hc, ok, why = hc_match762(key, em, f_.get('path'), targets, clean_)
     if had_ and not (A.HC_CACHE.get(key) or {}).get('id'): _HC_POP760.add(key)  # F849: the lookup dropped the stored book
     if hc and not ok and not _HCF760['failed'] and (na_ := file_author990(key, em, hc, f_, tags)) and (h2_ := hc_book759(hc['id'])):  # F990; its full record: 1 request
         em2_ = dict(em, authors=[{'name': a} for a in na_]); ok2_, w2_ = hc_same_book(em2_, h2_)
@@ -7330,10 +7343,18 @@ def tail1320(lid, it, title, series, sub='', hc=None):
     return {} if not r else {'title': r[0], **({'subtitle': r[1]} if r[1] and sub == '' else {})}
 
 
+def audio_people1430(it):
+    """F1431: (narrators, authors) of the audiobook in the same folder - ((), ()) without one. Its narrator in the e-book's author field ('Catherine Taber' on 'Queen's Hope') is no author; its author may be the folder's."""
+    m = (((_AUDIO_BY750.get(('__folder__', folder_key739(it.get('path')))) or (0, {}))[1]).get('media') or {}).get('metadata') or {}
+    return [x.strip() for x in str(m.get('narratorName') or '').split(',') if x.strip()], author_list732(m.get('authorName'))
+
+
 def _fields_all733(title, authors, year, series, it, language=False, genres=None, desc=None, subtitle=None):
     ref = folder_ref733(it)
     p_ = FR.people1396(authors, ref[0]) if ref else None  # F1396
-    up, why = fields_fix733(title, p_ or authors, ref)
+    n_ = None if p_ or not ref else FR.people1430(authors, (), ref[0], (au_ := audio_people1430(it))[0], title or '', [n for n, _ in series or [] if n], au_[1], ref[1])  # F1430 / F1431
+    up, why = fields_fix733(title, p_ or n_ and n_[0] or authors, ref)
+    if n_ and n_[0]: up.setdefault('authors', n_[0]); why = why + n_[2]
     if p_ and 'authors' not in up: up['authors'] = p_; why = why + [f"author {list(authors)} -> {p_} (the folder's '{ref[0]}' among them)"]
     if ref and (a_ := FR.typo1383(up.get('authors') or authors, ref[0], lambda n: len(_AUTH1383.get(str(n).lower(), set()) - {core_title(title)}))): up['authors'] = a_; why = why + [f"authors {list(authors)} -> {a_} (a letter wrong in the file; the folder and the other books)"]  # F1383
     if ref and (a_ := FR.reader1405(cur_ := up.get('authors') or authors, ref[0], lambda n: _READS1405.get(str(n).lower(), ()), lambda n: _AUTH1383.get(str(n).lower(), set()) - {core_title(title)})): up['authors'] = a_; why = why + [f"authors {list(cur_)} -> {a_} (the narrator of other authors' audiobooks)"]  # F1405
@@ -7406,6 +7427,7 @@ def fields_step733(lid, it, dry, st):
         up = {k: v for k, v in up.items() if k not in ('title', 'subtitle')}
     for k_ in twin_back886(lid, it, em, up): up.pop(k_)  # F886
     up = {k: v for k, v in up.items() if f"lock_{k}" not in locks and not (k == 'publishedYear' and 'lock_year' in locks)}
+    if 'authors' in up and ('authors' in (A.MANUAL_FIELDS.get(f"{lid}_{it['id']}") or {}) or A.yours981(f"{lid}_{it['id']}", 'authors', em.get('authors'))): up.pop('authors')  # F1430 review: you chose them
     if not up: return False
     logging.info(f"   📕 '{em.get('title')}': {'; '.join(why)}")
     st['fields'] = st.get('fields', 0) + 1

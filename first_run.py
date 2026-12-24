@@ -573,3 +573,92 @@ def row(key, title, authors, language, series, path, fix, mod=None, raw=False, n
     m = re.match(r'^(\d+(?:\.\d+)?)\s+-\s+', p[-1]) if p else None; g = re.match(r'^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\s+-\s+', p[-1]) if len(p) >= 3 else None; la = (mod or A).map_language(language) if language and (mod or A) else language
     return {'k': key, 't': ' '.join(_w(title)), 'au': {(_w(a) or [''])[-1] for a in authors or []} - {''}, 'la': str(la or '').lower(), 'ser': [(str(n), str(q or '')) for n, q in series if n],
             'dir': '/'.join(p[:-1]).lower() if len(p) >= 3 else '', 'fs': p[-2] if len(p) >= 3 else '', 'no': m[1] if m else '', 'rg': f'{_q(g[1])}-{_q(g[2])}' if g and float(g[1]) < float(g[2]) else '', 'fix': fix, 'raw': raw, 'new': new}
+
+
+# F1430 ('Iron Fist', 2026-12-24: author AND narrator 'NLS BARD Program', the library service for the blind that made the recording): credits that name nobody. Lists for two uses: `nobody1430` when the
+# folder names a person instead, `strict` when the credit only stands BESIDE a person ('Bill Press', 'Frank Library' may be people). 'Various' / 'Anonymous' as author and a cast as narrator are answers, not errors.
+_NOBODY1430 = frozenset(('nls bard bardprogram nlsbard nlsbardprogram nlstalkingbooks nlstalkingbook talkingbooks nationallibraryservice libraryofcongress libraryofcongressrecording audible audiblestudios audibleoriginals '
+                         'audiblecom audiobook audiobooks ebook ebooks librivox librivoxvolunteers librivoxcommunity librivoxorg graphicaudio graphicaudiollc projectgutenberg gutenberg calibre unknown unknownauthor unknownartist unknownnarrator '
+                         'unknownreader nn notspecified notavailable na none tba tbc tbd tobeannounced tobeconfirmed author narrator reader artist autor sprecher unbekannt unbekannterautor unbekannterautorin podiumaudio '
+                         'tantoraudio tantormedia harperaudio penguinaudio macmillanaudio hachetteaudio blackstoneaudio blackstonepublishing brillianceaudio recordedbooks randomhouseaudio listeninglibrary bolindaaudio '
+                         'soundbooththeater thegreatcourses greatcourses theteachingcompany dreamscapemedia bbcaudio bbcradio naxosaudiobooks simonschusteraudio audibleverlag derhorverlag derhoerverlag argonverlag lubbeaudio luebbeaudio randomhouseaudiodeutschland').split())
+_CAST1430 = frozenset('fullcast afullcast thefullcast thefullcastfamily graphicaudiocast'.split())
+RE_ADDRESS1430 = re.compile(r'(?i)@|\bhttps?:|\bwww\.|\w\.(?:com|org|net|info|io|cc|ru|to)\b|^audioz$|^mobilism$')
+RE_SERVICE1430 = re.compile(r'\bNLS\b|\bBARD (?:Program|PROGRAM|Talking)|(?i:\bnational library service\b|\blibrary of congress\b|\btalking books?\b|\blibri\s?vox\b|\bgraphic\s?audio\b|\bproject gutenberg\b|^(?:read|narrated|recorded|uploaded|ripped|encoded|produced|gelesen) (?:by|von)\b)')
+RE_FIRM1430 = re.compile(r'(?i)\S\s+(?:audio|audio\s?books?|books|publish(?:ing|ers?)|press|(?:h[oö]e?r)?verlag|h[oö]e?rb[uü]e?ch(?:er)?|media|studios?|productions?|publications?|entertainment|recordings?|records|library|program(?:me)?|llc|inc|ltd|gmbh|group|network|foundation)\.?$')
+RE_LOOSE1430 = re.compile(r'(?i)^\S+\s+(?:press|books?|media|library|records|group|studio|program)$')  # two words: may be a surname
+
+
+def nobody1430(name, reader=False, strict=False):
+    k = ''.join(_k(name))
+    if not k: return True
+    if k in _CAST1430: return not reader  # a cast reads, it does not write
+    if k in _NOBODY1430 or RE_ADDRESS1430.search(str(name)) or RE_SERVICE1430.search(str(name)): return True
+    return bool(RE_FIRM1430.search(str(name).strip())) and not (strict and RE_LOOSE1430.match(str(name).strip()))
+
+
+def folder_person1430(folder, title='', series=()):
+    """The author the folder names ('Allston, Aaron' too), or '' when it names none: a producer, the title, the series, two people in one name."""
+    f = str(folder or '').strip()
+    if m := re.fullmatch(r"([^\s,]+),\s*([^,]+)", f): f = f'{m[2]} {m[1]}'
+    return '' if not f or ',' in f or '_' in f or ' - ' in f or re.search(r'(?i)\s(?:&|\+|and|und)\s', f) or nobody1430(f) or _k(f) in [_k(x) for x in (title, *series) if x] or _k(f)[0] in ('various', 'verschiedene', 'diverse', 'anonymous', 'anonym', 'anthology', 'anthologies') else f
+
+
+def _latin(x): return not re.search(r'[^\W\d_a-zA-Z\u00c0-\u024f]', str(x))
+
+
+def akin1430(a, b):
+    """Two names that may be one person: a shared word of 3+ letters, the same initials, one written like the other ('Dostojewski' / 'Dostoevsky'), another script, a pen name in one word."""
+    import difflib
+    x, y = _k(a), _k(b)
+    if not x or not y or x == y or not _latin(a) or not _latin(b) or {w for w in x if len(w) > 2} & {w for w in y if len(w) > 2}: return True
+    return len(x) < 2 or len(y) < 2 or difflib.SequenceMatcher(None, ''.join(x), ''.join(y)).ratio() >= 0.65 or difflib.SequenceMatcher(None, x[-1], y[-1]).ratio() >= 0.7
+
+
+RE_NO_NAME1430 = re.compile(r'(?i)\S\s(?:of|the|to|in|on|at|for|from|with|des|der|im|vom)\s\S')  # inside a name only a title has these ('Guns of Tanith', not 'The Dalai Lama')
+
+
+def fits1431(title, folder_title):
+    """The file calls itself like the folder ('Star Wars - X-Wing [06] Iron Fist' in '06 - Iron Fist'). Another title AND another author = another book lies there: its author is no slip of the tags, nobody renames it."""
+    t, f = set(_k(title)), set(_k(folder_title)); return bool(t and f and (t <= f or f <= t))
+
+
+def people1430(authors, narrators, folder, readers=(), title='', series=(), twin=(), folder_title=''):
+    """F1430 - F1432: author and narrators of a new book before anything is searched with them. folder: the author folder, readers: the folder's {narrators}, twin: the authors of the other edition in the same folder.
+    F1430 a credit that names nobody, or the book's / series' own name in the author field ('Guns of Tanith'), gives way to the folder's person; beside a person it only goes - the own name only when no person can be called so
+    ('Dolly Parton' by 'Dolly Parton, Robert K. Oermann' keeps both).
+    F1431 the file's authors are the folder's {narrators} ('Chris Guerrero' on 'Overlord 14'; 22 books of the journal, all right) or people the other edition in this folder does not know, while it names the folder's author.
+    F1432 the only narrators are nobody or the book's author, the folder names a real reader (25 books of the journal, all right). An author who reads himself is in the braces too.
+    Pen names, editors, co-authors, other scripts: `akin1430` or no proof - nothing happens. -> (authors or None, narrators or None, [reasons])"""
+    a0 = [str(x).strip() for x in authors or [] if str(x or '').strip()]; n0 = [str(x).strip() for x in narrators or [] if str(x or '').strip()]; why = []; a = a0; n = None
+    f = folder_person1430(folder, title, series); readers = [r for r in readers or [] if not nobody1430(r)]; rk = {tuple(_k(r)) for r in readers}
+    a = [re.sub(r'(?i)^(?:by|von)\s*:\s*', '', x) for x in a]; a = people1396(a, f) or a if f else a  # F1396 was for e-books only
+    if f and len(a) == 1 and '/' in a[0] and _k(f) in (p := [_k(x) for x in a[0].split('/') if x.strip()]) and all(q == _k(f) or tuple(q) in rk for q in p): a = [f]  # 'Mark Forsyth/Don Hagen' {Don Hagen}
+    own = {tuple(_k(x)) for x in (title, folder_title, *series) if x}; no = lambda x, s=False: nobody1430(x, strict=s) or tuple(_k(x)) in own and not (s and (_k(x) == _k(folder) or not RE_NO_NAME1430.search(x)))
+    if a != a0: why.append(f"authors {a0} -> {a} (F1430: written as the folder has it)")
+    if (left := [x for x in a if not no(x, True)]) and len(left) < len(a): a = [f if f and re.search(r'[\[\]/]', x) and set(_k(f)) <= set(_k(x)) else x for x in left]; why = []  # 'Dan] Dan Simmons [Simmons', 'chenjin5.com'
+    if f and all(no(x) for x in a0): a = [f]
+    elif f and not any(_same1430(f, r) for r in readers) and all(tuple(_k(x)) in rk for x in a): a = [f]; why.append(f"authors {a0} -> {a} (F1431: the folder's narrators)")
+    elif f and (not title or not folder_title or fits1431(title, folder_title)) and (tw := [x for x in twin or [] if not no(x)]) and any(_k(x) == _k(f) for x in tw) and not any(akin1430(x, y) for x in a for y in [f, *tw]): a = tw; why.append(f"authors {a0} -> {a} (F1431: the folder's author, and so says the other edition in this folder)")
+    if a != a0 and not why: why.append(f"authors {a0} -> {a} (F1430: {', '.join(x for x in a0 if x not in a) or 'no name'} is no author" + (f", the folder names '{f}')" if a == [f] else ')'))
+    if not a or a == a0: a = None
+    au = [x for x in [*(a or a0), f] if x and not no(x)]  # swapped tags: the file's 'author' is the reader
+    if n0 and any(not any(_same1430(r, x) for x in au) for r in readers) and all(nobody1430(x, True) or any(_k(x) == _k(y) for y in [*a0, *au]) for x in n0): n = readers
+    elif len(m := [x for x in n0 if not nobody1430(x, True, True)]) and m != n0: n = m
+    if n == n0: n = None
+    if n: why.append(f"narrators {n0} -> {n} (F1432: " + ("the folder names the reader)" if n == readers else "names nobody)"))
+    return a, n, why
+
+
+def _same1430(a, b):
+    """The same person in another spelling: 'Dr. Elen Feurriegel', 'Paul M. Sutter PhD', 'Frank Verstraete & Celine Broeckaert'."""
+    import difflib
+    x, y = _k(a), _k(b); return x == y or bool({w for w in x if len(w) > 2} & {w for w in y if len(w) > 2}) or difflib.SequenceMatcher(None, ''.join(x), ''.join(y)).ratio() >= 0.75
+
+
+def online1431(authors, folder, title, hits, akin=akin1430):
+    """F1431, the file's author is a person who has nothing in common with the folder's: Hardcover decides. hits: [(title, [authors])] of ONE search with the folder's title and author. The folder's author wins only when a
+    book of exactly this title is his and none of that title is by the file's author ('The Night of the Triffids' in 'John Wyndham/' is Simon Clark's), and he shares no name with him. -> bool"""
+    same = [au for t, au in hits if _k(t) == _k(title) or _k(str(t).split(': ')[0]) == _k(title)]
+    if not authors or not same or any(akin(a, folder) for a in authors): return False
+    return any(any(_k(x) == _k(folder) for x in au) for au in same) and not any(akin(a, x) for au in same for x in au for a in authors)
