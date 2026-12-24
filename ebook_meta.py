@@ -5739,6 +5739,10 @@ def two_witnesses919(rows, ev):
     'gap': no edition has the present year, it lies five or more after Hardcover's first year with two editions, and Wikidata knows nothing ('The Early Cases of Hercule Poirot'
         2010 -> 1974, 'Merle. Das Steinerne Licht' 2011 -> 2002). A smaller gap is mostly Hardcover's advance entry ('The Secret Garden' 1910, really 1911); not against any later
         year with more than twice as many ('The Book of Lost Tales, Part II' 1983: 5, 1984: 14; 'Dune Messiah' 1965: 2, 1969: 58).
+    'file' (F1264): an e-book's year that no step ever wrote or checked, at none of its editions here (it came with the file, mostly a reprint's), with at most a fifth as many editions as Hardcover's first one: that one stands when more
+        than half of the dated editions have it ('Das Herz eines Zwerges' 2021 -> 2018: 2 of 3), when it is the most frequent of five or more ('Tom Sawyer als Detektiv' 2009: 3, 1896: 19 of 59), or
+        when the imprint of the file (its text is the book's) calls it the first edition ('Das Lächeln der Fortuna' 1999 -> 1997). Against the books Wikidata knows: 71 of 77 / 1,113 of 1,141 / 216 of 219. One lone edition and
+        fitting neighbours in the series are right in 25 of 67 only: 'The Willows at Christmas' and 'Merle. Das Gläserne Wort' stay.
     'lone': one lone first edition three or more years before the year most editions have (four or more), and the other edition of the book here has that one
         ('The Year of the Locust' 2018 -> 2023).
     'empty': the most frequent year with five or more editions and at most an eighth of that before it ('The Case-Book of Sherlock Holmes' 1847: 1, 1927: 59; 'The Fragile Threads
@@ -5772,12 +5776,14 @@ def two_witnesses919(rows, ev):
                 kind, why = 'empty', f"{c[t]} of Hardcover's editions"
             elif int(y) not in known and int(y) - lo >= 5 and c[lo] >= 2 and first:
                 if not theirs - {str(lo)} and not any(a < lo for a in auds): t, kind, why = lo, 'gap', f"Hardcover's first editions; none is of {y}"
+            elif evs[k][3] == ('', '') and not r[1] and not any(year(m) == y and evs[m[0]][3] != ('', '') for m in ms) and int(y) - lo >= 2 and (c[int(y)] or int(y) not in known) and 5 * c[int(y)] <= c[lo] and not theirs - {str(lo)} and not any(a < lo for a in auds) and (
+                    int(y) - lo >= 3 and c[lo] >= 2 and 2 * c[lo] > sum(c.values()) or lo == best and n >= 5 or min(x.get('print') or [0]) == lo): t, kind, why = lo, 'file', f"Hardcover's first year; {y} is only the file's"
             elif int(y) == lo and c[lo] == 1 and n >= 4 and best - lo >= 3 and theirs == {str(best)} and not x.get('trl') and not any(a < best for a in auds):
                 sure = lambda m: evs[m[0]][4].get('own') or m[1] and auds - {best} and evs[m[0]][3] != ('', '') and evs[m[0]][3][1] != str(best)  # a year none of our steps wrote
                 if ol == {best} or any(sure(m) for m in ms if year(m) == str(best)): t, kind, why = best, 'lone', f"{n} of Hardcover's editions and the other edition here; {y} is one lone entry"
             if not t or kind != 'wd' and ol - {t} or str(t) in x.get('no', ()): continue
             out[k] = (str(t), why, kind)
-            if kind in ('wd', 'gap'): copies.update({m[0]: out[k] for m in ms if year(m) == y})  # its Hardcover entry may have no years of its own
+            if kind in ('wd', 'gap', 'file'): copies.update({m[0]: out[k] for m in ms if year(m) == y})  # its Hardcover entry may have no years of its own
     return {**{k: v for k, v in copies.items() if v[0] not in ev(k)[4].get('no', ())}, **out}
 
 
@@ -6041,8 +6047,9 @@ def year_pair_pass877(books, dry, st):
         own_ = locked_(by[k]) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or rest[2][0].startswith(('manual', 'applied:', 'review')) or A.user_year666(k, y_, False) or A.origin_year851(k, m_.get('title'), y_)
         if e_ and e_.get('tr') is None and (h_ := A.HC_CACHE.get(k) or {}).get('tr919') is not None: e_ = {**e_, 'tr': bool(h_['tr919'])}  # answered in an earlier run
         tr_ = bool(e_.get('tr')) or any('translat' in str(a_).lower() for a_ in ((A.SOURCE_STATE.get(k) or {}).get('aud') or {}).get('authors_raw') or ())
-        return e_.get('ey') or [], *rest, {'eds': e_, 'own': bool(own_), 'trl': tr_, 'no': A._UNDONE_VAL.get((k, 'publishedYear'), ())}
+        return e_.get('ey') or [], *rest, {'eds': e_, 'own': bool(own_), 'trl': tr_, 'no': A._UNDONE_VAL.get((k, 'publishedYear'), ()), 'print': (r_.get('yr') or {}).get('r') if (r_ := read_.get(k) or {}).get('v') == 'right' else None}
     try:
+        c_ = A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_content.json'), track=False) or {}; read_ = c_.get('books') or {}  # F1264: the first edition the file's imprint names
         plan919 = lambda: {k: v for k, v in two_witnesses919(as_(plan), ev919).items() if k not in plan and not out1105(k)}; p919 = plan919(); md_ = lambda k: by[k]['media']['metadata']
         # review: 'Wikidata knows nothing' only when it and Open Library were asked and answered (2,084 books never were, no new import is); the few candidates are asked here
         open_ = lambda k: not {'wd', 'ol'} <= A.YS.cached(k).keys(); wait_ = [k for k, v in p919.items() if v[2] != 'wd' and open_(k)]
@@ -8393,6 +8400,21 @@ def heard1070(b, xs):
     return True, bool(one and dur and any(p.get('r') and abs(dur - p['r']) <= 0.005 * p['r'] and fits([p]) for p in theirs))
 
 
+def reader_proven1260(key, m, narr, dur):
+    """Audible's product of this very book (its ASIN, its length to 2 %) names one of our readers."""
+    a = (A.SOURCE_STATE.get(key) or {}).get('aud') or {}; r = float(a.get('runtime_sec') or 0)
+    return bool(m.get('asin') and a.get('asin') == m['asin'] and A.narr_keys(narr) & A.narr_keys(a.get('narrators_raw')) and r and dur and abs(float(dur) - r) <= 0.02 * r)
+
+
+def cover_is_right1260(key, m, b, why):
+    """F1260: the cover names another reader than the book - is it OUR reader who is wrong? Only asked when Audible does not prove him: its recording by the reader on the cover has our length to 1 %, none by
+    ours has. -> (Audible answered, True = the cover stays)"""
+    if reader_proven1260(key, m, b['narr'], b.get('dur')): return True, False
+    ok, recs = recordings1070(b); dur = float(b.get('dur') or 0); said = CT._k((re.match(r'reader: (.*?), the book has ', why or '') or ('', ''))[1])
+    long_ = [p for p in recs if p.get('r') and dur and abs(dur - p['r']) <= 0.01 * p['r']]; mine = A.narr_keys(b['narr'])
+    return ok, bool(said) and not any(A.narr_keys(p['n']) & mine for p in long_) and any(len(w := CT._k(n.split()[-1])) > 2 and CT._near(w, said) >= 0.75 for p in long_ for n in p['n'] if n.strip())
+
+
 def find_cover853(b, path, twins, bad=lambda d: False, bars=True):
     """-> (bytes or None, source, all sources answered). bad(data): not this picture (the present one, or not clearly better than it).
     bars: a small cover between two bars is taken when there is nothing else (never instead of a real cover)."""
@@ -8732,15 +8754,25 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         if soft_ and not CT.able(): continue
         # the right cover, only a bad picture of it: the same design is welcome, a smaller one or a book cover in place of a square one is not
         if kin_: bad = lambda d: md5_1032(d) in no or d == cur or (image_size742(d) or (0, 0))[1] < min(0.8 * cs[1], 1000) or 0.9 <= cover_ratio774(cur) <= 1.1 and not 0.9 <= cover_ratio774(d) <= 1.1
-        gate_ = CT.gate(m, (A.HC_CACHE.get(key) or {}).get('id'), lambda d: False, audio=True, strict=False); bad0_ = bad; bad = lambda d: bad0_(d) or gate_(d) or soft_ and not CT.shows(d, m)  # F1181
+        whose_ = told and ent.get('code') == 'READER' and cur
+        if whose_ and CT.verdict(cur, CT.book_of(m, b['hid'], True)) is None:  # our reader has been put right (or taken off) since: nothing is wrong with the picture any more
+            unlist(key); s.pop('lh', None); state[iid] = s; logging.info(f"   🖼️ '{b['title']}': the cover names the book's reader now - it stays"); continue
+        if whose_:  # F1260: a square cover stays until there is another square one; a book cover ('Master of the Senate') gives way to one without the reader
+            bad = lambda d: md5_1032(d) in no or d == cur or (not 0.9 <= cover_ratio774(d) <= 1.1 or same_picture763(d, cur) or look_alike776(d, cur) if 0.9 <= cover_ratio774(cur) <= 1.1 else (image_size742(d) or (0, 0))[1] < min(0.7 * cs[1], 1000))
+        theirs_ = []; gate_ = CT.gate(m, (A.HC_CACHE.get(key) or {}).get('id'), lambda d: False, audio=True, strict=False, readers=theirs_); bad0_ = bad; bad = lambda d: bad0_(d) or gate_(d) or soft_ and not CT.shows(d, m)  # F1181
         try:
-            if not wrong and s.get('v') in ('portrait', 'white bars', 'white borders', 'side bars'):
+            ok, stay_ = cover_is_right1260(key, m, b, why) if whose_ else (True, False)
+            if stay_ or not ok:
+                data, src = None, ''
+                if stay_: logging.info(f"   🖼️ '{b['title']}': the cover stays, Audible's recording by its reader is as long as ours - the book's reader is probably wrong ({why})")
+            elif not wrong and s.get('v') in ('portrait', 'white bars', 'white borders', 'side bars'):
                 data, ok = square_cover896(b, cur, no, gate_); src = 'Apple (audiobook)'
                 if not data and ok and s['v'] == 'white borders': data, src, ok = find_cover853(b, it.get('path'), twins, bad, bars=False)
                 if not data and ok and s['v'] == 'portrait' and cs[0] < SMALL1171 and small_portrait1171(cur, d_ := twin_cover853(b, it.get('path'), twins)) and md5_1032(d_) not in no: data, src = d_, 'the e-book of the same work'  # F1171
                 if not data and ok and s['v'] not in ('portrait', 'side bars'): data, src = dark_bars896(cur), 'the same picture with dark bars'
             else:
                 data, src, ok = find_cover853(b, it.get('path'), twins, bad, bars=wrong and (ent or {}).get('code') != 'READER' and not told)  # F1032: 'READER' = the book is right, only the reader is another's: no other reader's cover for it
+                if not data and ok and theirs_ and wrong and not told and (ent or {}).get('code') != 'READER': data, src = min(theirs_, key=lambda d: not 0.9 <= cover_ratio774(d) <= 1.1), OTHER1032  # F1260: better than no cover, a default picture or another book's
                 if not data and ok and not wrong and cur and s.get('v') != 'another reader': data, src = dark_bars896(cur), 'the same picture with dark bars'  # tiny and on white bars
         except Exception as e: logging.warning(f"   🖼️ '{b['title']}': cover search failed ({type(e).__name__}: {e})"); s['q'] = int(now); continue
         if data:

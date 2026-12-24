@@ -272,9 +272,24 @@ RE_NO_NAME993 = re.compile(r'(?i)\b(?:an?|the|and|of|in|to|for|from|with|my|nove
 RE_NOUN993 = re.compile(r'(?i)masterpiece|meisterwerk|triumph|magnificent|extraordinary|remarkable|essential')  # one word alone in quotation marks may be a name
 
 
+# F1261: 'The second epic Arthurian tale' - which book of the author it is and that it is exciting; written like a sentence. 'The Last Castle Rock Story', 'The First Book of A Pitiless Rain', 'First Fall' are names
+_ORD1261 = r'(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|final|last|latest|next|new|newest|brand[- ]new|\d+(?:st|nd|rd|th))'
+_PAIR1261 = r'(?!\s+(?:contact|world|chances?|stand|days?|age|love|girls?|class|lady|nations?|person|night|man|men|people)\b)'  # 'A gripping first contact novel', 'second chance', 'final girl': the number belongs to that word
+_ADJ1261 = r'(?:epic|gripping|thrilling|exciting|stunning|brilliant|breathtaking|unputdownable|spellbinding|addictive|heart-?stopping|page-turning|bestselling|unforgettable|enthralling|action-packed)'
+RE_PITCH1261 = re.compile(rf"(?:[Tt]he|[Aa]n?)\s+(?:{_ORD1261},?\s+(?:and\s+(?:final|last)\s+)?(?:[\w'’-]+,?\s+){{0,3}}{_ADJ1261},?\s+(?:and\s+)?(?:[\w'’-]+,?\s+){{0,3}}|{_ADJ1261},?\s+{_ORD1261}{_PAIR1261}\s+(?:[\w'’-]+,?\s+){{0,3}}|{_ORD1261}\s+)"
+                          r"(tale|novel|book|instal?ment|adventure|thriller|story|mystery|volume|entry)(?:\s+in\s+the\s+series)?\s*[.!]?")
+
+
+def pitch1261(sub):
+    """F1261 (import 2026-12-24 'Camelot': Audible's 'The second epic Arthurian tale by the Sunday Times bestselling author of Lancelot' was cut to its first half): only a number, praise and 'tale / novel /
+    instalment ...' in small letters. Without praise only the bare 'The second novel'. 3,444 subtitles of the library, the sources and the journal: this one. -> bool"""
+    return bool(RE_PITCH1261.fullmatch(re.sub(r'\s+', ' ', str(sub or '')).strip()))
+
+
 def blurb993(sub):
     """F993 (import 2026-12-23 'The Story of Russia' with "'An excellent short study'" from Audible): the subtitle is nothing but a quoted line of praise, with or without the
     paper that wrote it. A name in quotation marks stays ('"The Music Room"', '"The Magnificent Seven"'), so does a quotation inside a subtitle ("A Prequel to 'Vicious'"). -> bool"""
+    if pitch1261(sub): return True
     m = RE_QUOTE993.match(str(sub or ''))
     if not m: return False
     q, who = m[1][1:-1].strip(), (m[2] or '').strip(); w = [x for x in re.findall(r"[^\W\d_][\w'’-]*", q)[1:] if len(x) > 3]
@@ -820,8 +835,10 @@ def hc_audio_house1012(eds, asin, isbn, narrators, dur, lang, none=lambda p: Fal
         if not p or RE_PUB_NONE921.match(p) or none(p) or RE_SELF1011.search(p) or l_ and lang and lang_of(l_) != lang_of(lang): continue
         p = house980(p, True); k = spell_key790(p); mine = bool(asin) and e.get('asin') == asin; len_ = e.get('audio_seconds') or (sec if mine else None)
         if dur and len_ and abs(len_ - dur) > 0.01 * dur: continue
-        if mine or isbn and isbn13_755(e.get('isbn_13')) == isbn: sure[k] = p; continue
         who = {spell_key790((c.get('author') or {}).get('name')) for c in e.get('contributions') or [] if isinstance(c, dict) and re.search(r'(?i)narrat|reader|read by|sprecher', str(c.get('contribution') or ''))}
+        if mine or isbn and isbn13_755(e.get('isbn_13')) == isbn:
+            if not (who and narrators) or who & narrators: sure[k] = p  # F1260: a number that stands at another reader's recording proves nothing
+            continue
         if narrators and narrators <= who and dur and e.get('audio_seconds'): near[k] = p
     hit = sure or near
     return next(iter(hit.values())) if len(hit) == 1 else ''

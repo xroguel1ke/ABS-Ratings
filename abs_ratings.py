@@ -13037,6 +13037,7 @@ def build_queue(lib_id, history, recheck):
         # F110: an EMPTY library ('Non-Fiction Books' after every book moved) only counts as empty when ABS says total 0 - its old results
         # stayed in the web UI for ever; a transiently empty answer without that total removes nothing
         empty_ok_ = not items and getattr(r, 'status_code', 200) == 200 and j_.get('total') == 0
+        whole_ = getattr(r, 'status_code', 200) == 200 and isinstance(j_.get('total'), int) and len(items) >= j_['total']  # F1265: all of them, not a part
     except Exception as e:
         logging.error(f"Lib Error: {e}"); LISTING_FAILED.add(lib_id); return []  # F151: library-wide reports of this run are not written
     if (pod_ := [it for it in items if it.get('mediaType') not in (None, 'book')]):
@@ -13061,7 +13062,8 @@ def build_queue(lib_id, history, recheck):
         logging.info(f"🧹 {n_ap} review entr{'y' if n_ap == 1 else 'ies'}: the proposal is in ABS already (removed from the review list)")
     try: review_revalidate698(lib_id, items)  # F698: every open entry re-checked, done ones closed (summary line after all libraries)
     except Exception as e: logging.warning(f"Review list re-check failed ({type(e).__name__}: {e}) - entries stay as they are")
-    if items or empty_ok_:  # books deleted in ABS leave the web UI's result list (they showed up as 'same ASIN twice', 2026-11-09)
+    part_ = isinstance(j_.get('total'), int) and len(j_['results']) < j_['total']  # F1265 review: a part of the listing says nothing about the rest
+    if (items or empty_ok_) and not part_:  # books deleted in ABS leave the web UI's result list (they showed up as 'same ASIN twice', 2026-11-09)
         alive = {f"{lib_id}_{it['id']}" for it in items}
         with IO_LOCK:
             gone = [k for k in RESULTS if k.startswith(lib_id + '_') and k not in alive]
@@ -13069,8 +13071,11 @@ def build_queue(lib_id, history, recheck):
         if gone: logging.info(f"Results of {len(gone)} book(s) no longer in ABS removed from the result list")
         with IO_LOCK: PENDING_MANUAL.difference_update({k for k in PENDING_MANUAL if k.startswith(lib_id + '_') and k not in raw_keys_})  # F519
         q_ = rw_json(REVIEW_FILE) or []
-        if (n_ := review_drop_missing({x.get('key') for x in q_ if isinstance(x, dict) and str(x.get('key') or '').startswith(lib_id + '_')
-                                       and x.get('key') not in raw_keys_ and x.get('status', 'open') == 'open'})):
+        gone_ = {x.get('key') for x in q_ if isinstance(x, dict) and str(x.get('key') or '').startswith(lib_id + '_') and x.get('key') not in raw_keys_ and x.get('status', 'open') == 'open'}
+        # F1265 ('Children of Blood and Bone', replaced by a new entry): an order without an open review entry stayed for ever and the chain kept looking for it
+        old_ = {k for k in (rw_json(REDOWNLOAD_FILE) or {}) if whole_ and str(k).startswith(lib_id + '_') and k not in raw_keys_}
+        if old_ and not DRY_RUN: logging.info(f"{len(old_)} redownload order(s) of books no longer in ABS removed")
+        if (n_ := review_drop_missing(gone_ | old_)):
             logging.info(f"{n_} review entr{'y' if n_ == 1 else 'ies'} of books no longer in ABS removed from the review list")
 
     for item in items:
@@ -13532,7 +13537,7 @@ def new_book_subtitle(sub, folder_series, aud_series, lang=None, title=None, _cu
         if not p676_: return ''
         sub = p676_
     if isinstance(sub, str) and (pr667_ := promo_sub667(sub, authors)) is not None:  # F667 (3): promo / credit line, promo tail
-        if not pr667_: return ''
+        if not pr667_ or MF.pitch1261(pr667_): return ''  # F1261
         sub = pr667_
     # F667 (4): the book's OWN series (Audible's only without one - a sub-series label like 'Der Herr der Ringe 1' on Middle Earth stays, F373)
     if _cut642 and isinstance(sub, str) and own_label667(sub, list(folder_series or []) or list(aud_series or [])): return ''
@@ -13584,7 +13589,7 @@ def new_book_subtitle(sub, folder_series, aud_series, lang=None, title=None, _cu
     # Buchpreis 2022' -> '', 'Kommissarin Bernstein 2 [Inspector Bernstein, Book 2]' -> the own label, cleared below)
     if _cut642 and (sc_ := _sc642(sub, lang, authors)) != sub:
         # the uncut line first: a label the cut would hide ('Buch 1 Der Trilogie ... [Book 1 of ...]') stays dropped
-        if not sc_: return ''
+        if not sc_ or MF.pitch1261(sc_): return ''  # F1261
         if not new_book_subtitle(sub, folder_series, aud_series, lang, title, _cut642=False):
             # F653 (corpus batch 8, review300_g5 #255 'Zeilen aus Sturm und Stille | Der #1 New York Times-Bestseller auf Deutsch'): the uncut
             # line failed only on an ad word of a part the cut dropped - the kept first part is judged alone

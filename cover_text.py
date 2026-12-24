@@ -442,6 +442,42 @@ def cut1231(T, b):
     return ' / '.join(r[0] for r in big) if lost >= 2 else None  # one letter off each line: misread, not cut off (20 of 230 right covers whose title fills the width would look like that)
 
 
+RE_BY1260 = re.compile(r'^(?:complete(?:and)?|an?)?(?:unabridged)?[il]?(?:read|narrated|performed)by(.*)$')
+RE_NOBODY1260 = re.compile(r'nominee|winner|award|author|bestsell|cast$|various|others|ensemble|onlyfrom|audible|^(?:the|an?|your|his|her)[a-z]*$')
+RE_PART1260 = re.compile(r'introduction|foreword|afterword|preface|epilogue|prologue|excerpt|interview|bonus|essay|witha?note|vorwort|nachwort')
+
+
+def reader1260(x, b, first=None):
+    """F1260 ('Master of the Senate', read by Grover Gardner, with 'READ BY STEPHEN LANG'): the reader an audiobook's cover names in a line of his own ('read by / narrated by / performed by X', the name on the
+    same line or right below), when he is certainly none of ours. A misread or half hidden name is the rule on Audible's covers (the yellow corner: 'TIM GERARD REY', 'PERFORMED BY MATTHEW', 'NICK PO'), so nothing of
+    any reader or author of ours may stand anywhere on the cover, not even roughly, and what stands there must begin with a first name the library knows ('JAMIEBELL', 'CHARLLS KIATIN'). Nothing for a cast, a
+    reader we do not know, or a cover with a part of its own ('Introduction read by the author'). 4,901 covers: 2,790 name a reader, 7 another one, all seven read. -> his name as it was read, or None"""
+    ours = [n for n in b.get('n') or [] if len(fold(n).split()) > 1]; first = _S.get('first') if first is None else first
+    if not b.get('audio') or not first or not 1 <= len(b.get('n') or []) <= 4 or len(ours) < len(b['n']) or any(RE_NOBODY1260.search(_plain(n)) for n in ours): return None
+    known = {k: k for k in map(_k, first)}; rows = sorted((r for r in x or [] if r[1] >= 50 and _k(r[0])), key=lambda r: (r[3], r[2]))
+    if any(RE_PART1260.search(_plain(r[0])) for r in rows): return None
+    def person(s):
+        """'jamiebell' -> 'bell': what stands behind a first name; '' = the first name alone, None = no name."""
+        s = _k(s); n = max((n for n in range(3, len(s) + 1) if s[:n] in known or n >= 7 and any(abs(len(k) - n) <= 1 and k[0] == s[0] and _near(k, s[:n]) >= 0.85 for k in known)), default=0)
+        return s[n:] if n else None
+    for r in rows:
+        if r[1] < 85 or not (m := RE_BY1260.match(_plain(r[0]))): continue
+        said = [re.sub(r'(?i)\W*[I|l]?\W*(?:an\s*)?unabridged.*$', '', re.sub(r'(?i)^.*?(?:read|narrated|performed)\s*by\W*', '', r[0]))] if m[1] else []; last = r
+        for q in rows:  # below it, as long as only a first name stands there
+            if said and person(''.join(said)) != '' or len(said) > 1: break
+            if q is r or not 0 < q[3] - last[3] <= 2.4 * max(q[4], last[4]) or abs(q[2] - r[2]) > 150 or not 0.5 * r[4] <= q[4] <= 2.5 * r[4]: continue
+            if q[1] < 85: break
+            said.append(q[0]); last = q
+        name = ' '.join(said)
+        # 'ELAINA ERIKA DAVIS': no first name the library knows, but a clearly read line with a name in separate words
+        clear = r[1] >= 95 and len(said) == 1 and re.fullmatch(r"(?:[^\W\d_]{3,}\.?\s+)(?:[^\W\d_]{1,}\.?\s+)?[^\W\d_'-]{4,}", name.strip())
+        if len(person(name) or '') < 3 and not clear or RE_NOBODY1260.search(_plain(name)): continue
+        flat = [''.join(_k(q[0]) for q in rows), ''.join(_k(q[0]) for q in sorted(rows, key=lambda q: (q[2] // 200, q[3])))]
+        if any(_near(_k(w), f) >= (0.75 if len(w) > 4 else 0.7) for n in ours for w in fold(n).split() if len(w) >= 3 for f in flat) or any(_near(_k(w), _k(name)) >= 0.8 for n in b.get('a') or [] for w in fold(n).split() if len(w) >= 3): return None
+        return name
+    return None
+
+
 def judge(x, b, others=(), titles=()):
     """-> (code, what tells it) or None. b: {'t', 'sub', 'a', 's': [(name, number)], 'n', 'lang', 'pub', 'audio': bool}"""
     T = Text(x, b.get('a') or [])
@@ -461,6 +497,7 @@ def judge(x, b, others=(), titles=()):
     if w := foreign(T, b, titles): return 'foreign', w
     if w := other_book(T, b, others): return 'other book', w
     if not b.get('audio') and (m := RE_READ.search(T.plain) or RE_AUDIO.search(T.flat)) and not RE_READ.search(own) and not RE_AUDIO.search(own): return 'audio', m.group(0)
+    if w := reader1260(x, b): return 'reader', w
     return None
 
 
@@ -531,6 +568,7 @@ def refused(data, books):
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
 RULES = 3  # a new number: every kept lettering is judged once more (nothing is read again)
+RULES_AUDIO = 1  # added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
@@ -565,7 +603,7 @@ def begin(mod, em, rows=()):
     global A, E
     A, E = mod, em
     if rows:
-        w, mine = {}, {}
+        w, mine, first = {}, {}, {}
         def add(authors, title, hid, own=False):
             t = re.sub(r'\s*[(\[].*?[)\]]', '', str(title or '')).strip()
             if own and t: mine.setdefault(t, set()).add(hid)
@@ -573,13 +611,15 @@ def begin(mod, em, rows=()):
                 if t and (p := _person(a)): w.setdefault(p, {}).setdefault(t, set()).add(hid)
         for l, i in rows:
             m = (i.get('media') or {}).get('metadata') or {}; add(E.author_list732(m.get('authorName')), m.get('title'), str((A.HC_CACHE.get(f"{l}_{i.get('id')}") or {}).get('id') or ''), own=True)
+            for n in {*E.author_list732(m.get('authorName')), *str(m.get('narratorName') or '').split(', ')}:  # F1260
+                if len(p := fold(n).split()) > 1 and len(p[0]) >= 3 and p[0] not in STOP and p[0] not in GENERIC: first.setdefault(p[0], set()).add(n)
         try:  # titles Hardcover has answered for other books of these authors (F871)
             import zlib
             if not E._KEEP855['path']: E.open_answers855()
             for k, (_, v) in (E.answers1044() if E._KEEP855['path'] else {}).items():
                 if k.startswith('aut871:') and (b := json.loads(zlib.decompress(v)).get('b')): add(b[1], b[0], k.rsplit(':', 1)[1])
         except Exception as e: logging.info(f"   🖼️ Titles of other works: Hardcover's kept answers could not be read ({type(e).__name__}: {e})")
-        _S['works'], _S['own'] = w, mine
+        _S['works'], _S['own'], _S['first'] = w, mine, {k for k, v in first.items() if len(v) > 1}
         live = {i.get('id') for _, i in rows}; gone = [k for k in store()['i'] if k not in live]
         if len(gone) <= max(20, len(store()['i']) // 50):  # books that are gone; many at once = a library did not answer or was not asked: they would all be looked at again
             for k in gone: store()['i'].pop(k); _S['gone'].add(k)
@@ -636,7 +676,7 @@ def book_of(m, hid, audio):
     return {'t': str(m.get('title') or ''), 'sub': m.get('subtitle'), 'a': au, 's': [(n, q) for n, q in se], 'n': na, 'lang': E.lang_of(m.get('language')), 'pub': m.get('publisher'), 'hid': str(hid or ''), 'audio': audio}
 
 
-CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK', 'cut': 'TECH'}
+CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK', 'cut': 'TECH', 'reader': 'READER'}
 
 
 def verdict(data, b, im=None):
@@ -678,15 +718,17 @@ def titled(r, b):
     return bool(r and w) and (T := Text(r['x'], b['a'])) is not None and all(T.near(x) >= 0.8 for x in w)
 
 
-def gate(m, hid, bad, audio=False, strict=True):
+def gate(m, hid, bad, audio=False, strict=True, readers=None):
     """F1181: bad(picture) of a search, and the picture's lettering must fit the book. strict: lettering that is read well and has nothing of the title is no proof of
-    another book, but such an offer is not taken either."""
+    another book, but such an offer is not taken either. readers: takes the pictures refused only because they name another reader (F1260: for a book that has no cover at all)."""
     _bind(); b = book_of(m, hid, audio)
     def no(data):
         if bad(data): return True
         try:
             v = verdict(data, b)
-            if v: logging.info(f"   🖼️ '{b['t']}': a cover offered is not taken ({v[1]})"); return True
+            if v:
+                if v[0] == 'READER' and readers is not None: readers.append(data)
+                logging.info(f"   🖼️ '{b['t']}': a cover offered is not taken ({v[1]})"); return True
             r = lettering(data) if strict else None
             if r and nameless(r['x'], b): logging.info(f"   🖼️ '{b['t']}': a cover offered is not taken (the title is not on it)"); return True
         except Exception as e: logging.warning(f"   🖼️ '{b['t']}': a cover offered could not be judged ({type(e).__name__}: {e})")
@@ -702,7 +744,7 @@ UNREAD = '|unread'
 def look(rows, listed, state=None, audio=False, dry=False, only=(), skip=lambda k, i: False, seconds=None):
     """The covers that have not been judged yet (new book, new picture, new rules), the likely ones first. A bad one goes on the list -> {key: entry}. listed: the list (is changed)."""
     t0, s, out, n, now = time.monotonic(), store(), {}, 0, int(time.time()); limit = SECONDS if seconds is None else seconds; ls_ = _list_sig()
-    sig = lambda i: f"{i.get('updatedAt')}|{(i.get('media') or {}).get('coverPath')}|{RULES}|{ls_}"
+    sig = lambda i: f"{i.get('updatedAt')}|{(i.get('media') or {}).get('coverPath')}|{RULES + (RULES_AUDIO if audio else 0)}|{ls_}"
     books = {e['b'] for e in refused_list() if e.get('b')}
     def first(x):
         m = (x[1].get('media') or {}).get('metadata') or {}
@@ -741,6 +783,9 @@ def one(key, it, data, listed, audio, state=None):
     if not v or v[0] == 'AUDIO' and audio: return None
     if len(((state or {}).get(it['id']) or {}).get('cv') or ()) > 2 and (v[0] == 'AUDIO' or v[1] != LISTED): return None  # a stopgap of the tool's own, searched again anyway (F765): the audiobook's artwork, the volume a story stands in (F1174: 'Four Past Midnight' on 'The Library Policeman' - judged 'other book', it was taken off and set again)
     if ent and ent.get('h') == md5(data): return None
+    if v[0] == 'READER':  # the cover may be right and OUR reader wrong: that must stay visible, on the list and in every line of the search
+        md = it['media']; n = book_of(md['metadata'], '', audio)['n']
+        v = v[0], f"{v[1]}, the book has {', '.join(n)}" + ('' if E.reader_proven1260(key, md['metadata'], n, md.get('duration')) else ' - not confirmed by Audible: ours may be the wrong one')
     return {'code': v[0], 'why': v[1], 'by': 'F1180', 'h': md5(data), 'ts': time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime())}
 
 
