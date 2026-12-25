@@ -79,18 +79,18 @@ def able():
         return not why
 
 
-def examine(data, im=None):
-    """{'x': lettering, 'm': 1 pirate mark, 'p': 1 drawn by a program} of a picture, or None: it cannot be read here."""
-    if _READER['inside']: return _examine(im or E._img750(data)) if engine() else None
+def examine(data, im=None, shapes=False):
+    """{'x': lettering, 'm': 1 pirate mark, 'p': 1 drawn by a program, 'g' and 'k' / 'b' / 'w' / 'r': shapes1690} of a picture, or None: it cannot be read here. shapes: only the latter (its lettering is kept)."""
+    if _READER['inside']: return (shapes1690 if shapes else _examine)(im or E._img750(data)) if engine() else None
     with _ASK:
         for _ in (1, 2):
             if not able(): return None
             p = _READER['proc']
-            try: p.stdin.write(struct.pack('>I', len(data)) + data); p.stdin.flush(); return _answer(p)
+            try: p.stdin.write(struct.pack('>I', len(data) | (1 << 31 if shapes else 0)) + data); p.stdin.flush(); return _answer(p)
             except (OSError, EOFError, TimeoutError, ValueError) as e: why = f'{type(e).__name__}: {e}'; stop()
         _READER['bad'] += 1; logging.warning(f"   🖼️ A cover ended the reader twice ({why}): taken as not readable")
         if _READER['bad'] >= 3: _READER['off'] = 'it ended with three covers'
-        return {'x': [], 'c': 1}
+        return {'g': SHAPES} if shapes else {'x': [], 'c': 1}
 
 
 def _examine(im):
@@ -101,7 +101,7 @@ def _examine(im):
         if mark(im) >= 0.8: r['m'] = 1
         if drawn(im): r['p'] = 1
     except Exception as e: logging.warning(f"   🖼️ The shapes of a cover could not be looked at ({type(e).__name__}: {e})")
-    return r
+    return {**r, **shapes1690(im)}
 
 
 def serve():
@@ -119,11 +119,11 @@ def serve():
     except Exception as e: say({'why': f'{type(e).__name__}: {e}'}); return
     say({'ok': 1})
     while select.select([0], [], [], IDLE)[0]:
-        try: n = struct.unpack('>I', _recv(0, 4, time.monotonic() + WAIT))[0]; data = _recv(0, n, time.monotonic() + WAIT)
+        try: n = struct.unpack('>I', _recv(0, 4, time.monotonic() + WAIT))[0]; only, n = n >> 31, n & (1 << 31) - 1; data = _recv(0, n, time.monotonic() + WAIT)
         except (EOFError, TimeoutError): return
         try: im = Image.open(io.BytesIO(data)).convert('RGB')
-        except Exception: say({'x': []}); continue
-        say(_examine(im))
+        except Exception: say({'g': SHAPES} if only else {'x': []}); continue
+        say(shapes1690(im) if only else _examine(im))
 
 
 def _blobs(mask):
@@ -231,6 +231,114 @@ def drawn(im):
     ring = np.ones((120, 90), bool); ring[14:106, 12:78] = False; m = np.abs(a - a[:, ::-1]).max(2)
     void = a[72:92, 18:72]; step = max(np.abs(np.diff(void, axis=0)).max(), np.abs(np.diff(void, axis=1)).max())
     return bool(np.percentile(m[ring], 90) <= 40 and np.median(m[ring]) <= 8 and step <= 6 and np.median(a) > 40)
+
+
+# ---- F1690, F1694, F1695: what the shape of a picture tells. Looked at once per picture ('g' = SHAPES in cover_text.json), also when its lettering is kept from before
+SHAPES = 1  # raise it with a new or changed shape: every kept picture is looked at once more (its lettering is not read again)
+# F1690 (2026-12-25, 'Third Girl', 'Ahsoka', 'Something Rotten'): Amazon's 'look inside' prints 'Copyrighted Material' (German: 'Urheberrechtlich geschütztes Material') in small type in the middle of the upper and lower edge, always
+# in the same letters and at the same width: 1/5 of the picture's. (left edge from, to; sureness; rows, columns; the letters in steps of 1/7) in a picture 333 wide
+IMPRINT = ((133, 137, 0.33, 11, 66, 'c-oax(Qbq=46~EM{{M3aG(HEW=`?mHUCKk#*p5jHfW({7xs3X!_MZ7k@H0)l6yP1oJ41KgGE${Fzut)S77I&>J}Qk+tf6&u5^-S>FgS)Kk7Hi_$YW+gvIxU128)<tVAn`4VIGqOO5yp+7;c!~n^@t_CNbi$x=G<;P9i(g)_}x;47%<Hby&t3HfgtoGQ)~tyH?0D#O~5O%}aqXOmvG@Q2E@L*6I@4r`>7Vb}Jw(?h&-l=s)i+=Lj3saG~rE?R3}AgqI;MtDQM={R&+H{oOnzCsWUN^Lsxp--Ygv0T0i3xds'),
+           (93, 98, 0.45, 11, 144, 'c-l>ri-PMQ2t)-;_y51Q3ik}OyVo?SF**#x!>m@7+2W6<=5C7#3!3rd*1ASAch^F%m$AklYdox>cv-0pI?b>KNWtrzEcGxCW6N0ku39ycejtpYieTGt6TA%@?&RX<pVJE~K**kU+pLK%ub6WkY-+>PzJLt(y}ga#g<vgPmv$x-XzYZI<3g(chhEv_GMQzKH2VfbzP1boGv9%g*z>VZ3@Z>cAJ!HjUMOy&Sal_=2fjU3+u##VbIaNrdYa^C0C?}M*g!sOJrP2-$J-2dFl#Si;6F%?bD(;0iii-em6t0QKKP@U_<qJs@eEn67qZ=V`90Ce;+}^9>QJ(bgh-E@8S7l>8kUBLT$yN%hneT1J@$oSSIdZnmMQ%TOSY932J$*56``n<HECganbmsZ%H1Nz>|Rgr0P3K3fU85|7q+s2m4mAl87DnAKnI#$=diZd7CF1ekt?vK+)1l;!%!9u7!-tWg*`TyfMY?H?Kt8G6eI-5l0Zf|xdbOZXyES(*t(+mK759FUQ6)vePc;DAoqH4>@2|$?o@Kfw>-#(n6?-B0kyjn2T4d-5fqe4f~w4^s7J)!xIj`z!3P8-IB-jOMrIs#hz9{t8KvL(OQm9XkXIS;bdms{sxFr=PT|T7^r4_0ffyG)39+@%htR3I)3gID&$v@qzeSYurnpWnEAzFID#5OIc3gc?UfJ$?-OmfOZdxP-(|E;N(|fw9tnONpWm?jwVB7YZ#-uL5N8dK($QPULGu`HoP<3&A3Js5X^=5UC85A<K>50$Yv7fE<u^#G0>)RdeOXt(T<bC(un!Qv;TbBea>GTHGvi%mjy2iKoaq8*`pLW)!?JQNnG@|F(KQHmI?!KSKI`l@gHT~w(ocI<I-Ntp``3DJ;q8b'))
+_IMPRINT = []
+
+
+def imprint1690(im):
+    """'Copyrighted Material' at the upper or lower edge: correlation with those very letters, each row's own mean taken off (a line or a row of large type says nothing). 10,218 covers: 30 have it, all looked at, no other one hit (sureness 0.34 - 0.86, the next one 0.31; a picture wider than 700 has to show more: the widest real one has 600);
+    the reader itself finds 14 (type of 5 points in a picture 300 wide)."""
+    import base64, zlib
+    import numpy as np
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2: return False
+    if not _IMPRINT:
+        for x0, x1, lim, a, b, t in IMPRINT: v = np.frombuffer(zlib.decompress(base64.b85decode(t)), np.int8).reshape(a, b).astype(float); v -= v.mean(1, keepdims=True); _IMPRINT.append((x0, x1, lim, v / np.sqrt((v * v).sum())))
+    W = max(1, round(500 * w / h)); g = im.convert('L').resize((W, 500), 2)
+    for y in (0, 470):
+        a = np.asarray(g.crop((0, y, W, y + 30)).resize((333, 30), 2), float)
+        for x0, x1, lim, v in _IMPRINT:
+            p = np.lib.stride_tricks.sliding_window_view(a[:, x0:x1 + v.shape[1]], v.shape); d = p - p.mean(3, keepdims=True)
+            if np.abs((d * v).sum((2, 3)) / np.maximum(np.sqrt((d * d).sum((2, 3))), 35)).max() >= max(lim, 0.45 * (w > 700)): return True
+    return False
+
+
+def _hull(p):
+    """Area of the smallest outline without a dent round the points."""
+    def half(q):
+        o = []
+        for a in q:
+            while len(o) > 1 and (o[-1][0] - o[-2][0]) * (a[1] - o[-2][1]) - (o[-1][1] - o[-2][1]) * (a[0] - o[-2][0]) <= 0: o.pop()
+            o.append(a)
+        return o[:-1]
+    p = sorted(set(p)); h = half(p) + half(p[::-1]); return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(h, h[1:] + h[:1]))) / 2
+
+
+def box1694(im):
+    """F1694 ('Empire in Black and Gold', 'The Infinite Extent', 'Blessed Time: The Complete Series'): the picture of a printed book or a box standing at an angle on a plain grey, white or black ground: ONE shape without a dent, nothing
+    beside it, and clearly no upright rectangle. A designed cover on a plain ground has its lettering there; a torn-paper design ('Neverwhere', 'Hannibal Rising') fills its rectangle. 5,337 portrait covers: these three, the next one 0.96."""
+    import numpy as np
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2: return False
+    a = np.asarray(im.convert('RGB').resize((200, 300), 4), np.int16); H, W = 300, 200
+    bg = np.median(np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]]), 0)
+    if bg.max() - bg.min() > 12: return False
+    ground = np.zeros((H, W), bool)
+    for ys, xs in _blobs(np.abs(a - bg).max(2) <= 26):
+        if ys.min() == 0 or ys.max() == H - 1 or xs.min() == 0 or xs.max() == W - 1: ground[ys, xs] = True
+    if not 0.1 <= ground.mean() <= 0.6: return False
+    B = sorted(_blobs(~ground), key=lambda b: -len(b[0])); ys, xs = B[0]
+    if sum(len(b[0]) for b in B[1:] if len(b[0]) > 12) > 0.004 * H * W: return False
+    p = [(int(f), y + k) for y in range(ys.min(), ys.max() + 1) for q in (xs[ys == y],) if len(q) for f in (q.min(), q.max() + 1) for k in (0, 1)]
+    hull = _hull(p); return bool(len(ys) >= 0.965 * hull and hull <= 0.94 * (ys.max() - ys.min() + 1) * (xs.max() - xs.min() + 1))
+
+
+def frame1695(im):
+    """F1695 ('Lord Hornblower', 'The Treason of Isengard', 'UR'): a cover pasted on white -> (left, top, right, bottom) of the cover, else None. White to 98.5 % outside of it; right behind, all along each edge, and a little deeper no white: a
+    design with a white margin has white behind its frame, too ('Who Ate the First Oyster?', the Diogenes covers). Or white at both sides alone, equally wide, on a picture too wide for a book that has a book's shape without them
+    ('Die Akte Vaterland': the white corner of its label touches the edge). What is left must have a book's shape."""
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2: return None
+    W, H = 300, round(300 * h / w); p = im.convert('RGB').resize((W, H), 4).load(); white = lambda x, y: min(p[x, y]) >= 228 and max(p[x, y]) - min(p[x, y]) <= 12
+    if not all(white(x, y) for x in (0, W - 1) for y in (0, H - 1)): return None
+    col = lambda x, a=0, b=H: sum(white(x, y) for y in range(a, b)) / (b - a); row = lambda y, a=0, b=W: sum(white(x, y) for x in range(a, b)) / (b - a)
+    l, r = (next((i for i in range(W // 4) if col(k(i)) < 0.985), None) for k in (lambda i: i, lambda i: W - 1 - i)); t, b = (next((i for i in range(H // 5) if row(k(i)) < 0.985), None) for k in (lambda i: i, lambda i: H - 1 - i))
+    if None in (l, r, t, b) or max(l, r, t, b) < 2: return None
+    edge = [max(col(x, t, H - b) for x in v) for v in ((l + 1, l + 6), (W - 2 - r, W - 7 - r))] + [max(row(y, l, W - r) for y in v) for v in ((t + 1, t + 6), (H - 2 - b, H - 7 - b))]
+    q = 1 / 300 * w; m = lambda i: round((i + 1) * q) if i else 0; box = m(l), m(t), w - m(r), h - m(b); shape = (box[3] - box[1]) / (box[2] - box[0])
+    sides = not t and not b and min(l, r) >= 18 and abs(l - r) <= 2 and h / w < 1.4 and 1.45 <= shape <= 1.7 and max(edge[:2]) <= 0.2
+    return box if 1.38 <= shape <= 1.75 and (max(edge) <= 0.05 or sides) else None
+
+
+def bars1699(im):
+    """F1699 (review): a portrait book cover between two bars on a square picture (Audible does it, too): plain, blurred or mirrored ones without fine detail; a straight step at the same distance on both sides that reaches the upper and
+    the lower edge and does not go back behind it (the drawn line of 'Foundryside' does); between them a book's shape. 4,880 square audiobook covers: 67 have it (57 of them noted by the readers, 10 overlooked), all looked at, none wrong. Not seen: bars with a pattern or in the ground's own colour."""
+    try: import numpy as np
+    except ImportError: return False  # an image without the reader's packages: as before the rule
+    w, h = im.size
+    if not 0.9 < h / max(w, 1) < 1.1: return False
+    a = np.asarray(im.convert('RGB').resize((300, 300), 4), float); st = np.abs(a[:, 2:] - a[:, :-2]).max(2) > 9
+    col = None
+    for b in range(36, 63):
+        s = [st[:, b - 2:b + 1].max(1), st[:, 297 - b:300 - b].max(1)]
+        if min(x.mean() for x in s) < 0.5 or min(q.mean() for x in s for q in (x[:12], x[-12:])) < 0.5: continue
+        if col is None:
+            hf = np.abs(a[1:-1, 2:] - 2 * a[1:-1, 1:-1] + a[1:-1, :-2]).mean(2) + np.abs(a[2:, 1:-1] - 2 * a[1:-1, 1:-1] + a[:-2, 1:-1]).mean(2); col, mean = np.percentile(hf, 95, axis=0), hf.mean(0)
+        out = max(col[2:b - 4].max(), col[301 - b:295].max()); inn = (mean[b + 3:b + 30].mean() + mean[268 - b:295 - b].mean()) / 2
+        stays = min((np.abs(np.median(a[:, o:o + 8], 1) - np.median(a[:, i:i + 10], 1)).max(1) > 9).mean() for o, i in ((b - 12, b + 3), (304 - b, 287 - b)))
+        if out <= 16 and inn > max(3, out / 3) and stays >= 0.5: return True
+    return False
+
+
+def barred1699(iid):
+    """The cover this item had when it was last looked at is one with bars (bars1699). Not on the list of bad covers: audio_covers853 looks at it as it does at the other 'side bars' (a cover set by hand stays)."""
+    return bool((store()['x'].get((store()['i'].get(iid) or ['', ''])[1]) or {}).get('r'))
+
+
+def shapes1690(im):
+    r = {'g': SHAPES}
+    try:
+        for k, f in (('k', imprint1690), ('b', box1694), ('w', frame1695), ('r', bars1699)):
+            if f(im): r[k] = 1
+    except Exception as e: logging.warning(f"   🖼️ The shapes of a cover could not be looked at ({type(e).__name__}: {e})")
+    return r
 
 
 STOP = frozenset('the a an and of in on to for at by with from der die das ein eine und des den dem im von zu vom zur zum mit auf aus or is it its'.split())
@@ -353,6 +461,25 @@ RE_STORE1560, RE_MADE1560 = re.compile(r'(?:book|buch)s?(?:store|shop|laden|hand
 # F1561 ('Der Trafikant' 'eBOOK / KEIN & ABER', 'The Blood of Gods' 'EBOOK EXCLUSIVE CONTENT', 'Die Akte Vaterland' 'KiWieBook'): the label is the whole line, at most one word (the publisher's) in front of it. 'This e-book explains
 # the ending' and 'Tantor Audio & eBook Classics' are none. 'E BOOK' in capitals is what is left of 'THE BOOK'. 'KiWie Book': the same corner read from copies 500 - 1200 px high
 RE_LABEL1561 = re.compile(r"(?:(?:(?!the )[\w&.'’-]{3,15} )?e-?|(?:kiwi|piper|knaur|droemer|ullstein|heyne|rowohlt|fischer) ?e[ -]?)books?(?:[ .:-]*(?:exclusive(?: ?content)?|exklusiv|edition|ausgabe|original|only))?[ .!]*", re.I)
+
+
+# F1691 ('Unbroken', 'The Code Breaker', 'True Grit'): the edition retold for children. F1692 ('... Slime, Vol. 4' with 'The Ways of the Monster Nation 4'): the credits of a manga name the author of the 'Original Story'
+RE_YOUNG1691 = re.compile(r'(?:adapted|abridged|edited|retold)for(?:young(?:er)?(?:readers|adults|people)|children|kids)|young(?:reader|adult)s?(?:edition|adaptation|version)')
+RE_YOUNG_NAME1691 = re.compile(r"(?i)\byoung (?:reader|adult)[’']?s?[’']? (?:edition|adaptation|version)\b|\badapted for (?:young|younger|children|kids)\b")
+
+
+def manga1692(T, own):
+    """F1692: 'Original Story: ...' and 'Character Design: ...' as two lines of their own -> the first. 'Your Name.' (the novel to the film) names only the original story."""
+    if re.search(r'manga|comic|graphicnovel', own): return None
+    a, b = (next((r[0] for r in T.x if len(_k(r[0])) >= len(w) - 2 and _near(w, _k(r[0])[:len(w) + 2]) >= 0.8), None) for w in ('originalstory', 'characterdesign'))
+    return a if a and b else None
+
+
+def parts1693(T):
+    """F1693 ('The Picture of Dorian Gray', 'The Scarlet Pimpernel'): 'Parts Edition' in the last line = Delphi Classics' own form (a photo of the author, title and name on black), the same for every work.
+    Review ('White Fang', offered by Apple): title and author on blue and white with 'University of Oxford Text Archive'; no cover of the stock names one of the two."""
+    if m := re.search(r'oxfordtextarchive|projectgutenberg', T.flat): return m.group(0)
+    return next((r[0] for r in T.sure if r[3] >= 940 and _plain(r[0]) == 'partsedition'), None)
 
 
 def shop1560(T, own):
@@ -547,7 +674,9 @@ def judge(x, b, others=(), titles=()):
         if not m.group(0).startswith('basedon') or any(0 <= by.find(w) <= 2 for w in ours): return 'adaptation', m.group(0)  # 'based on a story by Haden Blackman': a novel to a game
     if not b.get('audio') and (m := next((r for r in T.sure if RE_FILM.search(_plain(r[0]))), None)) and (ours := [_k(w) for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]) and max(_near(w, _k(T.flat)) for w in ours) < 0.7:
         return 'adaptation', f'a film poster: {m[0]}'  # F1221: 'RED CLARK PRESENTS / GRAY MATTER' without our author; with him it may be the novel to the film
-    if w := shop1560(T, own): return 'shop', w
+    if (m := RE_YOUNG1691.search(T.flat)) and not RE_YOUNG1691.search(own): return 'adaptation', m.group(0)
+    if w := manga1692(T, own): return 'adaptation', f'a manga: {w}'
+    if w := shop1560(T, own) or parts1693(T): return 'shop', w
     if m := re.search(r'animprintof|isbn.*(?:newyork\d{5}|copyright|allrightsreserved)|(?:newyork\d{5}|copyright|allrightsreserved).*isbn', T.flat): return 'page', m.group(0)
     if not b.get('audio') and T.tall <= BLANK_TALL and (m := RE_BLANK.search(T.flat)): return 'page', m.group(0)
     if w := cut1231(T, b): return 'cut', w
@@ -571,7 +700,7 @@ def nameless(x, b):
 REFUSED = 'cover_refused.json'
 EVERYWHERE = ''  # an entry without a book: the picture is bad on every book
 LISTED = 'on the list of refused covers (F1182)'
-SAME_DESIGN = ('MARK', 'TECH', 'PROOF', 'PHOTO', 'BARS', 'LABEL')  # the right cover, a bad picture of it: the same design in a better picture is welcome
+SAME_DESIGN = ('MARK', 'TECH', 'PROOF', 'PHOTO', 'BARS', 'LABEL', 'FRAME')  # the right cover, a bad picture of it: the same design in a better picture is welcome
 A = E = None
 
 
@@ -618,15 +747,15 @@ def refused(data, books):
         if e['d'] is None or not e.get('n'): continue
         h = h or (E.dhash763(data) if E else None, (E.image_size742(data) or (0, 0))[1] if E else 0)
         if h[0] is None or bin(h[0] ^ e['d']).count('1') > e['n']: continue
-        if e['c'] in SAME_DESIGN and h[1] > 1.15 * (e.get('h') or 0): continue  # a clearly larger picture of the same design
+        if e['c'] in SAME_DESIGN and h[1] > 1.15 * (e.get('h') or 0): continue  # a clearly larger picture of the same design; an entry with h 99999 is meant in every size ('Effi Briest': a photo of the printed book, Amazon has it with 1000 px)
         return e['c']
     return None
 
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 6  # a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
-RULES_AUDIO = -2  # -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
+RULES = 7  # 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
+RULES_AUDIO = -3  # -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
@@ -713,7 +842,12 @@ def another_work(name, title, authors, hid, series=()):
 def lettering(data, im=None):
     """{'x': lettering, 'm': pirate mark, 'p': drawn by a program} of a picture, read once. None when it cannot be read here."""
     h = md5(data); s = store()['x']; day = int(time.time() // 86400)
-    if h in s and not (s[h].get('c') and day - s[h]['c'] >= 30): s[h]['t'] = day; return s[h]
+    if h in s and not (s[h].get('c') and day - s[h]['c'] >= 30):
+        e = s[h]; e['t'] = day
+        if e.get('g') != SHAPES and not e.get('c') and (g := examine(data, im, True)):  # F1690: kept from before the shapes
+            for k in 'kbwr': e.pop(k, None)
+            e.update({k: v for k, v in g.items() if k in ('g', 'k', 'b', 'w', 'r')}); _S['new'] += 1
+        return e
     if im is None and E._img750(data) is None: return None
     r = examine(data, im)
     if r is None:
@@ -741,7 +875,7 @@ def verdict(data, b, im=None):
     """-> (code of ebook_cover_check.json, what tells it) or None: nothing speaks against the picture on this book."""
     if (c := refused(data, {own := scope(b['t'], b['a'], b['lang'])})) and not (c == 'AUDIO' and b['audio']):
         # only alike, and our title stands on it: the right volume in the design of the series, the English edition with the foreign one's picture. The lettering decides below
-        if c not in ('WRONG', 'LANGUAGE') or any(e.get('f') == md5(data) and e.get('b') in (None, own) for e in refused_list()) or not titled(lettering(data, im), b): return c, LISTED
+        if c not in ('WRONG', 'LANGUAGE') or any(e.get('f') == md5(data) and e.get('b') in (None, own) for e in refused_list()) or not (titled(l_ := lettering(data, im), b) or c == 'LANGUAGE' and worded1697(l_, b)): return c, LISTED
     r = lettering(data, im)
     if not r: return None
     if r.get('p'): return 'DEFAULT', 'drawn by a program'
@@ -749,7 +883,10 @@ def verdict(data, b, im=None):
     v = judge(r['x'], {**b, 'sure': certain(b['a'], b['hid'], b['t'])}, works(b['a'], b['hid'], b['t']), foreign_)
     if v and v[0] == 'page' and b['audio']: v = None
     if v: return CODE[v[0]], f'{v[0]}: {v[1]}'
-    return ('MARK', "a pirate site's mark") if r.get('m') and not b['audio'] else None
+    if r.get('m') and not b['audio']: return 'MARK', "a pirate site's mark"
+    if r.get('k'): return 'TECH', "Amazon's 'Copyrighted Material' on it"  # F1690
+    if r.get('b'): return 'PHOTO', 'a printed book at an angle'  # F1694
+    return ('FRAME', 'white all round it') if r.get('w') and not b['audio'] else None  # F1695: cut off, nothing is searched
 
 
 SURE_BITS = 10
@@ -771,9 +908,26 @@ def shows(data, m):
     _bind(); return titled(lettering(data), book_of(m, '', False))
 
 
+def signed1696(data, m):
+    """F1696: the surname of an author can be read on the picture."""
+    _bind(); b = book_of(m, '', False); r = lettering(data); T = Text(r['x']) if r else None
+    return bool(T and any((w := fold(a).split()) and len(w[-1]) >= 3 and T.near(w[-1]) >= 0.8 for a in b['a']))
+
+
 def titled(r, b):
     w = [x for x in content(b['t']) if len(x) >= 3 or x.isdigit()]
     return bool(r and w) and (T := Text(r['x'], b['a'])) is not None and all(T.near(x) >= 0.8 for x in w)
+
+
+def worded1697(r, b):
+    """Review of F1697 ('Mushoku Tensei 4': the English volume has the Japanese one's drawing; its drawn letters are read as 'eNsei', the 4 not at all): most of the title's longer words stand on the picture. Only to tell our edition from the same picture in another language."""
+    w = [x for x in content(b['t']) if len(x) >= 4 and not x.isdigit()]
+    return bool(r and len(w) > 1) and (T := Text(r['x'], b['a'])) is not None and sum(T.near(x) >= 0.8 for x in w) >= 0.6 * len(w)
+
+
+def ours1697(data, cur, m):
+    """The present picture has nothing of our title, the offered one has: our edition."""
+    _bind(); b = book_of(m, '', False); a, c = lettering(data), lettering(cur); return (titled(a, b) or worded1697(a, b)) and bool(c) and not titled(c, b) and not worded1697(c, b)
 
 
 def gate(m, hid, bad, audio=False, strict=True, readers=None):
@@ -784,7 +938,7 @@ def gate(m, hid, bad, audio=False, strict=True, readers=None):
         if bad(data): return True
         try:
             v = verdict(data, b)
-            if v:
+            if v and v[0] != 'FRAME':  # F1695: taken, its white is cut off afterwards
                 if v[0] == 'READER' and readers is not None: readers.append(data)
                 logging.info(f"   🖼️ '{b['t']}': a cover offered is not taken ({v[1]})"); return True
             r = lettering(data) if strict else None
@@ -821,6 +975,9 @@ def look(rows, listed, state=None, audio=False, dry=False, only=(), skip=lambda 
         return scope(m.get('title'), E.author_list732(m.get('authorName')), E.lang_of(m.get('language'))) not in books, bool(s['i'].get(x[1]['id'])), -float(x[1].get('addedAt') or 0)
     todo = [x for x in rows if x[1].get('id') and not x[1].get('isMissing') and E.shown_cover857(x[1].get('media')) and (s['i'].get(x[1]['id']) or [''])[0] != sig(x[1]) and not skip(*x)]
     if any((s['i'].get(x[1]['id']) or [''])[0] == sig(x[1]) + UNREAD for x in todo) and not able(): todo = [x for x in todo if (s['i'].get(x[1]['id']) or [''])[0] != sig(x[1]) + UNREAD]  # looked at without the reader: again when there is one
+    # review of F1690: a changed list or rule looks at every cover again; the 200 or so that lie in the book folders (hard disks) only between 02:00 and 06:00. New books and new pictures at once
+    disk = lambda i: not str((i.get('media') or {}).get('coverPath') or '').startswith('/metadata/') and (o := (s['i'].get(i['id']) or [''])[0]).split('|')[:2] == sig(i).split('|')[:2]
+    if seconds is None and not only and not 2 <= time.localtime().tm_hour < 6: todo = [x for x in todo if not disk(x[1])]
     writes = None; long = seconds is None and not only and not getattr(A, 'ONLY_ITEMS', None)   # the quick mode's run for new books does the e-book task, too (FOLLOW_UP_TASKS): the next import waits for it
     for lid, it in sorted(todo, key=first):
         if (d_ := time.monotonic() - t0) > limit and not (long and d_ <= SECONDS_NIGHT and night1301(asked)): break
