@@ -1,0 +1,656 @@
+"""F1970 - F1981 (2026-12-25, user: 'good metadata for the library Graphic Audio, by the tool, for new books too'): dramatized audiobooks in a library of their own (GRAPHIC_AUDIO_LIBRARY_IDS).
+No other step sees this library: its ids are in neither LIBRARY_IDS nor EBOOK_LIBRARY_IDS, so its series, authors and readers never mix into the rules and lists of the four others. This step only READS those.
+
+What proves what (measured on 87 books, 2026-12-25):
+  facts of the WORK (title, series + number, author's spelling, genres, first publication)  -> the ordinary edition in the owner's other libraries (`work`);
+  facts of the PRODUCTION (cast, date of the recording, (P), ISBN, text, cover)             -> the publisher's product page (graphicaudio.net, open to robots: sitemap.xml and *.html, never an address with '?');
+  rating, ASIN, the exact length, the big cover                                             -> Audible's catalogue, only products of the same publisher (GraphicAudio's Mistborn and Stormlight are not sold there).
+A production is taken only when title AND author agree and the length fits: Audible's minutes (sum of the parts, when the file holds them all), or the publisher's rounded hours together with the cast or the publisher's name in the
+file's tags / folder (`fits`). Everything else in the library (Full-Cast Editions, Audible Originals, BBC, Hörspiel) is matched by its ASIN or its length at Audible (`other`) and keeps its form.
+No proof = nothing is written and the book is on the log's list. An outage is no answer: nothing is noted, the book is asked again in the next run (`Outage`).
+State graphic_audio1970.json: the kept answers (asked again after REFRESH_DAYS) and per book what was written last: a value that is neither that nor the file's tag is yours and stays (`mine`). Journal source SRC."""
+import collections, difflib, html, json, logging, os, re, time, unicodedata
+
+FILE, SRC = 'graphic_audio1970.json', 'graphic_audio1970'
+SITE = 'https://www.graphicaudio.net/'  # sends visitors from Europe to graphicaudiointernational.net, same pages
+UA = 'Mozilla/5.0 (compatible; book-metadata-check/1.0)'
+GAP, CATALOG_DAYS, OPEN_DAYS, PAGE_DAYS = 1.1, 7, 2, 180
+PER_RUN, PER_QUICK, SAVE_EVERY = 300, 100, 25  # books looked up in one run (about 3 s each), the rest in the next one; the state is saved in between
+CAST_MAX = 12  # readers per book: the publisher's order (narrator and leading roles first), then 'Full Cast' for the rest (up to 60 names)
+NAME, SUB = 'GraphicAudio', 'Dramatized Adaptation'
+# F1975 (user 2026-12-25): the year shown is that of the AUDIO release ('audio') or the first publication of the book ('book'). Both are kept with their proof in the state; this is the one place that chooses; the common switch AUDIOBOOK_YEAR (F1990) is followed as soon as it exists.
+YEAR_SHOWN = (os.getenv('GRAPHIC_AUDIO_YEAR') or os.getenv('AUDIOBOOK_YEAR') or 'audio').strip().lower()
+_NUM = {w: str(i) for i, w in enumerate('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split())}
+RE_PART = re.compile(r'(?i)[\s,:–-]*[(\[]?\s*(?:part\s+)?(\d{1,2})\s+of\s+(\d{1,2})\s*[)\]]?\s*$')
+RE_FORM = re.compile(r'(?i)[\s:,–-]*[(\[]?\s*(?:a\s+)?(?:dramati[sz]ed\s+adaptation|graphic\s*audio(?:,?\s*llc\.?)?|full[- ]cast(?:\s+edition)?|unabridged|mp3 cd)\s*[)\]]?')
+RE_EDITION = re.compile(r"(?i)(?:\s*[:,–(\[-]\s*(?:[\w’'-]+ ){1,5}|\s+\w+ anniversary (?:[\w’'-]+ ){0,2})edition\s*[)\]]?\s*$")  # any edition the publisher names behind the title ('Tenth Anniversary Author's Definitive Edition'): another production, kept in the subtitle
+RE_LINE = re.compile(r'(?i)\s*:\s*(?:an?|the)\s+[\w\'’ ]{2,40}\s(?:novel|adventure|story|novella)\s*$')  # 'Tress of the Emerald Sea: A Cosmere Novel'
+RE_GA = re.compile(r'(?i)graphic\s*audio')
+RE_DRAMA = re.compile(r'(?i)dramati[sz]ed|graphic\s*audio')
+# whole paragraphs / sentences of the shop, no word about the story
+RE_ADS = re.compile(r"(?i)(?:^|(?<=[.!?]\s))\s*(?:adapted from the (?:novel|book|novella|graphic novel)s?\b[^.!?]{0,200}\b(?:full cast|cinematic music)[^.!?]*[.!?]|don['’]t miss this [^.!?]*graphic ?audio[^.!?]*[.!?])")  # such a sentence inside a paragraph
+RE_AD = re.compile(r"(?i)^(?:adapted from the (?:novel|book|novella|graphic novel)s?\b.{0,160}\b(?:full cast|sound effects|cinematic music).*|(?:performed|starring|with performances|narrated|directed|written) by\b.*|director [A-Z][\w. ]+ says\b.*"
+                   r"|don['’]t miss the (?:start|beginning|first) of the next\b.*|\*? ?(?:the )?bonus chapters? (?:are|is) included\b.*|also listen to\b.*|earphones award winner\b.{0,30}|please visit\b.*|.{0,60}\bgraphic ?audio\b.{0,80}\b(?:proud to present|a movie in your mind)\b.*|a movie in your mind\W*|.{0,40}#1 new york times best-?selling (?:author|series)[^.!?]{0,60}[.!]?|for the first time ever in audio!?.*)$")
+
+
+class Outage(Exception): pass
+
+
+# ---------------------------------------------------------------- names
+def key(s):
+    """One form of a title: 'Bastille vs Evil Librarians' = 'Bastille Versus the Evil Librarians', 'Year 1' = 'Year One'."""
+    s = unicodedata.normalize('NFKD', html.unescape(str(s or ''))).lower().replace('&', ' and ')
+    s = re.sub(r"['’‘`´]", '', ''.join(c for c in s if not unicodedata.combining(c)))
+    w = [_NUM.get(x, x) for x in re.findall(r'[^\W_]+', s)]
+    return ' '.join('versus' if x == 'vs' else x.lstrip('0') or '0' for x in w if x not in ('the', 'a', 'an'))
+
+
+def name(n): return re.sub(r'[^\w]+', '', unicodedata.normalize('NFKD', str(n or '')).lower())
+
+
+def bare(t):
+    """A title without the marks of the form -> (title, part, parts)."""
+    t = re.sub(r'\s*\{[^{}]*\}', '', html.unescape(str(t or ''))).strip(); part = of = None  # '{Full Cast}': the importer's folder
+    for _ in range(4):
+        n = RE_FORM.sub('', t).strip(' -–:,')
+        if m := RE_PART.search(n):
+            if 0 < int(m[1]) <= int(m[2]): part, of = int(m[1]), int(m[2])
+            n = n[:m.start()].strip(' -–:,')
+        n = re.sub(r'\s*[(\[]\s*[)\]]', '', n)
+        if n == t: break
+        t = n
+    return t, part, of
+
+
+def label(t):
+    """The publisher's title 'Series 3: Title 1 of 2' / 'Vampire Hunter D: Volume 11 - Pale Fallen Angel Parts One and Two' -> {series, no, title, part, of}."""
+    t, part, of = bare(t); se = no = None; ed = (RE_EDITION.search(t) or [''])[0]; t = t[:len(t) - len(ed)] or t
+    if m := re.fullmatch(r'(.+?):\s*Volume (\d+)(?:\s+-\s+(.+))?', t): se, no, t = m[1], m[2], m[3] or t
+    elif m := re.match(r'(.+?) (\d+(?:\.\d+)?):\s+(.+)$', t): se, no, t = m[1], m[2], m[3]
+    elif m := re.match(r'([^:]+):\s+(.+)$', t): se, t = m[1], m[2]
+    return {'series': se, 'no': no, 'title': t + (ed if ed != t else ''), 'part': part, 'of': of}
+
+
+def names(b):
+    """Every form this book's title may have in a source: the title in ABS, the album tag, the folder. b: see facts()."""
+    out = []
+    for t in (b['title'], b['album'], b['folder']):
+        t = bare(t)[0]
+        for a in b['authors']:
+            if t.lower().startswith(a.lower() + ' - '): t = t[len(a) + 3:]
+        if m := re.match(r'(.{2,60}?)[ ,]+(?:book |vol\.? |volume )?\[?0*(\d{1,2})\]?\s*(?:-|:|–)?\s+(.+)$', t): out += [m[3], t]
+        t2 = re.sub(r'^\s*\d{1,2}(?:\.\d)?\s*[-–.]\s*', '', t); out += [t, t2, t2.split(': ', 1)[-1], t2.split(': ', 1)[0], RE_LINE.sub('', t2), RE_EDITION.sub('', t2)]
+    return set(b.get('was') or ()) | {k for t in out if (k := key(t)) and not re.fullmatch(r'(?:book |volume |vol |part )?\d+(?: \d+)*', k)}
+
+
+def facts(item):
+    """What the listing / the item knows about the file."""
+    me = item.get('media') or {}; m = me.get('metadata') or {}; fs = me.get('audioFiles') or []; tag = ((fs[0] if fs else {}).get('metaTags')) or {}
+    path = str(item.get('relPath') or item.get('path') or '').strip('/'); say = ' | '.join(str(tag.get(k) or '') for k in ('tagComposer', 'tagArtist', 'tagComment', 'tagDescription', 'tagAlbumArtist', 'tagPublisher'))
+    ser = [(str(s.get('name') or ''), str(s.get('sequence') or '')) for s in m.get('series') or [] if isinstance(s, dict)]
+    return {'title': m.get('title') or '', 'sub': m.get('subtitle') or '', 'album': tag.get('tagAlbum') or '', 'folder': path.split('/')[-1], 'path': path, 'series': ser, 'authors': [a['name'] for a in m.get('authors') or [] if a.get('name')],
+            'readers': [str(n) for n in m.get('narrators') or []], 'asin': m.get('asin') or '', 'min': float(me.get('duration') or 0) / 60, 'tags': tag, 'say': say, 'ga': bool(RE_DRAMA.search(f"{path} | {m.get('title')} | {m.get('subtitle')} | {tag.get('tagTitle')} | {tag.get('tagAlbum')} | {m.get('publisher')} | {say}")),
+            'text': m.get('description') or '', 'genres': list(m.get('genres') or []),
+            'size': [round(float(me.get('duration') or 0)), len(fs), path]}
+
+
+# ---------------------------------------------------------------- the publisher
+_LAST = {}
+
+
+def paced(A, url, **kw):
+    """One request, at most one per GAP seconds and host (pictures as well)."""
+    host = url.split('/')[2]; w = GAP - (time.monotonic() - _LAST.get(host, -9))
+    if w > 0: time.sleep(w)
+    try: return A.requests.get(url, headers={'User-Agent': UA}, timeout=60, **kw)
+    finally: _LAST[host] = time.monotonic()
+
+
+def fetch(A, url, **kw):
+    """One public page -> text, None for 'not there' (404); everything else is an outage."""
+    host = url.split('/')[2]
+    try: r = paced(A, url, **kw)
+    except A.requests.RequestException as e: raise Outage(f"{host}: {type(e).__name__}")
+    if r.status_code == 404: return None
+    if r.status_code != 200: raise Outage(f"{host}: HTTP {r.status_code}")
+    return r.text
+
+
+def catalog(xml):
+    """sitemap.xml -> [[page, title]] of the single productions (no sets, no CDs: their pages are gone)."""
+    out = []
+    for u in re.findall(r'(?s)<url>(.*?)</url>', xml or ''):
+        l, t = re.search(r'<loc>https?://[^/<]+/([^<?]+\.html)</loc>', u), re.search(r'<image:title>([^<]+)</image:title>', u)
+        if l and t and '/' not in l[1] and not re.search(r'(?i)\((?:mp3 cd|series set|download set|[^()]*\bset)\)\s*$', t[1]): out.append([l[1], html.unescape(html.unescape(t[1])).strip()])
+    return out
+
+
+def people(t):
+    """'Dylan Lynch as Narrator, Andy Clemence as Dalinar Kholin and Chris Genebach as Pattern. With Mort Shelby, ...' -> the names in the publisher's order."""
+    out, bits, role = [], re.split(r'(\s*[,;]\s*|\.\s+(?=(?:With|Also|Featuring)\s)|\s+(?:and|with)\s+(?=[A-Z]))', re.sub(r'\([^()]*\)', '', t or '')), False
+    for i in range(0, len(bits), 2):
+        x = bits[i]; had, role = role, bool(re.search(r'(?i)\s(?:as|at)\s', x))
+        if had and not role and i and bits[i - 1].strip() == 'and': role = True; continue  # F1982: 'Terence Aselford as Narrator and Spurr Morgan' = his second role, no reader
+        x = re.sub(r'(?i)^(?:and|with|starring|also|featuring|(?:narrated|performed|read) by)\s+', '', re.split(r'(?i)\s+(?:as|at)\s+', x.strip())[0]).strip(' .')
+        if re.fullmatch(r"[^\W\d_][\w.'’-]*(?: [\w.'’\"“”-]+){1,4}", x) and x[0].isupper() and not re.search(r' (?:the|of|\w)$', re.sub(r' the .*', ' the', x)) and name(x) not in {name(o) for o in out}: out.append(x)
+    return out
+
+
+def writers(t):
+    """'Chris and Karen Rohan' -> both with their surname."""
+    a = [x for x in re.split(r'\s*(?:,| and | & )\s*', t) if x]
+    return [f"{x} {a[i + 1].split()[-1]}" if ' ' not in x and i + 1 < len(a) and ' ' in a[i + 1] else x for i, x in enumerate(a)]
+
+
+def page(h):
+    """A product page -> what it says about the production; {} when it names neither cast nor ISBN (nothing to prove with, asking again changes nothing), None when it is no such page (a notice, a block: an outage)."""
+    txt = lambda s: re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', s or ''))).strip(); f = lambda rx: (re.search(rx, h, re.S) or ['', ''])[1]
+    if 'product-info-main' not in (h or ''): return None
+    cast = {txt(a): txt(b) for a, b in re.findall(r'(?s)class="attribute-label">(.*?)</div>\s*<div class="attribute-value">(.*?)</div>', h)}
+    c = txt(f(r'class="product-copyright">(.*?)</div>')); when = txt(f(r'class="product-releasedate">(.*?)</div>')).partition(':')[2].strip(); ep = f(r'class="episode-name">(.*?)</div>\s*</div>') or f(r'class="episode-name">(.*?)</div>')
+    try: d = time.strftime('%Y-%m-%d', time.strptime(when, '%b %d, %Y'))
+    except ValueError: d = ''
+    img = [x.replace('\\/', '/') for x in re.findall(r'"full":"(https:[^"]+?\.(?:jpe?g|png))"', h)]; rt = txt(f(r'class="product-runningtime">(.*?)</div>'))
+    p = {'series': txt(re.sub(r'(?s)<div class="episode-name.*', '', f(r'class="series-name"[^>]*>(.*?)</div>'))), 'title': re.sub(r'^(?:Episode number\s*)?(?:[\d.]+)?\s*:\s*|^Episode number\s*', '', txt(ep)), 'date': d,
+         'authors': [a for x in re.findall(r'(?s)itemprop="author">(.*?)</div>', h) for a in writers(txt(x))], 'min': 60 * int((re.search(r'(\d+)\s*Hour', rt) or [0, 0])[1]) + int((re.search(r'(\d+)\s*Min', rt) or [0, 0])[1]),
+         'isbn': (re.search(r'ISBN #:\s*(97[89]\d{10})', h) or ['', ''])[1], 'genre': txt(f(r'class="product-genre">(.*?)</div>')).partition(':')[2].strip(), 'text': f(r'class="product-description">(.*?)</div>').strip(),
+         'c': (re.search(r'©[^℗]*?\b((?:19|20)\d\d)\b', c) or ['', ''])[1], 'p': (re.search(r'℗[^©]*?\b((?:19|20)\d\d)\b', c) or ['', ''])[1], 'cast': people(cast.get('Starring', '')), 'director': cast.get('Director', ''), 'img': img[0] if img else ''}
+    return p if p['title'] and (p['cast'] or p['isbn']) else {}
+
+
+def productions(rows):
+    """The catalogue's pages by production: {(series key, number, title key): {'pages': {part: page}, 'of', label}}."""
+    out = {}
+    for u, t in rows:
+        l = label(t); p = out.setdefault((key(l['series']), l['no'], key(l['title'])), {**l, 'pages': {}}); p['pages'][l['part'] or 1] = u; p['of'] = l['of'] or 1
+    return out
+
+
+def candidates(b, prods):
+    """Productions with this book's title; a misspelt one ('Rythm of War') or the end of it ('The Dark Talent' for 'Alcatraz Versus The Dark Talent') only with the same series and number."""
+    ns = names(b); nos = {(key(s), q) for s, q in b['series']}; sk = {key(s) for s, _ in b['series']} | {key(x) for x in b['path'].split('/')[:-1]}
+    ks = lambda k, p: {k[2], key(RE_LINE.sub('', p['title'])), key(RE_EDITION.sub('', p['title'])), f'{k[0]} {k[2]}'.strip()} - {''}
+    hit = [(k, p) for k, p in prods.items() if ks(k, p) & ns]
+    if not hit: hit = [(k, p) for k, p in prods.items() if k[1] and any(q == k[1] and (s == k[0] or k[0] and s and (s in k[0] or k[0] in s)) for s, q in nos) and any(difflib.SequenceMatcher(None, k[2], n).ratio() >= 0.88 or len(n) > 8 and k[2].endswith(' ' + n) for n in ns)]
+    if len(hit) > 1 and (same := [x for x in hit if x[0][0] and any(x[0][0] == s or x[0][0] in s or s and s in x[0][0] for s in sk)]): hit = same
+    return hit
+
+
+# ---------------------------------------------------------------- Audible
+GROUPS = 'category_ladders,contributors,media,product_attrs,product_desc,product_details,product_extended_attrs,rating,series'
+
+
+def audible(A, host='api.audible.com', **q):
+    """Audible's catalogue (the tool's own pace and counter of outages) -> products."""
+    A.throttle('audible_api', host)
+    try:
+        r = A.requests.get(f'https://{host}/1.0/catalog/products', params={'response_groups': GROUPS, 'image_sizes': '500,2400', 'num_results': 50, **q}, headers={'User-Agent': A.FIXED_USER_AGENT, 'Accept': 'application/json'}, timeout=25)
+        if r.status_code != 200: raise Outage(f'{host}: HTTP {r.status_code}')
+        ps = r.json().get('products')
+    except (A.requests.RequestException, ValueError, AttributeError) as e: raise Outage(f'{host}: {type(e).__name__}')
+    if not isinstance(ps, list): raise Outage(f'{host}: no list')
+    return [slim(p, host) for p in ps if isinstance(p, dict) and p.get('title') and p.get('asin') and not A.audible_placeholder(p)]
+
+
+def slim(p, host):
+    """What is kept of a product."""
+    r = p.get('rating') or {}; im = p.get('product_images') or {}
+    return {**{k: p.get(k) for k in ('asin', 'title', 'subtitle', 'publisher_name', 'release_date', 'language', 'isbn', 'copyright', 'series', 'category_ladders', 'publisher_summary')}, 'host': host, 'runtime_length_min': p.get('runtime_length_min') or 0,
+            'authors': [{'name': a.get('name')} for a in p.get('authors') or [] if a.get('name')], 'narrators': [{'name': a.get('name')} for a in p.get('narrators') or [] if a.get('name')], 'img': im.get('2400') or im.get('500') or '',
+            'rating': {k: {'average_rating': (r.get(k) or {}).get('average_rating'), 'num_ratings': (r.get(k) or {}).get('num_ratings')} for k in ('overall_distribution', 'performance_distribution', 'story_distribution')}}
+
+
+def audible_sets(prods):
+    """GraphicAudio's products by production: {title key: {part: product}}; an anniversary edition is a production of its own."""
+    out = {}
+    for p in prods:
+        if not made(p): continue
+        t, part, of = bare(p['title']); l = label(t); k = key(l['title'] if l['no'] or l['series'] else t)
+        s = out.setdefault((k, of or 1), {}); s.setdefault(part or 1, p)
+        if l['series']: s['alt'] = key(t)
+    return out
+
+
+def close(a, b):
+    """Two lengths in minutes of one recording (Audible's are exact; a file lacks the credits of the parts)."""
+    return bool(a and b) and abs(a - b) <= max(8, 0.025 * b)
+
+
+def shared(b, cast):
+    """How many names of the cast the file or ABS names ('Full Cast' on both sides names nobody)."""
+    t = name(b['say'] + ' '.join(b['readers'])); return sum(1 for n in cast if len(name(n)) > 6 and name(n) not in ('fullcast', 'afullcast', 'graphicaudioplayers', 'various') and name(n) in t)
+
+
+# ---------------------------------------------------------------- the match
+def find(A, b, st):
+    """-> {'kind': 'ga' / 'other' / 'none', 'part', 'of', 'pages': [...], 'aud': [...], 'why'}. Raises Outage when a source did not answer."""
+    prods = productions(st['catalog']['rows']); au = lambda xs: any(name(x) == name(a) for x in xs for a in b['authors']) or not [a for a in b['authors'] if name(a) != 'fullcast']
+    own_part = next((x for x in (bare(b['title'])[1:], bare(b['folder'])[1:], bare(b['album'])[1:]) if x[0]), (None, None))
+    if len(b['size']) and b['size'][1] > 1: own_part = next((x for x in (bare(b['title'])[1:], bare(b['folder'])[1:]) if x[0]), (None, None))  # the album of the first of several files names a part
+    got, why = [], 'no production of this title'; known = any(name(a) not in ('fullcast', 'various', 'unknown', 'graphicaudio', '') for a in b['authors'])
+    hits = candidates(b, prods); pages = {}
+    for k, p in hits[:6]:
+        for u in p['pages'].values():
+            if u not in st['pages'] or time.time() - st['pages'][u].get('t', 0) > PAGE_DAYS * 86400:
+                h = fetch(A, SITE + u); q = page(h) if h else None
+                if h and q is None: raise Outage(f'{u}: page not readable')
+                st['pages'][u] = {**(q or {'gone': 1}), 't': int(time.time())}
+        ps = {n: st['pages'][u] for n, u in p['pages'].items() if not st['pages'][u].get('gone')}
+        if ps and au([a for q in ps.values() for a in q['authors']]): pages[k] = (p, ps)
+    sets = {}
+    if hits or b['ga']:
+        a0 = next((q['authors'][0] for _, ps in pages.values() for q in ps.values() if q['authors']), None) or next((a for a in b['authors'] if name(a) != 'fullcast'), '')
+        tt = dict.fromkeys([RE_EDITION.sub('', RE_LINE.sub('', p['title'])) for p, _ in pages.values()] + ([bare(b['title'])[0]] if not pages else []))
+        own = [p for p in (ask(A, st, '', b['asin']) if b['asin'] else []) if made(p) and not bare(p['title'])[1] and close(b['min'], p['runtime_length_min'])]  # (a part needs its set) the importer's checked ASIN: nothing to search
+        found = own or [x for t in list(tt)[:3] for x in ask(A, st, t, a0, keep=made)]; sets = audible_sets([x for x in found if au([a['name'] for a in x['authors']]) or name(a0) in [name(a['name']) for a in x['authors']]])
+    def pick(ks, of):  # Audible's parts of this production
+        for (k, n), s in sets.items():
+            if (k in ks or s.get('alt') in ks) and (n == of or n == 1) and (e := {q: v for q, v in s.items() if q != 'alt'}) and len(e) == n: yield n, e
+    for k, (p, ps) in pages.items():
+        ks = {k[2], key(RE_LINE.sub('', p['title'])), f'{k[0]} {k[2]}'.strip()}; n = p['of']; part = own_part[0] if own_part[1] == n else None; use = ({part: ps[part]} if part in ps else {}) if part else ps
+        if len(use) != (1 if part else n): why = 'the publisher shows not every part' if not part else f'the publisher shows no part {part}'  # F1983: never the page of another part; Audible may still have it
+        if not part and len(ps) != n: continue
+        for m, e in [*pick(ks, n), (0, {})]:
+            e = {part: e[part]} if part and m == n and part in e else e
+            exact = sum(v['runtime_length_min'] for v in e.values()); rough = sum(q['min'] for q in use.values()); cast = [c for q in use.values() for c in q['cast']]
+            if e and close(b['min'], exact): got.append((3, abs(b['min'] - exact), k, part, n, use, e, f"length {b['min']:.0f} = {exact} min at Audible"))
+            elif e and rough and abs(b['min'] - exact) <= 0.2 * exact and (shared(b, cast) >= 2 or b['asin'] in [v['asin'] for v in e.values()]): got.append((2.2, abs(b['min'] - exact), k, part, n, use, e, f"cast or ASIN agrees ({shared(b, cast)} names), but the file has {b['min']:.0f} of {exact} min"))
+            elif rough and abs(b['min'] - rough) <= 35 * len(use) + 0.03 * rough and (shared(b, cast) >= 2 or b['ga'] and known) and not e: got.append((2, abs(b['min'] - rough), k, part, n, use, {}, f"length {b['min']:.0f} ~ {rough} min at the publisher, {shared(b, cast)} names of the cast in the file"))
+            elif e or rough: why = f"length {b['min']:.0f} min, the production has {exact or rough}"
+    if not got or got[0][0] < 3:  # an old production whose page is gone (Elantris, Warbreaker in three parts)
+        for (k, n), s in sets.items():
+            e = {q: v for q, v in s.items() if q != 'alt'}
+            if len(e) == n and (k in names(b) or s.get('alt') in names(b)) and close(b['min'], x := sum(v['runtime_length_min'] for v in e.values())): got.append((3 if n > 1 else 2.5, abs(b['min'] - x), (None, None, k), None, n, {}, e, f"length {b['min']:.0f} = {x} min at Audible"))
+    if (not got or max(x[0] for x in got) < 3) and b['asin']:  # the importer names the ASIN of the dramatized edition: its title may be another than the folder's; the ordinary reading's ASIN proves nothing here
+        for p in ask(A, st, '', b['asin']):
+            t, pa, of = bare(p['title'])
+            if RE_GA.search(str(p.get('publisher_name'))) and close(b['min'], p['runtime_length_min']) and au([a['name'] for a in p['authors']]):
+                lb = next(((k, q) for k, q in prods.items() if key(label(p['title'])['title']) == k[2]), (None, None))
+                got.append((2.9, 0, lb[0] or (None, None, key(label(p['title'])['title'])), pa, of or 1, {}, {1: p}, f"its ASIN, length {b['min']:.0f} = {p['runtime_length_min']} min at Audible"))
+    if got:
+        seen = lambda x: shared(b, [c for q in x[5].values() for c in q['cast']]); g = sorted(got, key=lambda x: (-x[0], -seen(x) if x[0] == 2 else 0, x[1]))[0]
+        if g[0] == 2 and any(x[0] == 2 and x[2] != g[2] and seen(x) >= seen(g) for x in got): return {'kind': 'none', 'why': 'two productions of this title fit the rounded hours'}  # F1983
+        return {'kind': 'ga', 'part': g[3], 'of': g[4] if g[3] else 1, 'pages': [g[5][i] for i in sorted(g[5])], 'aud': [g[6][i] for i in sorted(g[6])], 'why': g[7], 'short': g[0] == 2.2, 'key': g[2][2], 'label': next((p for k, (p, _) in pages.items() if k == g[2]), None) or ({**label(g[6][min(g[6])]['title']), 'pages': {}} if g[6] and not g[5] else None)}
+    return other(A, b, st) or {'kind': 'none', 'why': why}
+
+
+def ask(A, st, title, author, host='api.audible.com', keep=None, of=''):
+    """Audible's products for title + author (no title: for an ASIN), kept for REFRESH_DAYS. keep: which of them (50 whole answers per book would make a state of 100 MB for 800 books), of: its name in the key."""
+    q = f'{host}|{title}|{author}' + (f'|{of}' if of else ''); e = st['audible'].get(q)
+    if not e or time.time() - e['t'] > A.REFRESH_DAYS * 86400: e = st['audible'][q] = {'t': int(time.time()), 'p': [p for p in (audible(A, host, title=title, author=author) if title else audible(A, host, asins=author)) if not keep or keep(p)]}
+    return e['p']
+
+
+def ahead(A, st, asins):
+    """The products of many books' own ASINs, 50 with one question; the answer 'no such product' is kept, too."""
+    now = time.time(); todo = [a for a in dict.fromkeys(asins) if a and now - (st['audible'].get(f'api.audible.com||{a}') or {'t': 0})['t'] > A.REFRESH_DAYS * 86400]
+    for i in range(0, len(todo), 50):
+        got = {p['asin']: p for p in audible(A, asins=','.join(todo[i:i + 50]))}
+        for a in todo[i:i + 50]: st['audible'][f'api.audible.com||{a}'] = {'t': int(now), 'p': [got[a]] if a in got else []}
+
+
+def made(p): return bool(RE_GA.search(str(p.get('publisher_name'))) or RE_DRAMA.search(f"{p['title']} {p.get('subtitle')}"))
+
+
+def other(A, b, st):
+    """Not GraphicAudio: the product of its own ASIN, or of the same title, author and length (1 %, 3 min) with a common name."""
+    german = bool(re.search(r'(?i)h[öo]e?rspiel|\bder\b|\bdie\b|\bund\b', b['title'])); t = RE_FORM.sub('', b['title']).strip()
+    if b['asin']:  # its own product, wherever it is sold ('His Dark Materials Part 1: Northern Lights' in Britain only)
+        for h in ('api.audible.com', 'api.audible.co.uk', 'api.audible.de'):
+            for p in ask(A, st, '', b['asin'], h):
+                if close(b['min'], p['runtime_length_min']) and {name(a['name']) for a in p['authors']} & {name(a) for a in b['authors']} and any(n in key(p['title']) for n in names(b)):
+                    return {'kind': 'other', 'part': None, 'of': 1, 'pages': [], 'aud': [p], 'why': f"length {b['min']:.0f} = {p['runtime_length_min']} min at Audible, its ASIN", 'label': None}
+    for h in (('api.audible.de', 'api.audible.com') if german else ('api.audible.com', 'api.audible.co.uk')):
+        ps = ask(A, st, re.split(r'[:.] ', t)[0], b['authors'][0] if b['authors'] else '', h, lambda p: p['asin'] == b['asin'] or close(b['min'], p['runtime_length_min']), f"{b['min']:.0f}")
+        for p in ps:
+            if (own := {name(a) for a in b['authors']} - {'fullcast', 'various', ''}) and not own & {name(a['name']) for a in p['authors']}: continue  # F1983: another writer's book of this name
+            tk = {key(p['title']), key(f"{p['title']} {p.get('subtitle') or ''}"), key(bare(p['title'])[0])}; m = p['runtime_length_min']
+            if not (tk & names(b) or any(x.startswith(key(t) + ' ') for x in tk)) or not m: continue
+            if p['asin'] == b['asin'] and close(b['min'], m) or abs(b['min'] - m) <= max(3, 0.01 * m) and shared(b, [n['name'] for n in p['narrators']]):
+                return {'kind': 'other', 'part': None, 'of': 1, 'pages': [], 'aud': [p], 'why': f"length {b['min']:.0f} = {m} min at Audible, " + ('its ASIN' if p['asin'] == b['asin'] else 'its cast'), 'label': None}
+    return None
+
+
+# ---------------------------------------------------------------- the owner's other libraries
+def index(E, rows):
+    """[(library, item, is audiobook)] -> the works of the other libraries, for `work`."""
+    out = []
+    for l, i, au in rows:
+        m = (i.get('media') or {}).get('metadata') or {}
+        if not m.get('title') or i.get('isMissing'): continue
+        se = [(s, str(q or '')) for s, q in E.eb_series849(m, l)]
+        out.append({'title': m['title'], 'key': key(m['title']), 'id': i['id'], 'authors': [a['name'] for a in m['authors']] if isinstance(m.get('authors'), list) else E.author_list732(m.get('authorName')), 'series': se, 'year': str(m.get('publishedYear') or ''),
+                    'genres': list(m.get('genres') or []), 'asin': m.get('asin') or '', 'audio': au, 'lang': m.get('language') or '', 'sub': m.get('subtitle') or '', 'publisher': m.get('publisher') or '', 'cast': re.split(r',\s*', m.get('narratorName') or '')})
+    return out
+
+
+def exact(E, w):
+    """The work with its item's own lists: the listing has one string for the series ('Mistborn, Era 1: Original Trilogy #1, The Mistborn Saga #1')."""
+    m = ((E.full(w['id']) or {}).get('media') or {}).get('metadata') or {}
+    if not m.get('title'): return dict(w)
+    return {**w, 'series': [(s, str(q or '')) for s, q in E.eb_series849(m)], 'authors': [a['name'] for a in m.get('authors') or [] if a.get('name')] or w['authors'], 'cast': list(m.get('narrators') or []) or w['cast']}
+
+
+def work(E, b, hit, idx):
+    """The ordinary edition of the same work: the same author AND the same title, or the same series and number with a title that ends alike ('Alcatraz Versus the Dark Talent' - 'The Dark Talent')."""
+    l = hit.get('label') or {}; asin = hit['aud'][0]['asin'] if len(hit['aud']) == 1 else ''
+    if asin and (w := [x for x in idx if x['asin'] == asin]): return {**exact(E, w[0]), 'same': True}
+    ks = {key(x) for t in (l.get('title'), *([] if l.get('title') else [bare(b['title'])[0]])) if t for x in (t, RE_LINE.sub('', t), RE_EDITION.sub('', t))} - {''} | ({hit['key']} if hit.get('key') and not l.get('title') else set()); aus = {name(a) for q in hit['pages'] for a in q['authors']} | {name(a) for a in b['authors']}
+    cand = [x for x in idx if {name(a) for a in x['authors']} & aus]; ser = {(key(s), str(q)) for s, q in [*b['series'], (l.get('series') or '', l.get('no') or '')] if s and q}
+    r = [x for x in cand if x['key'] in ks] or [x for x in cand if len(x['key']) > 5 and any(k.endswith(' ' + x['key']) for k in ks) and {(key(s), q) for s, q in x['series']} & ser]
+    if not r: return None
+    if hit['kind'] == 'other' and len({tuple(x['series']) for x in r if x['audio']}) > 1: r = [x for x in r if set(x['series']) & set(b['series'])]
+    r.sort(key=lambda x: (not x['audio'], not x['genres'])); w = exact(E, r[0]) if r else None
+    if w and (ys := sorted(x['year'] for x in r if x['year'].isdigit())): w['year'] = ys[0]
+    return w
+
+
+# ---------------------------------------------------------------- the values
+def text(A, t, lang='English'):
+    """The publisher's text without its advertising -> HTML."""
+    t = re.sub(r'(?i)</?(?:div|h\d)\b[^>]*>', '<br><br>', re.sub(r'(?i)</?(?:span|a)\b[^>]*>', '', t or '')); t = re.sub(r'\s*\n\s*', ' ', t); bl = [x for x in re.split(r'(?i)(?:<br\s*/?>\s*){2,}|\s*</?p\b[^>]*>\s*', t) if re.search(r'\w', re.sub(r'<[^>]+>|&\w+;', '', x))]
+    keep = [x for x in bl if not RE_AD.match(A._plain_text(x).strip())]
+    keep = [y for x in keep if re.sub(r'<[^>]+>|\s', '', y := RE_ADS.sub('', x).strip())]
+    if not keep: return ''
+    out = ''.join(f'<p>{close_tags(x.strip())}</p>' for x in keep)
+    return out if len(A._plain_text(out)) >= 100 else ''
+
+
+RE_ART, RE_PEN = re.compile(r'(?i)illustrat|painter|artist|designer|mangaka'), re.compile(r'(?i)writer|novelist|author|poet|journalist|screenwriter')
+
+
+def artist(A, st, n):
+    """F1974 ('Hideyuki Kikuchi and Yoshitaka Amano' on Vampire Hunter D): is the second name of the publisher's line the illustrator? Wikidata knows people of this very name, one of them an artist and none a writer.
+    None = no answer: the authors are not written in this run, the name is asked for again in the next one."""
+    if name(n) not in st['people']:
+        try: d = json.loads(fetch(A, 'https://www.wikidata.org/w/api.php', params={'action': 'wbsearchentities', 'search': n, 'language': 'en', 'format': 'json', 'limit': 7}) or '{}')['search']
+        except (Outage, ValueError, KeyError): return None
+        st['people'][name(n)] = [str(x.get('description') or '') for x in d if name(x.get('label')) == name(n)]
+    d = st['people'][name(n)]; return any(RE_ART.search(x) for x in d) and not any(RE_PEN.search(x) for x in d)
+
+
+def first_year(A, st, b, hit):
+    """The original's year of a work the other libraries do not have: the publisher's (C) of a translation is that of the translation (Vampire Hunter D 1: 2005, in Japan 1983). Wikipedia's 'List of <series> novels', with the author's name in it."""
+    l = hit.get('label') or {}; s = l.get('series')
+    if hit['kind'] != 'ga' or not s or not b['authors']: return ''
+    if s not in st['wiki']:
+        try: t = ((json.loads(fetch(A, 'https://en.wikipedia.org/w/api.php', params={'action': 'parse', 'page': f'List of {s} novels', 'prop': 'wikitext', 'format': 'json', 'redirects': 1}) or '{}').get('parse') or {}).get('wikitext') or {}).get('*') or ''
+        except (Outage, ValueError): return ''
+        st['wiki'][s] = {'by': [a for q in hit['pages'] for a in q['authors'] if a in t], 'y': {key(x): [y, z or ''] for x, y, z in re.findall(r"''(?:\[\[(?:[^\]|]*\|)?)?([^\]'|]+(?:'[^\]'|]+)*)(?:\]\])?'' \((\d{4})(?:\D(\d{4}))?\)", t)}}
+    d = st['wiki'][s]; t = key(l['title']); t = key(s) if t in (key(f'{s} volume 1'), 'volume 1') else t; m = re.fullmatch(r'(.+?) parts? (\d+)(?: and \d+)?', t); y = d['y'].get(t) or (d['y'].get(m[1]) if m else None)
+    return y[0] if y and d['by'] and (not y[1] or m and m[2] == '1') else ''
+
+
+def close_tags(x):
+    """A paragraph whose <b> / <i> began or ended in its neighbour."""
+    x = re.sub(r'(?i)^(?:<br\s*/?>\s*)+|(?:\s*<br\s*/?>)+$', '', x)
+    for g in ('b', 'i', 'em', 'strong'):
+        o, c = len(re.findall(rf'(?i)<{g}>', x)), len(re.findall(rf'(?i)</{g}>', x))
+        x = f'<{g}>' * max(0, c - o) + x + f'</{g}>' * max(0, o - c)
+    return re.sub(r'(?i)<(b|i|em|strong)>\s*</\1>', '', x)
+
+
+def rating(aud):
+    """The ratings of exactly this production; a file of several parts: their mean, weighted by the number of ratings."""
+    out = {}
+    for f, k in (('overall', 'overall_distribution'), ('performance', 'performance_distribution'), ('story', 'story_distribution')):
+        v = [(float(p['rating'][k]['average_rating'] or 0), int(p['rating'][k]['num_ratings'] or 0)) for p in aud if p.get('rating')]; v = [x for x in v if x[0] and x[1]]
+        if len(v) != len(aud) or not v: continue
+        out[f] = str(round(sum(a * n for a, n in v) / sum(n for _, n in v), 2))
+        if f == 'overall': out['count'] = sum(n for _, n in v)
+    return {**out, 'asin': aud[0]['asin'], 'domain': aud[0]['host'].replace('api.', 'www.')} if out.get('count') else {}
+
+
+def years(b, hit, w, wiki=''):
+    """F1975: both years, each with its proof. audio: the date the publisher released (the first part), (P) beside it; Audible's (P) when it is two or more years older than Audible's date, which is then that of a later upload (Elantris: (P) 2009, there since 2020)."""
+    ps, au, out = hit['pages'], hit['aud'], {}
+    if ps and ps[0]['date']: out['audio'] = {'y': ps[0]['date'][:4], 'proof': f"publisher: released {ps[0]['date']}" + (f", (P) {ps[0]['p']}" if ps[0]['p'] else '')}
+    cp = [(re.search(r'\(P\)\s*((?:19|20)\d\d)', str(p.get('copyright'))) or ['', ''])[1] for p in au]; c = [(re.search(r'©\s*((?:19|20)\d\d)', str(p.get('copyright'))) or ['', ''])[1] for p in au]; rel = min((str(p.get('release_date') or '')[:4] for p in au), default='')
+    if 'audio' not in out and (y := min([x for x in cp if x] or [''])) and (not rel or int(y) <= int(rel) - 2): out['audio'] = {'y': y, 'proof': f"Audible: (P) {y}, there since {rel}"}
+    if 'audio' not in out and rel: out['audio'] = {'y': rel, 'proof': f'Audible: released {rel}'}
+    first = [(y, s) for y, s in ((w['year'] if w else '', "the owner's other libraries"), (wiki, 'Wikipedia, the original'), (ps[0]['c'] if ps else '', "the publisher's ©"), (min([x for x in c if x] or ['']), "Audible's ©")) if str(y).isdigit()]
+    if first:
+        y, s = first[0]; out['book'] = {'y': y, 'proof': s + ''.join(f'; {t}: {z}' for z, t in first[1:]), 'sure': bool(w or wiki)}
+    return out
+
+
+def shown(y):
+    """The year ABS gets (the ONE place that chooses)."""
+    x = y.get('audio' if YEAR_SHOWN != 'book' else 'book') or {}; return x.get('y') or '' if x.get('sure', True) else ''  # a (C) line alone names no first publication ('Dark Nocturne' (C) 2012, in Japan in the nineties): ABS keeps its year
+
+
+def spelled(st, ns):
+    """One person, one spelling ('Zeke Altonn', 'Khaya Fraits' once on a page): the one the kept pages and Audible use at least three times as often."""
+    n = collections.Counter(x for p in st['pages'].values() for x in p.get('cast') or []) + collections.Counter(a['name'] for e in st['audible'].values() for p in e['p'] for a in p['narrators'] if RE_GA.search(str(p.get('publisher_name'))))
+    turn = lambda x: ' '.join(x.split()[1:] + x.split()[:1])  # 'Gabriel Rayner' once, 'Rayner Gabriel' 33 times
+    ns = [t if len(x.split()) == 2 and n[t := turn(x)] >= 10 * max(n[x], 1) else x for x in ns]
+    return [max([y for y in n if y[:1] == x[:1] and n[y] >= 3 * max(n[x], 1) and difflib.SequenceMatcher(None, name(x), name(y)).ratio() >= 0.92] or [x], key=n.get) for x in ns]
+
+
+def cast(names_):
+    ns = [n for i, n in enumerate(names_) if name(n) not in ('fullcast', 'afullcast', 'graphicaudioplayers') and name(n) not in {name(x) for x in names_[:i]}]
+    return ns[:CAST_MAX] + (['Full Cast'] if len(ns) > CAST_MAX or len(ns) < len(names_) else [])
+
+
+def want(A, S, b, hit, w, ys, st):
+    """-> ({field: value}, {field: where from}); only what is proven."""
+    v, src = {}, {}; ps, au = hit['pages'], hit['aud']; ga = hit['kind'] == 'ga'; l = hit.get('label') or {}
+    def put(f, x, s):
+        if x and f not in v: v[f], src[f] = x, s
+    lib = "the owner's other libraries"; one = au[0] if len(au) == 1 else None
+    ed = next((m[0].strip(' :,-–([)]') for t in (l.get('title'), *(q['title'] for q in ps[:1]), *(p['title'] for p in au[:1])) if (m := RE_EDITION.search(bare(t)[0]))), '')  # wherever a source of this production names it
+    if ga:
+        t = w['title'] if w else re.sub(r'\s*:\s*$', '', RE_LINE.sub('', RE_EDITION.sub('', l.get('title') or bare(b['title'])[0])))
+        if not w and l.get('series') and re.match(r'(?i)(?:volume|book|year|part) \w+$', t): t = f"{l['series']}: {t}"  # 'Super Powereds: Year One', 'White Sand: Volume One'
+        for a in b['authors']: t = t[len(a) + 3:] if t.lower().startswith(a.lower() + ' - ') else t
+        put('title', t + (f", Part {hit['part']} of {hit['of']}" if hit['part'] else ''), lib if w else 'publisher'); put('subtitle', f'{ed}, {SUB}' if ed else SUB, 'form')
+        put('publisher', NAME, 'publisher')
+    elif w: put('title', w['title'], lib); put('subtitle', w['sub'] if w.get('same') and not b['sub'] else '', lib); put('publisher', w['publisher'] if w.get('same') else '', lib)
+    if not ga and one: put('publisher', one['publisher_name'], 'Audible')
+    if w: put('authors', w['authors'], lib)
+    elif ps:
+        art = [False, *(artist(A, st, a) for a in ps[0]['authors'][1:])]
+        if None not in art: put('authors', [a for a, x in zip(ps[0]['authors'], art) if not x], 'publisher')
+    if w: put('series', [{'name': s, 'sequence': q or None} for s, q in w['series']], lib)
+    elif l.get('series') and l.get('no'):
+        n = next((s for s, _ in b['series'] if key(s) == key(l['series'])), l['series']); put('series', [{'name': n, 'sequence': l['no']}], 'publisher')
+    elif ga and not b['series'] and (s := next((s for p in au for s in p.get('series') or [] if s.get('title') and s.get('sequence')), None)): put('series', [{'name': bare(s['title'])[0], 'sequence': str(s['sequence'])}], 'Audible')
+    c = spelled(st, [x for q in ps for x in q['cast']]); c = [x for i, x in enumerate(c) if name(x) not in {name(y) for y in c[:i]}]
+    if ga: put('narrators', cast(c), 'publisher'); put('narrators', cast([n['name'] for p in au for n in p['narrators']]), 'Audible')
+    elif w and w.get('same'): put('narrators', [x for x in w['cast'] if x], lib)
+    elif au and len(b['readers']) < 2: put('narrators', cast([n['name'] for n in au[0]['narrators']]), 'Audible')
+    if one: put('asin', one['asin'], 'Audible')
+    if len(ps) == 1: put('isbn', ps[0]['isbn'], 'publisher')
+    elif one: put('isbn', one.get('isbn'), 'Audible')
+    put('language', A.map_language(one['language'] if one else au[0]['language'] if au else 'English'), 'Audible' if au else 'publisher')
+    if not ga and (g_ := [x for x in b.get('genres') or [] if S.canonical_genre(x)]): put('genres', g_, 'kept')  # a drama of another house keeps its genres
+    if w: put('genres', w['genres'], lib)
+    if au and 'genres' not in v:
+        p = {**au[0], 'narrators': au[0]['narrators']}; lads = ((A.audible_result(p, p['asin'], p['host'].replace('api.', 'www.')) or {}).get('meta_raw') or {}).get('ladders') or []
+        lads = [x for x in lads if not any(re.search(r'(?i)audio performances|dramatizations', str(n)) for n in x)]
+        g_ = [g for g in S.rebuild_genres([], lads, A.GENRE_MAX or 6) or [] if isinstance(g, str)]; gk = {S.genre_key(g) for g in g_}
+        put('genres', g_ + [g for q in ps[:1] for x in re.split(r'\s*,\s*', q['genre']) if (g := S.canonical_genre(x)) and g != 'Graphic Novel' and not any(S.genre_key(g).rstrip('s') == y.rstrip('s') for y in gk)], 'Audible + publisher')
+    if ps and 'genres' not in v: put('genres', [g for x in re.split(r'\s*,\s*', ps[0]['genre']) if (g := S.canonical_genre(x))], 'publisher')
+    if y := shown(ys): put('publishedYear', y, 'years')
+    if not ga and len(A._plain_text(A.strip_rating_block(b['text']))) >= 100: return v, src  # a full text of its own stays
+    if ps: put('description', text(A, ps[0]['text']), 'publisher')
+    if au: put('description', text(A, au[0]['publisher_summary']), 'Audible')
+    return v, src
+
+
+# ---------------------------------------------------------------- the run
+def mine(b, m, f, last, A):
+    """The value in ABS is yours: not what this step wrote last, and not what the file says (ABS reads the tags again after a change of the file)."""
+    if f not in last: return False
+    now = A.listing_value(f, m.get(f)) if f != 'description' else A.normalize_desc(A.strip_rating_block(m.get(f) or ''))
+    if not now or now == last[f]: return False
+    t = b['tags']; tag = {'title': (t.get('tagAlbum'), t.get('tagTitle')), 'subtitle': (t.get('tagSubtitle'),), 'publishedYear': (t.get('tagDate'),), 'publisher': (t.get('tagPublisher'),), 'description': (t.get('tagDescription'), t.get('tagComment')), 'asin': (t.get('tagASIN'),),
+                          'genres': (t.get('tagGenre'),), 'narrators': (t.get('tagComposer'),), 'authors': (t.get('tagArtist'), t.get('tagAlbumArtist')), 'series': (t.get('tagGrouping'), t.get('tagSeries')), 'language': (t.get('tagLanguage'),), 'isbn': (t.get('tagIsbn'),)}.get(f, ())
+    if f == 'title' and key(bare(m.get(f))[0]) in names({**b, 'title': '', 'was': ()}): return False
+    return not any(x and name(A._plain_text(str(x)))[:200] == name(A._plain_text(str(now)))[:200] for x in tag)
+
+
+LOCK = {'publishedYear': 'lock_year'}
+
+
+def changes(A, b, m, locks, v, last, manual=()):
+    """The fields to write: {field: new}. A value the book has and no source proves stays - but not one of another recording (asin / isbn, see run)."""
+    out = {}
+    for f, x in v.items():
+        if f in ('description', 'cover') or LOCK.get(f, 'lock_' + f) in locks or f in manual or mine(b, m, f, last, A): continue
+        cur = m.get(f)
+        if A.listing_value(f, cur) != A.listing_value(f, x): out[f] = [{'name': n} for n in x] if f == 'authors' else x
+    return out
+
+
+def cover_of(hit):
+    """The production's own picture: Audible's (up to 2400 px) of the whole book / of part 1, else the publisher's (1200 px)."""
+    return next((u for u in (*(p['img'] for p in hit['aud'][:1]), *(p['img'] for p in hit['pages'][:1])) if u), '')
+
+
+def load(A):
+    s = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); s = s if isinstance(s, dict) else {}
+    for k, d in (('catalog', {'t': 0, 'rows': []}), ('pages', {}), ('audible', {}), ('books', {}), ('people', {}), ('wiki', {})):
+        if not isinstance(s.get(k), dict): s[k] = d
+    return s
+
+
+HAND = ('manual', 'review', 'book_page', 'series_page', 'applied:')
+
+
+def written(A, k):
+    """F1984: the state file is lost, or a killed run did not save: what this step wrote last on this book, from the change journal."""
+    out = {}
+    for f in ('title', 'subtitle', 'authors', 'series', 'narrators', 'publishedYear', 'publisher', 'asin', 'isbn', 'genres', 'language'):
+        j = A.journal_last(k, f) or {}
+        if j.get('source') == SRC: out[f] = A.listing_value(f, j.get('new'))
+    return out
+
+
+def covers(A):
+    """{book: (source, url)} of the last cover written on every book of these libraries, from the change journal (one reading per run, only when a book without a state has a cover)."""
+    out = {}
+    try:
+        for l in A.journal_lines(A.CHANGES_FILE, '"field": "cover"'):
+            if not any(x in l for x in A.GRAPHIC_AUDIO_LIBRARY_IDS): continue
+            try: e = json.loads(l)
+            except ValueError: continue
+            if isinstance(e, dict) and e.get('field') == 'cover' and not e.get('dry_run') and e.get('key'): out[e['key']] = (str(e.get('source') or ''), str(e.get('new') or ''))
+    except OSError: pass
+    return out
+
+
+def due(e, b, now, refresh):
+    """A new book, another file, or the answers are old; a book without proof every OPEN_DAYS."""
+    if not e or e.get('size') != b['size']: return True
+    return not 0 <= now - e.get('t', 0) < (refresh if e.get('kind') != 'none' else min(refresh, OPEN_DAYS)) * 86400
+
+
+def run(A, E, only_new=False, report=None):
+    """The step: every book of GRAPHIC_AUDIO_LIBRARY_IDS (quick run: only those never looked at). report: a list that gets one entry per book (preview)."""
+    import abs_series as S, brake as BR
+    libs = [l for l in A.GRAPHIC_AUDIO_LIBRARY_IDS if l not in A.LIBRARY_IDS and l not in A.EBOOK_LIBRARY_IDS]
+    if not libs: return {}
+    st, now, n = load(A), time.time(), {'books': 0, 'changed': 0, 'open': 0, 'later': 0}; rows = []
+    for l in libs:
+        r = A.abs_session.get(f'{A.ABS_URL}/api/libraries/{l}/items', params={'limit': 0}, timeout=120)
+        if r.status_code != 200: (logging.debug if r.status_code == 404 else logging.warning)(f'🎭 GraphicAudio: library {l} not listed (HTTP {r.status_code})'); continue
+        its = [i for i in r.json().get('results') or [] if not i.get('isMissing')]; here = {f"{l}_{i['id']}" for i in its}
+        if its: st['books'] = {k: e for k, e in st['books'].items() if not k.startswith(l + '_') or k in here}
+        rows += [(l, i) for i in its if not only_new or f"{l}_{i['id']}" not in st['books']]
+    if not rows: return n
+    idx = index(E, [(l, i, True) for l in A.LIBRARY_IDS for i in E.items(l)] + [(l, i, False) for l in A.EBOOK_LIBRARY_IDS for i in E.items(l)]); bad, said, short, cov = 0, [], [], None
+    def cat(days):
+        if now - st['catalog'].get('t', 0) > days * 86400:
+            c = catalog(fetch(A, SITE + 'sitemap.xml') or '')
+            if len(c) < 500: raise Outage(f'sitemap with {len(c)} pages')
+            st['catalog'] = {'t': int(now), 'rows': c}
+    fresh = [(l, i) for l, i in rows if (x := st['books'].get(f"{l}_{i['id']}")) is None or now - x.get('t', 0) >= A.REFRESH_DAYS * 86400]; left = PER_QUICK if only_new else PER_RUN
+    try: ahead(A, st, [((i.get('media') or {}).get('metadata') or {}).get('asin') for _, i in fresh[:left]])
+    except Outage as x: logging.warning(f'🎭 GraphicAudio: {x}')  # each book asks for itself
+    save = lambda: None if A.DRY_RUN else A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), st)
+    for l, i in rows:
+        k = f"{l}_{i['id']}"; e = st['books'].get(k) or {}; n['books'] += 1
+        try:
+            it = E.full(i['id']); b, m, tags = facts(it), it['media']['metadata'], it['media'].get('tags') or []; locks = S.expand_locks({t.strip() for t in tags if isinstance(t, str)})
+            if 'lock_all' in locks or (A.OVERRIDES.get(k) or {}).get('ignore'): continue
+            d = due(e, b, now, A.REFRESH_DAYS)
+            if d and (bad >= 3 or left <= 0): n['later'] += 1; continue  # a source is away, or enough for one run: the rest in the next one
+            left -= bool(d)
+            if d and left % SAVE_EVERY == 0: save()
+            if not e.get('w') and (w0 := written(A, k)): e = {**e, 'w': w0}
+            first = not e.get('w')  # nothing of this step on the book: only then it counts like an import for the brake (a lost state file frees nothing)
+            if d:
+                b['was'] = [e['hit']['key']] if (e.get('hit') or {}).get('key') else []  # the title this step wrote is the work's, not the shop's
+                try: cat(CATALOG_DAYS if e else 1); hit = find(A, b, st); bad = 0
+                except Outage as x: bad += 1; n['later'] += 1; logging.warning(f"🎭 '{b['title']}': {x} - again in the next run"); continue
+                same = not e.get('hit') or e['hit'].get('key') == hit.get('key')  # still the same production
+                e = {'t': int(now), 'size': b['size'], 'hit': hit, 'kind': hit['kind'], 'w': e.get('w') or {}, 'cover': (e.get('cover') or '') if same else '', 'work': e.get('work') if same else None}
+            hit = e['hit']
+            if hit['kind'] == 'none':
+                n['open'] += 1; said.append(f"{b['title']} ({hit['why']})"); st['books'][k] = e
+                if report is not None: report.append({'id': i['id'], 'b': b, 'm': m, 'hit': hit, 'new': {}, 'src': {}, 'years': {}, 'chg': {}})
+                continue
+            w = work(E, b, hit, idx)
+            if w: e['work'] = w
+            else: w = e.get('work')  # F1985: the ordinary edition is away (being replaced): its facts stay, else title, series and genres flip there and back
+            if hit.get('short'): short.append(f"{b['title']} ({hit['why']})")
+            y = years(b, hit, w, first_year(A, st, b, hit) if not w else ''); v, src = want(A, S, b, hit, w, y, st); e['years'], e['src'] = y, src
+            new = changes(A, b, m, locks, v, e['w'], A.MANUAL_FIELDS.get(k) or {})
+            if hit['kind'] == 'ga':  # values of another recording: the ordinary edition's ASIN / ISBN on a file of several parts
+                for f in ('asin', 'isbn'):
+                    if m.get(f) and f not in v and 'lock_' + f not in locks and not mine(b, m, f, e['w'], A): new[f] = ''
+            if 'lock_description' not in locks and 'description' not in (A.MANUAL_FIELDS.get(k) or {}):
+                own = '' if not v.get('description') or mine(b, m, 'description', e['w'], A) else v['description']; ra = rating(hit['aud']); old = {s: x for s, x in A.parse_rating_block(m.get('description')).items() if s != 'Audible'}; body = own or A.strip_rating_block(m.get('description') or '')
+                if ra or own:
+                    t = A.build_description(body, {'Audible': ra} if ra else {}, old)  # the lines of Goodreads and Hardcover are about the work: they stay
+                    if A.normalize_desc(t) != A.normalize_desc(m.get('description') or '') and not A.undone_before(k, 'description', t): new['description'] = t
+            if first: BR.RUN.added.setdefault(k, now)  # its first look counts like an import: the brake is for later waves
+            done = {}
+            if new and A.abs_update(i['id'], k, b['title'], new, m, SRC, written=done) and done: n['changed'] += 1
+            for f in done: e['w'][f] = A.listing_value(f, done[f]) if f != 'description' else A.normalize_desc(A.strip_rating_block(done[f] or ''))
+            for f, x in v.items():  # right already: known as this step's value from now on
+                if f not in e['w'] and f != 'description' and A.listing_value(f, m.get(f)) == A.listing_value(f, x): e['w'][f] = A.listing_value(f, x)
+            if d and not e['cover'] and it['media'].get('coverPath'):
+                if cov is None: cov = covers(A)
+                src_, u_ = cov.get(k, ('', ''))
+                if src_ == SRC or src_.startswith(HAND): e['cover'] = u_ or 'yours'
+            cv = put_cover(A, E, i['id'], k, b, it, hit, e, locks, bool(new.get('asin') == '' or new.get('isbn') == '')) if d else ''
+            st['books'][k] = e
+            if report is not None: report.append({'id': i['id'], 'b': b, 'm': m, 'hit': hit, 'new': v, 'src': src, 'years': e['years'], 'chg': new, 'done': done, 'cover': cv, 'w': bool(w)})
+        except Exception as x: logging.warning(f"🎭 '{((i.get('media') or {}).get('metadata') or {}).get('title')}': not processed ({type(x).__name__}: {x})")  # one book never stops the others
+    if short: logging.warning(f"🎭 GraphicAudio: {len(short)} files are shorter than the production, a part may be missing: {'; '.join(short[:20])}")
+    st['audible'] = {q: x for q, x in st['audible'].items() if now - x['t'] < 2 * max(A.REFRESH_DAYS, 30) * 86400}
+    save()
+    logging.info(f"🎭 GraphicAudio: {n['books']} books, {n['changed']} changed, {n['open']} without proof, {n['later']} later (source away, or more than one run takes)" + (f": {'; '.join(said[:20])}" if said else ''))
+    return n
+
+
+def put_cover(A, E, iid, k, b, it, hit, e, locks, foreign=False):
+    """The production's own square cover, when the present one is missing, not square, small, or another picture. -> why, or ''"""
+    url = cover_of(hit)
+    if not url or 'lock_cover' in locks or 'cover' in (A.MANUAL_FIELDS.get(k) or {}) or A.cover_undone(k): return ''
+    has = bool(it['media'].get('coverPath')); why = 'no cover'
+    if has and e.get('cover'): return ''  # F1977: looked at once - what stands there now is ours or yours
+    if has:
+        r = A.abs_session.get(f'{A.ABS_URL}/api/items/{iid}/cover', params={'raw': 1}, timeout=60)
+        if r.status_code not in (200, 404): return ''
+        why = judge(E, r.content, url, A, len(hit['aud'] or hit['pages']) > 1 and not foreign) if r.status_code == 200 else 'no cover'
+    if why is None: return ''
+    if why and not A.abs_set_cover(iid, k, b['title'], url, SRC, replace=has): return ''
+    e['cover'] = url; return why
+
+
+def judge(E, data, url, A, parts=False):
+    """Why the cover in ABS goes: '' = it stays, None = the new one could not be loaded. parts: the file holds all parts, but the shop's picture says '1 of 2' - a large square cover of yours is better, unless the book carried the
+    ASIN of another recording ('Super Powereds: Year Four', 'Read by Kyle McCarley')."""
+    im = E._img750(data)
+    if im is None: return 'unreadable'
+    w, h = im.size
+    try: r = paced(A, url)
+    except A.requests.RequestException: return None
+    new = E._img750(r.content) if r.status_code == 200 else None
+    if new is None or abs(new.size[0] - new.size[1]) > 0.03 * max(new.size) or min(new.size) < 500: return None
+    if abs(w - h) > 0.03 * max(w, h): return f'not square ({w}x{h})'
+    if min(w, h) < 800 and min(new.size) > 1.2 * min(w, h): return f'small ({w}x{h})'
+    return '' if parts or E.same_picture763(data, r.content, 70) else 'another picture'

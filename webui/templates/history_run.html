@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% import '_values.html' as V %}{% block title %}{{ _('History') }} {{ run_id }}{% endblock %}{% block body %}
-{% set FL = {'asin': 'ASIN', 'title': _('Title'), 'subtitle': _('Subtitle'), 'description': _('Description'), 'genres': _('Genres'), 'cover': _('Cover'), 'language': _('Language'), 'publisher': _('Publisher'), 'publishedYear': _('Year'), 'narrators': _('Narrators'), 'authors': _('Authors'), 'series': _('Series'), 'isbn': 'ISBN', 'explicit': 'Explicit', 'abridged': _('Abridged'), 'tags': 'Tags', 'author': _('Empty author')} %}
+{% set FL = {'asin': 'ASIN', 'title': _('Title'), 'subtitle': _('Subtitle'), 'description': _('Description'), 'genres': _('Genres'), 'cover': _('Cover'), 'language': _('Language'), 'publisher': _('Publisher'), 'publishedYear': _('Year'), 'year_shown': _('Year (audiobook)'), 'narrators': _('Narrators'), 'authors': _('Authors'), 'series': _('Series'), 'isbn': 'ISBN', 'explicit': 'Explicit', 'abridged': _('Abridged'), 'tags': 'Tags', 'author': _('Empty author')} %}
 <p><a href="{{ url_for('history') }}">{{ icon('arrow-left', 14) }} {{ _('History') }}</a></p>
 <h1>{{ _('Scan') }} {{ run_id }}</h1>
 <form class="card row" method="get">

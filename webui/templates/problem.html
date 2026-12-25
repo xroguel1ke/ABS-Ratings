@@ -1,6 +1,6 @@
 {% extends 'base.html' %}{% import '_values.html' as V %}{% block title %}{{ r.title }}{% endblock %}{% block body %}
 {% set PL = {'title': _('title'), 'author': _('author'), 'runtime': _('runtime'), 'narrator': _('narrator'), 'number': _('series/volume'), 'publisher+year': _('publisher+year'), 'hardcover': 'Hardcover', 'asin from search': _('found by search'), 'other edition': _('other edition'), 'open review entry': _('open review entry')} %}
-{% set FL = {'asin': 'ASIN', 'title': _('Title'), 'subtitle': _('Subtitle'), 'description': _('Description'), 'genres': _('Genres'), 'cover': _('Cover'), 'language': _('Language'), 'publisher': _('Publisher'), 'publishedYear': _('Year'), 'narrators': _('Narrators'), 'authors': _('Authors'), 'series': _('Series'), 'isbn': 'ISBN', 'explicit': 'Explicit', 'tags': 'Tags'} %}
+{% set FL = {'asin': 'ASIN', 'title': _('Title'), 'subtitle': _('Subtitle'), 'description': _('Description'), 'genres': _('Genres'), 'cover': _('Cover'), 'language': _('Language'), 'publisher': _('Publisher'), 'publishedYear': _('Year'), 'year_shown': _('Year (audiobook)'), 'narrators': _('Narrators'), 'authors': _('Authors'), 'series': _('Series'), 'isbn': 'ISBN', 'explicit': 'Explicit', 'tags': 'Tags'} %}
 {# compare keys are stored in German by the script #}
 {% set CK = {'Titel': _('Title'), 'Autor': _('Author'), 'Laufzeit': _('Runtime'), 'Sprecher': _('Narrator'), 'Reihe': _('Series'), 'Verlag': _('Publisher'), 'Jahr': _('Year'), 'Sprache': _('Language')} %}
 <p><a href="{{ url_for('books') }}">{{ icon('arrow-left', 14) }} {{ _('Books') }}</a> · <a href="{{ url_for('dashboard') }}">{{ _('Overview') }}</a></p>
@@ -33,6 +33,7 @@
 </div>
 
 {% if detail %}<div class="card tablewrap" id="detail"><h2 style="margin-top:0">{{ _('Metadata') }}: ABS {{ icon('arrow-left-right', 14) }} Audible</h2>
+{% if years.audio and years.audio != years.book %}<p class="small">{{ _('First publication of the book') }}: <b>{{ years.book or '–' }}</b> · {{ _('Release of the audiobook') }}: <b>{{ years.audio }}</b> <span class="muted">({{ _(years.audio_source) }})</span>{% if years.hand %} · {{ _('set by hand') }}: <b>{{ years.hand }}</b>{% endif %}</p>{% endif %}
 <table class="detail"><tr><th>{{ _('Field') }}</th><th>ABS</th><th>Audible</th><th></th></tr>
 {% for d in detail %}<tr class="{{ '' if d.same else 'diffrow' }}"><td class="muted">{{ FL.get(d.field, d.field) }}{% if d.locked %} <span class="muted" title="{{ d.lock }}">{{ icon('lock', 14) }}</span>{% endif %}</td>
  <td class="small">{{ V.show(d.field, d.abs, False, d.aud) if d.field != 'description' else ((d.abs or '')|striptags|truncate(160)) }}</td>

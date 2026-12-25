@@ -109,7 +109,7 @@ def main():
             updates, old_meta = {}, {}
             for e in changes:
                 f = e['field']
-                if LOCK.get(f) in tags or EXTRA_LOCK.get(f) in tags or 'lock_all' in tags or ('lock_metadata' in tags and f != 'cover'):
+                if LOCK.get(f) in tags or EXTRA_LOCK.get(f) in tags or 'lock_all' in tags or ('lock_metadata' in tags and f not in ('cover', A.AY.FIELD)):
                     logging.info(f"  🔒 {title}: {f} locked since the dry run - skipped"); res['locked'] += 1; continue
                 if f == 'cover':
                     has_cover = bool((item.get('media') or {}).get('coverPath'))
@@ -144,8 +144,15 @@ def main():
                     elif w_ is None: res['conflict'] += 1  # F340: 'you undid this chapter list before' is a skip, no failure
                     else: res['failed'] += 1  # F334
                     continue
+                if f == A.AY.FIELD:  # F1995: the year ABS shows at an audiobook
+                    how_ = A.AY.apply(A, key, item, e, 'applied:' + a.run) if a.apply else 'would'; res[how_] += 1
+                    if how_ == 'applied': moved[iid] = (item.get('updatedAt') or 0, int(A.time.time() * 1000) + 1000)
+                    elif how_ == 'conflict': logging.info(f"  ⏭️ {title}: year changed since the dry run - skipped (conflict)")
+                    continue
                 cur = meta.get(f)
                 if f == 'tags': cur = (item.get('media') or {}).get('tags')
+                own_ = f == 'publishedYear' and str(e.get('source')).startswith(A.AY.HAND)  # F1993: a year you chose yourself: what you saw is what ABS shows
+                if own_: cur = A.AY.raw_year(item)
                 if f in updates: cur = updates[f]  # the same field twice in one run (book scan, then the library task): the 2nd starts from the 1st
                 if norm(f, cur) != norm(f, e.get('old')):
                     logging.info(f"  ⏭️ {title}: {f} changed since the dry run ({str(cur)[:60]!r} != {str(e.get('old'))[:60]!r}) - skipped (conflict)"); res['conflict'] += 1; continue
@@ -174,7 +181,10 @@ def main():
                 else: res['would'] += 1; logging.info(f"  ✓ {title}: would write tags")
             if updates:
                 if a.apply:
-                    if A.abs_update(iid, key, title, updates, old_meta, 'applied:' + a.run):
+                    y_ = A.AY.hand(A.SCRIPT_DIR, key, updates['publishedYear'], A.AUDIOBOOK_YEAR == 'audio') if any(e.get('field') == 'publishedYear' and str(e.get('source')).startswith(A.AY.HAND) for e in changes) and 'publishedYear' in updates else None
+                    done_ = A.abs_update(iid, key, title, updates, old_meta, 'applied:' + a.run)
+                    if not done_: A.AY.back(A.SCRIPT_DIR, key, y_)
+                    if done_:
                         res['applied'] += len(updates); logging.info(f"  💾 {title}: {', '.join(updates)}")
                         if all(e.get('source') == 'rating_position' for e in changes): moved[iid] = (item.get('updatedAt') or 0, int(A.time.time() * 1000) + 1000)  # F1627
                         if 'asin' in updates: applied_asin_[key] = updates['asin']  # F535: only a written ASIN is promoted

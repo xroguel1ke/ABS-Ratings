@@ -25,7 +25,7 @@ WHOLE = ('series_spelling788', 'rating_symbols', 'rating_position')  # spelling 
 # they write back what ABS lost: free - except over the tool's own last value (F837, 2026-12-22 12:02: an old kept state over 66 new e-books), there all fields and new books count
 RESTORE = ('ebook_moved803', 'ebook_fix837', 'reapply:')
 # these passes look at every book in every run: after a release they write by themselves, a second look at the book would only cost Hardcover requests
-EVERY_RUN = {'series_merge', 'author_normalize', 'genre_series', 'series_spelling', 'joined_narrators', 'genre_cleanup', 'tag_cleanup', 'language_consensus', 'shared_title_number',
+EVERY_RUN = {'series_merge', 'graphic_audio1970', 'author_normalize', 'genre_series', 'series_spelling', 'joined_narrators', 'genre_cleanup', 'tag_cleanup', 'language_consensus', 'shared_title_number',
              'series_title_form', 'folder_number', 'duplicate_series', 'first_series1323', 'folder_only_series', 'folder_series', 'subseries_number', 'role_note_removed', 'role_credit_removed', 'franchise692',
              'year_pair877', 'year_imprint1107', 'clean_title879', 'number880', 'same_title867', 'side_credit868', 'audible_series905', 'publisher_author904', 'anthology1351', 'series_fixed860', 'series_web861', 'series_number859',
              'own_title852', 'author_order856', 'author_spelling856', 'author_typo1403', 'litrpg846', 'year_series847', 'year_origin851', 'spelling790', 'joined_author872', 'title_spelling875', 'audio_cover853',
@@ -226,7 +226,7 @@ def _leave(A, rule, key, example=None):
 def hold(A, key, title, changes, source):
     """changes: {field: (old, new)} of ONE write. True = the whole write waits (the caller leaves the book as it is). Also counts it."""
     src = str(source); back = src.startswith(RESTORE)
-    if not ON or not key or src.startswith(YOURS + WHOLE) or 'undo' in src: return False
+    if not ON or not key or src.startswith(YOURS + WHOLE) or 'undo' in src or src == 'year_switch' and set(changes) == {'year_shown'}: return False  # F1995: 'Change now' of the audiobooks' year, this field only
     lost = {f: v for f, v in changes.items() if loses(A, f, *v)}
     if not lost or not back and _new(key): return False
     begin(A); last = {f: A.journal_last(key, f) or {} for f in lost}  # the first call reads the journal: past()

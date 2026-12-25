@@ -210,3 +210,20 @@ def test_9_move_the_ratings_to_the_end_and_undo():
     c.post('/ratings/move', data={'position': 'bottom'}); wait_run(); assert len(patches()) == n + 2  # a second start writes nothing
     c.post(f"/history/{run['id']}/undo", data={}); wait_run()
     assert {i: item(i)['metadata']['description'] for i in before} == before
+
+
+def test_a_change_the_year_of_all_audiobooks_and_undo():
+    """F1995 / F1996: 'Change now' beside 'Year of audiobooks' - the whole way through main(), back again, and 'Undo this run'."""
+    from webui import core
+    for i, y in (('it1', '1990'), ('it2', '2012')): requests.patch(f'http://127.0.0.1:{PORT}/api/items/{i}/media', json={'metadata': {'publishedYear': y, 'asin': f'B00000000{i[-1]}'}}, timeout=5)
+    p = os.path.join(cfg, 'source_state.json'); s = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+    for i in ('it1', 'it2'): s.setdefault(f'{LIB}_{i}', {})['aud'] = {'state': 'found', 'asin': f'B00000000{i[-1]}', 'title_raw': 'x', 'narrators_raw': ['Test Narrator'], 'runtime_sec': 36000, 'release': '2012-03-04'}
+    json.dump(s, open(p, 'w', encoding='utf-8'))
+    year = lambda: {i: item(i)['metadata']['publishedYear'] for i in ('it1', 'it2', 'it3')}
+    c = client(); was, n = year(), len(patches()); assert 'action="/years/change"' in c.get('/settings').get_data(as_text=True)
+    c.post('/years/change', data={'year': 'audio'}); run = wait_run(); assert core.load_settings()['AUDIOBOOK_YEAR'] == 'audio' and year() == {**was, 'it1': '2012'}, run
+    assert [p_['body'] for p_ in patches()[n:]] == [{'metadata': {'publishedYear': '2012'}}]
+    c.post('/years/change', data={'year': 'audio'}); wait_run(); assert len(patches()) == n + 1  # a second start writes nothing
+    c.post('/years/change', data={'year': 'book'}); wait_run(); assert year() == was
+    c.post('/years/change', data={'year': 'audio'}); run = wait_run(); assert year()['it1'] == '2012'; assert 'Year (audiobook)' in c.get(f"/history/{run['id']}").get_data(as_text=True)
+    c.post(f"/history/{run['id']}/undo", data={}); wait_run(); assert year() == was

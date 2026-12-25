@@ -32,7 +32,9 @@
  <label class="chk"><input type="checkbox" form="rewritesym" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="rewritesym" name="backup"> {{ _('ABS backup') }}</label>
  <span class="muted">{{ _('Save the new choice first.') }}</span></div>{% elif key == 'RATING_POSITION' %}<div class="row small" style="gap:8px;justify-content:flex-end;padding:0 0 12px;border-bottom:1px solid var(--line)">
  <button type="submit" form="moverat" class="btn" data-confirm="{{ _('Move the ratings of ALL books to the chosen position? (only the place changes, can be undone)') }}">{{ _('Change now') }}</button>
- <label class="chk"><input type="checkbox" form="moverat" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="moverat" name="backup"> {{ _('ABS backup') }}</label></div>{% elif key == 'AUTHOR_META' %}<div class="row small" style="gap:8px;justify-content:flex-end;padding:0 0 12px;border-bottom:1px solid var(--line)" data-dep="AUTHOR_META">
+ <label class="chk"><input type="checkbox" form="moverat" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="moverat" name="backup"> {{ _('ABS backup') }}</label></div>{% elif key == 'AUDIOBOOK_YEAR' %}<div class="row small" style="gap:8px;justify-content:flex-end;padding:0 0 12px;border-bottom:1px solid var(--line)">
+ <button type="submit" form="changeyears" class="btn" data-confirm="{{ _('Show the chosen year for ALL audiobooks? Only the year changes. A locked or hand-set first publication is kept and comes back when you switch back. Can be undone.') }}">{{ _('Change now') }}</button>
+ <label class="chk"><input type="checkbox" form="changeyears" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="changeyears" name="backup"> {{ _('ABS backup') }}</label></div>{% elif key == 'AUTHOR_META' %}<div class="row small" style="gap:8px;justify-content:flex-end;padding:0 0 12px;border-bottom:1px solid var(--line)" data-dep="AUTHOR_META">
  <a href="{{ url_for('dashboard') }}#authors">{{ _('Status') }}</a>
  <button type="submit" form="fillauthors" class="btn" data-confirm="{{ _('Look up every author without a photo or biography now? Takes up to an hour; scans wait that long. Can be undone.') }}">{{ _('Fill now') }}</button>
  <label class="chk"><input type="checkbox" form="fillauthors" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="fillauthors" name="backup"> {{ _('ABS backup') }}</label></div>{% endif %}{% endfor %}
@@ -131,6 +133,8 @@ document.querySelectorAll('.resetbtn').forEach(b=>b.addEventListener('click',()=
 </script>
 <form id="moverat" method="post" action="{{ url_for('move_ratings') }}"><input type="hidden" name="position" value="{{ s.RATING_POSITION }}"></form>
 <script>(function(){ const a=document.getElementById('RATING_POSITION'), b=document.querySelector('#moverat [name=position]'); if(a&&b){ const f=()=>{ b.value=a.value; }; a.addEventListener('change',f); window.addEventListener('pageshow',f); f(); } })();</script>
+<form id="changeyears" method="post" action="{{ url_for('change_years') }}"><input type="hidden" name="year" value="{{ s.AUDIOBOOK_YEAR }}"></form>
+<script>(function(){ const a=document.getElementById('AUDIOBOOK_YEAR'), b=document.querySelector('#changeyears [name=year]'); if(a&&b){ const f=()=>{ b.value=a.value; }; a.addEventListener('change',f); window.addEventListener('pageshow',f); f(); } })();</script>
 <form id="fillauthors" method="post" action="{{ url_for('fill_authors') }}"></form>
 <form id="rewritesym" method="post" action="{{ url_for('rewrite_symbols') }}"></form>
 {% endblock %}

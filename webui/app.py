@@ -52,7 +52,7 @@ app.jinja_env.filters['de'] = de
 
 
 FIELD_NAMES = {'entry': 'Empty entry', 'asin': 'ASIN', 'title': 'Title', 'subtitle': 'Subtitle', 'description': 'Description', 'genres': 'Genres', 'cover': 'Cover',
-               'language': 'Language', 'publisher': 'Publisher', 'publishedYear': 'Year', 'narrators': 'Narrators', 'authors': 'Authors',
+               'language': 'Language', 'publisher': 'Publisher', 'publishedYear': 'Year', 'year_shown': 'Year (audiobook)', 'narrators': 'Narrators', 'authors': 'Authors',
                'series': 'Series', 'isbn': 'ISBN', 'explicit': 'Explicit', 'abridged': 'Abridged', 'tags': 'Tags', 'author': 'Empty author', 'chapters': 'Chapters',
                'author_description': 'Author biography', 'author_image': 'Author photo', 'author_asin': 'Author ID', 'series_name': 'Series name'}
 
@@ -382,7 +382,7 @@ def problem(key):
         if err: flash(T(err), 'error'); return redirect(url_for('problem', key=key))
         return redirect(url_for('run_view', run_id=run_id, back=key))
     detail, locks, _it = core.book_detail(key, res.get('domain'))
-    return render_template('problem.html', key=key, r=res, ov=ov, changes=core.book_changes(key), detail=detail, locks=locks)
+    return render_template('problem.html', key=key, r=res, ov=ov, changes=core.book_changes(key), detail=detail, locks=locks, years=core.AY.years(core.CONFIG_DIR, key))
 
 
 @app.route('/book/<key>/field/<field>/<action>', methods=['POST'])
@@ -1065,6 +1065,19 @@ def move_ratings():
     return redirect(url_for('run_view', run_id=run_id))
 
 
+@app.route('/years/change', methods=['POST'])
+@login_required
+def change_years():
+    """F1995: settings, 'Change now' beside 'Year of audiobooks': the choice of the form (saved first, a test run saves nothing) for EVERY audiobook, once. Only the years, from the kept values."""
+    s, year, dry = core.load_settings(), request.form.get('year'), request.form.get('dry') == 'on'
+    if year not in ('book', 'audio'): year = s.get('AUDIOBOOK_YEAR') or 'book'
+    if not dry and year != s.get('AUDIOBOOK_YEAR') and not core.RUNNER.running(): s['AUDIOBOOK_YEAR'] = year; core.save_settings(s, force=True)
+    run_id, err = core.RUNNER.start('full', dry_run=dry, label=f"Year of the audiobooks: {'release of the audiobook' if year == 'audio' else 'first publication'}",
+                                    run_settings={'YEARS_NOW': True, 'AUDIOBOOK_YEAR': year, 'ABS_BACKUP': request.form.get('backup') == 'on'})
+    if err: flash(T(err), 'error'); return redirect(url_for('settings') + '#metadata')
+    return redirect(url_for('run_view', run_id=run_id))
+
+
 @app.route('/authors/fill', methods=['POST'])
 @login_required
 def fill_authors():
@@ -1322,10 +1335,11 @@ def settings():
             s['apprise_url'] = (request.form.get('apprise_url') or '').strip()
             s['notify_events'] = [e for e in core.NOTIFY_EVENTS if request.form.get('ev_' + e) == 'on']
         if not groups_in: flash(T('Unknown section.'), 'error'); return redirect(url_for('settings'))
-        moved_ = s.get('RATING_POSITION') != core.load_settings().get('RATING_POSITION')
+        moved_, years_ = (s.get(k_) != core.load_settings().get(k_) for k_ in ('RATING_POSITION', 'AUDIOBOOK_YEAR'))
         core.save_settings(s, force=True)
         flash(T('%(s)s: saved.', s=T(sec)), 'ok')
         if moved_: flash(T('The ratings of the existing books stay where they are until you press "Change now" beside the position.'), 'ok')  # F1622
+        if years_: flash(T('The existing audiobooks keep their year until you press "Change now" beside the choice.'), 'ok')  # F1995
         return redirect(url_for('settings') + '#' + core.section_slug(sec))
     libs = core.abs_libraries(s) if s.get('ABS_URL') and s.get('API_TOKEN') else []
     groups = {}

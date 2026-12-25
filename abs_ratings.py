@@ -151,6 +151,7 @@ LIBRARY_IDS = [l.strip() for l in os.getenv('LIBRARY_IDS', '').replace(';', ',')
 EBOOK_LIBRARY_IDS = [l.strip() for l in os.getenv('EBOOK_LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip() and l.strip() not in LIBRARY_IDS]
 # F1950 (user 2026-12-25): manga libraries - a step and sources of their own (manga_meta.py); no other step, list or state file knows these books
 MANGA_LIBRARY_IDS = [l.strip() for l in os.getenv('MANGA_LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip() and l.strip() not in LIBRARY_IDS + EBOOK_LIBRARY_IDS]
+GRAPHIC_AUDIO_LIBRARY_IDS = [l.strip() for l in os.getenv('GRAPHIC_AUDIO_LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip() and l.strip() not in LIBRARY_IDS and l.strip() not in EBOOK_LIBRARY_IDS]  # F1970: dramatized audiobooks, a step of their own (graphic_audio.py)
 EBOOK_PER_RUN = int(os.getenv('EBOOK_PER_RUN', '300') or 300)
 EBOOK_SERIES_AUDIO = os.getenv('EBOOK_SERIES_AUDIO', 'false').lower() == 'true'  # F730: e-book-only series -> their audiobooks on the missing list
 EBOOK_ONLY = os.getenv('EBOOK_ONLY', 'false').lower() == 'true'  # F744: the web UI's quick mode found new e-books only - just the e-book task
@@ -280,6 +281,8 @@ RATING_SYMBOL_SETS = {'moons': ('🌕', '🌗', '🌑'), 'stars': ('★', '⯪',
 RATING_SYMBOL_SETS['stars_dark'] = RATING_SYMBOL_SETS['yellow_stars']  # short-lived option, same look now
 RATING_LABELS = os.getenv('RATING_LABELS', 'en').lower()         # en | de
 RATING_POSITION = os.getenv('RATING_POSITION', 'top').lower()    # top | bottom of the description
+AUDIOBOOK_YEAR = 'audio' if os.getenv('AUDIOBOOK_YEAR', 'book').lower() == 'audio' else 'book'  # F1990: the year ABS shows at an audiobook: first publication of the book | release of the recording
+YEARS_NOW = os.getenv('YEARS_NOW', 'false').lower() == 'true'  # F1995, task: the years of all audiobooks to AUDIOBOOK_YEAR
 RATING_MIN_COUNT = int(os.getenv('RATING_MIN_COUNT', 0) or 0)    # a source with fewer ratings is not shown
 RATING_LINKS = os.getenv('RATING_LINKS', 'true').lower() == 'true'  # F637 web UI switch: the line icons link to the source's book page
 LABELS = {'en': {'head': 'Ratings & Infos', 'overall': 'Overall', 'performance': 'Performance', 'story': 'Story', 'rating': 'Rating'},
@@ -646,11 +649,24 @@ def list_written1045(url):
 RESTART_WAIT1049 = (3, 7, 15, 30)  # seconds between the tries of a library listing: about a minute
 _DOWN1049 = {'until': 0.0}  # waited in vain: the next listings are asked once only, for ten minutes or until one answers (a run has 30 passes x 4 libraries: half an hour of waiting)
 
+def _book_years1990(r, url):
+    """F1990: books and listings are read with the first publication as their year, also where ABS shows the release of the recording (audio_year.inward)."""
+    if RE_LIST951.search(str(url)) or RE_ITEM951.search(str(url)) or str(url).endswith('/api/items/batch/get'):
+        read = getattr(r, 'json', None)
+        if read is not None and not hasattr(read, '_plain1990'):
+            f = lambda **k: AY.inward(SCRIPT_DIR, read(**k)); f._plain1990 = read
+            try: r.json = f
+            except AttributeError: pass
+    return r
+
+
 class TimeoutSession(requests.Session):
     """requests.Session that applies a default timeout to every request. F951: a whole library listing is answered from memory while this process wrote nothing to
     ABS since it was loaded and it is at most LIST_KEEP951 seconds old - the e-book passes loaded all four libraries 25 times a run (2 - 3 s each time). Every
     caller still parses its own copy; every write reads the book itself first."""
-    def request(self, method, url, *args, **kwargs):
+    def request(self, method, url, *args, **kwargs): return _book_years1990(self._request1990(method, url, *args, **kwargs), url)
+
+    def _request1990(self, method, url, *args, **kwargs):
         kwargs.setdefault('timeout', ABS_TIMEOUT)
         if str(method).upper() != 'GET':
             if str(url).endswith(('/api/items/batch/get', '/api/filesystem/pathexists')): return super().request(method, url, *args, **kwargs)  # a read
@@ -699,6 +715,7 @@ RE_BLOCK_HEAD = re.compile(r'^(Audible|Goodreads|Hardcover) \(')  # first line o
 # Block frame: '─── Ratings & Infos ───' ... '───────────' (user 2026-11-09: the old '⭐' frame looked like a rating with the yellow-star set).
 # The old frame is still recognised; its end is a LINE of its own ('<br>⭐'), so a yellow-star rating line never ends the block early.
 import rating_block as RB  # F1620: where the block stands
+import audio_year as AY  # F1990: first publication and release of the recording
 BLOCK_RULE = RB.RULE
 BLOCK_END = RB.END
 RE_RATING_BLOCK = RB.RE_BLOCK  # top or bottom, EN or DE head, with or without the closing line (F1620)
@@ -1465,7 +1482,7 @@ def user_year666(key, cur_year, outside=False):
     Such a year is never overwritten by a Hardcover year step (the f665 rerun turned 5 manual fixes back: 2023 -> 2018, 2014 -> 2000 ...)."""
     cur_ = str(cur_year or '').strip()
     if not cur_: return False
-    if outside: return True
+    if outside or AUDIOBOOK_YEAR == 'audio' and AY.blocked(SCRIPT_DIR, key, cur_): return True  # F1993
     ws_ = [w for w in year_writes666().get(str(key or '').split('_')[-1]) or [] if w[1] == cur_]
     return bool(ws_) and max(ws_, key=lambda w: w[0])[2]
 
@@ -4113,6 +4130,9 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             for f_ in ('publisher', 'narrators'):
                 if f_ in updates and (old_meta or {}).get(f_) and updates[f_] == (old_meta or {}).get(f_): updates = {k_: v_ for k_, v_ in updates.items() if k_ != f_}
             if not updates and tags is None: return True
+    if AUDIOBOOK_YEAR == 'audio' and 'publishedYear' in updates and not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')) and AY.blocked(SCRIPT_DIR, key, str((old_meta or {}).get('publishedYear') or '').strip()):
+        updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'publishedYear'}  # F1993: you wrote this year in ABS
+        if not updates and tags is None: return True
     if 'publishedYear' in updates and source != 'year_origin851' and not str(source).startswith(('applied:', 'review', 'manual', 'series_page', 'book_page')):
         # F851: no other step moves the year away from the original's first publication (one place for all of them, else it flips in the next run)
         o851_ = origin_year851(key, (old_meta or {}).get('title') or title, (old_meta or {}).get('publishedYear')) or source != 'year_imprint1107' and imprint_year1107(key, (old_meta or {}).get('title') or title, (old_meta or {}).get('publishedYear'))  # F1107
@@ -4147,6 +4167,10 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         payload = {}
         if updates: payload['metadata'] = updates
         if tags is not None: payload['tags'] = tags
+        y1990_ = None
+        if 'publishedYear' in (updates or {}) and key and str(key).split('_', 1)[0] in LIBRARY_IDS:  # F1990: kept as the book year; ABS gets the year it is to show
+            y1990_ = AY.before(SCRIPT_DIR, key); shown_ = AY.outward(SCRIPT_DIR, key, updates['publishedYear'], source, AUDIOBOOK_YEAR == 'audio')
+            if shown_ != str(updates['publishedYear'] or '').strip(): payload['metadata'] = {**updates, 'publishedYear': shown_ or None}
         relinked_ = None  # F402: the old author list, when the first author was linked alone before the write
         if isinstance((updates or {}).get('authors'), list) and updates['authors']:
             # F402 (round 33 review): ABS keeps surviving author links in their order and appends added names - a new / renamed FIRST
@@ -4200,13 +4224,15 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             except Exception: took_ = False
             if not took_:
                 if not took_: _restore_authors()
+                AY.back(SCRIPT_DIR, key, y1990_)
                 raise
             logging.info("        ℹ️ ABS answered late but has the new values: journaled")
             r = type('R', (), {'status_code': 200, 'text': ''})()
         if r.status_code != 200:
             logging.error(f"        ❌ ABS update failed for '{title}' (HTTP {r.status_code}): {r.text[:200]}")
-            _restore_authors()
+            _restore_authors(); AY.back(SCRIPT_DIR, key, y1990_)
             return False
+    if DRY_RUN and 'publishedYear' in (updates or {}): AY.PLANNED.add((key, str(updates['publishedYear'])))
     for field, new in (updates or {}).items():
         journal_change(iid, key, title, field, (old_meta or {}).get(field), new, source, extra)
         if field in WATCH_FIELDS and not DRY_RUN:
@@ -20467,7 +20493,7 @@ DEBUG_ENV_KEYS = ['ABS_URL', 'LIBRARY_IDS', 'GOODREADS_ENABLED', 'BATCH_SIZE', '
                   'GR_BLOCK_COOLDOWN', 'GR_MAX_COOLDOWNS', 'RUNTIME_TOLERANCE_PCT', 'RUNTIME_TOLERANCE_MIN', 'FILL_COVERS', 'GENRE_LANGUAGE',
                   'SERIES_MERGE', 'SERIES_LOCK_AFTER_MERGE', 'AUTHOR_NORMALIZE', 'AUTHOR_META', 'LIBRARY_REPORT', 'NO_RATINGS_RECHECK_DAYS',
                   'GR_MISSING_RECHECK_DAYS', 'SEARCH_PENALTY_SLEEP', 'ABS_TIMEOUT',
-                  'HARDCOVER_ENABLED', 'HARDCOVER_INTERVAL', 'HARDCOVER_PAID', 'GR_BOOK_PAGES', 'GOODREADS_PAGES_PER_RUN', 'GR_IMPERSONATE', 'WORKERS', 'REMOVE_RATINGS', 'RATING_ICONS', 'RATING_LABELS', 'RATING_POSITION', 'RATING_LINKS', 'RATING_MIN_COUNT', 'GENRE_RULES', 'RUN_MODE', 'MAINTAIN_SAMPLE', 'MANUAL_LOCK_TAG', 'RATING_ORDER', 'EMBED_NEW_BOOKS', 'QUICK_RUN']  # never API_TOKEN
+                  'HARDCOVER_ENABLED', 'HARDCOVER_INTERVAL', 'HARDCOVER_PAID', 'GR_BOOK_PAGES', 'GOODREADS_PAGES_PER_RUN', 'GR_IMPERSONATE', 'WORKERS', 'REMOVE_RATINGS', 'RATING_ICONS', 'RATING_LABELS', 'RATING_POSITION', 'AUDIOBOOK_YEAR', 'RATING_LINKS', 'RATING_MIN_COUNT', 'GENRE_RULES', 'RUN_MODE', 'MAINTAIN_SAMPLE', 'MANUAL_LOCK_TAG', 'RATING_ORDER', 'EMBED_NEW_BOOKS', 'QUICK_RUN']  # never API_TOKEN
 
 def write_debug_bundle(log_file):
     """One file with everything needed for troubleshooting: settings (no token), the run log, all changes
@@ -20594,6 +20620,16 @@ def manga_step1950(new_only=False):
     except Exception as e: logging.exception(f"Manga step failed: {e}"); TASK_FAILED.add('manga step failed')
 
 
+def graphic_step1970(only_new=False):
+    """F1970: the library of dramatized audiobooks (graphic_audio.py); its failure never costs the run its closing steps."""
+    if not GRAPHIC_AUDIO_LIBRARY_IDS: return
+    try:
+        import ebook_meta, graphic_audio
+        wait_for_abs_scan('the library Graphic Audio')
+        keep_own_writes(lambda: graphic_audio.run(sys.modules[__name__], ebook_meta, only_new))
+    except Exception as e: logging.exception(f"Graphic Audio failed: {e}"); TASK_FAILED.add('Graphic Audio failed')
+
+
 def main():
     start_time = datetime.now(); tune_process1042()
     log_file = setup_logging()
@@ -20713,6 +20749,10 @@ def main():
             NB.finish(sys_.modules[__name__], NB.processed(sys_.modules[__name__], history, failed))  # F900: after the last step that writes metadata
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
+    if os.getenv('GRAPHIC_ONLY', 'false').lower() == 'true':  # F1980: quick mode, new books of the library Graphic Audio
+        graphic_step1970(True)  # no NB.finish: this run processed no book of the other libraries, their self-check must not count them
+        log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
+        return
     if ABS_BACKUP and not DRY_RUN and not create_abs_backup():
         return fail_early(log_file, start_time, "ABS backup failed - nothing was written. Check ABS: Settings -> Backups (maximum backup size - the library grew -, backup path, disk space) or set ABS_BACKUP=false to run without a backup.")
     if REWRITE_RATING_SYMBOLS:
@@ -20722,6 +20762,11 @@ def main():
     if MOVE_RATINGS:
         if keep_own_writes(move_ratings_pass) == 'stopped':  # their fingerprints: no 'manual updates' in the next run
             import signal; signal.signal(signal.SIGTERM, signal.SIG_DFL); os.kill(os.getpid(), signal.SIGTERM)  # F1627: the web UI shows 'stopped'
+        log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
+        return
+    if YEARS_NOW:  # F1995: the web UI's 'Change now' beside the year of the audiobooks
+        if keep_own_writes(lambda: AY.switch(sys_.modules[__name__])) == 'stopped':
+            import signal; signal.signal(signal.SIGTERM, signal.SIG_DFL); os.kill(os.getpid(), signal.SIGTERM)  # as F1627
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
     if AUTHORS_NOW:  # F1672: the web UI's 'Fill now'
@@ -20901,6 +20946,9 @@ def main():
         except Exception as e: logging.exception(f"Years of the originals failed: {e}"); TASK_FAILED.add('years of the originals failed')
     if (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY: manga_step1950()  # F1950
     keep_own_writes(genres_late1332)  # F1332: what the e-book task has filled; the fingerprints were taken before it (its writes were 'manual updates' in the next run)
+    if LIBRARY_IDS:
+        try: keep_own_writes(lambda: AY.run(sys_.modules[__name__], ONLY_ITEMS))  # F1994: after the last step that touches a year, before the file gets it
+        except Exception as e: logging.exception(f"Years of the audiobooks failed: {e}"); TASK_FAILED.add('years of the audiobooks failed')
     embed_step1330(not series_due_ or series_done_)  # F1330: the last step that touches a book; the author task below writes to no book and may take long
     if AUTHOR_META and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F773: photo + biography of new authors (after every author merge)
         try:
@@ -20915,6 +20963,7 @@ def main():
                                  **({'status': 'off', 'why': HC_STATE['disabled']} if HARDCOVER_ENABLED and HC_STATE.get('disabled') and 'hardcover' not in SOURCE_DOWN else {})),
                'goodreads': {'status': 'blocked' if GR_STATE['blocked'] else ('ok' if GOODREADS_ENABLED else 'disabled')}}
         rw_json(os.path.join(SCRIPT_DIR, 'source_health.json'), sh_)
+    if not ONLY_ITEMS or FOLLOW_UP_TASKS: graphic_step1970(bool(ONLY_ITEMS))  # F1970 (a quick run: its new books only): after the four other libraries, whose finished book data it reads
     NB.finish(sys_.modules[__name__], NB.processed(sys_.modules[__name__], history, failed), not series_due_ or series_done_)  # F900: after the last step that writes metadata
     write_env_file(log_file, start_time)
     log_run_summary(start_time, series_result)

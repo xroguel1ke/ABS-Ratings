@@ -19,6 +19,7 @@ if APP_DIR not in sys.path: sys.path.insert(0, APP_DIR)
 import embed_new as EN  # noqa: E402  (dependency-free helper of abs_ratings.py: the same embed checks in quick mode)
 import new_books as NB  # noqa: E402  (F900: the self-check of new books, only read here)
 import rating_block as RB  # noqa: E402  (F1620: pure text)
+import audio_year as AY  # noqa: E402  (F1990: only read here)
 
 # ---------------------------------------------------------------- settings
 # (key, label, type, default, help, group). 'secret' fields are never sent back to the browser.
@@ -29,6 +30,7 @@ FIELDS = [
     ('LIBRARY_IDS', 'Libraries', 'libraries', '', 'Which ABS libraries are processed', 'Connection'),
     ('EBOOK_LIBRARY_IDS', 'E-book libraries', 'libraries', '', 'Processed after every scan: ratings from Hardcover and Goodreads only (no Audible), book data from the matching audiobook, first-publication year', 'Connection'),
     ('MANGA_LIBRARY_IDS', 'Manga libraries', 'libraries', '', 'Volumes of manga series: title, number, year, publisher, description and cover from Wikipedia, Apple Books and AniList. Nothing else touches these libraries', 'Connection'),
+    ('GRAPHIC_AUDIO_LIBRARY_IDS', 'Graphic Audio libraries', 'libraries', '', 'Dramatized audiobooks (GraphicAudio): book data from the publisher, Audible and your other libraries. Their own step after every scan; the rules and lists of the other libraries do not see them', 'Connection'),  # F1970
     ('ABS_TIMEOUT', 'ABS timeout (s)', 'int', 30, '', 'Connection'),
 
     ('DRY_RUN', 'Scheduled scans as test run only', 'bool', True, 'On = nothing is written to ABS, changes are only planned', 'Run'),
@@ -76,6 +78,7 @@ FIELDS = [
     ('RATING_POSITION', 'Rating block position', 'choice:top|bottom', 'top', 'For new and newly checked books; "Change now" moves the ratings of all existing ones', 'Metadata'),
     ('RATING_LINKS', 'Rating icons link to the book page', 'bool', True, 'Click 🏆 / 🎙️ / 📖 to open the book on Audible, Goodreads or Hardcover. Existing blocks follow on their next update', 'Metadata'),  # F637
     ('RATING_MIN_COUNT', 'Minimum number of ratings', 'int', 0, 'A source with fewer ratings is not shown (0 = all)', 'Metadata'),
+    ('AUDIOBOOK_YEAR', 'Year of audiobooks', 'choice:book|audio', 'book', 'The year ABS shows for audiobooks. Both years are kept, so switching is quick; e-books always show the first publication. For new books; "Change now" changes all existing ones', 'Metadata'),  # F1990
     ('FILL_COVERS', 'Set missing covers', 'bool', True, 'When ABS has no cover: for every ASIN the match accepted (as for ratings)', 'Metadata'),
     ('MATCH_CHAPTERS', 'Take Audible chapters', 'bool', True, "Audible's chapters for files without real chapters, when the runtime fits (no chapters at all: up to 60 s off)", 'Metadata'),
     ('COVERS_TO_METADATA', 'Keep folder covers in ABS metadata', 'bool', True, 'A cover ABS took from the book folder is copied once into its metadata folder (cache), so apps no longer wake the disk. Same image, the folder file stays; also for locked covers', 'Metadata'),
@@ -104,7 +107,7 @@ FIELDS = [
     ('GCAL_KEY', 'Service account key (JSON)', 'secret', '', 'Paste the content of the downloaded key file. Only this one calendar is shared with it', 'Calendar'),
 ]
 CHOICE_LABELS = {'en': 'English', 'de': 'Deutsch', 'moons': '🌕🌕🌕🌗🌑', 'stars': '★★★⯪☆', 'circles': '●●●◐○', 'squares': '■■■◧□', 'diamonds': '◆◆◆⬖◇',
-                 'yellow_stars': '⭐⭐⭐✨', 'hearts': '❤️❤️❤️💗🤍', 'traffic': '🟢🟢🟢🟡⚪', 'green_squares': '🟩🟩🟩🟨⬜', 'orange_circles': '🟠🟠🟠🟡⚪', 'top': 'Above the description', 'bottom': 'Below the description',
+                 'yellow_stars': '⭐⭐⭐✨', 'hearts': '❤️❤️❤️💗🤍', 'traffic': '🟢🟢🟢🟡⚪', 'green_squares': '🟩🟩🟩🟨⬜', 'orange_circles': '🟠🟠🟠🟡⚪', 'top': 'Above the description', 'bottom': 'Below the description', 'book': 'First publication of the book', 'audio': 'Release of the audiobook',
                  'keep': 'Keep as delivered', 'auto': 'Automatic', 'buildup': 'Build-up (whole library)', 'maintain': 'Maintenance (new and changed books)',
                  'INFO': 'Normal', 'DEBUG': 'Debug (detailed)'}
 # rarely changed: shown folded ("Advanced") inside their card
@@ -124,7 +127,7 @@ SECTION_ALIASES = {'Run': ['Run'], 'Schedule': ['Schedule'], 'Series & authors':
                    'Logs': ['Logs'], 'Interface': ['Interface']}
 # a sub-heading before this field inside its card
 SUBHEADS = {'DRY_RUN': 'Scope', 'REFRESH_DAYS': 'Refresh', 'RUN_MODE': 'Selection', 'QUICK_MODE_MINUTES': 'Extras',
-            'RATING_ORDER': 'Rating block', 'FILL_COVERS': 'Covers and chapters', 'GENRE_LANGUAGE': 'Genres'}
+            'RATING_ORDER': 'Rating block', 'AUDIOBOOK_YEAR': 'Year', 'FILL_COVERS': 'Covers and chapters', 'GENRE_LANGUAGE': 'Genres'}
 # shown only while this switch is on
 DEPENDS = {'NEW_RELEASE_DAYS': 'NEW_RELEASE_REFRESH', 'NEW_RELEASE_REFRESH_DAYS': 'NEW_RELEASE_REFRESH',
            'HARDCOVER_TOKEN': 'HARDCOVER_ENABLED', 'HARDCOVER_PAID': 'HARDCOVER_ENABLED',
@@ -751,8 +754,8 @@ def parse_env_summary():
     return out
 
 
-RUN_OVERRIDABLE = {'BATCH_SIZE', 'REFRESH_DAYS', 'HARDCOVER_ENABLED', 'SERIES_MERGE', 'AUTHOR_NORMALIZE', 'UPDATE_COVERS', 'REMOVE_ROLE_CREDITS', 'REMOVE_EMPTY_AUTHORS', 'ABS_BACKUP', 'REMOVE_RATINGS', 'BRAKE', 'RATING_POSITION'}  # start dialog
-KIND_LABELS = {'full': 'Scan', 'series': 'Series & report only', 'chapters': 'Chapter check', 'item': 'Single book', 'texts': 'E-book files (night)', 'undo': 'Undo', 'apply': 'Apply test run'}
+RUN_OVERRIDABLE = {'BATCH_SIZE', 'REFRESH_DAYS', 'HARDCOVER_ENABLED', 'SERIES_MERGE', 'AUTHOR_NORMALIZE', 'UPDATE_COVERS', 'REMOVE_ROLE_CREDITS', 'REMOVE_EMPTY_AUTHORS', 'ABS_BACKUP', 'REMOVE_RATINGS', 'BRAKE', 'RATING_POSITION', 'AUDIOBOOK_YEAR'}  # start dialog
+KIND_LABELS = {'full': 'Scan', 'series': 'Series & report only', 'chapters': 'Chapter check', 'item': 'Single book', 'texts': 'E-book files (night)', 'graphic': 'Graphic Audio', 'undo': 'Undo', 'apply': 'Apply test run'}
 
 
 def other_script_pids(own=None):
@@ -840,10 +843,12 @@ class RunManager:
             if kind == 'full' and only_items: extra['FOLLOW_UP_TASKS'] = 'true'  # selection run: merges + missing volumes afterwards
             if kind == 'full' and trigger == 'quick': extra['QUICK_RUN'] = 'true'  # 2026-12-06: only quick-mode runs embed metadata (EMBED_NEW_BOOKS)
             if kind == 'ebook': extra['EBOOK_ONLY'] = 'true'  # F744: quick mode found new e-books only
+            if kind == 'graphic': extra['GRAPHIC_ONLY'] = 'true'  # F1980: new books of the library Graphic Audio only
             if kind == 'texts': extra.update(EBOOK_TEXT_ONLY='true', **_texts['env'])  # F1290
             env = script_env(s, extra)
             if (run_settings or {}).get('REMOVE_RATINGS'): env['REMOVE_RATINGS'] = run_settings['REMOVE_RATINGS']  # remove-ratings task
             if (run_settings or {}).get('MOVE_RATINGS'): env['MOVE_RATINGS'] = 'true'  # F1621: every rating block to RATING_POSITION
+            if (run_settings or {}).get('YEARS_NOW'): env['YEARS_NOW'] = 'true'  # F1995: the years of all audiobooks to AUDIOBOOK_YEAR
             if (run_settings or {}).get('AUTHORS_NOW'): env['AUTHORS_NOW'] = 'true'  # F1672: photo + biography of every author who lacks one
             if (run_settings or {}).get('REWRITE_RATING_SYMBOLS'): env['REWRITE_RATING_SYMBOLS'] = 'true'  # rewrite all rating symbols
             os.makedirs(LOG_DIR, exist_ok=True)
@@ -1331,6 +1336,14 @@ def quick_poll(s):
             if lib in str(s.get('LIBRARY_IDS') or '') or lib in str(s.get('EBOOK_LIBRARY_IDS') or ''): continue
             try: new_mg += sum(it.get('id') not in seen_mg and not it.get('isMissing') for it in abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or [])
             except (requests.RequestException, ValueError, AttributeError): pass
+    new_ga = []  # F1980: books of the library Graphic Audio the step never looked at
+    ga_ = [l.strip() for l in str(s.get('GRAPHIC_AUDIO_LIBRARY_IDS') or '').replace(';', ',').split(',') if l.strip()]
+    if ga_ and not s.get('DRY_RUN'):
+        try:
+            gst_ = _load_json(os.path.join(CONFIG_DIR, 'graphic_audio1970.json'), {}).get('books') or {}
+            for lib in ga_:
+                new_ga += [f"{lib}_{it['id']}" for it in abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or [] if f"{lib}_{it.get('id')}" not in gst_ and not it.get('isMissing') and 'lock_all' not in ((it.get('media') or {}).get('tags') or [])]
+        except (requests.RequestException, ValueError, AttributeError): new_ga = []
     _quick_state('checked', new=len(new), changed=len(changed), cover=len(cover_due), embed=len(embed_due), new_ebooks=new_eb + new_mg)
     def _emb_started(res_, keys_):  # embed retries counted per started run (never a run every poll for a book that cannot be embedded)
         if not (isinstance(res_, tuple) and len(res_) > 1 and res_[1]):
@@ -1357,6 +1370,10 @@ def quick_poll(s):
     elif (new_eb or new_mg) and time.time() - _quick.get('eb_t', 0) > 600:  # F744: at most every 10 min (a book the run cannot finish waits)
         _quick['eb_t'] = time.time()
         RUNNER.start('ebook', trigger='quick', label=f'Quick mode: {new_eb + new_mg} new e-book(s)')
+    elif new_ga and (set(new_ga) - _quick.get('ga', set()) or len(new_ga) < len(_quick.get('ga', ())) or time.time() - _quick.get('ga_t', 0) > min(600 * 2 ** _quick.get('ga_n', 0), 21600)):  # F1980: a new import at once, the rest of a large wave as well (100 per run); the same books again (a source was away) after 10, 20, 40 min ... 6 h
+        _quick['ga_n'] = _quick.get('ga_n', 0) + 1 if set(new_ga) == _quick.get('ga') else 0
+        _quick['ga_t'], _quick['ga'] = time.time(), set(new_ga)
+        RUNNER.start('graphic', trigger='quick', label=f'Quick mode: {len(new_ga)} new Graphic Audio book(s)')
 
 
 _texts = {'next': 0, 'off': '', 'env': {}, 'open': (None, False)}  # F1290

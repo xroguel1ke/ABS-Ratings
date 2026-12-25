@@ -37,6 +37,9 @@ docker run -d --name abs-ratings -p 47823:47823 -v /path/to/data:/config ghcr.io
 First steps: open `http://<server>:47823`, log in with `admin` (you are asked to change it), enter ABS URL + API token and the libraries
 under *Settings → Connection*. Then start a **test run** and review the planned changes.
 
+## Year of audiobooks
+Settings → Metadata → *Year of audiobooks*: ABS shows either the first publication of the book (default) or the release of the audiobook. Both years are kept for every audiobook, so *Change now* switches them all without asking any source, and back again. The release is the (P) year when the text names one, else Audible's release date. Without a usable date the first publication stays; these books are listed in `reports/year_audio.tsv`. A locked or hand-set first publication is kept and comes back when you switch back; a year you set by hand while the switch stands on the release stays. Books with `lock_all` are left alone, e-books always show the first publication.
+
 ## Rating block
 
 The block is added at the top (or bottom) of the description and updated in place:

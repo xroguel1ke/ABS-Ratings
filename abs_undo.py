@@ -14,6 +14,7 @@ Undone entries are recorded in undone.jsonl and skipped next time.
 import os, re, sys, json, time, argparse
 from collections import Counter
 import requests
+import audio_year as AY
 from abs_series import append_jsonl, merge_id  # F543 (round 78): one appender with the F542 fresh-line rule
 
 SCRIPT_DIR = os.getenv('DATA_DIR') or os.path.dirname(os.path.abspath(__file__))
@@ -183,12 +184,13 @@ def main():
             r_status = None
             try:
                 r = sess.get(f"{url}/api/items/{iid}", timeout=30); r_status = r.status_code
-                media = r.json().get('media') or {} if r.status_code == 200 else None
+                it_ = r.json() if r.status_code == 200 else {}; shows_ = AY.raw_year(it_)  # F1990: 'publishedYear' in the journal is the book year, FIELD the year ABS shows
+                media = AY.inward(SCRIPT_DIR, it_).get('media') or {} if r.status_code == 200 else None
             except (requests.RequestException, ValueError): media = None
             if media is None: return '__gone__' if r_status == 404 else '__unknown__'  # F335: a deleted book is no 'ABS busy'
             for f_, v_ in (media.get('metadata') or {}).items(): current.setdefault((iid, f_), v_)
             current.setdefault((iid, 'tags'), media.get('tags') or []); current.setdefault((iid, 'updatedAt'), r.json().get('updatedAt'))
-            current.setdefault((iid, 'chapters'), media.get('chapters') or [])
+            current.setdefault((iid, 'chapters'), media.get('chapters') or []); current.setdefault((iid, AY.FIELD), shows_)
             current.setdefault((iid, field), None)
         return current[(iid, field)]
     pos = {id(x): i for i, x in enumerate(changes)}
@@ -271,11 +273,17 @@ def main():
                         except requests.RequestException: rl_ = False
                         print("     ❌ author order not undone - " + ("co-authors linked again" if rl_ else "⚠️ the book may have only its FIRST author now: check it in ABS"))
                         fail += 1; continue  # F342
+            elif e['field'] == AY.FIELD:  # F1996
+                r = sess.patch(f"{url}/api/items/{e['item']}/media", json={"metadata": {'publishedYear': e['old'] or None}}, timeout=30)
+                if r.status_code == 200: AY.undone(SCRIPT_DIR, e, not a.run)
+            elif e['field'] == 'publishedYear' and 's' in (AY.store(SCRIPT_DIR).get(e.get('key')) or {}):  # ABS shows the release of the recording: only the kept book year goes back
+                AY.undone(SCRIPT_DIR, e, not a.run); r = sess.get(f"{url}/api/items/{e['item']}", timeout=30)
             else:
                 r = sess.patch(f"{url}/api/items/{e['item']}/media", json={"metadata": {e['field']: e['old']}}, timeout=30)
+                if r.status_code == 200 and e['field'] == 'publishedYear': AY.undone(SCRIPT_DIR, e, not a.run)
             if r.status_code == 200:
                 ok += 1; undone_fields.append((e.get('key'), e.get('field'))); current[(e['item'], e['field'])] = e.get('old')
-                forget_written([(e.get('key'), e.get('field'))])  # F225: at once (a stopped undo left the fields 'ours' - re-applied every run)
+                if e['field'] != AY.FIELD: forget_written([(e.get('key'), e.get('field'))])  # (never in that file, and 0.5 s each) F225: at once (a stopped undo left the fields 'ours' - re-applied every run)
                 if e.get('field') == 'asin' and str(e.get('source') or '').startswith(('manual', 'review', 'applied:')): drop_override(e.get('key'))  # F239
                 move_ = {'key': e.get('key'), 'ts': time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(time.time() + 1))} if e.get('source') == 'rating_position' else {}  # F1626
                 append_jsonl(UNDONE_FILE, {'id': entry_id(e), **move_})  # F543
