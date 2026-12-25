@@ -1409,7 +1409,10 @@ def recorded1404(key, path=None):
     if A is None or not i_ or l_ in A.LIBRARY_IDS or not (p_ := path or _PATH766.get(i_)) or not (tw := _AUDIO_BY750.get(('__folder__', folder_key739(p_)))): return None
     s_ = A.SOURCE_STATE.get(f"{tw[0]}_{tw[1]['id']}") or {}; y_ = str((s_.get('aud') or {}).get('release') or '')[:4]
     if (s_.get('audible') or {}).get('st') != 'found' or not y_.isdigit() or int(y_) <= 1900: return None
-    o_ = str(((tw[1].get('media') or {}).get('metadata') or {}).get('publishedYear') or ''); return max(int(y_), int(o_) if o_.isdigit() else 0)
+    o_ = str(((tw[1].get('media') or {}).get('metadata') or {}).get('publishedYear') or ''); return max(int(y_), int(o_) if o_.isdigit() else 0, _SCRIPT1580.get(f"{tw[0]}_{tw[1]['id']}", 0))
+
+
+_SCRIPT1580 = {}  # F1580: audiobook key -> year in which the script of an original audio drama came out as a book, decided in this run (from the next one on the audiobook has that year itself)
 
 
 def twin_year766(em, path):
@@ -6218,6 +6221,45 @@ def copyright1374(yr):
     return one('c'), one('c') or (0 if yr.get('c') else one('p'))
 
 
+RE_DRAMA1580 = re.compile(r'(?i)\baudio(?:book)? original\b|\boriginal audio ?drama\b')
+RE_NOT_THIS1580 = re.compile(r"(?i)\b(?:(?:authors?|creators?|writers?|narrators?|director|stars?|fans|listeners) (?:of|behind)|(?:sequel|prequel|companion|follow-?up) to|also (?:by|available))\b[^.!?]*")   # another work: 'from the author of the audio original X'
+RE_NOVEL1580 = re.compile(r"(?i)\bnoveli[sz](?:ation|ed)\b|\babridged\b|\b(?:adapted|adaptation|based|dramati[sz](?:ed|ation))\b[^.!?]{0,60}\bnovels?\b")   # a novel made of the drama is another text; a drama made of a novel was a book before
+
+
+def drama1580(text):
+    """F1580: does the description call THIS work an original audio drama? -> True / False; None = it names a novel of it or before it (then never, whatever the other edition says)"""
+    t = re.sub(r'(?:<[^>]*>|\s)+', ' ', str(text or ''))
+    return None if RE_NOVEL1580.search(t) else bool(RE_DRAMA1580.search(RE_NOT_THIS1580.sub(' ', t)))
+
+
+def drama_plan1580(rows, ev, stay=None):
+    """F1580 ('Tempest Breaker', 'Doctor Aphra', 'Tempest Runner'): an original audio drama comes out as a recording, its script as a book a year later. The one case in which the first publication as a BOOK is later than
+    the recording: 'no year after Audible's date' (F1107, F1404, F1573) had left the recording's year, and F827 had taken the right one of the e-book's file away (2021 -> 2020, 2022 -> 2021).
+    Needed: one of both texts calls it an audio(book) original and a cast reads it (five or more, or 'Full Cast'), not just many readers ('The Testaments') or one ('Blood and Smoke'); the only copyright year of
+    the script's own imprint is one or two years after the recording; a second source names that year (Wikidata, Open Library or an edition at Hardcover); no source has another year than these two. Wikidata
+    was asked. ev as in year_pair_plan960 + 'cast', 'drama'. -> {key: (year, why, the years weighed and refused)}; stay as there. 'Dooku: Jedi Lost', 'The Battle of Jedha': script and recording of one year, nothing to do."""
+    from collections import Counter
+    pair, out = {}, {}; int_ = lambda v: int(v) if re.fullmatch(r'\d{4}', str(v or '')) else 0
+    for r in rows:
+        if r[3] and fold(r[2]): pair.setdefault((fold(r[2]), A.name_key(r[3])), ([], []))[0 if r[1] else 1].append(r)
+    for h_, e_ in pair.values():
+        if len(h_) != 1 or len(e_) != 1 or not int_(h_[0][4]) or not int_(e_[0][4]): continue
+        (hk, hy), (ek, ey) = ((r[0], int_(r[4])) for r in (h_[0], e_[0])); nh, ne = ({series_key732(n): str(q) for n, q in r[5] if q} for r in (h_[0], e_[0]))
+        if any(nh[n] != ne[n] for n in nh.keys() & ne.keys()): continue   # two volumes of one name
+        H = ev(hk); aud = int_(H.get('aud'))
+        if not aud or not H.get('cast'): continue
+        E_ = ev(ek); y = copyright1374(E_.get('page'))[1]
+        if not aud < y <= min(aud + 2, time.gmtime().tm_year) or {hy, ey} - {aud, y} or not (H.get('drama') or E_.get('drama')) or None in (H.get('drama', 0), E_.get('drama', 0)) or not any(x.get('wd_asked') for x in (H, E_)): continue
+        c = Counter(int_(v) for x in (H, E_) for v in x.get('ey') or ()); wd, ol = ({v for x in (H, E_) if (v := int_(x.get(f)))} for f in ('wd', 'ol')); hc = {int_(v) for x in (H, E_) for v in x.get('hc', ())} - {0}
+        if (wd | ol) - {y} or not (y in wd | ol or c[y]) or any(v < aud for v in (*c, *hc)): continue
+        if any(x.get('own') and cur != y for x, cur in ((H, hy), (E_, ey))) or any(str(y) in x.get('no', ()) for x in (H, E_)): continue
+        said = 'Wikidata' if wd else 'Open Library' if ol else "Hardcover's edition"; no = sorted({str(v) for v in (aud, *c, *hc) if v and v != y})
+        for k, cur, mate in ((hk, hy, ek), (ek, ey, hk)):
+            if cur != y: out[k] = (str(y), f"the script of this audio drama as a book: its imprint and {said}; {aud} is the recording", no)
+            elif stay is not None and {hy, ey} != {y} and not ev(k).get('own'): stay[k] = (mate, str(y), False, no)
+    return out
+
+
 def year_pair_plan960(rows, ev, stay=None):
     """F960-F970 (90 books with an audiobook and an e-book of two years read one by one 2026-12-23; each proof counted against the 2,052 books whose first year Wikidata states):
     what the plans before leave open. ev(key) -> {'ey': Hardcover's edition years, 'hc': Hardcover's own years, 'wd': the year Wikidata STATES (not its description's), 'ol', 'aud':
@@ -6578,7 +6620,18 @@ def year_pair_pass877(books, dry, st):
         return {'ey': e_.get('ey') or [], 'hc': [c_.get('y'), c_.get('yr')], 'wd': wy_ if any(w_.get('q') == id_ and wy_ in (w_.get('y') or []) for w_ in q_.get('wd') or [] if isinstance(w_, dict)) else None, 'ol': rest[0][1],
                 'aud': rest[1], 'last': rest[2], 'file': lambda: next((str(w_.get('old') or '')[:4] for w_ in year_writes847(k)), y_), 'hid': str(c_.get('id') or ''), 'lang': A.map_language(m_.get('language')) or 'English', 'mine': mine_, 'no': A._UNDONE_VAL.get((k, 'publishedYear'), ()),
                 'tr': bool(e_.get('tr')) or any('translat' in str(a_).lower() for a_ in ((A.SOURCE_STATE.get(k) or {}).get('aud') or {}).get('authors_raw') or ()), 'wd_asked': 'wd' in q_, 'ol_asked': 'ol' in q_, 'page': (r_.get('yr') if (r_ := read_.get(k) or {}).get('v') == 'right' else None),
+                'cast': len(((A.SOURCE_STATE.get(k) or {}).get('aud') or {}).get('narrators_raw') or ()) >= 5 or 'full cast' in str(m_.get('narratorName') or '').lower(), 'drama': drama1580(m_.get('description')),
                 'own': bool(mine_ or locked_(by[k]) or rest[2][0].startswith(('manual', 'applied:', 'review')) or A.origin_year851(k, m_.get('title'), y_)), 'veto': lambda y: A.YS.veto840(y, {**e_, 'tr': False}, rest[0][1])}
+    try:  # F1580: before F960 and over the plans above, whose measure is the recording's date
+        d1580 = lambda ev_: drama_plan1580(as_(plan), ev_, stay960)
+        for k in d1580(lambda k: {**ev960(k), 'wd_asked': True}):   # only the few candidates are asked, within the budget of the run
+            if 'wd' not in A.YS.cached(k): A.YS.lookup(k, [by[k]['media']['metadata'].get('title')], author_list732(by[k]['media']['metadata'].get('authorName')), want_ol=True, live=A.YS.budget_left() > 0)
+        stay960.clear(); _SCRIPT1580.clear()
+        for k, (y_, why_, no_) in d1580(ev960).items():
+            plan[k] = adv[k] = (y_, why_); also960[k] = no_
+            if str((new.get(k) or {}).get('bad')) == y_: new.pop(k)   # an earlier plan had taken this very year away (F965: 'the recording came out then'): its note would keep one side back for ever, as in F1246
+            if k.split('_', 1)[0] in A.LIBRARY_IDS: _SCRIPT1580[k] = int(y_)   # else F1404 in abs_update keeps the e-book ('Doctor Aphra') at the recording's year until the next run
+    except Exception as e: logging.warning(f"   📅 Years of audio dramas not checked ({type(e).__name__}: {e})")
     try:
         for k in [k for k in plan if ev960(k)['own']]: del plan[k]  # never written: 'Trust' would look settled with the year F892 wants at the audiobook
         for k, (y_, why_, sure_, no_) in year_pair_plan960(as_(plan), ev960, stay960).items():
