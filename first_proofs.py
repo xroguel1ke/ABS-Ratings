@@ -2,6 +2,7 @@
 callers are abs_ratings (first_people1430), ebook_meta (tail1320, title_rules743, series_fix732, co_pass889, fixed_series_pass860, first_series_pass1323). Without a proof every function answers "nothing"."""
 import re
 import first_run as FR
+import first_credits as FC  # F1643
 
 _k, _q, _f, _num, _real = FR._k, FR._q, FR._f, FR._num, FR._real
 _KIND1474 = {'trilogy', 'trilogie', 'duology', 'dilogie', 'tetralogy', 'tetralogie', 'quartet', 'quintet', 'cycle', 'zyklus', 'chronicles', 'chroniken', 'novels', 'books', 'romane', 'reihe', 'series', 'saga', 'serie'}
@@ -101,6 +102,7 @@ def more_series(rows, plan, facts=lambda k: {}, lists=None, umbrella=lambda n: F
     """What first_run.series_plan leaves (rows: its rows after it ran, 'w' = the work; plan: its answer {key: (series, reason)}). facts(key): Hardcover's short facts ('id', 'sp' = [series, number]), lists(ids) -> {id: (title, [(series, number)])}:
     every series Hardcover has for the books, asked only for F1482. No number is given that another book of the series holds; a book whose own first run is not over proves nothing.
     F1473 ('Insurrection' by Thomas M. Reid: 'War of the Spider Queen' #2 in the folder "R.A. Salvatore's War of the Spider Queen", whose other volumes have that name, each by another author): the name with its owner in front.
+    F1643 (new books): the same for a name the file has cut ('War of the Spider' #5), when no other book here is called that.
     F1472 ('Straken', #20 of 'Shannara', in 'High Druid of Shannara/03 - ...'): every other volume of the folder has the folder's series, each with its folder's number: the number is that of this folder.
     New books only ('fresh'): 'The Lord of the Rings' and 'Collected Joe Abercrombie' in '01 - ...' stand without a number on purpose. A number the book's own series has already is no second one ('Amplitude', 'Dimension Space' #3 in
     'Multiverse Space/03 - ...'). A series of its own that stands without its number ('Amplitude' again): the folder's may be that one's.
@@ -146,7 +148,7 @@ def more_series(rows, plan, facts=lambda k: {}, lists=None, umbrella=lambda n: F
         ys = {n.lower(): n for b in mates for n, _ in b['ser'] if key(n) and key(n) == key(r['fs']) and not umbrella(n)}
         if len({b['w'] for b in mates}) >= 2 and len(ys) == 1 and no and _f(no) and all(no_of(b, y_ := next(iter(ys))) and lang(b, r) for b in mates):
             y = ys[y_]; i = have(y); free = not held(y, no, r) and not any(twin(b, r) and _q(b['no']) == no for b in (dirs[r['dir']].get(r['w']) or []))
-            j = next((j for j, (x, q) in enumerate(ser) if _q(q) == no and owner(y, x) and not others(x, r)), None)
+            j = next((j for j, (x, q) in enumerate(ser) if _q(q) == no and (owner(y, x) or r.get('fresh') and FC.cut_name1643(x, y) and not any(w != r['w'] for w in carry.get(x.lower()) or ())) and not others(x, r)), None)
             if i is None and j is not None and free: why.append(f"'{ser[j][0]}' -> '{y}' (the name of every other volume in the folder)"); ser[j] = (y, no)
             elif free and r.get('fresh') and key(r['t']) != key(y) and not r.get('omni') and not several(r, y, no) and not any(_q(q) == no for _, q in ser) and not (isinstance(sp := (facts(r['k']) or {}).get('sp'), (list, tuple)) and len(sp) > 1 and sp[1] is not None and key(sp[0]) == key(y) and _q(f'{float(sp[1]):g}') != no) \
                     and (i is not None and not _q(ser[i][1]) or i is None and all(_q(q) for _, q in ser) and all(b['au'] & r['au'] for b in mates) and not any(set(key(y)) <= set(key(n)) and not others(n, r) for n, _ in ser)) \

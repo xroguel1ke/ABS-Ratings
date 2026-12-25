@@ -144,6 +144,13 @@ def answer(yr):
     return y, 'print' if y in U else 'both' if len(C) > 1 and max(C) in U else 'c' if s('c') else 'p'
 
 
+def foreign1648(yr, r, lang, writes, hc, ey):
+    """F1648 ('The Isles of the Cutlass Sea' of Torsten Weitze: 'Copyright © 2020', German first edition 2018): a book in another language than its author writes (Wikidata) is a translation, and a copyright line that calls nobody
+    a translator is the translation's. It decides nothing against an earlier year of Hardcover's with an edition of that year; 'first published' and the original's own line do. -> True: the imprint is no witness."""
+    a = answer(yr) if yr else None
+    return bool(r and a and a[1] not in ('first',) and lang and writes and lang != writes and any(int(y) < r[0] and str(y) in {str(e) for e in ey or ()} for y in hc))
+
+
 def editions1212(yr, cur, hc, c):
     """F1212 ('Human Evolution: A Very Short Introduction' 2019 / 2021, really 2005: "First edition published 2005, Second edition published 2019", copyright 2019): the copyright line of a later edition
     carries only its own year. The page names the older edition too and that one is Hardcover's year and its first edition -> (year, why) or None. The oldest 'edition' alone is no proof: quoted books and

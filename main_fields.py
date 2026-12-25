@@ -893,6 +893,7 @@ def put(A, E, Q, k, it, m, up, why, new, nar, so, dry, st, num=None, more=None):
 PUB_FILE = 'publisher1010.json'  # {library_item: {'q': what was asked, 'n': answers without a publisher, 't': time of the last one}}
 PUB_MAX, PUB_WAIT = 300, (30, 90, 180)  # books per run that ask Hardcover; days until a book without an answer is asked again
 SRC_PUB, SRC_BLOCK, SRC_HC, SRC_WRONG, SRC_MARKET = 'publisher_audible1010', 'publisher_isbn1011', 'publisher_hc1012', 'publisher_house1164', 'publisher_market1240'
+SRC_BACK1646 = 'publisher_back1646'
 RE_SELF1011 = re.compile(r'(?i)independently published|self[- ]?published|createspace|kindle direct|\bkdp\b|amazon digital services|lulu|bookbaby|ingram')  # their number block belongs to thousands of authors
 HC_AUDIO1012 = ("query($ids:[Int!]){ books(where:{id:{_in:$ids}}){ id editions(where:{_or:[{reading_format_id:{_eq:2}}, {audio_seconds:{_gt:0}}]}, order_by:{users_count:desc_nulls_last}, limit:40){ "
                 "asin isbn_13 audio_seconds publisher{ name } language{ language } contributions{ contribution author{ name } } } } }")
@@ -1094,9 +1095,19 @@ def other_house1164(pub, isbn, book, blocks):
 
 def file_isbn1164(A, key):
     """F1164 review: the number is the e-book file's own - this tool never wrote it, or only from the file's record. 172 of 206 differing e-books carry a number from their audiobook or from another edition at Hardcover
-    ('Sapiens': the file is Random House's, the number HarperCollins'): that proves nothing about the publisher, which came from the file."""
+    ('Sapiens': the file is Random House's, the number HarperCollins'): that proves nothing about the publisher, which came from the file.
+    F1646 (bench frisch6, four of 175 new e-books, live 'Faithful' on 2026-12-25: 'Scribner' -> 'Hachette UK'): on the FIRST run ebook_isbn_pub755 gives the empty field Hardcover's number a minute before this question, and journal_last is read once per run: the number passed as the file's own."""
+    if (s := getattr(A, 'RUN_ISBN1646', {}).get(key)): return s == 'ebook_opf731'
     j = A.journal_last(key, 'isbn') or {}
     return not j or j.get('source') == 'ebook_opf731'
+
+
+def house_back1646(A, key, pub, isbn, norm=str):
+    """F1646, the way back ('Faithful': 'Scribner' -> 'Hachette UK' on 2026-12-25, the only one of the 23 books F1164 has changed): the journal proves it for this book - our last word on the publisher is F1164's and still stands there, and the ISBN it
+    went by, the one still there, was written by us before that and not from the file's record. -> the publisher it had, or ''. An ISBN never written by us or taken from the file ('Mickey7', 'The Scrivener's Bones') is the file's own: that change stands."""
+    j, i = A.journal_last(key, 'publisher') or {}, A.journal_last(key, 'isbn') or {}
+    if j.get('source') != SRC_WRONG or not j.get('old') or j.get('new') != pub or not i or i.get('source') == 'ebook_opf731' or not i.get('new') or norm(i['new']) != norm(isbn): return ''
+    return str(j['old']) if str(i.get('ts') or '~') <= str(j.get('ts') or '') else ''
 
 
 def due1012(state, key, q, now):
@@ -1199,7 +1210,10 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
         for l_, it, i, h in mine: obs.setdefault((i, h), md(it)['publisher'])
         blocks = blocks1164((i, p, h) for (i, h), p in obs.items())
         for l_, it, i, h in mine:
-            k, m = f"{l_}_{it['id']}", md(it); was = m['publisher']; g = other_house1164(was, i, h, blocks)
+            k, m = f"{l_}_{it['id']}", md(it); was = m['publisher']
+            if (b_ := house_back1646(A, k, was, md(it).get('isbn'), E.isbn13_755)) and (only is None or it['id'] in only) and not held_(A, Q, k, it, 'publisher'):
+                write(l_, it, {'publisher': b_}, SRC_BACK1646, 'the ISBN that spoke against it was not the file\'s own', was); continue
+            g = other_house1164(was, i, h, blocks)
             if not g or not file_isbn1164(A, k) or only is not None and it['id'] not in only or held_(A, Q, k, it, 'publisher') or A.yours981(k, 'publisher', was): continue
             p = hc_isbn_house1013(eds.get((i, h)), i, h, m.get('title'), none(m))
             if p and family1164(p) == g:

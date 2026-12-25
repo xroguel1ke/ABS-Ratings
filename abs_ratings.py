@@ -2238,6 +2238,7 @@ import first_proofs as FP  # F1470 - F1482: proofs a first run had in its hands
 import first_kinds as FK  # F1590 - F1599: the kinds of error 243 fresh books showed
 import first_run as FR  # F1320 - F1326: a new book is right after its first run
 import series_proofs as SP  # F1610-F1616: series and numbers every source repeats and the library proves wrong
+import first_credits as FC  # F1640 - F1645
 import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN against the stored answers
 import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
 import proven_editions as PE  # F1250: files the chain has proven to be a certain Audible edition
@@ -2851,6 +2852,10 @@ def clash_seq(lib, name, seq, lang):
     from abs_series import distinct_works
     q = str(seq or '').strip()
     return bool(q) and distinct_works(SEQ_WORKS.get((lib, str(name or '').strip().lower(), q, map_language(lang) or ''), ())) >= 2
+
+def counts_so1645(lib, key, name, size):
+    """F1645: a finished other book here stands in this series above its size ('The Expansion Wars Trilogy' #7 on purpose). A book whose first run is not over has the number of its folder and proves nothing."""
+    return any(b['key'] != key and re.fullmatch(r'\d+(?:\.0+)?', q := str(b['num'] or '').strip()) and float(q) > size and not FR.raw_now(b['key'], b['added'] * 1000) for b in SERIES_BOOKS.get((lib, str(name or '').strip().lower())) or ())
 
 def junk_seq(lib, name, seq, lang):
     """Three or more different WORKS of the same language hold this number in this series ('Shannara (Chronological Order)' #1 on 4
@@ -3680,6 +3685,8 @@ def _plain(v):
         return [({k: x.get(k) for k in ('name', 'sequence') if k in x} if ('name' in x or 'sequence' in x) else dict(x)) if isinstance(x, dict) else x for x in v]  # chapters keep start/end/title
     return v
 
+RUN_ISBN1646 = {}  # F1646: key -> who wrote its ISBN in this very run
+
 def journal_change(iid, key, title, field, old, new, source, extra=None):
     """Append one change to changes.jsonl (or the planned-changes file in DRY_RUN)."""
     entry = {'run': RUN_ID, 'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'item': iid, 'key': key,
@@ -3690,6 +3697,7 @@ def journal_change(iid, key, title, field, old, new, source, extra=None):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if not DRY_RUN: NB.wrote(key, field, entry['new'])  # F900
+        if field == 'isbn': RUN_ISBN1646[key] = str(source)  # F1646: journal_last knows the journal as it was when the run first asked
         append_jsonl(path, entry, IO_LOCK)  # F542 (round 77) fresh line after a torn one; F543 (round 78): one helper for every appender
     except OSError as e: logging.error(f"Journal write failed: {e}")
 
@@ -12301,7 +12309,9 @@ def hc_sub_bad674(sub, lang):
 # ('Maarten S. Sneijder und Sabine Nemez 5 - Thriller'), the book's own title inside an omnibus / edition line ('What Maisie Knew &
 # Atonement', 'The Year Of The Flood - Little Brown'), a short line in another language ('In de aanval' on an English book)
 RE_HC_PROMO681 = re.compile(r"(?i)\b(?:brand[- ]new|blockbuster|bestsell\w*|unputdownable|page[- ]turn\w*)\b.*\b(?:thriller|novel|mystery|romance|story|series|saga)\W*$"
-                            r"|\b[^\W\d_]+-(?:filled|packed|fuell?ed|fueled)\b|\bquotations?\b|\btraducci[oó]n\b|\bnueva\s+edici[oó]n\b")
+                            r"|\b[^\W\d_]+-(?:filled|packed|fuell?ed|fueled)\b|\bquotations?\b|\btraducci[oó]n\b|\bnueva\s+edici[oó]n\b"
+                            # F1647 ('The Cardinal of the Kremlin': 'An electrifying Jack Ryan thriller that will have your heart racing'): what the story promises to do to its reader; not 'A Program That Will Make You Rich'
+                            r"|\b(?:thriller|novel|mystery|romance|story|saga|adventure|tale|read|page[- ]turner)\b.{0,30}\b(?:that|which)(?: will|['’]ll) (?:have|keep|leave|make|take|hook|grip)\s+your?\b")
 RE_GENRE_WORD681 = re.compile(r"(?i)[^\W\d_]*(?:thriller|krimi|roman|novel|horror|fantasy|romance|mystery|saga)")
 RE_LABEL_GENRE681 = re.compile(r"(?i)\s\d+(?:\.\d+)?\s*[-–:]\s*(?:thriller|krimi(?:nalroman)?|roman|novel|mystery|fantasy)\s*$")
 RE_FOREIGN_ART681 = re.compile(r"\b(?:de|het|een|la|le|les|el|los|las|del|une|un|una)\s+[a-zäöüßéèàáíóúñç]")
@@ -18032,6 +18042,8 @@ def process_queue(work_queue, history, failed, recheck):
                                            and not folder_name_only(lib_id, item_data, b['name'], [x['name'] for x in added])]
                                 keep_fd += [dict(b) for b in bad_fd if b not in keep_fd and FR.own_count(b, folder_number666(item_data), added, FR.folder_sets(sys.modules[__name__], lib_id, item_data))  # F1321
                                             and not (non_latin_name(b['name']) or _ffb2(b['name'], abs_updates.get('language') or lang))]
+                                if keep_fd and (few_ := FC.too_many1645([*new_list, *(b for b in keep_fd if b not in new_list)], added, lambda n_: next((v_ for w_, v_ in __import__('ebook_meta').SIZE905.items() if re.search(rf'(?i)\b{w_}$', n_)), 0), lambda n_, z_: counts_so1645(lib_id, key, n_, z_))) is not None and any(b not in few_ for b in keep_fd):  # F1645: a trilogy has no volume 8
+                                    logging.info(f"        🔁 Series {', '.join(repr(b['name']) for b in keep_fd if b not in few_)} not kept next to it (it has no volume {', '.join(str(b.get('sequence')) for b in keep_fd if b not in few_)})"); keep_fd = [b for b in keep_fd if b in few_]
                                 if keep_fd:  # an English folder series is a real (sub-)series ('Disciples of the Horned One' in 'Soul Force Saga'): it stays
                                     new_list += [b for b in keep_fd if b not in new_list]
                                     logging.info(f"        ℹ️ Series {', '.join(repr(b['name']) for b in keep_fd)} kept next to it (English/German folder series)")

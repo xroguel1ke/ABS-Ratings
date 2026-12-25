@@ -20,6 +20,7 @@ import anthologies as AN  # F1351
 import first_run as FR
 import first_proofs as FP
 import first_kinds as FK
+import first_credits as FC  # F1640 - F1645
 import settle as RL
 A = None  # the abs_ratings module (bound by run_task)
 
@@ -4423,7 +4424,7 @@ def eb_names858(ebooks):
 _EB_NAMES741 = {}  # series key -> Counter(e-book series names), filled by run_task
 
 
-def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only_series=(), unsure_twin=False, lang='', folder=''):
+def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only_series=(), unsure_twin=False, lang='', folder='', folder_no=None):
     """-> (new series [(name, seq)] or None when nothing changes, [reasons]). series: [(name, seq)]; eb_counts: {series key: number of
     e-books carrying it}; twin_series: the series [(name, seq)] of the e-book's sure audiobook twin (None = no twin)."""
     if not series: return None, []
@@ -4451,7 +4452,11 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
         # audiobooks' longer series - it is another count. A name other volumes or the folder have stays; a reading order takes no number over (series_plan counts it from the other volumes)
         if best and best != name and num(seq) and any(t2 != core_title(title) and (not lang or not l2 or l2 == lang) for t2, l2 in (_HELD1323.get(best.lower()) or {}).get(num(seq), ())):
             if fold(name) == fold(folder) or any(t2 != core_title(title) for v in (_HELD1323.get(name.lower()) or {}).values() for t2, _ in v): new.append((name, seq)); continue
-            if RE_ORDER818.search(best): why.append(f"'{name}' -> audiobook spelling '{best}', without the number of another book"); new.append((best, '')); continue
+            if RE_ORDER818.search(best) or RE_ORDER818.search(name): why.append(f"'{name}' -> audiobook spelling '{best}', without the number of another book"); new.append((best, '')); continue
+        # F1644 ('Prelude to Foundation', file: 'Foundation (Publication Order)' #6, folder 'Foundation/01 - ...'): an order the file names and the library's series does not is another count. Its number goes when another volume here has it (above: #6 is
+        # 'Foundation's Edge') or the folder of this very series says another one; fill_folder_numbers gives the folder's when the others are counted that way
+        if best and best != name and num(seq) and RE_ORDER818.search(name) and not RE_ORDER818.search(best) and folder_no not in (None, '') and num(folder_no) != num(seq) and series_key732(best) == series_key732(folder):
+            why.append(f"'{name}' -> audiobook spelling '{best}', without the number of another count"); new.append((best, '')); continue
         if best:
             if best != name: why.append(f"'{name}' -> audiobook spelling '{best}'")
             if (m_ := re.search(r'\s0*(\d+)$', name)) and series_key732(name[:m_.start()]) == series_key732(best): seq = m_.group(1)  # 'Guild Mage 06' #1
@@ -6481,6 +6486,8 @@ def imprint_plan1107(books, kept, content):
         r = YI.settle(c['yr'], [int(x['cur']) if re.fullmatch(r'\d{4}', x['cur'] or '') else 0 for x in E_], yr_('wd'), yr_('ol'), yr_('hc'), ey_, min(yr_('aud'), default=0),
                       any(RE_OMNI759.search(str(x['m'].get('title') or '')) or '/' in str(x['m'].get('title') or '') for x in E_) or any(re.search(r'\d\s*[-–&,]\s*\d', q) for q in num), any(x['rev'] for x in E_),
                       asked=any(x['asked'] for x in E_), novelized=any(YI.RE_NOVELIZED1270.search(str(x['m'].get('description') or '')) for x in E_))
+        if r and any(y < r[0] for y in yr_('hc')) and YI.foreign1648(c['yr'], r, lang_of(m.get('language')), 'other', yr_('hc'), ey_) \
+                and YI.foreign1648(c['yr'], r, lang_of(m.get('language')), lang_of(A.YS.author_lang723((author_list732(m.get('authorName')) or [''])[0], live=A.YS.budget_left() > 0) or ''), yr_('hc'), ey_): r = None  # his language is only asked for when it decides
         if r and any(str(r[0]) in A._UNDONE_VAL.get((x['k'], 'publishedYear'), ()) for x in E_): r = None
         if not any(x['cur'] for x in E_):  # F1230: only the imprint has a year
             S_ = {*yr_('wd'), *yr_('ol'), *yr_('hc'), *(int(v) for v in ey_ if str(v).isdigit() and 1450 <= int(v) <= time.gmtime().tm_year)}
@@ -7285,17 +7292,47 @@ def people_pass871(ebooks, audio, dry, st):
     if not dry and not A.DRY_RUN:
         if A.SAME_TITLE867 != (A.rw_json(os.path.join(A.SCRIPT_DIR, SAME_FILE867), track=False) or {}): A.rw_json(os.path.join(A.SCRIPT_DIR, SAME_FILE867), dict(A.SAME_TITLE867))
         if all_: A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_people_check871.json'), todo)
+    try: credits_pass1640(ebooks, audio, {k: hc_[i][1] for k, i in ids.items() if i in hc_}, set(ids), put)  # F1640
+    except Exception as e: logging.warning(f"   📚 Translators / illustrators as authors: failed ({type(e).__name__}: {e})")
     try: co_pass889(ebooks, audio, {k: hc_[i][1] for k, i in [*ids.items(), *ab_.items()] if i in hc_}, put, dry)
     except Exception as e: logging.warning(f"   📚 Missing co-authors: failed ({type(e).__name__}: {e})")
     save_opf871(dry, {x_['id'] for _, x_ in ebooks})
     logging.info(f"   📕 Titles and authors against Hardcover: {len(hc_)} of {len(ids)} e-books, {len(todo)} to read (ebook_people_check871.json{'' if all_ else ' kept: not everything answered'}){f', {open_} files still to be looked into' if open_ else ''}")
 
 
+def credits_pass1640(ebooks, audio, hc, asked, put):
+    """F1640 - F1642 (first_credits.py): the further author of a NEW e-book (fresh1190: still on the cache disk) who is its translator / illustrator, or the web name the other volumes stand here without. Before co_pass889. hc: {key: Hardcover's authors of the book},
+    asked: the keys that have a Hardcover book - one without its answer waits for the next run (an outage is no 'no'). The pairs of the stock stay as they are; a file that could not be read is noted in the file's record (again after a day)."""
+    P = person_key871; md = lambda it: (it.get('media') or {}).get('metadata') or {}; all_ = []
+    for l_, it in [*ebooks, *audio]:
+        if not it.get('isMissing'): all_.append((f"{l_}_{it['id']}", core_title(md(it).get('title')), author_list732(md(it).get('authorName')), {s for n, _ in A.split_series_name(md(it).get('seriesName') or '', lib_series_names732(l_)) if (s := series_key732(n))}))
+    ser_ = {k: s for k, _, _, s in all_}
+    for l_, it in ebooks:
+        k = f"{l_}_{it['id']}"; m = md(it); au = author_list732(m.get('authorName')); f_ = folder_ref733(it)
+        if len(au) < 2 or it.get('isMissing') or not f_ or not fresh1190(it) or out1105(k) or k not in ser_ or k in asked and k not in hc or not any(P(a) == P(f_[0]) for a in au) or A.journal_last(k, 'authors') and (A.journal_last(k, 'authors') or {}).get('source') in ('co_author889', 'first_credits1640') \
+                or str(it['media'].get('ebookFormat') or 'epub').lower() != 'epub': continue
+        try:
+            t = core_title(m.get('title')); oth = [(x, a, s) for x, t2, a, s in all_ if x != k and t2 != t]; fold_ = P(f_[0]); more = [a for a in au if P(a) != fold_]
+            kept = lambda n: any({P(n), fold_} <= {P(a) for a in v} for x, v in ((x, a) for x, _, a, _ in all_) if x != k)  # the library has the two together: another volume or the audiobook of this one
+            if all(kept(n) for n in more): continue
+            load_opf871(); file_opf871(it); e = (_OPF871['d'] or {}).get(it['id'])
+            if e is None or time.time() - e.get('tpf', 0) < 86400: continue
+            if (text := epub_text889(it['id'])) is None: e['tpf'] = int(time.time()); e['tpn'] = e.get('tpn', 0) + 1; _OPF871['changed'] = True; continue
+            gen = [*(m.get('genres') or []), *(g[0] for g in (A.HC_CACHE.get(k) or {}).get('gva') or [] if g)]; mates = {t2: a for x, t2, a, s in all_ if x != k and t2 != t and s & ser_[k]}
+            new, why = FC.off1640(au, f_[0], text, lambda rest, n: title_page1190(text, rest, n, m.get('title') or ''), hc.get(k) or (), kept, gen, P), 'the first pages know the others as translator / illustrator'
+            if (n_ := FC.handle1641(new or au, f_[0], list(mates.values()), text, lambda n: any(P(a) == P(n) for x, _, v, _ in all_ if x != k for a in v))): new, why = n_, 'a name from the web that the other volumes stand without' + (f', {why}' if new else '')
+            if not new and A.HARDCOVER_ENABLED and not A.HC_STATE.get('disabled') and len(mates) >= 2 and any(P(a) == fold_ for a in hc.get(k) or ()) and not any(FC.RE_PICTURES1640.search(str(g)) for g in gen) and FC.silent1642(text, f_[0], more):
+                no = [n for n in more if not any(P(a) == P(n) for x, _, v, _ in all_ if x != k for a in v) and not any(P(a) == P(n) for a in hc[k]) and len(n.split()) > 1 and all(any(P(a) == fold_ for a in v) for v in mates.values()) and FC.shelf_role1642(n, [b.get('contributions') for b in shelf762('a', [n])], P)]
+                if no: new, why = [a for a in au if a not in no], 'an illustrator / translator on Hardcover, neither the book nor its record there names him'
+            if new and put(it, k, {'authors': [{'name': a} for a in new]}, 'first_credits1640', f"authors {', '.join(au)} -> {', '.join(new)} ({why})"): m['authorName'] = ', '.join(new)
+        except Exception as x: logging.warning(f"   📚 '{m.get('title')}': credits failed ({type(x).__name__}: {x})")
+
+
 def removed889(k, name):
     """F889: this name does not come back to this book - you took it off (review list, undo, your own list) or Hardcover credits it here as illustrator / translator."""
     n = A.name_key(name); last = A.journal_last(k, 'authors') or {}; src = str(last.get('source') or ''); has = lambda v: n in {A.name_key((a.get('name') if isinstance(a, dict) else a) or '') for a in v or []}
     if n in {A.name_key(x) for x in A.user_dropped(k, 'authors')} or any(n in map(A.name_key, author_list732(v)) for v in A._UNDONE_VAL.get((k, 'authors'), ())): return True
-    return src.startswith(('manual', 'applied:', 'review', 'book_page', 'ebook_roles783')) and isinstance(last.get('new'), list) and not has(last['new'])
+    return src.startswith(('manual', 'applied:', 'review', 'book_page', 'ebook_roles783', 'first_credits1640')) and isinstance(last.get('new'), list) and not has(last['new'])
 
 
 def co_pass889(ebooks, audio, hc, put, dry):
@@ -7624,7 +7661,7 @@ def series_step732(lid, it, ctx, dry, st, look=False):
                     and same_book({**em, 'series': an_}, am)[0]: tws = [(x['name'], x['sequence']) for x in an_]
             else: unsure_ = True
     new, why = series_fix732(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], series, ctx['idx'],
-                             ctx['eb_counts'], tws, ctx['only'], unsure_, lang_of(em.get('language')), folder_series736(it)[0] or '')
+                             ctx['eb_counts'], tws, ctx['only'], unsure_, lang_of(em.get('language')), folder_series736(it)[0] or '', folder_number858(it))
     if tws and (n_ := twin_numbers858(new or series, tws, folder_number858(it))): new = n_; why = [*why, "number from the audiobook of the same book"]
     if not tw and (n_ := zero1414(it, em, new or series, f"{lid}_{it['id']}")) and not hc_twin834(f"{lid}_{it['id']}", {'title': em.get('title'), 'language': em.get('language'), 'authorName': ', '.join(a.get('name') or '' for a in em.get('authors') or [])}): new = n_; why = [*why, "no number: '00' of the folder only means that none is known"]  # F1414
     own1522 = not tws and (n_ := subtitle_series1522(new or series, em.get('subtitle')))[0]
