@@ -182,7 +182,7 @@ def test_quick_run_asks_for_the_new_book_only(shelf):
     for k in ('a_a4', 'e_e4'): ans[A.HC_CACHE[k]['id']] = ('Soldiers Live', [(BC, 9), (G, 4)])
     assert E.sub_series1161(eb, au, False, {}) == set() and out == []  # a full run fills gaps only: #4 is behind the last volume
     asked.clear(); assert E.sub_series1161(eb, au, False, {}, only=set()) == set() and asked == []
-    assert E.sub_series1161(eb, au, False, {}, only={'e_e4'}) == {'a_a4', 'e_e4'} and asked == [[hid]] and out[-1][1] == [(BC, '9'), (G, '4')]
+    assert E.sub_series1161(eb, au, False, {}, only={'e_e4'}) == {'a_a4', 'e_e4'} and asked[0] == [hid] and len(asked) == 2 and out[-1][1] == [(BC, '9'), (G, '4')]  # F1902: the second question is for the volumes here
 
 
 def test_file_called_like_its_series():

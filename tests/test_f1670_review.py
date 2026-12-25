@@ -127,7 +127,7 @@ def test_cleaned_texts_lose_nothing_of_substance():
 
 
 def test_a_bounded_number_of_cleaned_texts_a_run(env, monkeypatch):
-    monkeypatch.setattr(M, 'TIDY', 2); raw = 'Jane Doe plays D&amp;D and is the author of many books. She was born in London.'
+    monkeypatch.setattr(M, 'TIDY', 2); raw = 'Jane Doe plays D&amp;D and is the author of many books. She was born in London. Follow her on Twitter.'   # F1880: '&amp;' alone is ABS' own spelling
     st, s, _ = env({LIB: [author(f'a{i}', 'Jane Doe', description=raw, imagePath='p', asin='B000000001') for i in range(3)]}, {LIB: []}, None, {'B000000001': ('Jane Doe', raw, '')}, {'Jane Doe': {'B000000001'}})
     assert len(s.writes) == 2; M.run_task(A, [LIB]); assert len(s.writes) == 3
 

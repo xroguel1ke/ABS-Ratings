@@ -98,6 +98,48 @@ def other_name1485(targets, title, series, alts=()):
 
 
 # ------------------------------------------------------------------------------------------------ series beside the other volumes
+def folder_named1860(r, ser, carry, key, umbrella, held, counted, book=lambda: None):
+    """F1860 (set frisch9, 3 of 175 new e-books: 'Dragonheart' with the file's 'Pern Pass 3' #4 in 'Pern/20 - ...', 'Sailing to Sarantium' with 'Kay Historical' #4 in 'Sarantine Mosaic/01 - ...', 'The Measure of the Magic' with
+    'Shannara' #10 in 'Legends of Shannara/02 - ...'): the file has the numbering of the person who made it. The folder of the import chain and Hardcover's series of this very book name the same
+    series AND the same number: the book gets it. (Not always two witnesses: for a missing volume the chain takes the number from Hardcover itself; for the e-book of an audiobook it is the audiobook's.)
+    Review: a series of the file goes only when no other book here has it AND Hardcover's list of this very book (book(): kept answer of hc_lists1161) has neither its name nor another series with its number - the first volume of a real
+    part ('Harper Hall of Pern' #1 in 'Pern/3 - Dragonsong') looks the same (as in F1592). No list: it stays.
+    Hardcover may call it otherwise when it counts four or more of the library's volumes exactly like the library ('Dragonriders of Pern'); then the library must have the folder's name already.
+    Measured on the stock: folder and Hardcover agree on 3,486 books, the library has that series on all of them and the number on 3,479; of 24 series of raw files that nobody else had none is in the library today.
+    New e-books only (r['hc']). -> (series, reason) or None"""
+    sp, no, fs = r.get('hc'), _q(r['no']), str(r['fs'] or '').strip()
+    if not r.get('fresh') or not isinstance(sp, (list, tuple)) or len(sp) < 2 or sp[1] is None or not no or not _f(no) or not key(fs) or umbrella(fs) or r.get('omni') or _q(f'{float(sp[1]):g}') != no: return None
+    if any(key(n) == key(fs) for n, _ in ser): return None
+    names, alien, nos = {}, set(), {}
+    for v in carry.values():
+        for w, bs in v.items():
+            for b, _ in bs:
+                if w == r['w'] or b['raw']: continue
+                for n, q in b['ser']:
+                    if key(n) != key(fs): continue
+                    if b['au'] & r['au']: names[n] = names.get(n, 0) + 1
+                    else: alien.add(n)
+                    nos.setdefault(n, set()).add(_q(q))
+    # review: a volume by another author ('The Redemption of Time' of "The Remembrance of Earth's Past", Hardcover and the folder without 'The') takes the one name the library has, never a second spelling
+    if not names and alien:
+        if len(alien) > 1: return None
+        names = {n: 1 for n in alien}
+    y = max(sorted(names), key=names.get) if names else ''
+    if key(sp[0]) != key(fs):
+        if not y: return None
+        yes, bad = counted(y.lower(), str(sp[0]).lower()); yes, bad = yes - {r['w']}, bad - {r['w']}
+        if len(yes) < 4 or 10 * len(bad) > len(yes) + len(bad): return None
+    if not y:
+        if re.search(r'[_\[\](){}]', fs): return None  # a folder's way of writing it, no name
+        y = fs.replace(' - ', ': ') if ': ' in str(sp[0]) else fs  # review: a folder cannot have the colon ('Star Wars - Thrawn Ascendancy')
+        if y.lower() != str(sp[0]).lower() and re.search(r'[:?*"<>|/\\]| - |\.$', f'{sp[0]} {y}'): return None  # other signs it had to leave out: the name is not known
+    if umbrella(y) or held(y, no, r): return None
+    if nos.get(y) == {''}: no = ''  # review: a series that stands without numbers here ('The Cosmere') gets none
+    off = [(n, _q(q)) for n, q in ser if not any(w != r['w'] for w in carry.get(n.lower()) or ())]; l = book() if off else None
+    off = [n for n, q in off if l and l[1] and not any(set(key(n)) <= set(key(m)) or key(m) and set(key(m)) <= set(key(n)) and key(m) not in (key(fs), key(sp[0])) or q and _q(p) == q and q != no for m, p in l[1])]
+    return [(n, q) for n, q in ser if n not in off] + [(y, no)], f"+ '{y}'{no and ' #' + no} (the folder and Hardcover{f', the file' + chr(39) + 's ' + ', '.join(off) + ' goes' if off else ''})"
+
+
 def more_series(rows, plan, facts=lambda k: {}, lists=None, umbrella=lambda n: False):
     """What first_run.series_plan leaves (rows: its rows after it ran, 'w' = the work; plan: its answer {key: (series, reason)}). facts(key): Hardcover's short facts ('id', 'sp' = [series, number]), lists(ids) -> {id: (title, [(series, number)])}:
     every series Hardcover has for the books, asked only for F1482. No number is given that another book of the series holds; a book whose own first run is not over proves nothing.
@@ -143,6 +185,7 @@ def more_series(rows, plan, facts=lambda k: {}, lists=None, umbrella=lambda n: F
     for r in rows:
         ser, why = [(n, str(q or '')) for n, q in (plan[r['k']][0] if r['k'] in plan else r['ser'])], []
         if not r['fix'] or not ser or not r['au'] or r.get('rg') or any(umbrella(n) for n, _ in ser): continue
+        if x := folder_named1860(r, ser, carry, key, umbrella, held, counted, lambda: (lists([int(i_)]) or {}).get(int(i_)) if lists and str(i_ := (facts(r['k']) or {}).get('id') or '').isdigit() else None): ser, w_ = x; why.append(w_)
         have = lambda n: next((i for i, (m, _) in enumerate(ser) if m.lower() == n.lower()), None); no = _q(r['no'])
         mates = [b for v in ripe(dirs.get(r['dir']) or {}, r).values() for b in v if not b['raw']] if r['dir'] else []
         ys = {n.lower(): n for b in mates for n, _ in b['ser'] if key(n) and key(n) == key(r['fs']) and not umbrella(n)}

@@ -15,7 +15,8 @@ def go(eds, y, src='book_year', kn=(None, None), e=None, esrc='year_hc767'):
 def test_f916_audiobook():
     assert go([2017] + [2018] * 23, '2017') == {'h': '2018'} and go([2017] + [2018] * 23, '2017', e='2017') == {'h': '2018', 'e': '2018'}
     assert go([2015] + [2018] * 6, '2015', kn=(None, 2018)) == {'h': '2018'}  # 'Timeless'
-    assert not go([2015] + [2018] * 6, '2015') and not go([2017] + [2018] * 7, '2017') and not go([2017] * 2 + [2018] * 23, '2017')
+    assert not go([2015] + [2018] * 6, '2015') and not go([2017] + [2018] * 7, '2017') and not go([2017] * 2 + [2018] * 15, '2017') and not go([2017] * 3 + [2018] * 40, '2017')
+    assert go([2017] * 2 + [2018] * 23, '2017') == {'h': '2018'}  # F1865: was a refusal; two against sixteen or more in the very next year, 12 of 12 stock books (8 by Wikidata, 2 by Open Library)
     assert not go([2017] + [2018] * 23, '2017', src='year_wikidata') and not go([2017] + [2018] * 23, '2017', kn=(None, 2017)) and not go([2017] + [2018] * 23, '2017', src='manual')
 
 

@@ -347,10 +347,27 @@ RE_AD1786 = re.compile(r"(?i)^\W*(?:(?:an?|the) (?:much[- ])?beloved (?:[\w'’-
                        r"|(?:enter|step into|escape to|escape into|dive into|return to) (?:an?|the) (?:[\w'’-]+ ){0,3}?world of\b)")
 
 
+# F1862: 'The third novel in the classic science-fiction fantasy adventure series for kids' ('Messenger'): which volume it is and praise for its series. Ordinal in front, a word for the volume (one, not 'The First 3 Books in ...'), 'in / of / from', a word for the series
+RE_NTH1862 = re.compile(rf"(?i)^\W*(?:the\s+)?(?:{_ORD1261}|concluding)\s+(?:[\w'’#-]+,?\s+){{0,6}}?(?:novel|book|instal?ment|volume|entry|adventure|thriller|mystery|story|chapter)\s+(?:in|of|from)\s+(?:the|an?|his|her|their|[\w'’.-]+(?:\s+[\w'’.-]+){{0,3}}['’]s?)\s+(?:.*?\s)?(?:series|saga|trilogy|quartet|(?<!\blife )(?<!\bbusiness )(?<!\bcarbon )(?<!\bwater )(?<!\bnews )(?<!\bcredit )(?<!\beconomic )(?<!\brock )(?<!\bnitrogen )cycle)\b")
+_VERB1863 = re.compile(r"(?i)\b(?:is|are|was|were|isn['’]t|aren['’]t|has|have|had|can|can['’]t|will|won['’]t|must|knows?|changed|decides?|happened|ist|sind|war|waren|hat|hatte|kann|wird|will|muss)\b")
+_YOU1863 = re.compile(r"(?i)\b(?:you|your|yours|we|our|du|dir|dich|dein\w*|ihr\w*)\b")
+
+
+def tagline1863(sub):
+    """F1863 ('Playlist': 'Music is her life. 15 songs decide how long it lasts...', 'The Silent Patient', 'Jade City': 'Family is duty. Magic is power. Honour is everything.'): two or more whole sentences are the line on the cover, no subtitle.
+    Each has three words or more, the first and one more have a verb, the last one ends like a sentence. Not when they speak to the reader or explain (non-fiction: 'Start Where You Are. Use What You Have.'), nor with a colon, nor with a question ('What Is
+    Life? And Why Is It Here?'), nor when it is written like a title ('The Economy Is Rigged. It Can Be Fixed.'): that is how non-fiction writes its subtitles (review). Of 139,000
+    subtitles of the stock, the journal, Audible and Hardcover it takes thirteen, all of this kind; none of the stock. -> bool"""
+    s = re.sub(r'\s+', ' ', str(sub or '')).strip(); ps = [p for p in re.split(r"(?<=[^\W\d_][\w'’\")][.!?…])\s+(?=[A-ZÄÖÜ\d])", s) if p.strip()]
+    w = [x for p in ps for x in re.findall(r"[^\W\d_][\w'’-]*", p)[1:] if len(x) > 3]
+    if '?' in s or 2 * sum(x[:1].islower() for x in w) < len(w): return False
+    return len(ps) >= 2 and ':' not in s and bool(re.search(r'[.!?…]$', s)) and all(len(p.split()) >= 3 for p in ps) and bool(_VERB1863.search(ps[0])) and sum(bool(_VERB1863.search(p)) for p in ps) >= 2 and not _YOU1863.search(s)
+
+
 def blurb993(sub):
     """F993 (import 2026-12-23 'The Story of Russia' with "'An excellent short study'" from Audible): the subtitle is nothing but a quoted line of praise, with or without the
     paper that wrote it. A name in quotation marks stays ('"The Music Room"', '"The Magnificent Seven"'), so does a quotation inside a subtitle ("A Prequel to 'Vicious'"). -> bool"""
-    if pitch1261(sub) or RE_AD1786.match(str(sub or '')): return True  # F1786
+    if pitch1261(sub) or RE_AD1786.match(str(sub or '')) or RE_NTH1862.match(str(sub or '')) or tagline1863(sub): return True  # F1786, F1862, F1863
     m = RE_QUOTE993.match(str(sub or ''))
     if not m: return False
     q, who = m[1][1:-1].strip(), (m[2] or '').strip(); w = [x for x in re.findall(r"[^\W\d_][\w'’-]*", q)[1:] if len(x) > 3]

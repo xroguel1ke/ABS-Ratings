@@ -43,6 +43,7 @@ KNOWN = {
     'SOURCE_STATE', 'SUMMARY_INDEX', 'TITLE_OWNERS', 'UNMAPPED_GENRES', '_ASIN_TITLE', '_AUD_ISBN',
     '_BLOCK_KEYS', '_CORRUPT_KEPT', '_GUARD_STOP', '_HOST_LOCKS', '_JOURNAL_LAST', 'RUN_ISBN1646', '_YEAR_WRITES666', '_LOADED', '_LANG_WORDS', '_LANG_MORE945',  # RUN_ISBN1646 (F1646): who wrote an ISBN in this run, beside _JOURNAL_LAST
     '_MEMBERS_CACHE', '_OWN_TS', '_SCAN_GATE', '_SUM_HEAD', 'DRY_REVIEW', 'USER_DROPS', 'LISTING_FAILED', '_SERIES_REL_PREFETCH', '_SERIES_PROD_PREFETCH', '_SRC_SAVE_N', '_NAME_SUFFIX_TOK', '_RW_BLOCKED', 'ASIAN_ORIGINAL_LANGS', '_SERIES_CHILDREN', '_SERIES_SEQ', '_SERIES_SORT692', '_THROTTLE_LOCKS',
+    'RUN_YEAR1866',  # F1866: run-wide item key -> who wrote its year in this run, beside _JOURNAL_LAST, like RUN_ISBN1646 (a key belongs to one thread, single operations)
     '_SWAPPED1780',  # F1780: whose record a repair took off the book, the same as F672: filled with _JOURNAL_LAST (IO_LOCK), read once per run
     '_UNDONE_VAL', '_UNDONE_TAGS', '_LINE1440', '_TITLES1740', '_SUB_DROPPED672',  # _LINE1440: F1440, the same as F672: filled with _JOURNAL_LAST (IO_LOCK), read once per run
     '_TEXT_EB1574', '_SUM_SH', '_HC_REJ', 'SERIES_AUTHOR_N', 'AUTHOR_LANG', '_VOL_WORDS', 'TASK_FAILED', '_gr_sample_saved', '_last_request', 'reports',

@@ -22,7 +22,7 @@ def go(monkeypatch):
     S.bad = False
     monkeypatch.setattr(M, 'A', A, raising=False); monkeypatch.setattr(A, 'abs_session', S()); monkeypatch.setattr(A, 'DRY_RUN', False); monkeypatch.setattr(A, 'scan_gate', lambda *a, **k: None)
     monkeypatch.setattr(A, 'journal_change', lambda *a, **k: notes.append(a)); monkeypatch.setattr(M, 'undone', lambda *a: False); monkeypatch.setattr(M, 'PHOTO_WAIT', 0); monkeypatch.setattr(M, 'FAILED', set())
-    return lambda u, bad=False: (setattr(S, 'bad', bad), sent.clear(), notes.clear(), M.write_author('l', {'id': 'a', 'name': 'Robert Jordan'}, 'author_image', u, 'authors773: hardcover'), list(sent), len(notes))[3:]
+    return lambda u, bad=False: (setattr(S, 'bad', bad), M._WROTE.clear(), sent.clear(), notes.clear(), M.write_author('l', {'id': 'a', 'name': 'Robert Jordan'}, 'author_image', u, 'authors773: hardcover'), list(sent), len(notes))[4:]
 
 
 def test_the_refused_photo_is_offered_as_jpeg(go):
@@ -51,7 +51,7 @@ def test_undo_puts_such_a_photo_back():
 
 def test_the_state_settles(go, monkeypatch):
     from collections import Counter
-    go(HC); a = {'id': 'a', 'name': 'Robert Jordan', 'description': 'text', 'asin': 'B1', 'numBooks': 3}; pl = {'wrong': {}, 'bio': '', 'image': HC, 'image_src': 'hardcover', 'asin': '', 'why_image': ''}; state = {'a': {'t': 0, 'name': 'Robert Jordan', 'n': 3, 'again': 1}}; open_ = {}
+    go(HC); M._WROTE.clear(); a = {'id': 'a', 'name': 'Robert Jordan', 'description': 'text', 'asin': 'B1', 'numBooks': 3}; pl = {'wrong': {}, 'bio': '', 'image': HC, 'image_src': 'hardcover', 'asin': '', 'why_image': ''}; state = {'a': {'t': 0, 'name': 'Robert Jordan', 'n': 3, 'again': 1}}; open_ = {}
     assert M.due(a, state['a'], 86401) and not M.due(a, state['a'], 86399)                 # tried again after a day, whatever n says
     M.write_person({'objs': [{'a': a, 'lib': 'l'}]}, pl, {'a'}, state, open_, Counter(), 100000)
     assert state['a'].get('done') and 'again' not in state['a'] and not open_ and not M.due({**a, 'imagePath': '/x.jpg'}, state['a'], 10 ** 9, ['B1'])

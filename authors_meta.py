@@ -17,6 +17,7 @@ Everything that stays empty is listed with the reason (author_meta_open.json). A
 """
 import hashlib, html, io, json, logging, os, re, time, zlib
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 
 import author_sources as S
 
@@ -25,7 +26,7 @@ S.bind(__import__(__name__))
 AUDNEXUS_GAP, HC_GAP, WAIT_429 = 1.05, 6.2, 300
 RETRY_DAYS = (30, 90)      # an incomplete author is tried again after 30 days, then after 90 more, then when its books change or (F1678) every 180 days
 LATER = 180
-RULES = 1680               # F1678: what older rules left open is looked at once more under new ones
+RULES = 1885               # F1678: what older rules left open is looked at once more under new ones
 CACHE_DAYS = 25            # older answers are asked again (only for authors that are due)
 MIN_SIDE, MAX_BIO = 200, 1500
 SMALL_SIDE, MAX_WIKI = 150, 900  # F1676: better than none: a portrait of 150 x 200; Wikipedia's introductions are long
@@ -175,7 +176,7 @@ RE_PROMO = re.compile(
     r"folgen sie|mehr (?:informationen|über den autor)|weitere informationen)\b|©|\[source\]")
 RE_PERSON = re.compile(
     r"(?i)\b(?:author|writer|novelist|storyteller|poet|playwright|journalist|professor|scientist|physicist|historian|biologist|philosopher|psychologist|economist|illustrator|"
-    r"biographer|memoirist|essayist|humou?rist|dramatist|screenwriter|born|raised|lives|lived|resides|grew up|graduat\w+|degree|studied|worked|career|pen name|pseudonym|husband|wife|married|writes|wrote|writing|he|she|his|her|they|i|my|"
+    r"biographer|memoirist|essayist|humou?rist|dramatist|screenwriter|actor|actress|comedian|musician|singer|activist|politician|filmmaker|entrepreneur|mathematician|astronomer|engineer|physician|surgeon|anthropologist|archaeologist|curator|editor|born|raised|lives|lived|resides|grew up|graduat\w+|degree|studied|worked|career|pen name|pseudonym|husband|wife|married|writes|wrote|writing|he|she|his|her|they|i|my|"
     r"autorin?|schriftsteller(?:in)?|geboren|lebt|lebte|studier\w+|er|sie|arbeitet\w*)\b")
 RE_ABBR = re.compile(r"(?:\b[A-Z]|\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|vs|No|Nr|Vol|ca|geb|bzw|z\.\s?B|u\.\s?a|Ph\.?\s?D|U\.\s?S))\.$")
 
@@ -218,13 +219,102 @@ RE_AWARD = re.compile(r'(?i)\b(?:winner|winning|award|prize|shortlisted|longlist
 
 def award_line(t, name):
     """F1764 ('WINNER OF 2021 PEN HESSELL-TILTMAN PRIZE REBECCA WRAGG SYKES has been ...'): a line of praise in capitals in front of the name goes, the name gets its small letters back."""
+    h = re.match(r"\s*(?:[A-Z][A-Z’'&-]+ |A ){2,8}(?=(?:I['’]m|I am|He|She|My|Hi|Hello|Hey)\b)", t)   # F1883 ('THE LATEST BOOK I'm Neil deGrasse Tyson, ...'): a heading ran into the text
+    if h and not any(len(p) > 2 and p.upper() in h[0] for p in name.split()): t = t[h.end():]
     m = re.match(rf'([^a-zäöüß]{{8,160}}?)\b(?i:{re.escape(name)})(?=\W)', t)
     if not m or not RE_AWARD.search(m[1]) or re.search(r'[a-zäöüß]', m[1]): return t
     return name + t[m.end():]
 
 
-def clean_bio(text, most=MAX_BIO):
-    """Plain text: no html, markdown, links, source notes, shop phrases or social-media lines; whole sentences, at most MAX_BIO letters."""
+# F1882: Audnexus cuts out everything that looks like an address, also dotted abbreviations ('Ph.D.', 'B.A.', 'D.C.', 'U.S.') and two sentences without a space between them ('alligator.Will'). Its own text still shows where:
+# two spaces, a space before a comma, ', ,'. GAP marks the place while the text is cleaned.
+GAP = '\x02'
+_FUNC = frozenset("at on of for by with from to and or as in than including into like among over about across via is are was visit out called named see through between during und von mit bei für auf im zu".split())
+_JOIN = frozenset("and with in of for on to or where who which that when und mit von".split())   # goes on after a name or a noun, whatever stood in between
+_OWN = frozenset("a an the his her their my its our der dem den des".split())
+RE_STUDY = re.compile(r"\b(?:Universit\w+|College|School|Institute|Polytechnic|Harvard|Yale|Princeton|Oxford|Cambridge|MIT|UCLA|UC|Tech|graduated|degrees?|studied)\b")
+RE_ANEW = re.compile(r"(?:He|She|They|I|I['’](?:m|ve|d)|My|His|Her|Now|After|Formerly|Most recently|Find|When|Since|This|There)\b(?!['’]s\b)")
+_INWARD = r"(?:depth|house|person|vitro|vivo|situ|part|between|line|joke|game|patient|flight|process|home|store|class)\b"   # review: 'an in depth study', 'an in house editor' is no lost degree
+RE_HOLE = re.compile(rf"\b(?:the|a|an) (?:and|or|of|by|with|from|in)(?![\w'’-])(?! {_INWARD})|\b(?:by|of|for|with|from|among|including|an?|the) ,")
+RE_GERMAN = re.compile(r"\b(?:und|der|die|das|ist|wurde|mit|ein|eine|von)\b")
+
+
+def _plain(t): return re.sub(r'(?:, ?)+,', ',', re.sub(r'\s+,', ',', re.sub(r'\s+', ' ', t)))
+
+
+def _gaps(raw):
+    raw = re.sub(r'\s*\(\s*\)', '', html.unescape(html.unescape(str(raw or '')))).replace('\xa0', ' ')
+    return raw, [m for m in re.finditer(r'(?<=[^\s.!?:(]) {2,}(?=\S)|(?<=\w) (?=,)|(?<=,) +(?=,)', raw)]
+
+
+def regap(d, raws):
+    """The places where the shop's text lost something, put back into the copy that ABS holds (its double spaces are gone): the two words before and behind agree. -> d as the shop spells it there."""
+    out, at = _plain(html.unescape(html.unescape(d or '')).replace('\xa0', ' ')) if raws else d, {}
+    for w in {m[0] for r in raws for m in RE_STARRED.finditer(str(r or ''))}: out = re.sub(rf"\b{w.replace('*', '')}\b", w, out)   # F1883
+    for r in raws:
+        raw, ms = _gaps(r)
+        for m in ms:
+            a, b = _plain(' '.join(raw[max(0, m.start() - 90):m.start()].split()[-2:])), ' '.join(raw[m.end():m.end() + 90].split()[:3])
+            comma = b.startswith(','); j = _plain(f'{a} {b}'); i = out.find(j)
+            if len(j) < 12 or i < 0: continue
+            at[i + len(a.rstrip(',') if comma else a)] = ', ' if comma and a.endswith(',') else ' '
+    for i in sorted(at, reverse=True): out = out[:i] + at[i] + out[i:]
+    return out
+
+
+def mark_commas(t):
+    """Before S.brackets, which closes ' ,'."""
+    t = re.sub(r'\s*\(\s*\)', '', t); t = re.sub(r',[ \t]+,', f', {GAP},', t); return re.sub(r'(?<=\w)[ \t]+,', f' {GAP},', t)
+
+
+def mark(t):
+    return re.sub(r'(?<=[^\s.!?:(])[ \t]{2,}(?=[^\s,\x02])', f' {GAP}', t)
+
+
+# review: a sentence that leans on the one that went says something else without it ('he wrote for adults. [...] The result was The Book of Three', 'The rights have been sold in 50 countries')
+RE_LEAN = re.compile(r"(?:The (?:result|rights|book|novel|story|series|film|same|latter|former|two|first|second)|This|That|These|Those|It|Its|And|But|So|Both|Such|Then|Also|However|There|Though|As a result|Plus|Das|Dies\w*|Es|Daraus|Dadurch|Damit|Doch|Und|Aber)\b(?![’'])")
+
+
+def _degree(m): return f"{'a' if m[1] == 'an' else m[1]} degree {m[2]}"
+
+
+def heal(s, name=''):
+    """F1882: one sentence (GAP where something was cut out) -> the sentences that remain of it. Repaired is only what is certain: 'received his in philosophy' was a degree, 'in Washington, , with' is Washington, D.C., 'George Martin'
+    is George R.R. Martin in his own text, 'an' before a consonant is 'a'. What is no sentence any more goes."""
+    if len(name) > 2: s = re.sub(rf'\bWashington, ?{GAP}, (?={re.escape(name.split()[-1])}\b)', f'Washington, {GAP}I\x03 ', s)   # the end of the sentence went too
+    s = re.sub(rf'(?<=[a-z], )Washington, ?{GAP},', 'Washington,', s)   # review: 'Spokane, Washington, [U.S.], ...' is the state
+    s = re.sub(rf'\bWashington, ?{GAP},', 'Washington, D.C.,', s)
+    if m := re.search(rf'(?<![a-z], )\bWashington, {GAP}(?={RE_ANEW.pattern})', s): return heal(s[:m.start()] + 'Washington, D.C.', name) + heal(s[m.end():].removeprefix('I\x03 '), name)
+    parts = name.split(); english = not RE_GERMAN.search(s)
+    if len(parts) > 1 and re.search(r'^\w+ (?:[A-Z]\.? ?)+', name): s = re.sub(rf'\b{re.escape(parts[0])} {GAP}{re.escape(parts[-1])}\b', name, s)
+    s = re.sub(rf'\b(his|her|an?) {GAP}(?:and|or) {GAP}(?=degrees\b)', lambda m: '' if m[1][0] == 'a' else m[1] + ' ', s)
+    if RE_STUDY.search(s) or re.search(rf'\b(?:has|holds|received|earned) an? {GAP}?in [a-z]', s):
+        s = re.sub(rf'\b(his|her|my|an?) {GAP}(in|from|at)\b(?!-)(?! {_INWARD})', _degree, s)
+        if english: s = re.sub(rf'\b(an?) (in|from)\b(?!-)(?! {_INWARD})', _degree, s); s = re.sub(r'\b(received|earned|awarded|completed) (his|her|my) (in|from)\b', r'\1 \2 degree \3', s)
+    s = re.sub(rf'\bam {GAP}(?=in [A-ZÄÖÜ])', '', s); s = re.sub(rf'\bsuch as {GAP}, (?=[A-Z])', 'such as ', s)
+    s = re.sub(rf'\b([Aa])n {GAP}(?=[A-Z][a-z]|[a-z])(?![aeiouAEIOU]|h(?:our|on))', rf'\1 {GAP}', s); s = re.sub(rf', {GAP}(?=(?:is|was|has|had)\b)', ' ', s)
+    while m := re.search(rf' ?{GAP} ?', s):
+        a, b = s[:m.start()].rstrip(), s[m.end():]; w = re.sub(r'^\W+', '', (a.split() or [''])[-1]); lw = w.lower(); nxt = re.match(r"[\w’'-]*", b)[0].lower()
+        art, comma, low = lw in _OWN, b.startswith(','), bool(re.match(r'[a-zäöüß]', b)); end = not b or b[0] in '.;('
+        if RE_ANEW.match(b) or not art and not a.endswith(',') and any(re.match(rf"{re.escape(p)} (?:currently |now )?(?:is|was|has|had|lives|writes|works|grew)\b", b) for p in {name, *parts} if len(p) > 2):   # the end of one sentence went with it
+            whole = a.endswith(',') and len(a.split()) > 5 and not re.match(r'(?:When|If|As|After|While|Since|In|Although|Though|Before|At|On|By|For|With|To)\b', a)
+            return (heal(a.rstrip(',') + '.', name) if whole else []) + heal(b, name)
+        if art: bad = comma or end or nxt in _FUNC or nxt in _OWN
+        elif lw in _FUNC: bad = comma or end or low
+        elif a.endswith(','): bad = False
+        elif comma: bad = bool(re.search(r'(?:^|[^A-Z\s]\s|[a-z] )[A-Z][a-z’-]+$', a) or re.search(r'\ban? \w+(?:ate|al|ive|ic|ous)$', a))   # 'the worlds of George , Robert Jordan', 'was an immediate , with'
+        else: bad = low and nxt not in _JOIN and not nxt.startswith('bestsell')
+        if bad: return []
+        s = a + ('' if comma else ' ') + b
+    return [] if english and RE_HOLE.search(s) else [s]
+
+
+RE_STARRED = re.compile(r'(?<![\w*])[A-Za-z]{1,3}\*{1,4}[a-z]{1,7}(?:\*[a-z]{1,4})?(?![\w*])')
+
+
+def clean_bio(text, most=MAX_BIO, name='', shop=False):
+    """Plain text: no html, markdown, links, source notes, shop phrases or social-media lines; whole sentences, at most MAX_BIO letters.
+    shop: True = Audnexus' text, whose double spaces show what it cut out (F1882); None = the damaged sentences stay (only to compare)."""
     t = str(text or '')
     if m := re.fullmatch(r'\s*\{"type":\s*"/type/text",\s*"value":\s*(".*")\}\s*', t, re.S):  # Open Library's wrapper
         try: t = json.loads(m.group(1))
@@ -236,19 +326,23 @@ def clean_bio(text, most=MAX_BIO):
     t = re.sub(r'(?i)[-–—(]*\s*(?:from )?(?:the )?wikipedia[^\n.]{0,40}\)?\s*$', ' ', t.strip())
     t = re.sub(r'!?\[([^\]]*)\]\((?:[^)]*)\)', r'\1', t); t = re.sub(r'\[([^\]]*)\]\[\d+\]', r'\1', t); t = re.sub(r'\[\d+\]', '', t)
     t = re.sub(r'([(;,]\s*)\*\s*(?=(?:(?:um|ca\.|zwischen|vor|nach) )?(?:\d{1,2}\. ?(?:\w+|\d{1,2}\.) ?)?\d{4}\b)', '\\1\x01 ', t)   # F1762: the German sign for 'born', no markdown: 'Mariana Leky (* 12. Februar 1973 in Köln)'
-    t = re.sub(r'\*+|__+|(?m:^#+ )', '', t).replace('\x01', '*'); t = S.brackets(cut_lists(t))
+    t = RE_STARRED.sub(lambda m: m[0].replace('*', '\x01'), t)   # F1883 ('How We F*cked It All Up'): one word with a star in it, no markdown
+    t = re.sub(r'\*+|__+|(?m:^#+ )', '', t).replace('\x01', '*'); t = S.brackets(cut_lists(mark_commas(t) if shop else t))
     t = re.sub(r'\b(wurde|was born) (?:am|on) (?=in [A-Z])', r'\1 ', t)   # F1764 ('James A. Sullivan wurde am in West Point geboren'): the source lost the day
     t = re.sub(r'(?i)^\s*(?:(?:official |author )?bio(?:graphy)?\s*:|about the author:?(?=\s+[A-Z]))\s*', '', t)
     t = re.sub(r'(?:, and the|(?<=[a-z]),)[ \t]{2,}(?=(?:Visit|Find|Follow|Learn|To (?:find out|learn))\b)', '. ', t)   # review ('He lives in Canada, in Victoria,  To find out more visit'): only the lost word and the advert go
     t = re.sub(r'(?i)\b(at|on|via|visit|see|check out|site|website|blog|here|is)(:?)[ \t]{2,}(?=[A-Z])', r'\1\2 http: . ', t)  # Audnexus cuts addresses out: 'visit him at  John lives'
     t = re.sub(r'(?i)\b(visit|at)[ \t]{2,}(?=[a-z])', r'\1 http: ', t); t = re.sub(r'\(\s+(?=[^()]*\))', '(', t); t = re.sub(r'\(\s+(?=\w)', '', t)
     t = re.sub(r'\((?:[^()]*(?:https?:|www\.|\.com\b)[^()]*)\)', ' ', t)
-    keep = []
+    if shop: t = mark(t)
+    keep = []; n_ = [len(re.findall(rf'\b(?i:{w})\b', t)) for w in ('he|his|him', 'she|her|hers')]; his, hers = n_[0] > 2 * n_[1], n_[1] > 2 * n_[0]
     for para in t.split('\n'):
-        cut = False
+        cut = lost = False
         for s in sentences(re.sub(r'\s+', ' ', para).strip()):
-            cut = bool(RE_LINK.search(s) or RE_PROMO.search(s) or cut and (re.match(r'[a-z]', s) or s.count(')') > s.count('(')))  # review: what followed a cut address goes with it ('and he tweets from.', 'for more!')
-            if not cut: keep.append(s)
+            cut = bool(RE_LINK.search(re.sub(r'(?i)(?<=#1 on )amazon\.com\b(?!/)|(?<=published by )tor\.com\b(?!/)', '', s)) or RE_PROMO.search(s) or cut and (re.match(r'[a-z]', s) or s.count(')') > s.count('(')))  # review: what followed a cut address goes with it ('and he tweets from.', 'for more!')
+            if cut: continue
+            if lost and (RE_LEAN.match(s) or re.match(r'He\b', s) and hers or re.match(r'She\b', s) and his): continue   # still about what went
+            h = [s] if shop is None else heal(s, name); lost = not h; keep += h
     while len(keep) > 1 and not re.search(r"[.!?…][\"”’')\]]*$", keep[-1]): keep.pop()      # cut off / a dangling label
     while keep and re.search(r":[\"”’')\]]*$|(?:\.\.\.|…)$", keep[-1]): keep.pop()
     while len(keep) > 1 and sum(map(len, keep)) + len(keep) > most: keep.pop()
@@ -273,9 +367,17 @@ def rough(raw, names):
     return not _phrase(c).startswith(head) or any(len(_toks(n)) > 1 and _phrase(c).startswith(_toks(n)[-1] + ' ') for n in names)
 
 
+RE_ROLE = re.compile(r"(?<=[.!?”\"] )((?:[A-Z][\w.'’-]+ ){1,3}[A-Z][\w'’-]+) \((?:co-?)?(?:editor|illustrator|translator|narrator|consultant|photographer|foreword|introduction)\b[^()]{0,40}\)(?= [a-z])")
+
+
 def named_start(t, name):
     """'Rowling is the author' -> 'J.K. Rowling is the author'; 'He was born' (the first sentence was an advert) -> 'Jane Doe was born'."""
     t = award_line(t, name); last = name.split()[-1]
+    m = RE_ROLE.search(t)
+    if m and not same_name(m[1], name) and last.lower() not in m[1].lower(): t = t[:m.start()].rstrip()   # review ('Adam lives in Ogden, Utah. Jeff Kirkham (editor/consultant) served ...'): the next person of the page
+    ws = name.split(); caps = r"(?: [A-Z]\.)* ".join(re.escape(w.upper()) for w in ws)
+    if len(ws) > 1 and (m := re.match(rf"((?:DR|PROF|SIR|DAME)\.? )?({caps})(?=[\s,’'])(?! AND [A-Z]| and [A-Z]{{2}})( (?:IS|WAS|HAS)\b)?", t)):   # F1883 ('JAMIE HOLMES IS a Future Tense Fellow'): capitals of the print
+        t = (m[1] or '').title() + ' '.join(next((w for w in ws if w.upper() == x), x) for x in m[2].split()) + (m[3] or '').lower() + t[m.end():]
     if len(name.split()) > 1 and re.match(re.escape(last) + r"(?:\s+(?:is|was|has|had|lives|grew|became|writes|started)\b|’s|'s)", t): return name + t[len(last):]
     if re.match(r'(?:has|is|was|lives|writes)\s', t): return f'{name} {t}'
     return re.sub(r'^(?:He|She)\s+(?=[a-z])', lambda m: name + ' ', re.sub(r'^(?:His|Her)\s+(?=[a-z])', lambda m: name + ("’" if name.endswith('s') else "’s") + ' ', t))
@@ -556,16 +658,21 @@ def plan_person(p, links, cache, block):
     texts += [('e-book', t) for t in own]
     if wiki.get('q') and any(_phrase(t).find(_toks(n)[-1]) >= 0 for t in (wiki.get('ten'), wiki.get('tde')) if t for n in names if _toks(n)):  # a pen name has to stand in the article
         texts += [('wikipedia', wiki[k]) for k in ('ten', 'tde') if wiki.get(k) and (k == 'ten' or any(A.map_language(b.get('lang')) == 'German' for b in p['books']))]
+    raws = [r['description'] for _, r in recs if r['description']] + [x for n in names for x in shop_raws({'name': n}, cache)]
+    texts = [(s, regap(t, raws) if s == 'twin' and not t.rstrip().endswith(S.WIKI) else t) for s, t in texts]
+    shop = lambda s: s not in ('hardcover', 'e-book', 'wikipedia')
     german = bool(texts) and writes_german(p['books'], [t for _, t in texts])
     if german:
         for s, r in recs:
             g = aud_author(r['asin'], cache, 'de')
             if g and g['description'] and any(same_name(g['name'], n) for n in names): texts.insert(0, (s + ' (German)', g['description']))
-    texts.sort(key=lambda x: ((A.text_language(x[1]) == 'German') != german, rough(x[1], names)))  # review: the German edition's page about an English author only when there is no English text
+    whole = max((len(clean_bio(t)) for s, t in texts if not shop(s) and not bio_fault(clean_bio(t), names)), default=0)
+    hurt = lambda s, t: shop(s) and (h := clean_bio(t, name=names[0], shop=True)) != clean_bio(t, shop=None) and 5 * whole >= 3 * len(h)   # F1882 ('Jamie Holmes'): 'He holds an from Columbia' beside the e-book's 'He holds an MIA from Columbia'; review ('Madeline Miller'): not for a text half as long ('Circe will be published in April 2018')
+    texts.sort(key=lambda x: ((A.text_language(x[1]) == 'German') != german, rough(x[1], names), hurt(*x)))  # review: the German edition's page about an English author only when there is no English text
     faults = []
     for s, t in texts:
         note, t = t.rstrip().endswith(S.WIKI) or s == 'wikipedia', t.replace(S.WIKI, '')
-        c = named_start(clean_bio(t), names[0]); f = bio_fault(c, names) or blocked(block, names, 'bio', c)
+        c = named_start(clean_bio(t, name=names[0], shop=shop(s) and not note), names[0]); f = bio_fault(c, names) or blocked(block, names, 'bio', c)
         if note and not f: c = f'{shorter(c, MAX_WIKI)} {S.WIKI}'  # the licence asks for the source, also at the twin
         if f: faults.append(f"{s}: {f}"); continue
         out['bio'], out['bio_src'] = c, s; break
@@ -631,10 +738,46 @@ def as_jpeg1300(url):
     return f'https://img.hardcover.app/enlarge?url={url}&width=600&type=jpeg' if re.fullmatch(r'https://assets\.hardcover\.app/[\w./-]+', str(url or '')) else ''
 
 
+_WROTE = {}                # F1881: {(author id, field): the last value in the journal, (author id, field, 'ts'): when}, read once a run
+
+
+def wrote(aid, field):
+    """The last value this tool wrote into this field of this author ('' = none, or taken away)."""
+    if 'read' not in _WROTE:
+        from abs_series import journal_lines
+        _WROTE['read'] = 1
+        try:
+            for x in journal_lines(A.CHANGES_FILE, '"source": "authors773'):
+                try: j = json.loads(x)
+                except ValueError: continue
+                if j.get('field') in FIELDS and not j.get('dry_run'): i = str(j.get('item'))[7:]; _WROTE[i, j['field']] = j.get('new') or ''; _WROTE[i, j['field'], 'ts'] = j.get('ts') or ''
+        except (OSError, AttributeError): pass
+    return _WROTE.get((aid, field), '')
+
+
+HELD = {'author_description': ('description', '_bad_text'), 'author_image': ('imagePath', '_bad_image'), 'author_asin': ('asin',)}
+
+
+def taken(a, field):
+    """Second review of F1881: the field is empty in ABS although the last thing in it was ours: you took it away, and no other text or photo comes in its place either. Not so when ABS' own stamp of the author is OLDER than our write
+    (a restored backup of ABS): then it was lost, and the value comes back. Every change in ABS, yours too, makes the stamp newer."""
+    if any(a.get(k) for k in HELD[field]) or not wrote(a['id'], field): return False
+    try: return not float(a['updatedAt']) / 1000 < datetime.fromisoformat(_WROTE[a['id'], field, 'ts']).timestamp() - 120
+    except (KeyError, TypeError, ValueError): return True
+
+
+def restored(a):
+    """A text or photo of ours that ABS has lost (see taken): asked for at once, not after the 30 days of a finished author."""
+    return any(not a.get(HELD[f][0]) and wrote(a['id'], f) and not taken(a, f) for f in ('author_description', 'author_image'))
+
+
 def write_author(lib, a, field, new, source, old=None):
     """The ONLY way this step writes to ABS: one field of one author object, journaled (item 'author:<id>'; abs_undo puts 'old' back: the old
     text / ID, or the picture removed / loaded again from 'old'). DRY_RUN: only the planned-changes file. -> True when ABS has the value."""
     if undone(a['id'], field): return False
+    if new and taken(a, field): logging.debug(f"   👤 '{a['name']}': {field} was taken away by you - stays empty"); return False
+    if new and any(a.get(k) for k in HELD[field]) and _norm(wrote(a['id'], field)) == _norm(new):   # F1881: never the same value twice in a row: ABS keeps it in its own spelling ('&amp;')
+        logging.debug(f"   👤 '{a['name']}': {field} is the value written last time - not written again"); return False
     wm = field == 'author_image' and str(new or '').startswith(WM_HOSTS)
     if wm and WM_STOP and not A.DRY_RUN: FAILED.add(a['id']); return False
     if not A.DRY_RUN:
@@ -661,34 +804,79 @@ def write_author(lib, a, field, new, source, old=None):
             if wm: WM_STOP.add(1)
         if not ok: FAILED.add(a['id']); logging.warning(f"   👤 '{a['name']}': {field} not written ({err or 'ABS kept another value'})"); return False
     A.journal_change(f"author:{a['id']}", '', a['name'], field, old, new, source, {'lib': lib})
+    if not A.DRY_RUN: _WROTE[a['id'], field] = new or ''; _WROTE[a['id'], field, 'ts'] = datetime.now(timezone.utc).isoformat()
     return True
 
 
 # --------------------------------------------------------------------------------------------------------------------- task
+def shop_page(a, cache):
+    """The text of the author's page when ABS holds just that, else ''."""
+    d = _norm(a.get('description'))
+    return next((t for r in ('us', 'uk', 'de') if d and (t := (cache['aud'].get(f"{a.get('asin')}|{r}") or {}).get('description')) and d == _norm(t)), '')
+
+
 def shop_text(a, cache):
     """F1683 (counted 2026-12-25: 535 of 1,744 biographies, 'You can support my writing on PATREON:  And follow m...', 'D&amp;D', 'Visit him online at'): the text is word for word what Audible's author page says - ABS loaded it by itself,
     nobody wrote it - and has remains of the page in it. -> the same text without them, '' = nothing to do. It keeps its beginning and more than half of its letters, else it stays as it is; a text of yours never equals the page."""
     d, names = a.get('description') or '', [a['name']]
-    if not d or not a.get('asin') or not any(_norm(d) == _norm((cache['aud'].get(f"{a['asin']}|{r}") or {}).get('description')) for r in ('us', 'uk', 'de')): return ''
-    return shop_clean(d, a['name'])
+    raw = shop_page(a, cache)
+    return shop_clean(d, a['name'], [raw]) if raw else ''
 
 
-def shop_clean(d, name):
+def shop_raws(a, cache):
+    """The shop's own texts about this author: his page, and pages with his very name."""
+    if cache.get('aud') is not _RAWS.get('of') or (len(cache['aud']), len(cache.get('eb') or ())) != _RAWS['n']:
+        by = defaultdict(list)
+        for e in cache.get('aud', {}).values():
+            if e.get('description'): by[key_of(e.get('name'))].append(e['description']); by[e.get('asin')].append(e['description'])
+        for e in (cache.get('eb') or {}).values():
+            for k, x in (e.get('a') or {}).items(): by[k].append(x)
+        _RAWS.update(of=cache.get('aud'), n=(len(cache.get('aud') or ()), len(cache.get('eb') or ())), by=by)
+    return list(dict.fromkeys(_RAWS['by'].get(a.get('asin') or '-', []) + _RAWS['by'].get(key_of(a['name']), [])))
+
+
+_RAWS = {}
+
+
+def thin(text, name):
+    """F1882: so much of the shop's text is damaged that a fifth of it goes: an undamaged text of another proven source is the better one."""
+    return len(clean_bio(text, 10 ** 6, name, True)) < 0.8 * len(clean_bio(text, 10 ** 6, shop=None))
+
+
+def shop_clean(d, name, raws=()):
+    if raws and not any(_norm(d) == _norm(r) for r in raws): d = regap(d, raws)   # the page itself still has its spaces
+    elif raws: d = html.unescape(next(r for r in raws if _norm(d) == _norm(r)))
     names, a = [name], {'name': name}
     who = '|'.join(re.escape(w) for w in dict.fromkeys([a['name'], a['name'].split()[0], a['name'].split()[-1]]) if len(w) > 2)
     t = re.sub(rf'(:|\bat)\s+(?=(?:{who})\b[^.:]{{0,60}}\b(?:is|was|has|lives|grew|writes|works)\b)', r'\1 http: . ', d) if who else d  # review: 'Donate to my patreon ...: Lewis, also known as MelasDelta, is a full-time ...' - only the advert goes
     if (m := re.search(r'(?:^|[.!?]\s+)([A-Z][^.!?:]*[a-z])\s*$', t)) and len(m[1].split()) >= 5 and m[1].split()[-1].lower() not in ('a', 'an', 'the', 'and', 'or', 'of', 'in', 'at', 'on', 'is', 'was', 'for', 'to', 'with', 'by', 'from', 'here', 'visit'): t = t.rstrip() + '.'  # 'Mark lives in Memphis, Tennessee' only lost its full stop
-    c = award_line(clean_bio(t, 10 ** 6), a['name'])
-    return '' if _norm(c) == re.sub(r'\s+', ' ', d).strip() or re.search(r'\s\d{1,2}\.$', c) or len(c) < 0.5 * len(d) or bio_fault(c[:MAX_BIO], names) or rough(d, names) else c
+    c = award_line(clean_bio(t, 10 ** 6, name, True), a['name'])
+    return '' if _norm(c) == _norm(d) or re.search(r'\s\d{1,2}\.$', c) or len(c) < 0.5 * len(d) and (len(c) < 100 or len(clean_bio(t, 10 ** 6, shop=None)) < 0.5 * len(d)) or bio_fault(c[:MAX_BIO], names) or rough(d, names) else c
+
+
+def swap(a, c, raws):
+    """F1882: a text of the shop, damaged over a fifth of its length (c: as it would be written now), is asked for anew: another proven source goes first; without one the healed rest is written, a rest that says nothing is no text.
+    -> True when a goes to the plan. Only for texts that are the shop's or our own."""
+    d = a['description']
+    if c and _norm(c) == _norm(d) or undone(a['id'], 'author_description') or not thin(g := regap(d, raws), a['name']): return False
+    rest = c or named_start(clean_bio(g, 10 ** 6, a['name'], True), a['name'])
+    if len(rest) < 100 or bio_fault(rest[:MAX_BIO], [a['name']]) or _norm(rest) == _norm(d): rest = ''
+    a.update(_bad_text=d, _why_text="the shop's text is damaged", _rest=rest, description=None); return True
 
 
 def tidy(libs, cache, st, busy=()):
+    """-> the author ids whose text is asked for anew."""
+    out = set()
     for l, as_ in libs.items():
         for a in as_:
-            if st['tidied'] >= TIDY: return  # the rest in the next runs
-            if a['id'] not in busy and (c := shop_text(a, cache)) and write_author(l, a, 'author_description', c, 'authors773: advertising and remains of the page removed', a['description']):
+            if st['tidied'] >= TIDY: return out  # the rest in the next runs
+            if a['id'] in busy: continue
+            c = shop_text(a, cache)
+            if shop_page(a, cache) and len(out) < TIDY and swap(a, c, shop_raws(a, cache)): out.add(a['id']); continue
+            if c and write_author(l, a, 'author_description', c, 'authors773: advertising and remains of the page removed', a['description']):
                 st['tidied'] += 1
                 if not A.DRY_RUN: a['description'] = c
+    return out
 
 
 def own_writes():
@@ -705,11 +893,11 @@ def own_writes():
     return out
 
 
-def mend(d, name):
-    """A text of ours as today's rules write it."""
+def mend(d, name, raws=()):
+    """A text of ours as today's rules write it; raws: the shop's texts it may come from."""
     note = d.rstrip().endswith(S.WIKI); t = d.replace(S.WIKI, '').strip()
     if note: t = re.sub(r'^([^()]{0,120})\((?=\d{1,2}\. (?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember) \d{4}\b)', r'\1(* ', t, count=1)   # F1762: written without its star on 2026-12-25
-    c = named_start(clean_bio(t, 10 ** 6), name)
+    c = named_start(clean_bio(t if note else regap(t, raws), 10 ** 6, name, bool(raws) and not note), name)
     return f'{c} {S.WIKI}' if note and c else c
 
 
@@ -733,7 +921,7 @@ def revise(libs, cache, block, st, busy):
     """F1761 ('John Williams' of 'Stoner' had got the picture of a man of 1924): what WE wrote follows today's rules. Only a value that is still the one in our journal, never a text or photo of yours; what you undid stays undone.
     A text the rules write differently now is mended in place; a text or photo they refuse is asked for anew (write_person replaces it, or takes it away). No request, but for pictures of Wikimedia whose dates were not kept yet,
     and one look at the photo in ABS before it goes. -> the author ids to plan."""
-    own, bad = own_writes(), {}
+    own, bad, fresh = own_writes(), {}, set()
     if not own: return set()
     photos = {own[k][0] for k in own if k[1] == 'image' and own[k][0].startswith(WM_HOSTS)}
     if photos: S.again(cache, photos)
@@ -745,8 +933,10 @@ def revise(libs, cache, block, st, busy):
         for a in as_:
             d, (t, src, was) = a.get('description') or '', own.get((a['id'], 'description'), ('', '', ''))
             if d and t and _norm(d) == _norm(t) and a['id'] not in busy and not undone(a['id'], 'author_description'):
-                raw = shop_clean(was, a['name']) if was and src.startswith('advertising') else ''   # review: from the shop's own text, so that a sentence an older rule cut too much comes back ('Kristin Hannah')
-                c = mend(raw or d, a['name']); why = bio_fault(c[:MAX_BIO], [a['name']]) or blocked(block, [a['name']], 'bio', c)
+                raws = shop_raws(a, cache); raw = shop_clean(was, a['name'], raws) if was and src.startswith('advertising') else ''   # review: from the shop's own text, so that a sentence an older rule cut too much comes back ('Kristin Hannah')
+                c = mend(raw or d, a['name'], raws)
+                if raws and len(fresh) < TIDY and swap(a, '' if bio_fault(c[:MAX_BIO], [a['name']]) else c, raws): fresh.add(a['id']); continue
+                why = bio_fault(c[:MAX_BIO], [a['name']]) or blocked(block, [a['name']], 'bio', c)
                 if why: bad.setdefault(a['id'], [a, {}])[1]['description'] = why
                 elif _norm(c) != _norm(d) and st['mended'] < TIDY and write_author(l, a, 'author_description', c, 'authors773: own text, cleaned by newer rules', d):
                     st['mended'] += 1
@@ -755,8 +945,8 @@ def revise(libs, cache, block, st, busy):
             if a.get('imagePath') and u and not undone(a['id'], 'author_image') and (why := blocked(block, [a['name']], 'image', u) or fault(a, u)):
                 bad.setdefault(a['id'], [a, {}])[1]['imagePath'] = (u, why)
     n = sum(len(x) for _, x in bad.values())
-    if n > TAKE_MAX: logging.warning(f'   👤 The rules refuse {n} texts / photos this step wrote itself - more than {TAKE_MAX}: nothing is taken away, the rule has to be looked at'); return set()
-    out = set()
+    if n > TAKE_MAX: logging.warning(f'   👤 The rules refuse {n} texts / photos this step wrote itself - more than {TAKE_MAX}: nothing is taken away, the rule has to be looked at'); return fresh
+    out = set(fresh)
     for i, (a, x) in bad.items():
         if 'description' in x: a['_bad_text'], a['_why_text'], a['description'] = a['description'], x['description'], None; out.add(i)
         if 'imagePath' in x and still_ours(a, x['imagePath'][0], cache): a['_bad_image'], a['_why_image'], a['imagePath'] = *x['imagePath'], None; out.add(i)
@@ -826,12 +1016,12 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False
     for l in lib_ids:
         try: libs[l] = A.abs_session.get(f'{A.ABS_URL}/api/libraries/{l}/authors', timeout=120).json()['authors']
         except Exception as e: logging.warning(f'   👤 Authors of library {l} not listed ({type(e).__name__}) - skipped')
-    count_words(cache); WM_STOP.clear(); REFUSED.clear(); FAILED.clear()
+    count_words(cache); _WROTE.clear(); WM_STOP.clear(); REFUSED.clear(); FAILED.clear()
     links = defaultdict(set)
     for n, s in list(A.AUTHOR_LINKS.items()): links[key_of(n)] |= set(s)
     old_rules = lambda a, s: bool(s) and 'v' not in s and not s.get('done') and bool(missing(a))  # F1678: left open before there were rules with a number
     todo = {a['id'] for as_ in libs.values() for a in as_ if a.get('numBooks') and not RE_NOT_PERSON.search(a['name']) and (
-        due(a, state.get(a['id']), now, links.get(key_of(a['name']), ())) or old_rules(a, state.get(a['id'])) or now_all and missing(a))}
+        due(a, state.get(a['id']), now, links.get(key_of(a['name']), ())) or old_rules(a, state.get(a['id'])) or now_all and missing(a) or restored(a))}
     if todo and only is not None:
         here = {key_of(n) for l in libs for it in E.items(l) if f"{l}_{it['id']}" in only for n in re.split(r',\s+', it['media']['metadata'].get('authorName') or '')}
         todo = {a['id'] for as_ in libs.values() for a in as_ if a['id'] in todo and key_of(a['name']) in here}
@@ -846,7 +1036,7 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False
             if why := ' | '.join(x for x in str(v.get('why') or '').split(' | ') if x.split(':')[0] not in ('photo', 'biography') or x.split(':')[0] in missing(ids_[k])): out[k] = {**v, 'why': why}
         return out
     def count(open_): keep and libs and not (len(libs) < len(lib_ids)) and A.rw_json(_file(TOTALS), totals(libs, state, open_, now))  # half a listing would show half the authors
-    if only is None: tidy(libs, cache, st, todo); todo |= revise(libs, cache, block, st, todo)
+    if only is None: todo |= tidy(libs, cache, st, todo); todo |= revise(libs, cache, block, st, todo)
     if not todo: count(still_open()); return dict(st)
     keys = {key_of(a['name']) for as_ in libs.values() for a in as_ if a['id'] in todo}
     objs, books = [], defaultdict(list)
@@ -896,13 +1086,14 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False
 def more_sources(plans, todo, links, cache, block, st, stock, save=lambda: None):
     """F1680 / F1682: people who still lack something after Audible and Hardcover: Wikidata's author of our books, then (only for a biography) the e-book's own page; then planned once more with these witnesses."""
     lacks = lambda p, pl: {w for o in p['objs'] if o['a']['id'] in todo for w in (('photo', 'biography') if o['a']['id'] in pl['wrong'] else missing(o['a']))} - ({'photo'} if pl['image'] else set()) - ({'biography'} if pl['bio'] else set())
+    witness = lambda p, pl: 'photo' in lacks(p, pl) and bool(re.search(r'not confirmed by a book|fits our books|name different author pages', pl['why_image'] or ''))   # F1885 ('Graham McNeill'): the shop has a page with a photo, only nothing proves it is his: the e-book's page can
     rest = [(i, p, pl) for i, (p, pl) in enumerate(plans) if (lacks(p, pl) or pl.get('weak')) and not any(two_people(o['hc']) for o in p['objs'])]
     if not rest: return
     for r in cache.values():  # answers nobody has used for a year
         for k in [k for k, e in r.items() if isinstance(e, dict) and time.time() - e.get('t', time.time()) > 400 * 86400]: del r[k]
     asked = S.YS.ENABLED and not S.YS.SIMULATED
     if asked: S.load([p for _, p, _ in rest], cache)
-    left = S.ebooks([p for _, p, pl in rest if 'biography' in lacks(p, pl)], cache, S.STOCK if stock else 5, save)
+    left = S.ebooks([p for _, p, pl in rest if 'biography' in lacks(p, pl) or witness(p, pl)], cache, S.STOCK if stock else 5, save)
     for i, p, pl in rest:
         p['wiki'], p['own'] = S.person(p, cache) if asked else {}, S.own_pages(p, cache)
         try: new = plan_person(p, links, cache, block)
@@ -912,7 +1103,7 @@ def more_sources(plans, todo, links, cache, block, st, stock, save=lambda: None)
             for f, w in (('bio', 'biography'), ('image', 'photo')):
                 if new[f + '_src'].startswith('product'): new.update({f: '', f + '_src': '', 'why_' + f: 'Wikidata gave no answer, the Audible author page alone is not enough'})
             new['asin'] = ''
-        if 'biography' in lacks(p, new) and S.unread(p, cache): new['eb'] = 1
+        if ('biography' in lacks(p, new) or witness(p, new)) and S.unread(p, cache): new['eb'] = 1
         plans[i] = (p, new)
     logging.info(f"   👤 Second look: {len(rest)} people ({sum(bool(p.get('wiki')) for _, p, _ in rest)} with a Wikidata entry, {sum(bool(p.get('own')) for _, p, _ in rest)} with a page in their e-book" + (f'; {left} e-books wait for the night)' if left else ')'))
 
@@ -925,18 +1116,23 @@ def write_person(p, pl, todo, state, open_, st, now, hc_ok=True):
         has_bio, has_img = bool(a.get('description')) and not wrong, bool(a.get('imagePath')) and not wrong
         if wrong: logging.info(f"   👤 '{a['name']}': the author ID in ABS belongs to '{pl['wrong'][a['id']]['name']}'")
         old_img = a.get('_bad_image') or (pl['wrong'][a['id']]['image'] or None) if wrong and a.get('imagePath') or a.get('_bad_image') else None  # undo loads the old picture again from the web
+        if '_rest' in a and (not hc_ok or pl.get('again') and not a['_rest']) and not pl['bio']:   # second review: a source gave no answer: the damaged text stays until it has
+            a['description'], has_bio = a['_bad_text'], True; FAILED.add(a['id']); miss.append('biography: a source gave no answer, the damaged text stays for now')
         if not has_bio:
             if pl['bio'] and _norm(pl['bio']) == _norm(a.get('_bad_text')): done['description'] = a['_bad_text']   # review: the same text again - it stays, or every run would write it
             elif pl['bio'] and write_author(o['lib'], a, 'author_description', pl['bio'], f"authors773: {pl['bio_src']}", a.get('_bad_text') or a.get('description')): st['bio'] += 1; done['description'] = pl['bio']
+            elif not pl['bio'] and a.get('_rest'):   # F1882: no other text: what is left of the shop's one
+                if write_author(o['lib'], a, 'author_description', a['_rest'], 'authors773: own text, cleaned by newer rules', a['_bad_text']): st['mended'] += 1; done['description'] = a['_rest']
+                else: done['description'] = a['_bad_text']
             else:
-                miss.append(f"biography: {pl['why_bio'] or 'not written'}")
+                miss.append(f"biography: {'refused by hand (taken away in ABS)' if taken(a, 'author_description') else pl['why_bio'] or 'not written'}")
                 if wrong and a.get('description') and write_author(o['lib'], a, 'author_description', None, 'authors773: text of another person', a['description']): st['cleared'] += 1
                 elif a.get('_bad_text') and write_author(o['lib'], a, 'author_description', None, f"authors773: own text taken away: {a['_why_text']}", a['_bad_text']): st['cleared'] += 1
         if not has_img:
             if pl['image'] and pl['image'] == a.get('_bad_image'): done['imagePath'] = pl['image']
             elif pl['image'] and write_author(o['lib'], a, 'author_image', pl['image'], f"authors773: {pl['image_src']}", old_img): st['photo'] += 1; done['imagePath'] = pl['image']
             else:
-                miss.append(f"photo: {pl['why_image'] or 'not written'}")
+                miss.append(f"photo: {'refused by hand (taken away in ABS)' if taken(a, 'author_image') else pl['why_image'] or 'not written'}")
                 if old_img and write_author(o['lib'], a, 'author_image', None, f"authors773: own photo taken away: {a['_why_image']}" if a.get('_bad_image') else 'authors773: photo of another person', old_img): st['cleared'] += 1
         if (pl['asin'] and not a.get('asin') or wrong) and write_author(o['lib'], a, 'author_asin', pl['asin'] or None, 'authors773', a.get('asin')): st['asin'] += 1
         old = state.get(a['id']) or {}

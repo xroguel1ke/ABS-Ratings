@@ -5549,17 +5549,46 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
         if (only is None or k in new_) and any(a == surname(au[0]) and s not in mine and la in gaps[(s, a)][2] for s, a in gaps): ask[k] = int(h)
     if not ask or not A.HARDCOVER_ENABLED: return done
     got, plan, tt = hc_lists1161(ask.values()), {}, {b[0]: b for b in books}
-    for k, h in ask.items():
-        _, t, au, ser, la = tt[k]; t_, src = got.get(h) or ('', [])
-        if not src or core_title(t_) != core_title(t) and A.title_similarity(t, t_) < 0.8: continue
+    def claims(k, h):
+        """[(series, Hardcover's number)] of the missing volumes this book could be"""
+        _, t, au, ser, la = tt[k]; t_, src = got.get(h) or ('', []); out = []
+        if not src or core_title(t_) != core_title(t) and A.title_similarity(t, t_) < 0.8: return out
         for g, (miss, names, las) in gaps.items():
             if g in clash or g[1] != surname(au[0]) or la not in las or g[0] in {series_key732(n) for n, _ in ser}: continue
             q = {q for n, q in src if any(same_counting915(n, x) for x in names)}
-            if len(q) == 1 and (q := q.pop()).isdigit() and int(q) in miss: plan.setdefault((g, q), set()).add((core_title(t), g[1], la))
+            if len(q) == 1 and (q := q.pop()).isdigit(): out.append((g, int(q)))
+        return out
+    cl = [(k, g, q) for k, h in ask.items() for g, q in claims(k, h)]; vols, rank, theirs = {g: {} for _, g, _ in cl}, {}, {}  # vols: our number -> the Hardcover ids of the volume; theirs: work -> Hardcover's numbers
+    for k, _, au, ser, _ in books:
+        for n, x in ser if au and str(h := A.hc_facts(k).get('id') or '').isdigit() else ():
+            if (g := (series_key732(n), surname(au[0]))) in vols and (x := num(x)).isdigit(): vols[g].setdefault(int(x), set()).add(int(h))
+    for k, g, q in cl:
+        theirs.setdefault((g, core_title(tt[k][1]), tt[k][4]), set()).add(q)
+        for x, hs in vols[g].items(): rank.update({h: min(rank.get(h, 9999), abs(x - q)) for h in hs})
+    near_ = sorted(rank, key=lambda h: (rank[h], h))[:100]; got = {**got, **(hc_lists1161(near_) if near_ else {})}  # one more bundled question at most, the volumes nearest to the gaps first
+    lost = {h for h in near_ if h not in got and answer_get855(key1161(h)) is None}  # no answer; a record Hardcover no longer has is kept as such and only says nothing
+    def ours(g, q):
+        """F1902: Hardcover's number in OUR count - the volumes here right before and behind it IN HARDCOVER'S COUNT say by how much it counts differently ('Ilse Witch' #19 there, #18 here: 'Jarka Ruus' is #22 there and #21 here).
+        None = they disagree (an extra novella between them), it gave no answer, or a volume here has this number there. Known on one side only, another count is proven only without a hole up to that volume; known on none, the
+        number counts as it did before when both beside it are here (or it is the first): in a longer hole a count that differs by one would not show."""
+        if any(h in lost for hs in vols[g].values() for h in hs): return None
+        at = {}  # Hardcover's number -> ours
+        for x, hs in vols[g].items():
+            for y in {y for h in hs for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and any(same_counting915(n, z) for z in gaps[g][1])}: at.setdefault(int(y), set()).add(x)
+        if q in at: return None
+        lo, hi = max((y for y in at if y < q), default=None), min((y for y in at if y > q), default=None); xs = at.get(lo, set()) | at.get(hi, set()); off = {y - x for y, v in at.items() for x in v & xs}
+        if not off: return q if q == 1 or not {q - 1, q + 1} & gaps[g][0] else None
+        if len(off) > 1: return None
+        if (d := off.pop()) and None in (lo, hi) and not {*range((lo or q) + 1, hi or q)} <= {c for _, g_, c in cl if g_ == g}: return None
+        return q - d
+    for k, g, q in cl:
+        if len(theirs[w := (g, core_title(tt[k][1]), tt[k][4])]) == 1 and (q := ours(g, q)) in gaps[g][0]: plan.setdefault((g, str(q)), set()).add((w[1], g[1], w[2]))  # two editions with two numbers: neither
     locked_ = lambda tags: {'lock_all', 'lock_series', 'lock_metadata'} & Q.expand_locks({x.strip() for x in tags or [] if isinstance(x, str)}); cur_ = lambda f_: [{'name': s.get('name'), 'sequence': s.get('sequence')} for s in f_['media']['metadata'].get('series') or []]
     for (g, q), who in sorted(plan.items()):
         name_ = sorted(gaps[g][1])[0]; ks = [k for w in sorted(who) for k in same[w]]
         if len({w[0] for w in who}) > 1: logging.info(f"   📚 series '{name_}' #{q}: several books claim it ({sorted({tt[k][1] for k in ks})}), nothing written"); continue
+        ti_ = [tt[k][1] for k in ks]  # 'Genghis: Birth of an Empire' and 'Genghis: Lords of the Bow', '...: Volume 1' and '...: Volume 2' have one core title and are different books
+        if len({fold(x.partition(':')[2]) for x in ti_} - {''}) > 1 or len({tuple(re.findall(r'\d+', x)) for x in ti_}) > 1: continue
         try:
             todo = []
             for k in ks:
@@ -6363,7 +6392,9 @@ def early_entry898(rows, ev):
         ms = mates(r); all_ = [get(k), *(get(m) for m in ms)]; kn = [{str(v) for v in q if v} for q in zip(*((e[1] or ('', '')) for e in all_))]
         n = str(int(y) + 1); ol = next(iter(kn[1])) if len(kn[1]) == 1 else ''
         if re.fullmatch(r'\d{4}', ol) and int(y) < int(ol) <= int(y) + 3 and c[ol] == max(c.values()): n = ol
-        if (r[1] or int(n) - int(y) > 1) and (c[y] != 1 or c[n] < (5 if ol == n else 8)) or c[n] < max(5, 5 * c[y]): continue
+        # F1865 ('The Fragile Threads of Power' 2022: 2, 2023: 17): two advance entries against eight times as many in the very next year count like one ('Hell Bent' 2 / 30, 'The Fever Code' 2 / 27, 'The Sword of Kaigen' 2 / 16)
+        two_ = c[y] == 2 and int(n) == int(y) + 1 and c[n] >= 16
+        if (r[1] or int(n) - int(y) > 1) and not two_ and (c[y] != 1 or c[n] < (5 if ol == n else 8)) or c[n] < max(5, 5 * c[y]): continue
         if last[0] == 'year_pair877' and last[1] != n or n in x.get('no', ()) or int(n) > time.gmtime().tm_year or y in kn[0] | kn[1] or any(re.fullmatch(r'\d{4}', str(e[2] or '')) and str(e[2]) < n for e in all_): continue
         if any(e[4].get('trl') for e in all_) or not (x.get('wd', True) or any(get(m)[4].get('wd', True) for m, q in ms.items() if A.name_key(q[3]) == A.name_key(r[3]))): continue
         cand[k] = (n, f"{c[n]} of Hardcover's editions; {y} is an advance entry", y, ms)
@@ -6789,6 +6820,7 @@ def year_pair_pass877(books, dry, st):
     locked_ = lambda i_: {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'} & Q.expand_locks({x.strip() for x in i_['media'].get('tags') or [] if isinstance(x, str)})
     def ev898(k):  # the audiobook's own Hardcover answer has no edition years: those of another entry of the same book (eds840)
         m_ = by[k]['media']['metadata']; _, *rest = ev892(k); y_ = str(m_.get('publishedYear') or ''); s_ = (A.SOURCE_STATE.get(k) or {}).get('aud') or {}
+        rest[2] = A.RUN_YEAR1866.get(k) or rest[2]  # F1866: journal_last knows the journal as it was when the run first asked - the year a new book got minutes ago stood there without a source, and its advance entry was found one run later
         x_ = {'wd': A.YS.cached(k).get('wd') is not None, 'trl': any('translat' in str(a_).lower() for a_ in s_.get('authors_raw') or ())}
         if rest[2][0] not in ('book_year', 'year_hc767', 'year_pair877', TWIN_SOURCE): return [], *rest, x_  # never moved: a witness only
         e_ = A.eds840(k, m_.get('title'), m_.get('genres'), m_.get('language')) or {}
@@ -8077,6 +8109,8 @@ def polish736(title, year, series, it, ref):
         if (mp_ := re.search(r'\s*\(([^()]{2,80})\)\s*$', t2)) and len(_words(mp_.group(1)) & sw_) >= 2: t2 = t2[:mp_.start()].strip(' -:')  # '(The Thursday Murder Club 2)'
         if t2 and t2 != title and not RE_BAD_TITLE733.search(t2) and (core_title(t2) == core_title(ref[1]) or _words(t2) == _words(ref[1])):  # never a shorter title ('Azarinth Healer: Book Two')
             up['title'] = t2; why.append(f"title '{title[:60]}' -> '{t2}' (series label / shop tagline)")
+            # F1864 ('"The Spellmonger's Wedding" (The Spellmonger Series)'): what stood in front of the label was judged only in the next full run
+            if x_ := title_rules743(t2, series, it, ref): up['title'] = x_[0]; why.append(f"'{t2}' -> '{x_[0]}' ({x_[1]})")
     fs_, fn_ = folder_series736(it)
     # 'Mushoku Tensei: Jobless Reincarnation' (the series name only) in '... Vol. 26': the folder's title with the volume
     if ref and title and fn_ and 'title' not in up and any(fold(title) == fold(n) for n, _ in series or []) and '(' not in ref[1] \
@@ -8659,7 +8693,8 @@ def title_rules743(title, series, it, ref):
                                    or (_words(x) and _words(x) == _words(ft)))
     if re.fullmatch(r'(?i)[\dX-]{9,17}(?:\s*\(\w\))?', t) and not re.fullmatch(r'[\d\s-]+', ft):
         return ft, 'an ISBN was the title - the folder title'
-    if len(t) > 2 and t[0] in '"“„\'' and t[-1] in '"”“\'' and fits_(t[1:-1].strip()):
+    # review: '"A" Is for "Alibi"' begins and ends with one, too, but they stand around two words of it
+    if len(t) > 2 and t[0] in '"“„\'' and t[-1] in '"”“\'' and not (re.search(r'["“”„]', t[1:-1]) if t[0] != "'" else re.search(r"['’]\s(?:.*\s)?['‘]", t[1:-1])) and fits_(t[1:-1].strip()):
         return t[1:-1].strip(), 'quotes around the title'
     fs_, _ = folder_series736(it)
     heads_ = [n for n, _ in series or [] if n] + ([fs_] if fs_ else [])

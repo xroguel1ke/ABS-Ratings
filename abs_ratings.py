@@ -3696,6 +3696,7 @@ def _plain(v):
     return v
 
 RUN_ISBN1646 = {}  # F1646: key -> who wrote its ISBN in this very run
+RUN_YEAR1866 = {}  # F1866: key -> (source, year) of the last write of its year in this very run
 
 def journal_change(iid, key, title, field, old, new, source, extra=None):
     """Append one change to changes.jsonl (or the planned-changes file in DRY_RUN)."""
@@ -3710,6 +3711,7 @@ def journal_change(iid, key, title, field, old, new, source, extra=None):
         if not DRY_RUN: NB.wrote(key, field, entry['new'])  # F900
         if field == 'title' and not DRY_RUN: title_note1740(entry)  # F1740
         if field == 'isbn': RUN_ISBN1646[key] = str(source)  # F1646: journal_last knows the journal as it was when the run first asked
+        if field == 'publishedYear' and not DRY_RUN: RUN_YEAR1866[key] = (str(source), str(entry['new'] or ''))  # F1866
         append_jsonl(path, entry, IO_LOCK)  # F542 (round 77) fresh line after a torn one; F543 (round 78): one helper for every appender
     except OSError as e: logging.error(f"Journal write failed: {e}")
 
@@ -14606,6 +14608,17 @@ def title_drops_volume(cur, new, series):
         if re.fullmatch(r'\d+(?:\.\d+)?', q) and any(float(n) == float(q) for n in nums): return True
     return False
 
+def first_volume1861(cur, new, series, folder, siblings):
+    """F1861 ('Old Man's War: Book 1', Audible and the folder: 'Old Man's War'): F454 keeps a label with the number, because 'Hell Mode' alone does not say which volume it is. Volume 1 of a series whose other volumes have names of
+    their own ('The Ghost Brigades', 'The Last Colony') is called like the series. Proof: the current title is this name and 'Book 1', Audible's title and the folder's are the name alone, two or more other volumes stand here and none is
+    called by the series' name ('A Soldier's Life, Book 2' beside 'The Boutan Caliphate' keeps the label). -> bool"""
+    n = normalize_title_text; nn = n(new or ''); m = re.fullmatch(r'(?i)(.+?)\s*[:,(–-]?\s*(?:book|volume|vol\.?|band|buch|teil|part)\s*(?:1|one|eins)\)?', str(cur or '').strip())
+    if not m or not nn or re.search(r'\d', nn) or n(m[1]) != nn or n(folder or '') != nn: return False
+    if not any(isinstance(x, dict) and n(x.get('name') or '') == nn and strip_lead0(str(x.get('sequence') or '').strip()) == '1' for x in series or []): return False
+    vols = {n(t) for t in siblings or [] if t}; vols = {v for v in vols if not re.fullmatch(r'(?:the )?(?:book|volume|vol|band|buch|teil|part)? ?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eins|zwei|drei)', v)}  # review: 'Volume 2' is no name
+    return len(vols) >= 2 and not any(v == nn or v.startswith(nn + ' ') for v in vols)
+
+
 def folder_series_spelling(cur, aud_series):
     """F461: a kept title that starts with the folder form of Audible's two-part series name ('Mushoku Tensei - Jobless Reincarnation,
     Vol. 20' for 'Mushoku Tensei: Jobless Reincarnation') takes that name's ':' like its sibling volumes. None = no such start."""
@@ -16694,7 +16707,9 @@ def process_queue(work_queue, history, failed, recheck):
                             # ('Sixth Realm Part 1' for The Ten Realms' 'The Sixth Realm, Part 1' - the series' form): no better title, kept
                             logging.info(f"        ⏭️ Title kept: Audible's '{new_t}' only drops the article of '{cur_}'")
                             new_t = cur_; art1470_ = True
-                        if new_t != cur_ and title_drops_volume(cur_, new_t, aud_ser_) and not (folder_style_same_title680(cur_, new_t) or folder_style_same_title680(title, new_t)):
+                        if new_t != cur_ and not is_light_novel(meta.get('genres'), titles=(title, aud_title), publisher=meta.get('publisher')) and first_volume1861(cur_, new_t, aud_ser_, folder_book_title(item_data), [t_ for t_, _s in series_siblings665(lib_id, key, aud_ser_)]):
+                            logging.info(f"        ℹ️ Title '{new_t}': volume 1 is called like its series, the other volumes have names of their own; '{cur_}' only has a label behind it")
+                        elif new_t != cur_ and title_drops_volume(cur_, new_t, aud_ser_) and not (folder_style_same_title680(cur_, new_t) or folder_style_same_title680(title, new_t)):
                             # F680 (messy corpus pop1 'Ringworld 01 - Ringworld', 'Imperium 01 - Imperium'): a folder-style 'Series NN - Title'
                             # whose title part IS Audible's title (book named like its series) keeps nothing - Audible's title is taken
                             # F454 (shadow test 2026-12-03 P5): 'Hell Mode - Volume 1' -> Audible's 'Hell Mode' (the bare series name) lost the volume

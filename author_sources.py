@@ -5,6 +5,7 @@ F1680 Wikidata: the entry of the book year_source.py has already found (year_cac
       Addresses, each only for authors who still lack something, in batches: www.wikidata.org/w/api.php (50 works or 50 people a request), commons.wikimedia.org/w/api.php (50 pictures),
       en.wikipedia.org / de.wikipedia.org/w/api.php (20 introductions); the chosen picture itself from upload.wikimedia.org. Pacing and stop after an error: year_source._get(free) - 3 s apart.
 F1682 the e-book's own 'About the author' page. Read through ABS like the text check (ebook_content.fetch), only the pages that can hold it. New e-books at once, the stock 02:00-05:00.
+      F1884 - F1887: pages without a heading of their own, several people on one page, the cover flap.
 No answer is never 'no': only an answer is kept (author_meta_cache.json: 'wdw' works, 'wdp' people, 'eb' e-books), anything else is asked again."""
 import html, logging, os, re, time, zipfile
 
@@ -13,7 +14,7 @@ WIKI = '(Wikipedia, CC BY-SA 4.0)'   # the licence of the text asks for its sour
 API = 'https://%s/w/api.php'
 NOW_MAX, NOW_SEC = 3000, 7200         # the one-time reading by day: files a day, seconds a run
 STOCK, RETRY = 60, 180               # e-books of the stock opened in a night run; a file that could not be read: again after so many days
-EBV = 1                              # version of about(): a new one reads the files once more
+EBV = 2                              # version of about(): a new one reads the files once more
 PV = 1760                            # F1760: version of what is kept about a person and the picture: older answers are asked once more
 WIDTH = 500                          # one of the sizes Wikimedia keeps ready
 
@@ -248,7 +249,7 @@ def person(p, cache):
 
 
 # ------------------------------------------------------------------------------------------------------- the e-book's own page
-RE_ABOUT = re.compile(r"(?i)^\W*(?:(?:a note )?(?:about|meet|on) the (?:authors?|writers?)|(?:the )?author(?:['’]?s)? (?:bio(?:graphy)?|profile|page)|biographical note|about the author and .{3,60}|"
+RE_ABOUT = re.compile(r"(?i)^\W*(?:(?:a note )?(?:about|meet|on) the (?:authors?|writers?|editors?)|(?:the )?author(?:['’]?s)? (?:bio(?:graphy)?|profile|page)|biographical note|about the author and .{3,60}|"
                       r"(?:über|zu|zum|zur) (?:den |die |der |dem )?autor(?:in|en|innen)?|(?:der autor|die autor(?:in|en))|autoren(?:porträt|portrait|info(?:rmation)?|vita)|(?:zur person|vita))\W*$")
 RE_NAME_HEAD = re.compile(r"(?i)^\W*(?:about|meet|über)\s+(.{3,60}?)\W*$")
 RE_NEXT = re.compile(r"(?i)^\W*(?:about the (?:publisher|narrator|translator|illustrator|artist|series|book|type)|(?:the |about )?(?:translator|illustrator)\b|(?:also|other|more|further)\b.{0,40}\b(?:by|from|books|titles|novels)\b|books by\b|by the same|by [\w. ]{3,40}\W*$|"
@@ -265,40 +266,106 @@ def _is_head(x, names):
 
 
 def _tells(t, name):
-    """The text speaks of this person by name near its beginning - the full name ('Jane Doe', 'Jane A. Doe'), not only the surname."""
-    k = M._toks(name); w = M._toks(t[:260])
+    """The text speaks of this person by name near its beginning - the full name ('Jane Doe', 'Jane A. Doe', 'Abraham (Avi) Loeb'), not only the surname."""
+    k = M._toks(name)
     if not k: return False
-    if len(k) == 1: return k[0] in w
-    long = [x for x in (k[0], k[-1]) if len(x) > 1]
-    return k[-1] in w and all(x in w for x in long) and (len(k[0]) > 1 or any(a[:1] == k[0] and k[-1] in w[i + 1:i + 5] for i, a in enumerate(w)))
+    for h in dict.fromkeys((t[:260], re.sub(r'\w+ \((\w+)\)', r'\1', t[:260]))):
+        w = M._toks(h)
+        if len(k) == 1:
+            if k[0] in w: return True
+            continue
+        long = [x for x in (k[0], k[-1]) if len(x) > 1]
+        if k[-1] in w and all(x in w for x in long) and (len(k[0]) > 1 or any(a[:1] == k[0] and k[-1] in w[i + 1:i + 5] for i, a in enumerate(w))): return True
+    return False
 
 
-def about(lines, names, others=()):
+RE_IMPRINT = re.compile(r'(?i)©\s*(?:by |\d)|\bcopyright ©|\ball rights reserved\b|\balle rechte\b|\bisbn\b|\bprinted in\b')   # 'The Phantom Menace©' is none
+RE_PRAISE = re.compile(r"[—–―]\s*[A-Z][^.!?]{2,90}$")
+RE_CREDIT = re.compile(r'(?i)^\W*(?:©|\(c\)|copyright\b|photo|foto|image\b|portrait\b|courtesy\b)')
+RE_ALSO = re.compile(r"(?i)\b(?:also known as|better known as|a\.?k\.?a\.?|writing as|writes as|writes under|under the (?:pen ?name|pseudonym|name)|pen ?name|pseudonym)\b")
+RE_PAIR = re.compile(r"(?:They|Both|Together|The (?:couple|two|pair|authors|brothers|sisters)|The [A-Z][\w’'-]+s)\b")
+RE_SOMEBODY = re.compile(r"(?:(?:Dr\.?|Prof\.?|Professor|Sir|Dame) )?(?:[A-Z][\w.'’-]+ ){2,4}(?:is|was|has|had|lives|writes|teaches|makes|holds|grew|works|ist|lebt|wurde)\b")
+
+
+def _other_first(y, names, others):
+    """review ('Zach makes comics.' behind Kelly Weinersmith's sentences): the text goes on with another author of the book by his first name or surname alone; a surname both have says nothing."""
+    m = re.match(r"(?:(?:Dr|Mr|Mrs|Ms|Prof)\.? |Professor )?([^\W\d_][\w’'-]+)", y); w = M._toks(re.sub(r"[’']s$", '', m[1])) if m else []
+    mine = {x for n in names for x in M._toks(n)}
+    return bool(w) and any(w[0] in (k[0], k[-1]) for o in others if (k := M._toks(o))) and w[0] not in mine
+
+
+def _somebody_else(y, names):
+    """review ('John Roe is the author of the Fox series, written with Jane Doe'): the paragraph begins with the full name of somebody who is not our author, and no 'also known as' ties the two."""
+    m = RE_SOMEBODY.match(y) or re.match(r"(?:[A-Z][\w.'’-]+ ){2,4}(?=\((?:co-?)?(?:editor|illustrator|translator|narrator|consultant|photographer)\b)", y)
+    return bool(m) and not re.match(r"(?:The|A|An|In|His|Her|My|Our|Mr|Mrs|Ms|New York|USA|Wall Street|Sunday Times)\b", y) and not any(_tells(m[0], n) or n.lower() in m[0].lower() for n in names) and not RE_ALSO.search(y[:260]) and not any(re.search(rf"(?i)\bas {re.escape(n)}\b", y[:260]) for n in names)
+
+
+def _own_part(p, names, others):
+    """F1886: a paragraph about several people ('The Weinersmiths ... Dr. Kelly Weinersmith is an adjunct faculty member ... Zach Weinersmith makes ...'): the sentences from the one that begins with our author to the next person's or the couple's."""
+    out = []
+    for s in M.sentences(p):
+        mine = any(_tells(s[:60], n) for n in names) and bool(RE_SOMEBODY.match(s)) and not any(_tells(s[:60], o) for o in others)
+        if not mine and (RE_PAIR.match(s) or RE_SOMEBODY.match(s) or _other_first(s, names, others) or any(_tells(s[:40], o) for o in others)):
+            if out: break
+            continue
+        if mine or out: out.append(s)
+    return ' '.join(out)
+
+
+def about(lines, names, others=(), headed=False):
     """The biography on one page (its lines) -> '' or the text. names: spellings of our author, others: the book's other authors.
-    A page about several people gives only the paragraphs that begin with our author, up to the next one's name."""
-    for i, x in enumerate(lines):
-        if not _is_head(x, names): continue
-        out = []
-        for y in lines[i + 1:i + 40]:
-            if RE_NEXT.match(y) and len(y) < 90 or RE_LEGAL.search(y) or out and len(y) < 120 and re.search(r'[:?]\W*$', y) and not _tells(y, names[0]): break   # questions to the author, 'Lieblingssatz aus dem Buch:'
+    A page about several people gives only the paragraphs that begin with our author, up to the next one's name.
+    headed (F1884): the table of contents or the name of the file calls the whole page 'About the Author', on the page itself the heading is a picture or missing."""
+    heads = [i for i, x in enumerate(lines) if _is_head(x, names)]
+    for i in heads or ([-1] if headed and sum(map(len, lines)) < 60000 else []):
+        x = lines[i] if i >= 0 else 'about the authors' if others else 'about the author'
+        rest = lines[i + 1:]
+        while rest and (len(rest[0]) < 80 and RE_CREDIT.match(rest[0]) or len(rest[0]) < 40 and re.match(r'(?i)\W*(?:&|and|und)\W+(?:the )?(?:illustrator|translator|editor|narrator|artist|contributor)s?\W*$', rest[0])):   # F1884 ('Brian Klaas', 'Avi Loeb'): the photo's credit under the heading is no imprint
+            if re.search(r'(?i)illustrator|translator|editor|narrator|artist|contributor', rest[0]): x = 'about the authors'
+            rest = rest[1:]
+        many = i < 0 or bool(others) or bool(re.search(r'(?i)\b(?:authors|editors|autoren|contributors)\b|\bauthor (?:and|&) \w+', x)); out, head_ = [], False   # i < 0: the introducer or the illustrator may follow without any heading ('We Have Always Lived in the Castle')
+        for y in rest[:400 if many else 39]:
+            if RE_NEXT.match(y) and len(y) < 90 and not (many and any(_tells(y, n) for n in names)) or RE_LEGAL.search(y) and not (many and len(y) > 200 and (RE_SOMEBODY.match(y) or not RE_IMPRINT.search(y))) or out and len(y) < 120 and re.search(r'[:?]\W*$', y) and not _tells(y, names[0]): break   # questions to the author, 'Lieblingssatz aus dem Buch:'
             out.append(y)
-            if sum(map(len, out)) > 4000: break
+            if sum(map(len, out)) > (60000 if many else 4000): break
         while out and re.match(r"['‘\"“„»]", out[0]) and not any(_tells(out[0][:90], n) for n in names): out.pop(0)   # a motto of the author in front ('Sapiens')
-        while out and len(out[0]) < 60 and not re.search(r'[.!?]\W*$', out[0]): out.pop(0)   # the name as a second heading, 'Photo: ...'
+        while out and len(out[0]) < 60 and not re.search(r'[.!?]\W*$', out[0]) and not (many and any(_tells(out[0], n) for n in names)): out.pop(0)   # the name as a second heading, 'Photo: ...'
         if not out: continue
-        if others or re.search(r'(?i)\bauthors\b|\bautoren\b', x):
+        if many:
             mine, on = [], False
             for y in out:
-                head = y[:90]
-                if any(_tells(head, n) for n in names) and not any(_tells(y[:40], o) for o in others): on = True
-                elif any(_tells(head, o) for o in others) or on and re.match(r"(?:[A-Z][\w.'’-]+ ){2,4}(?:is|was|has|lives|writes|ist|lebt|wurde)\b", y): on = False   # the next person, also one ABS does not name
-                if on: mine.append(y)
+                head = y[:90]; both = bool(RE_ALSO.search(y[:160])) and any(_tells(y[:160], n) for n in names)   # F1886 ('Christopher Hall, also known as Maxlex, is ...'): the other name on the cover is his own
+                if both or any(_tells(head, n) for n in names) and not _somebody_else(y, names) and not any(_tells(y[:40], o) for o in others) and not (others and RE_PAIR.match(y)): on = True
+                elif any(_tells(head, o) for o in others) or on and (_other_first(y, names, others) or RE_PAIR.match(y) or RE_SOMEBODY.match(y) or len(y) > 60 and re.match(r"(?:[A-Z][A-Z.'’-]+ ){2,4}", y)): on = False   # the next person, also one ABS does not name
+                if i < 0 and mine and re.match(r"['‘\"“„»]", y): on = False   # praise
+                if on and len(y) < 40 and not re.search(r'[.!?]\W*$', y) and any(_tells(y, n) for n in names): head_ = True; continue   # his name as a heading
+                if on: mine.append((_own_part(y, names, others) if others and not both and any(_other_first(s, names, others) for s in M.sentences(y)[1:]) else '') or y)
+            if not mine and others and len(others) < 4: mine = [y for y in out if len(y) > 100 and any(_tells(y[:120], n) for n in names) and all(_tells(y[:120], o) for o in others)][:1]   # F1886 ('STEVEN NAIFEH and GREGORY WHITE SMITH graduated from ...'): one text about all of them
+            if not mine: mine = [z for y in out if (z := _own_part(y, names, others))][:1]
             out = mine
+        elif _somebody_else(out[0], names): continue   # review: an author advertised at the end of the book, the foreword's writer
+        else: out = out[:next((j for j, y in enumerate(out) if j and _somebody_else(y, names)), None)]   # 'Jeff Kirkham (editor/consultant) served ...', 'BEN MCSWEENEY is an illustrator ...'
         t = '\n'.join(out)
         if re.match(r'(?:His|Her|Their|Seine?|Ihre?)\b', t): continue   # the beginning is missing
         if len(set(re.findall(r'\b(?!Ma?c|De|La|Le|Van|Fitz)[A-Za-z]*[a-z][A-Z][a-z]{2,}', t))) >= 4: continue   # review: the file lost its spaces ('New YorkTimes', 'TheKill Order')
-        if out and any(_tells(t, n) for n in names): return t[:4000]
+        if i < 0 and not (M.RE_PERSON.search(t) and re.search(r"\b(?:is|was|has|lives|born|writes|grew|ist|wurde|lebt)\b", t[:300])): continue   # without a heading of its own the page has to sound like one
+        if out and (head_ or any(_tells(t, n) for n in names)): return t[:4000]
     return ''
+
+
+def flap(lines, names):
+    """F1887 ('Author Ryo Kawakami is an award-winning novelist as well as a game designer', Kij Johnson's cover flap): a short page without a heading, one paragraph of which begins with the author's full name and says what he is or where he lives."""
+    if sum(map(len, lines)) > 3000 or any(RE_LEGAL.search(x) for x in lines): return ''
+    for j, y in enumerate(lines):
+        after = lines[j + 1] if j + 1 < len(lines) else ''
+        if RE_PRAISE.search(y) or re.match(r'\s*[—–―-]', after) or len(after) < 70 and re.search(r'(?i)\b(?:times|review|post|guardian|kirkus|weekly|journal|author of)\b', after): continue   # review ('Jane Doe has written a masterpiece. —John Roe, bestselling author of ...'): praise
+        for n in names:
+            if len(M._toks(n)) > 1 and 90 < len(y) < 2000 and re.match(rf"(?i:author |dr\.? |professor )?(?i:{re.escape(n)})(?: \([^)]*\))? (?i:is|was|lives|has (?:written|worked|won|published|been)|teaches|works|grew up|studied|ist|wurde|lebt)\b", y) and RE_TRADE.search(y[:400]): return re.sub(r'^(?i:author) (?=[A-Z])', '', y)
+    return ''
+
+
+RE_TRADE = re.compile(r"(?i)\b(?:author|co-?author|writer|novelist|professor|journalist|historian|physicist|scientist|biologist|psychologist|philosopher|economist|mathematician|curator|lecturer|researcher|born in|bestselling|autorin?|schriftsteller(?:in)?|geboren)\b")
+RE_FILE = re.compile(r'(?i)about[-_ ]?the[-_ ]?(?:author|contributor)|author[-_ ]?bio|(?:^|[_-])ata\d?(?:[_.-]|$)|^about[-_ ]?author|ueber[-_ ]?(?:den|die)[-_ ]?autor')
 
 
 def read_about(f, people, others):
@@ -306,7 +373,7 @@ def read_about(f, people, others):
     import ebook_content as C
     try: z = zipfile.ZipFile(f)
     except Exception as e: raise C.Unreadable(f'no EPUB ({type(e).__name__})')
-    out = {}
+    out, spare = {}, {}
     with z:
         info = {i.filename: i for i in z.infolist()}
         order = [n for n in info if re.search(r'(?i)\.x?html?$', n)]
@@ -318,23 +385,26 @@ def read_about(f, people, others):
             at = lambda tag: {k.lower(): html.unescape(v) for k, _, v in re.findall(r'([\w:-]{1,40})\s*=\s*(["\'])(.*?)\2', tag, re.S)}
             man = {a.get('id'): posixpath.normpath(posixpath.join(posixpath.dirname(opf), urllib.parse.unquote(a.get('href') or ''))) for a in map(at, re.findall(r'<(?:\w{1,20}:)?item\b[^<>]{0,5000}>', o))}
             order = [n for n in (man.get(at(t).get('idref')) for t in re.findall(r'<(?:\w{1,20}:)?itemref\b[^<>]{0,5000}>', o)) if n in info] or order
-        near = []
+        near, calls = [], set()
         if opf:   # what the table of contents calls so, wherever it stands (long previews behind it)
             try: near = [t[2] for t in C.toc_of(page, info, next((posixpath.normpath(posixpath.join(posixpath.dirname(opf), urllib.parse.unquote(a.get('href') or ''))) for a in map(at, re.findall(r'<(?:\w{1,20}:)?item\b[^<>]{0,5000}>', o)) if 'nav' in (a.get('properties') or '').split()), '')) if t[2] in info and any(_is_head(t[1], ns) for ns in people)]
             except Exception: pass
+        calls = set(near)
         order = list(dict.fromkeys(order)); near += [n for n in order if re.search(r'(?i)about|author|autor|\bata\b|bio', n.rsplit('/', 1)[-1])]
+        calls |= {n for n in order if RE_FILE.search(n.rsplit('/', 1)[-1])}
         for n in dict.fromkeys([*near, *order[:-26:-1], *order[:12]]):
             if info[n].file_size > 1_500_000: continue
             try:
                 with z.open(info[n]) as h: raw = h.read().decode('utf-8', 'replace')
             except Exception: continue   # one damaged or encrypted page
-            if not re.search(r'(?i)author|autor|about|über|meet|biograph|vita|zur person', raw): continue
+            if n not in calls and info[n].file_size > 9000 and not re.search(r'(?i)author|autor|about|über|meet|biograph|vita|zur person', re.sub(r'<[^<>]*>', '', raw)): continue   # F1884 ('A<small>BOUT</small> ...'): small capitals
             L = C.lines_of(raw)
             for names in people:
                 k = M.key_of(names[0])
-                if k not in out and (t := about(L, names, others)): out[k] = t
+                if k not in out and (t := about(L, names, others, n in calls)): out[k] = t
+                elif k not in out and k not in spare and (t := flap(L, names)): spare[k] = t
             if len(out) == len(people): break
-    return out
+    return {**spare, **out}
 
 
 def _import_waits(at=[0, False]):
