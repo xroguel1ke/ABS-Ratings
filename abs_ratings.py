@@ -256,7 +256,40 @@ SOURCE_STATE = {}
 # change monitoring: what this script wrote last (per book + field) and fields the user changed himself afterwards
 LAST_WRITTEN_FILE = os.path.join(SCRIPT_DIR, 'last_written.json')   # {key: {field: {'ours': listing-style value, 'old': ...}}}
 MANUAL_FIELDS_FILE = os.path.join(SCRIPT_DIR, 'manual_fields.json') # {key: {field: {'value', 'ts', 'title'}}} never overwritten again
-LAST_WRITTEN, MANUAL_FIELDS = {}, {}
+
+
+def fits_field2074(field, value):
+    """F2074 (narrators 's, i, m, o, n, , v, a, n, c, e' on 'Heretics of Dune': a name stored letter by letter by an early version): may this value be the field's own? Only what cannot be: a list of single letters, a year, ISBN or ASIN of
+    another shape. An empty value may be meant (you emptied it), an unknown field is not judged."""
+    v_ = [str((x.get('name') if isinstance(x, dict) else x) or '').strip() for x in value] if isinstance(value, (list, tuple)) else [x.strip() for x in str(value if value is not None else '').split(',')]
+    if not any(v_): return True
+    if field in ('narrators', 'authors', 'genres', 'series', 'tags'):
+        w_ = [x for x in v_ if x]; return not (len(w_) >= 3 and sum(len(x) == 1 for x in w_) * 2 > len(w_))
+    s_ = str(value if not isinstance(value, (list, tuple)) else ', '.join(v_)).strip()  # review: a date, two ISBNs, 'ISBN: 978...' or another hyphen are odd, not impossible - the value may be yours
+    rx_ = {'publishedYear': r'(?<!\d)\d{3,4}(?!\d)|^-?\d{1,4}$', 'isbn': r'(?i)(?<!\d)(?:\d{13}|\d{9}[\dX])(?!\d)', 'asin': r'(?i)(?<![A-Z0-9])[A-Z0-9]{10}(?![A-Z0-9])'}.get(field)
+    return not rx_ or bool(re.search(rx_, re.sub(r'(?<=\d)[ \u2010-\u2015-](?=[\dXx])', '', s_) if field == 'isbn' else s_))
+
+
+class ManualFields(dict):
+    """manual_fields.json: {key: {field: {'value', 'ts', 'title'}}}. F2074: a value that does not fit its field protects nothing - left out wherever the file is read."""
+    def update(self, d=(), **kw):
+        for k_, f_ in dict(d, **kw).items():
+            ok_ = {n_: e_ for n_, e_ in f_.items() if fits_field2074(n_, e_.get('value') if isinstance(e_, dict) else e_)} if isinstance(f_, dict) else f_
+            if isinstance(f_, dict) and len(ok_) < len(f_): logging.info(f"   ⚠️ manual_fields.json: {k_}: {', '.join(f'{n_} = {f_[n_]!r}'[:160] for n_ in f_ if n_ not in ok_)} does not fit the field - protects nothing")
+            if isinstance(f_, dict) and len(ok_) < len(f_): self.dropped = {**getattr(self, 'dropped', {}), k_: {n_: e_ for n_, e_ in f_.items() if n_ not in ok_}}
+            if ok_ or not f_: self[k_] = ok_
+
+    def save(self):
+        """Writes the file; what was left out goes to manual_fields_dropped2074.json first, for good. That copy fails: the file stays as it is."""
+        if d_ := getattr(self, 'dropped', None):
+            p_ = os.path.join(SCRIPT_DIR, 'manual_fields_dropped2074.json'); old_ = rw_json(p_, track=False) or {}; new_ = {**old_, **{k_: {**(old_.get(k_) or {}), **v_} for k_, v_ in d_.items()}}
+            if new_ != old_: rw_json(p_, new_)
+            if (rw_json(p_, track=False) or {}) != new_: return
+            self.dropped = {}
+        rw_json(MANUAL_FIELDS_FILE, self)
+
+
+LAST_WRITTEN, MANUAL_FIELDS = {}, ManualFields()
 RUN_MODE = os.getenv('RUN_MODE', 'auto').lower()                     # auto | buildup | maintain
 MAINTAIN_SAMPLE = int(os.getenv('MAINTAIN_SAMPLE', 30))              # maintenance: random due books per run (new / reverted books always)
 MANUAL_LOCK_TAG = os.getenv('MANUAL_LOCK_TAG', 'false').lower() == 'true'  # also set lock_<field> when the user changed a field
@@ -2272,6 +2305,7 @@ import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN a
 import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
 import proven_editions as PE  # F1250: files the chain has proven to be a certain Audible edition
 CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
+PAGE_YEARS2072 = {}  # F2072: {book: {'y': year, 'g': grade, 't': title, 'own': 1 = the e-book itself, a witness only}} - the copyright page of the e-book in its folder (page_years2072.json)
 YEAR_IMPRINT1107 = {}  # F1107: {library_item: {'y': year, 't': title, 'bad': the year it replaced, 'why'}} - decided with the imprint of the e-book
 SERIES_TEXT1210 = {}  # F1210: {library_item: fingerprint of the e-book's text the audiobook got in place of the publisher's series text}
 YEAR_PAIR877 = {}  # F877: {library_item: {'y': year, 'bad': the year it replaced}}
@@ -11965,7 +11999,8 @@ def eds840(key, title, genres, language, contributions=None):
     ey_ = h.get('ey') or hid and _EY840.get(hid) or _EY840.get(sig_) or []
     if not hid and not ey_: return None
     return {'ey': ey_, 'hy': h.get('y') or hid and _EY840.get('y' + hid) or None, 'tr': tr, 'ln': is_light_novel(genres or [], titles=(title,)), 'en': (map_language(language) or 'English') == 'English',
-            'all': (_EY840.get('all' + hid) or set() if hid else set()) | (_EY840.get('all' + sig_) or set()), 'rec': _EY840.get('rec' + sig_) or set()}
+            'all': (_EY840.get('all' + hid) or set() if hid else set()) | (_EY840.get('all' + sig_) or set()), 'rec': _EY840.get('rec' + sig_) or set(),
+            **({'pg': pg_} if (pg_ := (PAGE_YEARS2072.get(key) or {}).get('y')) else {})}  # F2070 review: the copyright page, for the audiobook and the e-book alike
 
 
 def imprint_year1107(key, title, cur=None):
@@ -11980,6 +12015,11 @@ def imprint_year1107(key, title, cur=None):
         # neither the year the rule replaced nor the one before our last write (ABS read an old file again): somebody changed it in ABS - also where the right year stood already and nothing was written
         if src_.startswith(('applied:', 'review')) and new_ == cur_ or cur_ not in (str(e_.get('bad') or '').strip(), old_ if new_ == y_ else ''): return None
     return None if not y_ or listing_value('publishedYear', y_) in _UNDONE_VAL.get((key, 'publishedYear'), ()) else y_
+
+
+def page_of2072(key, title):
+    """F2072: (year, grade) of the copyright page of the e-book in this audiobook's folder (ebook_meta.page_years2072 keeps it), or None. Bound to the title."""
+    e_ = PAGE_YEARS2072.get(key) or {}; return (int(e_['y']), e_.get('g')) if e_.get('y') and not e_.get('own') and e_.get('t') == YO.fold(title) else None
 
 
 def imprint_open1230(key, year):
@@ -12034,6 +12074,12 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
     if src_ == 'unclear840' and cur_:
         with IO_LOCK: UNCLEAR840.add(key)
         logging.info(f"        ℹ️ First publication unclear ({why_}) - the year {cur_} stays"); return False
+    if not y_ and str(hc_year or '').strip().isdigit():  # F2072 / F2073: what the e-book's copyright page and the order of the series say about Hardcover's year alone
+        a2072_ = (int(hc_year), (e_.get('ol') or {}).get('y'), eds840(key, title, (meta or {}).get('genres'), (meta or {}).get('language'), contributions)); p2072_ = page_of2072(key, (meta or {}).get('title') or title)
+        if y_ := FK.page_year2072(*a2072_, p2072_, aud_year): src_, why_ = 'year_hc_ed840', f"the copyright page of the e-book says {y_}; Hardcover's {hc_year} is an early entry"
+        elif FK.before_series2073(a2072_[0], cur_, *a2072_[1:], p2072_, aud_year, series_neighbour_years(key.split('_', 1)[0], key, (meta or {}).get('series'))[0]):
+            with IO_LOCK: UNCLEAR840.add(key)
+            logging.info(f"        ℹ️ First publication unclear (Hardcover's {hc_year} lies before the volume in front of it, one or two editions are all it has) - the year {cur_} stays"); return False
     if not y_:
         if 'wd' in e_: logging.info(f"        ℹ️ First publication: {why_} - Hardcover / Audible decide")
         return False
@@ -12747,32 +12793,193 @@ PROMO_SENTENCES = [re.compile(x, re.I) for x in (
     r"this title will be streaming in audible plus through [\w ,]{3,40}",
 )]
 
+# F2050 - F2056 (import 2026-12-25 'Rule of Wolves': '<p><b>The Grishaverse will be coming to Netflix soon with </b><b><i>Shadow and Bone</i></b><b>, an original series! </b></p>'): the other announcements of a
+# whole paragraph at either end of a text, English and German. Collected from the 10,230 descriptions; every sentence of the paragraph has to be one of them. A sentence with a word of _STORY2050 also speaks
+# of the book ('The basis for the film starring Will Smith, I Am Legend is a classic of horror') and stays; so do praise quotes, taglines, 'Read by ...', what an edition contains ('Includes an introduction by ...').
+_STORY2050 = re.compile(r"(?i)\b(?:this|these|here|tells?|follows?|stor(?:y|ies)|tales?|novels?|memoir|biography|when|who|whose|where|is|was|are|were|has|had|have|must|delivers?|brings?|comes|returns?|begins?|he|she|his|her|their|they|you|"
+                        r"erzählt|handelt|geschichten?|roman|ist|war|sind|muss|wird|wenn|dies\w*|er|ihr|ihre|seine?)\b")
+_NET2050 = r"(?:amazon(?: prime)?|prime video|netflix|hbo(?: max)?|hulu|apple tv\+?|apple|disney\+?|peacock|paramount\+?|bbc|itv|amc|pbs|showtime|starz|syfy|sky|mgm\+|masterpiece)(?!\w)"
+_SHOW2050 = rf"(?:(?:original|major|epic|hit|new|global|smash|limited|mystery|drama|feature|streaming|animated|live-action|tv|television|{_NET2050})[ -]+)*(?:(?:mini-?)?series|show|film|movie|motion picture)(?: adaptation)?"
+_CAST2050 = r"(?:[ ,:(–—-]+(?:starring|directed|produced|created|from|on|for|by|streaming|available|releasing|coming|as seen|with|based on|and starring|in (?:cinemas|theat(?:er|re)s))\b[^!?]{0,230})?"
+ANNOUNCE2050 = tuple(re.compile(x, re.I) for x in (
+    # F2050 film / series
+    rf"(?:now|soon to be|coming soon as|soon|and now) (?:adapted (?:in)?to )?(?:an? |the )?{_SHOW2050}{_CAST2050}",
+    rf"(?:an? |the )?(?:major motion picture|(?:netflix|hbo|amazon|apple tv\+?) (?:original )?(?:series|film)) (?:starring|directed by) [^!?]{{3,200}}",
+    rf"(?:the (?:book|novel|inspiration|basis|true story)(?: (?:that inspired|behind))? (?:for )?|for )the (?:major|hit|new|acclaimed|{_NET2050}) (?:motion picture|{_SHOW2050})\b[^!?]{{0,200}}",
+    rf"(?:don't miss|watch|stream|catch|see) (?=.*\b(?:(?:mini-?)?series|season|show|film|movie|premier\w+|streaming|netflix|hbo|hulu|masterpiece)\b)[^.!?]{{0,90}}\b(?:{_NET2050}|original series)[^.!?]{{0,90}}",
+    rf"[^.!?]{{2,110}} (?:is|are|will be) (?:now |soon )?(?:coming|streaming|playing|airing|showing)\b[^.!?]{{0,40}} (?:{_NET2050}|theat(?:er|re)s|cinemas)[^.!?]{{0,90}}",
+    r"season (?:\d+|one|two|three|four|five|six)\b[^.!?]{0,90}\b(?:coming soon|out now|now streaming|streaming now)",
+    rf"(?:jetzt|bald|demnächst|nun)(?: auch)? (?:als (?:\w+[- ]){{0,3}}(?:\w*serie|\w*film|\w*verfilmung)|im kino|in den kinos|(?:auf|bei) {_NET2050})\b[^.!?]{{0,120}}",
+    r"(?:das (?:buch|hörbuch)|der roman) zu[mr] (?:\w+[- ]){0,3}(?:\w*film|\w*serie|\w*verfilmung)(?:,? (?:mit|von|auf|bei|in)\b[^.!?:]{2,80})?",
+    r"[\w' ]{2,40} [–—-] (?:die )?verfilmung mit [^.!?]{3,120}",
+    # F2051 orders, and other books
+    r"(?:grab|get|order|pre-?order|buy|download|pick up) your copy (?:today|now)",
+    r"(?:start (?:listening|reading)|listen|download|pre-?order|order) (?:today|now)",
+    r"(?:jetzt|gleich) (?:vorbestellen|kaufen|bestellen|herunterladen)",
+    r"pre-?order (?:the|your)\b[^.!?]{3,90}\b(?:now|today)",
+    r"the (?:brand[- ])?new [^.!?]{3,60}\b(?:from|by) [^!?]{3,110} is available to (?:buy|order|pre-?order) now",
+    r"(?:and|plus|also),? don't miss (?=.*\b(?:books?|novels?|novellas?|sequels?|prequels?|series|volumes?|titles?|trilogy|duology|saga|thrillers?|installments?|bestselling)\b)[^!?]{3,200}",
+    r"don't miss (?=.*\b(?:books?|novels?|novellas?|sequels?|prequels?|series|volumes?|titles?|trilogy|duology|saga|thrillers?|installments?|bestselling)\b)(?:any of|these other|the other|the new (?:book|novel|thriller) (?:by|from))\b[^!?]{3,200}",
+    r"(?:sign up|subscribe)\b[^!?]{0,80}\bnewsletter\b.{0,120}",
+    # F2052 formats of a web serial's volume: 'The fifth volume of the hit LitRPG fantasy series—with more than a million views on Royal Road—now available on Kindle, Kindle Unlimited, and Audible!'
+    r"the (?:\w+ ){1,2}(?:volume|book|installment) (?:of|in) the [^.!?]{3,110}\bseries\b[^.!?]{0,150}\bnow available (?:on|in|wherever)\b[^.!?]{3,110}",
+    # F2055 a piece of another book at the end of this one, named as one (a whole bonus story, 'an excerpt of the diary of Anne Frank' are part of the book and stay)
+    r"(?:(?:this|the) (?:edition|e-?book|book) )?(?:includes?|contains?|features?|with|plus) (?:an? |the )?(?:exclusive |special |bonus |free )*(?:sneak (?:peek|preview)|preview|excerpt|teaser|sample chapters?)\b(?!.*\b(?:songs?|music|score|soundtrack|interview|diar(?:y|ies)|letters?|journals?|speech(?:es)?)\b)(?=.*\b(?:book (?:\d|one|two|three|four|five|six)|(?:next|second|third|upcoming|forthcoming|new|other|first) (?:[\w'-]+ ){0,3}(?:book|novel|novella|volume|installment|thriller|title)|sequel|prequel|series)\b)[^!?]{3,220}",
+    r"(?:mit|enthält|inklusive) (?:einer? )?(?:exklusiven? |großen? )*leseprobe\b[^!?]{0,150}",
+))
+_LOOSE2050 = ANNOUNCE2050[4:5] + ANNOUNCE2050[13:18] + ANNOUNCE2050[18:21]  # their own words ('is', 'these', 'novels', 'this edition') are in _STORY2050
+RE_ERA2050 = re.compile(r"(?i)a new (?:era|chapter)\b[\w' ]{0,40} begins")  # nothing by itself, beside an announcement part of it ('A new era of Hogwarts begins. The HBO Original Series ... is coming this Christmas to HBO Max.')
+# F2053 the shouting line: only the list, the copies, 'best book of the year'. A literary award is information and stays (review, 2026-12-25), only a film's (BAFTA, Oscar) goes with the film. A word outside of it ('..., a landmark biography of George Washington') and it stays
+_LIST2053 = frozenset("a an the der and & , now instant instant#1 #1 #2 #3 no no.1 no.2 number number-one one 1 new york times nyt ny usa today wall street journal sunday los angeles washington post publishers weekly indie amazon charts audible audio spiegel spiegel- national "
+                      "international internationally global worldwide overnight hardcover paperback nonfiction non-fiction fiction top ten 10 series novel phenomenon".split())
+_SMALL2053 = frozenset('a an the of for and & in by at on to best one named winner finalist shortlisted longlisted nominated book books novel fiction nonfiction st th'.split())
+RE_PRIZE2053 = re.compile(r"(?i)(?:(?:\d{4} )?(?:audie award )?(?:winner|(?:grand )?finalist|shortlisted|short-listed|longlisted|long-listed|nominated|nominee|gold medal winner)\b.*\b(?:awards?|prizes?|medals?|bafta|oscar)\b.*"
+                          r"|(?:an? |the )?(?:[\w.'’/&-]+ ){1,9}(?:awards?|prizes?|medal)\b.{0,60}?\b(?:winner|finalist|nominee|short-?listed|long-?listed|selection|(?:19|20)\d\d)\b.*|(?:19|20)\d\d,? .*\bawards?\b.*)")
+RE_CLUB2053 = re.compile(r"(?i)(?:an? )?(?:[\w.'’&-]+ ){1,9}(?:book club|editor's|editors') (?:pick|selection|choice)|.*\b(?:books?|works) of the (?:year|decade|century|21 ?st century)(?:\x22|”|(?: by|:| [•|*]| in\b|,).*| \d{4}|)|(?:an? )?(?:[\w.'’&-]+ ){1,8}notable (?:book|(?:\w+ )?works)\b.*")
+RE_AWARD2053 = re.compile(r"(?i)\b(?:awards?|prizes?|medals?|winners?|finalists?|nominees?|nominated|short-?listed|long-?listed|laureate|hugo|nebula|pulitzer|booker)\b")
+RE_FILMPRIZE2053 = re.compile(r"(?i)\b(?:bafta|oscars?)\b")
+RE_NOPRIZE2053 = re.compile(r"(?i)\b(?:from|authors?|when|that|is|are|was|were|has|story|tale|about|read|narrat\w+|introduction|his|her|their|must|will|this|these|with|takes?|who|landmark)\b")
+RE_SOLD2053 = re.compile(r"(?i)(?:(?:with )?(?:more than|over|nearly|almost) )?(?:[\d.,]+|one|two|three|four|five|six|seven|eight|nine|ten)(?: (?:million|thousand))? (?:copies|books|audiobooks) sold(?: (?:worldwide|globally|around the world))?")
+# F2054 'Perfect for fans of ...' alone; with a dash or a sentence about the book behind it, it stays
+RE_FANS2054 = re.compile(r"(?i)(?:(?:it's |it is )?perfect for (?:all )?(?:fans|readers|lovers|listeners) of|for (?:all )?fans of|(?:perfekt )?für (?:alle )?(?:fans|leser|liebhaber) von)\b(?!.* - )(?:[^,!?:;–—―]{3,260}|[^!?:;–—―]{3,200},? (?:and|or|und|oder|&) [^,!?:;–—―]{2,120})")
+RE_DOES2054 = re.compile(r"(?i)\b(?:concludes?|continues?|combines?|offers?|features?|weaves?|blends?|explores?|takes?|starts?|introduces?|will|captures?|gives?|makes?|verbindet|bietet|beginnt|setzt)\b")
+
+
+def shout2053(x):
+    t = re.sub(r"\s*\((?:january|february|march|april|may|june|july|august|september|october|november|december)? ?\d{4}\)$", '', x, flags=re.I)
+    t = re.sub(r"(?i)(?:,? now in audio| is now in audio| from the author of [\w' ]{3,40})$", '', t)
+    w = re.sub(r"(?i)\bbest[- ]?sell(?:ers?|ing)\b", ' BESTSELLER ', t).replace(',', ' ').split()
+    if 'BESTSELLER' in w and all(y == 'BESTSELLER' or y.lower() in _LIST2053 for y in w): return True
+    if RE_SOLD2053.fullmatch(x): return True
+    if x.count('"') % 2 or x.count('“') != x.count('”'): return False  # 'BOOKER PRIZE FINALIST “Monumental ...'
+    if RE_AWARD2053.search(x) and not RE_FILMPRIZE2053.search(x): return False
+    return _shout_form2053(x)
+
+
+def _shout_form2053(x):
+    """A prize or a list of the year in the form of a headline, not a sentence about the book."""
+    if len(x) > 170 or re.search(r'(?<=\w\w)[.!?]\s', x) or RE_NOPRIZE2053.search(x) or not (RE_PRIZE2053.fullmatch(x) or RE_CLUB2053.fullmatch(x)): return False
+    return all(y[0].isupper() or y[0].isdigit() or y.lower() in _SMALL2053 for y in re.findall(r"[^\W_][\w'’-]*", x))
+
+
+# the words between the names of a film note; more than two others and the line goes on about the book ('Now a major Netflix film starring Riley Keough, a haunting psychological thriller set in Tokyo ...')
+_FILM2050 = frozenset("a an and the of by on in for from to with as at is now soon be adapted into only also will starring directed produced created written co-starring releasing released premiering streaming airing playing showing coming available starting exclusively internationally "
+                      "globally worldwide everywhere seen based inspired inspiration basis behind book original major hit new smash limited animated live-action motion picture series mini-series miniseries film movie show tv television adaptation cinemas theaters theatres theater screenplay "
+                      "season seasons summer autumn fall winter spring christmas year this producer producers director creator creators star stars winner winning award-winning oscar-winning nominee studio cast alongside don't miss watch stream catch bestselling best-selling global mystery drama feature".split())
+
+
+def film_note2050(x):
+    return sum(w not in _FILM2050 for w in re.findall(r"(?<![\w'-])[a-zäöüß][\w'-]*", x)) <= 2
+
+
+def announce2050(x):
+    """One sentence that only announces: an older pattern (PROMO_SENTENCES) or one of F2050 - F2055."""
+    if any(pt.fullmatch(x) for pt in PROMO_SENTENCES): return not (re.search(r'(?i)\b(?:records|albums) sold\b', x) or re.match(r'(?i)brought to you by|(?:with )?over [\d.,]+ ', x) and re.search(r'(?i)\b(?:is|are|was|were|has|had|returns?|comes|brings?|tells?|delivers?|follows?)\b', x))  # 'With over 1.15 million copies sold, Peter Clines returns with a smart and propulsive novel ...\'
+    if re.search(r"(?i)\b(?:by|of|for|from|and|the|with|in|on)$", x): return False  # the line goes on behind the bold print ('Named One of the 50 Best Thriller Books of the 21st Century by' The New York Times)
+    if shout2053(x) or any(pt.fullmatch(x) for pt in _LOOSE2050[1:]): return not re.search(r"(?i)\b(?:read|narrated|performed|gelesen) (?:by|von)\b", x)  # 'Includes an excerpt from Inkspell, ..., read by Brendan Fraser': the edition and its reader
+    if RE_FANS2054.fullmatch(x):  # not the words of a title ('He Who Fights with Monsters', 'The Will of the Many'); 'For fans of Tom Clancy and Lee Child, a heart-pumping thriller of betrayal ...' stays
+        l_ = re.sub(r"\b[A-ZÄÖÜ][\w'-]*", 'X', x[1:])
+        return not (_STORY2050.search(l_) or RE_DOES2054.search(l_) or re.search(r'[a-zäöüß]\.[A-ZÄÖÜ]', x) or re.search(r"[,.] (?:an?|the|one|eine?|der|die|das) |\s'|[^\w\s.,&'/()+#-]", l_))
+    if any(pt.fullmatch(x) for pt in ANNOUNCE2050[:5]):
+        plain_ = re.sub(r"(?i)\bthe (?:book|novel|true story)(?= (?:that inspired|behind)\b)|\bbased on [^.!?]{0,60}|\bas seen\b|\b(?:is|are|will be)(?= (?:now |soon )?(?:coming|streaming|playing|airing|showing)\b)|(?<=coming )this\b", '', x)
+        return film_note2050(x) and not _STORY2050.search(plain_)
+    return not _STORY2050.search(re.sub(r"(?i)\bder roman(?= zu[mr]\b)|\bbased on [^.!?]{0,60}", '', x)) and any(pt.fullmatch(x) for pt in ANNOUNCE2050[5:])
+
+
+def award2053(x):
+    """'Winner of the Hugo Award for Best Series', 'Audie Award Finalist, Fantasy, 2016': stays, and an announcement in a line of its own behind it goes."""
+    return bool(RE_AWARD2053.search(x)) and x.count('"') % 2 == 0 and x.count('“') == x.count('”') and _shout_form2053(x)
+
+
+def promo_par2050(lead, award=False):
+    """A paragraph (HTML) in which every sentence is advertising. award: ... or names an award."""
+    known = lambda x: announce2050(x) or award and award2053(x)
+    def said(t):
+        # '<b>Now a hit Netflix miniseries starring Carla Gugino</b> Past the rusted gates Hill House waits': five words and more outside the bold print are a sentence of their own
+        if re.search(r'(?i)<(?:b|strong)>', t): t = re.sub(r'(?is)((?:^|</(?:b|strong)>))((?:(?!</?(?:b|strong)>).)+)(?=$|<(?:b|strong)>)', lambda m: m[1] + ('\0' + m[2] + '\0' if len(_plain_text(m[2]).split()) >= 5 else m[2]), t)
+        t = re.sub(r'\s+', ' ', html_lib.unescape(re.sub(r'<[^>]+>', ' ', t)).replace('’', "'").replace('‘', "'")).strip()
+        t = re.sub(r' (?=[,.!?;:])', '', t)
+        if not t or len(t) > 320: return False
+        cut = lambda x: x.strip(' *•|–—-\0').rstrip(' .!').rstrip()
+        if (w := cut(t)) and '\0' not in t and known(w): return True
+        parts = [cut(x) for x in re.split(r"(?<=[.!?])(?<!\b[A-Z]\.)(?<!\b[DMJS]r\.)(?<!\bSt\.)\s+|\s*[•*|\0]\s*", t) if cut(x)]
+        return bool(parts) and all(known(x) or RE_ERA2050.fullmatch(x) for x in parts) and any(known(x) for x in parts)
+    return said(lead) or said(re.sub(r'(?i)(?<=</b>)\s+(?=<b>)|(?<=</strong>)\s+(?=<strong>)', '\0', lead))
+
+
+_PAR2050 = r'(?is)\s*(?:<p[^>]*>)?(.*?)(?:</p>|<br\s*/?>)\s*(?:<br\s*/?>)?'
+
+
+def _without2050(html, m):
+    """html without the paragraph m (_PAR2050); of '<p>Now a film<br>The story ...</p>' only the line goes, the paragraph stays open."""
+    p_ = re.match(r'\s*(<p[^>]*>)', m[0], re.I) if not re.search(r'(?i)</p>', m[0]) else None
+    rest = (p_[1] if p_ else '') + re.sub(r'(?i)^(?:\s|<br\s*/?>|<p[^>]*>\s*</p>)+', '', html[m.end():])
+    return html[:m.start()] + (re.sub(r'(?i)^<p[^>]*>\s*</p>\s*', '', rest) if p_ else rest)
+
+
+RE_BESIDE2050 = re.compile(r"(?i)(?:(?:read|narrated|performed) by [^.!?]{3,60}|[\"“'‘][^\n]{10,240}[\"”'’]\s*[-–—―]+\s*[^.!?]{3,80})[.!]?")  # stays, and an announcement behind it is still at the beginning
+_even2050 = lambda t: all(len(re.findall(rf'(?i)<{x}\b[^>]*>', t)) == len(re.findall(rf'(?i)</{x}>', t)) for x in ('b', 'strong', 'i', 'em', 'u', 'p'))
+
+
 def strip_promo_lead(html):
-    """Audible summary without leading advertising (see PROMO_SENTENCES): a first paragraph, or a BOLD lead inside the first
+    """Audible summary without leading advertising (see PROMO_SENTENCES, F2050): a first paragraph, or a BOLD lead inside the first
     paragraph ('<p><b>Brought to you by Penguin.</b> Murder, Politics ...'), whose every sentence is advertising. Unchanged when in doubt."""
     if not html: return html
-    def promo(lead):
-        lead = re.sub(r'\s+', ' ', html_lib.unescape(re.sub(r'<[^>]+>', ' ', lead))).strip()
-        if not lead or len(lead) > 250: return False
-        sents = [x.strip(' *•–—-') for x in re.split(r'(?<=[.!])\s+|\s+[•*]\s+', lead) if x.strip(' *•–—-')]
-        return bool(sents) and all(any(pt.fullmatch(x.rstrip(' .!')) for pt in PROMO_SENTENCES) for x in sents)
+    # what stays begins with a sentence of its own ('Now a major motion picture</b>, the story of' and 'National Bestseller</b> and a wonder' do not)
+    whole = lambda t: not re.match(r"(?:[,;:.!?•|)\]–—-]|(?:and|or|but|by|from|the|an?|of|for|with|starring|based|in|on|at|as|is|was|that|which|who|to|und|oder|aber|von|vom|der|die|das|ein|eine|mit|für|im|nach|ist|war)\b)", _plain_text(t).strip())
     out = html
     # F332: the Audible Plus note is the first SENTENCE of the text's paragraph (no own paragraph) - only this one exact sentence goes
     if (m_ := re.match(r'(?is)(\s*(?:<p[^>]*>)?\s*)this title will be streaming in audible plus through [\w ,]{3,40}\.\s*', out)) \
             and len(_plain_text(out[m_.end():])) >= DESC_MIN_LEN:
         out = m_.group(1) + out[m_.end():]
-    for _ in range(3):  # 'Brought to you by Penguin.' + 'Over 1 million Discworld audiobooks sold ...' as two leads
+    for _ in range(8):  # 'Brought to you by Penguin.' + 'Over 1 million Discworld audiobooks sold ...' as two leads
         mb = re.match(r'(?is)(\s*(?:<p[^>]*>)?\s*)<(b|strong)>((?:(?!</?(?:b|strong)>).){1,300}?)</\2>', out)
-        mp = re.match(r'(?is)\s*(?:<p[^>]*>)?(.*?)(?:</p>|<br\s*/?>)\s*(?:<br\s*/?>)?', out)
-        if mb and promo(mb.group(3)):
+        mp = re.match(_PAR2050, out)
+        if mp and _even2050(mp.group(1)) and promo_par2050(mp.group(1)):
+            rest = _without2050(out, mp)
+        elif mb and _even2050(mb.group(3)) and promo_par2050(mb.group(3)) and not (mp and not promo_par2050(mp.group(1)) and promo_par2050(mp.group(1), award=True)):  # beside an award in the same line all of it stays
             rest = mb.group(1) + re.sub(r'^(?:\s|<br\s*/?>)+', '', out[mb.end():], flags=re.I)
             rest = re.sub(r'^\s*<p[^>]*>\s*</p>\s*', '', rest)  # the bold lead was the whole first paragraph
-        elif mp and promo(mp.group(1)):
-            rest = out[mp.end():].lstrip()
+            rest = re.sub(r'(?i)^(\s*(?:<p[^>]*>)?\s*)[•|]\s*', r'\1', rest)  # 'NATIONAL BESTSELLER</b> • “Captivating ...'
         else: break
-        if len(_plain_text(rest)) < DESC_MIN_LEN: break
+        if len(_plain_text(rest)) < DESC_MIN_LEN or not whole(rest): break
         out = rest
+    at = 0
+    for _ in range(8):  # F2050: behind 'Read by Hugh Fraser', a signed quote or an award (they stay)
+        mp = re.compile(_PAR2050).match(out, at)
+        if not mp: break
+        if at and mp.group(1).strip() and _even2050(mp.group(1)) and promo_par2050(mp.group(1)):
+            rest = _without2050(out, mp)
+            if len(_plain_text(rest)) < DESC_MIN_LEN or not whole(rest[at:]): break
+            out = rest; continue
+        if not (t_ := re.sub(r'\s+', ' ', _plain_text(mp.group(1))).strip()) or RE_BESIDE2050.fullmatch(t_) or _even2050(mp.group(1)) and promo_par2050(mp.group(1), award=True): at = mp.end(); continue
+        break
     return out
+
+
+RE_ORDER2051 = re.compile(r"(?i)(?<=[.!?…])\s+(?:<(?:b|strong|i|em)>)*(?:grab|get|order|pre-?order|buy|download)_your_copy_(?:today|now)\s?[.!]+(?:</(?:b|strong|i|em)>)*(?=\s*(?:</p>)?\s*$)".replace('_', r'(?:\s|</?(?:b|strong|i|em)>)+'))
+
+
+def strip_promo_tail(html):
+    """F2050: the same paragraphs at the end of a text, and 'Grab your copy today!' as its last sentence."""
+    out = html or ''
+    for _ in range(4):
+        t = re.sub(r'(?i)(?:\s|<br\s*/?>|<p[^>]*>\s*</p>)+$', '', out)
+        m = re.fullmatch(r'(?is)(.*)<p[^>]*>((?:(?!<p\b|</p>).)*)</p>', t); h, d = (m.group(1), m.group(2)) if m else ('', '')
+        k = max((x.end() for x in re.finditer(r'(?i)<br\s*/?>', d if m else t)), default=0)
+        if m and k: h, d, z = t[:m.start(2)] + d[:k], d[k:], '</p>'
+        elif m: z = ''
+        elif k: h, d, z = t[:k], t[k:], ''
+        else: h, d, z = '', '', ''
+        n = None
+        if h and _even2050(d) and promo_par2050(d): n = re.sub(r'(?i)(?:\s|<br\s*/?>)+$', '', h) + z
+        elif x := RE_ORDER2051.search(t):  # 'Grab your</b><b><i> </i></b><b>copy today!</b>'
+            n = ''.join(re.findall(r'<[^>]+>', x[0]))
+            while (n_ := re.sub(r'(?i)<(b|strong|i|em)>\s*</\1>', '', n)) != n: n = n_
+            n = t[:x.start()] + n + t[x.end():]
+        if n is None or len(_plain_text(n)) < DESC_MIN_LEN or not re.search(r"[.!?…\"”“»«’')\]*]$", _plain_text(n).strip()): break
+        out = n
+    return out if out != (html or '') else html
 
 # F475 (main-library dry run 2026-12-03, Lichtbringer 'Ungekürzte Lesung mit Bodo Primus ca. 27h 11min', Schattenblender '(Laufzeit ca.
 # 17 h)'): a LAST paragraph of Audible's summary that only gives the reading / running time is no part of the blurb
@@ -13013,7 +13220,7 @@ def tidy940(d):
     for _ in range(3):  # what one step takes off can show the next ('... From the Hardcover edition. Review ...')
         if (n_ := shop_text942(marks940(t))) == t: break
         t = n_
-    t = make1232(lead1210(t))
+    t = strip_promo_tail(strip_promo_lead(make1232(lead1210(t))))  # F2050: every text of both kinds, not only Audible's
     if re.search(r'(?i)</p>\s*</p>', t): t = close_p940(t)
     # F943 a lost character ('What Do You Care ...': 'Feynman\ufffds curiosity', 'Nobel Laureate \ufffd possessed'): only the two certain places
     if '\ufffd' in t: t = re.sub(r"(?<=[A-Za-z])\ufffd(?=(?:s|t|re|ve|ll|d|m)\b)", '’', re.sub(r'(?<=[\w.,!?] )\ufffd(?= \w)', '–', t))
@@ -20667,6 +20874,7 @@ def main():
     SERIES_TEXT1210.update(rw_json(os.path.join(SCRIPT_DIR, 'series_text1210.json'), track=False) or {})
     YEAR_PAIR877.update(rw_json(os.path.join(SCRIPT_DIR, 'year_pair877.json'), track=False) or {})
     YEAR_IMPRINT1107.update(rw_json(os.path.join(SCRIPT_DIR, 'year_imprint1107.json'), track=False) or {})
+    PAGE_YEARS2072.update(rw_json(os.path.join(SCRIPT_DIR, 'page_years2072.json'), track=False) or {})
     SAME_TITLE867.update(rw_json(os.path.join(SCRIPT_DIR, 'same_title867.json'), track=False) or {}); SIDE_CREDIT868.update(rw_json(os.path.join(SCRIPT_DIR, 'side_credit868.json'), track=False) or {})
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))
     AUD_GENRES.update((rw_json(AUD_GENRES_FILE) or {}).get('genres') or [])
@@ -20812,7 +21020,7 @@ def main():
         rw_json(ROLE_NAMES_FILE, sorted(ROLE_NAMES))  # knowledge, also from dry runs
         rw_json(HC_USAGE_FILE, HC_USAGE)  # real requests count in dry runs too
         YS.save()  # F690: first-publication answers are knowledge - kept in dry runs too
-        if not DRY_RUN: rw_json(LAST_WRITTEN_FILE, LAST_WRITTEN); rw_json(MANUAL_FIELDS_FILE, MANUAL_FIELDS)
+        if not DRY_RUN: rw_json(LAST_WRITTEN_FILE, LAST_WRITTEN); MANUAL_FIELDS.save()
         if not DRY_RUN and len(SIBLING_CACHE) > 1: rw_json(SIBLING_FILE, {k: v for k, v in SIBLING_CACHE.items() if k != '_'})
         if not DRY_RUN: rw_json(FILLED_NARR_FILE, sorted(FILLED_NARR))
 

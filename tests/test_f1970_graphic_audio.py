@@ -440,3 +440,12 @@ def test_f1981_an_incomplete_file_is_replaced_and_judged_anew(w):
 def test_f1983_a_multi_voice_reading_gets_nothing_of_the_drama(w):
     soul(w); w.its = {}; chain(w, 'n', 'Brandon Sanderson', 'Elantris', '02', "The Emperor's Soul", 235, 'B00TANTOR'); w.its['n']['media']['metadata']['title'] = "The Emperor's Soul"; w.its['n']['relPath'] = "Brandon Sanderson/Elantris/02 - The Emperor's Soul {Full Cast}"; w.run(); m = w.m('n')
     assert m['asin'] == 'B00TANTOR' and m['subtitle'] != 'Dramatized Adaptation' and m['publisher'] != 'GraphicAudio' and w.state()['books'][f'{GA}_n']['kind'] != 'ga'
+
+
+def test_f1980_the_quick_run_sets_the_connection_of_ebook_meta(w, monkeypatch):
+    """GRAPHIC_ONLY: no e-book step ran before, ebook_meta.A is still None (first live test run 2026-12-26: AttributeError, every quick run failed)"""
+    soul(w); monkeypatch.setattr(E, 'A', None)
+    class Stop(Exception): pass
+    def items(lib): assert E.A is A; raise Stop
+    monkeypatch.setattr(E, 'items', items)
+    with pytest.raises(Stop): w.run(only_new=True)

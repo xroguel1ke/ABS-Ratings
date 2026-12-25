@@ -549,6 +549,7 @@ def due(e, b, now, refresh):
 def run(A, E, only_new=False, report=None):
     """The step: every book of GRAPHIC_AUDIO_LIBRARY_IDS (quick run: only those never looked at). report: a list that gets one entry per book (preview)."""
     import abs_series as S, brake as BR
+    if getattr(E, 'A', None) is None: E.A = A  # quick mode (GRAPHIC_ONLY): no e-book step ran before that sets it
     libs = [l for l in A.GRAPHIC_AUDIO_LIBRARY_IDS if l not in A.LIBRARY_IDS and l not in A.EBOOK_LIBRARY_IDS]
     if not libs: return {}
     st, now, n = load(A), time.time(), {'books': 0, 'changed': 0, 'open': 0, 'later': 0}; rows = []

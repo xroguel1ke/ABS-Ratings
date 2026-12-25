@@ -388,6 +388,14 @@ def decide(wd_cands, hc_year, ol, max_year=None, hc_weak=None, eds=None, cur=Non
     if not hc_weak and ol is None and hy and str(cur or '').strip() == str(hy + 1) and __import__('first_kinds').no_edition1595(hy, hy + 1, eds):  # review: Open Library is silent this time - the year it proved before stays
         return None, 'unclear840', f"no edition is of Hardcover's {hy}, Open Library has not answered"
     if not hc_weak and (y1595 := __import__('first_kinds').no_edition1595(hy, oy, eds)) and y1595 <= hi: return y1595, 'year_hc_ed840', f"no edition is of Hardcover's {hy}; Open Library and Hardcover's first editions say {y1595}"
+    if hy and not hc_weak:
+        FK = __import__('first_kinds')
+        y2070, y2071 = FK.main_edition2070(hy, oy, eds), FK.next_year2071(hy, oy, eds); up_ = y2070 or y2071
+        if up_ and up_ <= hi and str(cur or '').strip() != str(up_) and (eds or {}).get('tr') is None: return None, 'unclear840', f"Hardcover's editions say {up_}, not {hy} - who translated it is not known"
+        if y2070 and y2070 <= hi and FK.no_witness2070(hy, y2070, eds, max_year): return None, 'unclear840', f"Open Library and most of Hardcover's editions say {y2070}, one is of {hy}: the author's own edition? No recording and no copyright page tells"
+        if y2070 and y2070 <= hi: return y2070, 'year_hc_ed840', f"Open Library and most of Hardcover's editions say {y2070}; {hy} are a few early entries"
+        if ol is None and str(cur or '').strip().isdigit() and FK.main_edition2070(hy, int(cur), eds): return None, 'unclear840', f"most of Hardcover's editions are of {cur}, Open Library has not answered"  # like F1595: silence takes nothing back
+        if y2071 and y2071 <= hi: return y2071, 'year_hc_ed840', f"nearly all of Hardcover's editions are of {y2071}; {hy} are a few early entries"
     return None, None, 'no Wikidata year' + (f"; Open Library {oy} vs Hardcover {hy}" if hy and oy else '')
 
 

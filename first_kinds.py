@@ -107,6 +107,47 @@ def no_edition1595(hy, oy, eds):
     return oy if hy and oy == hy + 1 and ys and min(ys) == oy and ys.count(oy) >= max(5, 0.5 * len(ys)) and not e.get('tr') and not e.get('ln') else None
 
 
+def _eds2070(eds):
+    """Hardcover's editions by year, or an empty count for a book these rules do not judge: a light novel, a translation (the original may not be listed)."""
+    e = eds or {}; return Counter(int(y) for y in e.get('ey') or () if str(y).isdigit() and int(y) > 1400) if not e.get('ln') and not e.get('tr') and (e.get('en') or e.get('tr') is False) else Counter()
+
+
+def main_edition2070(hy, oy, eds):
+    """F2070 ('The Tyrant Baru Cormorant' 2015: two early entries, five editions of 2020, Open Library 2020; volume 2 is of 2018): Hardcover's year rests on a few early entries, Open Library names a later one that three editions or more
+    have, half of all and twice as many as everything before it. A copyright page of Hardcover's year speaks for it: the author's own edition before the publisher's ('The Naming' © 2017, three editions of 2019). Counted 2026-12-25 on the stock: 85 such books, Wikidata names the later year in 61, another one in 3, Hardcover's in none. -> year or None"""
+    c = _eds2070(eds); return oy if hy and oy and oy > hy and (eds or {}).get('pg') != hy and c[oy] >= 3 and 2 * c[oy] >= sum(c.values()) and c[oy] >= 2 * sum(v for y, v in c.items() if y < oy) else None
+
+
+def no_witness2070(hy, y, eds, aud=None):
+    """F2070 review ('Road Brothers': one edition of 2015, the author's own; six from 2017 on are the publisher's, Open Library 2017): an edition of Hardcover's year does exist, one to three years before, and neither a recording
+    nor the copyright page of the e-book is later than it. Then the present year stays. Older books had no such editions ('Five Little Pigs', 'Cannery Row': strays). -> bool"""
+    e = eds or {}; return hy >= 2005 and y - hy <= 3 and hy in _eds2070(e) and y not in {int(r) for r in (*(e.get('rec') or ()), aud) if str(r or '').isdigit()} and not (e.get('pg') or 0) > hy
+
+
+def next_year2071(hy, oy, eds):
+    """F2071 ('Second Foundation' 1952: two editions, 58 of 1953): F828 knows ONE stray edition before the main year only. Two or more: the very next year has fifteen or more and ten times as many. Not against Open Library.
+    Stock: 4 books, Wikidata names the later year in all 3 it knows ('Hell Bent', 'The Fever Code', 'The ABC Murders'); with a lower bar 'The Sword of Kaigen' (2018, by the author herself) would get the publisher's 2019. -> year or None"""
+    c = _eds2070(eds); return hy + 1 if hy and (eds or {}).get('pg') != hy and oy in (None, 0, hy + 1) and c[hy] >= 2 and min(c) == hy and c[hy + 1] >= max(15, 10 * c[hy]) else None
+
+
+def page_year2072(hy, oy, eds, page, aud):
+    """F2072: the copyright page of the e-book in the same folder (year, grade) against Hardcover's year up to three years before it; the text was not out before its own first edition when
+    - no edition has Hardcover's year, one has the page's, and the page names copyright AND first edition ('The Book of Humans' 2016: editions of 2017, 2018, 2019, the page says 2018), or
+    - the recording came out in the page's year, two years or more after Hardcover's, which has one or two early entries and fewer than come after ('Our Mathematical Universe' 2012, page and Audible 2014).
+      One year apart proves nothing (a serial, a book the author published first: 'Culmination', 'The Feral Daoist'). Open Library must not name Hardcover's year or an older one ('The Isles of the Cutlass Sea'). -> year or None"""
+    c = _eds2070(eds); y, grade = page or (0, '')
+    if not hy or not y or not 0 < y - hy <= 3 or not c[y] or oy and oy != y or aud and y > int(aud): return None
+    if not c[hy]: return y if grade in ('first', 'print') else None
+    return y if y - hy >= 2 and aud and int(aud) == y and c[hy] <= 2 and sum(v for v_, v in c.items() if v_ >= y) > sum(v for v_, v in c.items() if v_ < y) else None
+
+
+def before_series2073(hy, cur, oy, eds, page, aud, before):
+    """F2073 ('Trust', volume 7 of The Remaining, 2014 from one single edition; volumes 5 and 6 are of 2015): Hardcover's year lies before that of the volume in front of it (before), all it has are one or two editions, and the year that
+    stands there is the recording's, which fits. Then nothing proves the early year: the present one STAYS (it is no proof of the later one either, so nothing is written). A page or Open Library with Hardcover's year speaks for it
+    ('Faith', volume 8, © 2014). Only strictly before: two volumes in one year are ordinary. -> bool"""
+    c = _eds2070(eds); return bool(hy and before and aud and str(cur or '') == str(aud) and hy < before <= int(aud) and int(aud) - hy <= 2 and 0 < sum(c.values()) <= 2 and not (oy and oy <= hy) and not (page and page[0] <= hy))
+
+
 def framed1596(hy, eys, days, lo, hi, first=None, oy=None):
     """F1596, an e-book WITHOUT a year (calibre's '0101'), Hardcover's own year hy, the years of the nearest volumes of its series lo / hi. 'Hellifax' (2000, 2012, 2014; the volume before it 2012): one edition older than the volume before is a wrong
     date; with it gone hy is the first one. 'Shared Insanity' (2021 twice, 2022 three times; between 2021 and 2022): two editions of hy, a third of all, and the volumes on both sides leave room for it. Measured on the stock: 26 of 27 and 6 of 6

@@ -5535,12 +5535,41 @@ def taken_off1161(k, skey):
     return any(isinstance(x, dict) and series_key732(x.get('name')) == skey for v in (j_.get('old'), j_.get('new')) if isinstance(v, list) for x in v)
 
 
+def row2040(book, books, g, miss):
+    """F2040 ('Antrax', #2 of 'The Voyage of the Jerle Shannara': 'Ilse Witch' (#1) is 'Shannara (Chronological Order)' #18, 'Jarka Ruus' of the next sub-series #21, 19 and 20 are free -> #19): the number of a book in the umbrella series g, read off
+    our own volumes. Every volume of its sub-series here that has a number in g must have it at the SAME distance, and the way from the nearest one to the book must be free; a volume here without its number in g must fit in, too (else g is
+    the sub-series and the other one the umbrella). Behind the free numbers a volume of something else has to stand, never the open end. Whole numbers from 1 only: a prequel (#0) stands anywhere, a novella that has a whole number in one of the two moves the count.
+    -> (number, 'between' two volumes of the sub-series | 'filled': the volumes here fill the gap exactly | 'closed': room is left, how many volumes gave the distance) or None. miss: the numbers of g nobody holds."""
+    whole, res = lambda q: int(q) if re.fullmatch(r'\d+', num(q)) else None, set()
+    mine = [(b[3], next((q for n, q in b[3] if series_key732(n) == g[0]), None), b[4] == book[4]) for b in books if b[2] and surname(b[2][0]) == g[1]]; held = {whole(q) for _, q, _ in mine} - {None}
+    for s, m in {(series_key732(n), whole(q)) for n, q in book[3]}:
+        if not s or not m or s == g[0]: continue
+        at, need, other, bad, own = {}, {m}, False, False, False
+        for ser, p, la in mine:
+            n = next((q for x, q in ser if series_key732(x) == s), None)
+            if n is None: other = other or p is not None
+            elif p is None: need |= {whole(n)} - {None, 0}
+            elif whole(n) != 0 and (whole(n) is None) != (whole(p) is None): bad = True
+            elif whole(n): at.setdefault(whole(n), set()).add(whole(p)); own = own or la
+        off = {p - n for n, ps in at.items() for p in ps}
+        if bad or not other or not own or len(off) != 1 or m in at: continue  # own: a volume in the book's language, a translation in two parts counts otherwise
+        d = off.pop(); lo, hi = max((x for x in at if x < m), default=None), min((x for x in at if x > m), default=None)
+        if not {x + d for x in need | set(range(lo + 1 if lo else m, hi or m + 1))} <= miss: continue
+        if lo and hi: res.add((m + d, 'between', len(at))); continue
+        end = min((x for x in held if x > m + d), default=None) if lo else max((x for x in held if x < m + d), default=0)
+        inside = bool(lo) and any((whole(x) or 0) > 1 for ser, p, _ in mine if p is not None and whole(p) == end for n, x in ser if series_key732(n) != g[0])  # a later volume of another row ends the gap: its own #1 can be the missing one
+        if end is not None: res.add((m + d, 'filled' if not inside and {x - d for x in (range(lo + d + 1, end) if lo else range(end + 1, hi + d))} == need else 'closed', len(at)))
+    return res.pop() if len(res) == 1 else None
+
+
 def sub_series1161(ebooks, audio, dry, st, only=None):
     """F1161 (user: series are the most important field; 'Bleak Seasons' stood only in the main series, 'The Books of the Glittering Stone' began with number 2): a volume missing here between the numbers of a series,
     and a book of the same author and language without this series - Hardcover's full list of the book's series names it with exactly the missing number: the series is added LAST, the main series and all others stay.
     Audiobook and e-book of one title together or none of them (twin_step would take it off the one again). Never a box set, a book with a lock, your own series or one that was taken off (user_drops, journal), a franchise
     book, a fourth series; nor when two different books claim the number or Hardcover counts a neighbour otherwise.
-    F1390 ('Soldiers Live', #4 behind the three volumes of 'The Books of the Glittering Stone' here): a quick run asks for its new books (only: their keys), one request; a new book may also be the volume right behind the last one. -> keys written"""
+    F1390 ('Soldiers Live', #4 behind the three volumes of 'The Books of the Glittering Stone' here): a quick run asks for its new books (only: their keys), one request; a new book may also be the volume right behind the last one.
+    F2040: the number may also come from our own volumes (row2040), with a second proof (sign2040). F2042: in a longer hole Hardcover's number needs a proof, too (sure2042). F2041: a series Hardcover counts otherwise (clash) is no longer left out as a whole: `ours` settles it when volumes on both sides are known, count
+    the same way and stand there in our order. -> keys written"""
     Q, by, books, done = __import__('abs_series'), {}, [], set()
     for l_, it in [*audio, *ebooks]:
         if it.get('isMissing'): continue
@@ -5558,25 +5587,31 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
         if A.is_boxset_title(t) or RE_OMNI759.search(t) or len(ser) > 2 or any(Q.franchise_series692(n) for n, _ in ser) or not str(h := A.hc_facts(k).get('id') or '').isdigit(): continue
         if (only is None or k in new_) and any(a == surname(au[0]) and s not in mine and la in gaps[(s, a)][2] for s, a in gaps): ask[k] = int(h)
     if not ask or not A.HARDCOVER_ENABLED: return done
-    got, plan, tt = hc_lists1161(ask.values()), {}, {b[0]: b for b in books}
+    def vols_(gs):
+        """series -> our number -> the Hardcover ids of the volume"""
+        out = {g: {} for g in gs}
+        for k, _, au, ser, _ in books:
+            for n, x in ser if au and str(h := A.hc_facts(k).get('id') or '').isdigit() else ():
+                if (g := (series_key732(n), surname(au[0]))) in out and (x := num(x)).isdigit(): out[g].setdefault(int(x), set()).add(int(h))
+        return out
+    kept_ = lambda h: answer_get855(key1161(h)) is not None; first = {h for h in ask.values() if not kept_(h)}; beside = {h for g, v in vols_(clash).items() for hs in v.values() for h in hs} if first else set()
+    got, plan, tt = hc_lists1161([*ask.values(), *[h for h in sorted(beside) if h not in first and not kept_(h)][:-len(first) % 100]]), {}, {b[0]: b for b in books}  # F2041: the volumes of a series Hardcover counts otherwise ride along, never a request of their own
     def claims(k, h):
         """[(series, Hardcover's number)] of the missing volumes this book could be"""
         _, t, au, ser, la = tt[k]; t_, src = got.get(h) or ('', []); out = []
         if not src or core_title(t_) != core_title(t) and A.title_similarity(t, t_) < 0.8: return out
         for g, (miss, names, las) in gaps.items():
-            if g in clash or g[1] != surname(au[0]) or la not in las or g[0] in {series_key732(n) for n, _ in ser}: continue
+            if g[1] != surname(au[0]) or la not in las or g[0] in {series_key732(n) for n, _ in ser}: continue
             q = {q for n, q in src if any(same_counting915(n, x) for x in names)}
             if len(q) == 1 and (q := q.pop()).isdigit(): out.append((g, int(q)))
         return out
-    cl = [(k, g, q) for k, h in ask.items() for g, q in claims(k, h)]; vols, rank, theirs = {g: {} for _, g, _ in cl}, {}, {}  # vols: our number -> the Hardcover ids of the volume; theirs: work -> Hardcover's numbers
-    for k, _, au, ser, _ in books:
-        for n, x in ser if au and str(h := A.hc_facts(k).get('id') or '').isdigit() else ():
-            if (g := (series_key732(n), surname(au[0]))) in vols and (x := num(x)).isdigit(): vols[g].setdefault(int(x), set()).add(int(h))
+    cl = [(k, g, q) for k, h in ask.items() for g, q in claims(k, h)]; vols, rank, theirs = vols_({g for _, g, _ in cl}), {}, {}  # theirs: work -> Hardcover's numbers
     for k, g, q in cl:
         theirs.setdefault((g, core_title(tt[k][1]), tt[k][4]), set()).add(q)
-        for x, hs in vols[g].items(): rank.update({h: min(rank.get(h, 9999), abs(x - q)) for h in hs})
+        for x, hs in vols[g].items(): rank.update({h: min(rank.get(h, 9999), abs(x - q)) for h in hs if g not in clash or kept_(h)})
     near_ = sorted(rank, key=lambda h: (rank[h], h))[:100]; got = {**got, **(hc_lists1161(near_) if near_ else {})}  # one more bundled question at most, the volumes nearest to the gaps first
     lost = {h for h in near_ if h not in got and answer_get855(key1161(h)) is None}  # no answer; a record Hardcover no longer has is kept as such and only says nothing
+    lost |= {h for g in clash & set(vols) for hs in vols[g].values() for h in hs if h not in got and not kept_(h)}
     def ours(g, q):
         """F1902: Hardcover's number in OUR count - the volumes here right before and behind it IN HARDCOVER'S COUNT say by how much it counts differently ('Ilse Witch' #19 there, #18 here: 'Jarka Ruus' is #22 there and #21 here).
         None = they disagree (an extra novella between them), it gave no answer, or a volume here has this number there. Known on one side only, another count is proven only without a hole up to that volume; known on none, the
@@ -5585,14 +5620,44 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
         at = {}  # Hardcover's number -> ours
         for x, hs in vols[g].items():
             for y in {y for h in hs for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and any(same_counting915(n, z) for z in gaps[g][1])}: at.setdefault(int(y), set()).add(x)
-        if q in at: return None
+        if q in at or g in clash and any(max(at[y]) > min(at[z]) for y in at for z in at if y < z): return None  # F2041: the same volumes in another order (Poirot) - no shift settles that
         lo, hi = max((y for y in at if y < q), default=None), min((y for y in at if y > q), default=None); xs = at.get(lo, set()) | at.get(hi, set()); off = {y - x for y, v in at.items() for x in v & xs}
-        if not off: return q if q == 1 or not {q - 1, q + 1} & gaps[g][0] else None
-        if len(off) > 1: return None
+        if not off: return None if g in clash else q if q == 1 or not {q - 1, q + 1} & gaps[g][0] else None
+        if len(off) > 1 or g in clash and None in (lo, hi): return None
         if (d := off.pop()) and None in (lo, hi) and not {*range((lo or q) + 1, hi or q)} <= {c for _, g_, c in cl if g_ == g}: return None
         return q - d
+    def sure2042(k, g, r):
+        """F2042: Hardcover's number was carried over from the nearest volumes here, but nothing says where in a longer hole (or behind the last volume here) its count changes: 'Ilse Witch' and 'Antrax' are both #19 there - with 'Ilse Witch' missing
+        here 'Antrax' would get #18. So the hole is exactly this one number, or as many new books as it has numbers fill it one by one; else a book with a series of its own needs volumes of that one here, all of them at the same distance to their
+        numbers in g, and a book without one that Hardcover counts no volume here otherwise. #1 is #1."""
+        miss, whole = gaps[g][0], lambda y: int(y) if re.fullmatch(r'\d+', num(y)) else 0; rows = [({series_key732(n): whole(y) for n, y in b[3]}, b[4]) for b in books if b[2] and surname(b[2][0]) == g[1]]; lo = hi = r
+        while lo - 1 in miss: lo -= 1
+        while hi + 1 in miss: hi += 1
+        if r == 1 or hi < max((x.get(g[0], 0) for x, _ in rows), default=0) and (lo == hi or all(len(fill[g].get(x, ())) == 1 for x in range(lo, hi + 1)) and len(set().union(*(fill[g][x] for x in range(lo, hi + 1)))) > hi - lo): return True
+        own = {series_key732(n): whole(y) for n, y in tt[k][3] if whole(y)}
+        if own: return {x[g[0]] - x[s] - r + m for x, la in rows if la == tt[k][4] and x.get(g[0]) for s, m in own.items() if x.get(s)} == {0}
+        return {int(y) - x for x, hs in vols[g].items() for h in hs for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and any(same_counting915(n, z) for z in gaps[g][1])} <= {0}  # none known: `ours` asked for the volumes beside it
+    def sign2040(k, g, r):
+        """The second proof for row2040: Hardcover lists the book in this series, too, and its number there is ours or ours in the count of the volumes here right before and behind it. A number that fits neither speaks against it.
+        Without a number of Hardcover: volumes on both sides, or two and more in front and a gap that the volumes here fill exactly."""
+        if ask[k] not in got and not kept_(ask[k]): return False  # no answer is not 'not listed': the next run asks again
+        t_, src = got.get(ask[k]) or ('', []); hs = {y for n, y in src if any(same_counting915(n, x) for x in gaps[g][1])} if core_title(t_) == core_title(tt[k][1]) or A.title_similarity(tt[k][1], t_) >= 0.8 else set()
+        if hs - {''}:
+            if len(hs) > 1 or not (q := next(iter(hs))).isdigit(): return False
+            here = {x: {int(y) for h in v for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and any(same_counting915(n, z) for z in gaps[g][1])} for x, v in vols.get(g, {}).items()}; xs = [x for x in here if here[x]]
+            return int(q) - r[0] in {0, *(y - x for x in (max((x for x in xs if x < r[0]), default=None), min((x for x in xs if x > r[0]), default=None)) if x is not None for y in here[x])}
+        return r[1] == 'between' or r[1] == 'filled' and r[2] > 1
+    row, by_row = {}, set()
+    for k in ask:
+        for g, (miss, _, las) in gaps.items():
+            if tt[k][4] not in las or g[1] != surname(tt[k][2][0]) or not (r := row2040(tt[k], books, g, miss)): continue
+            row.setdefault((g, core_title(tt[k][1]), tt[k][4]), set()).add(r[0] if sign2040(k, g, r) else None)
+    fill = {}  # F2042: our number -> the new books Hardcover's number says so for
+    for k, g, q in cl: fill.setdefault(g, {}).setdefault(ours(g, q), set()).add(core_title(tt[k][1]))
     for k, g, q in cl:
-        if len(theirs[w := (g, core_title(tt[k][1]), tt[k][4])]) == 1 and (q := ours(g, q)) in gaps[g][0]: plan.setdefault((g, str(q)), set()).add((w[1], g[1], w[2]))  # two editions with two numbers: neither
+        if len(theirs[w := (g, core_title(tt[k][1]), tt[k][4])]) == 1 and (q := ours(g, q)) in gaps[g][0] and sure2042(k, g, q) and row.get(w, {q}) <= {q, None}: plan.setdefault((g, str(q)), set()).add((w[1], g[1], w[2]))  # two editions with two numbers: neither
+    for w, v in row.items():  # F2040
+        if len(v) == 1 and (p := next(iter(v))) and not any(g_ == w[0] and w[1:] in who and q_ != str(p) for (g_, q_), who in plan.items()): plan.setdefault((w[0], str(p)), set()).add((w[1], w[0][1], w[2])); by_row.add((w[0], str(p)))
     locked_ = lambda tags: {'lock_all', 'lock_series', 'lock_metadata'} & Q.expand_locks({x.strip() for x in tags or [] if isinstance(x, str)}); cur_ = lambda f_: [{'name': s.get('name'), 'sequence': s.get('sequence')} for s in f_['media']['metadata'].get('series') or []]
     for (g, q), who in sorted(plan.items()):
         name_ = sorted(gaps[g][1])[0]; ks = [k for w in sorted(who) for k in same[w]]
@@ -5614,7 +5679,7 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
                 for k, it, em, new, name in todo:  # the audiobook first: the e-book also gets it from there
                     if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': new}, em, 'series_gap1161')): break
                     it['media']['metadata']['seriesName'] = ', '.join(f"{s['name']} #{s['sequence']}" if s['sequence'] else s['name'] for s in new); done.add(k)
-                    st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series + '{name}' #{q} (Hardcover; the number was missing here between its neighbours)")
+                    st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series + '{name}' #{q} ({'the volumes of its sub-series stand there in one row' if (g, q) in by_row else 'Hardcover; the number was missing here between its neighbours'})")
         except Exception as e: logging.warning(f"   📚 '{name_}' #{q}: missing volume of a series failed ({type(e).__name__}: {e})")
     return done
 
@@ -6769,12 +6834,34 @@ def order_plan1270(books, done, content, look, mates):
     return out
 
 
+def page_years2072(books, content):
+    """F2072: {audiobook: {'y', 'g', 't'}}: what the copyright page of the e-book beside it says - in the same folder, or the only one of its title and author. The book step of the audiobook runs before the e-books and has no
+    listing of them. Only a page read for certain of one work: no wrong or unclear text, no collection, no translation."""
+    import year_imprint as YI; md = lambda it: (it.get('media') or {}).get('metadata') or {}; who = lambda m: (fold(m.get('title')), surname((author_list732(m.get('authorName')) or [''])[0])); fo, by, out, own = {}, {}, {}, {}
+    for l_, it in books:
+        if (it.get('media') or {}).get('duration'):
+            if f_ := folder_key739(it.get('path')): fo.setdefault(f_, []).append((l_, it))
+            by.setdefault(who(md(it)), []).append((l_, it))
+    for l_, it in books:
+        c = content.get(f"{l_}_{it['id']}") or {}; yr = c.get('yr') or {}; m = md(it)
+        if (it.get('media') or {}).get('duration') or l_ in A.LIBRARY_IDS or c.get('v') != 'right' or not yr or yr.get('t') or yr.get('x') or RE_OMNI759.search(str(m.get('title') or '')) or not (a := YI.answer(yr)): continue
+        own[f"{l_}_{it['id']}"] = {'y': a[0], 'g': a[1], 't': A.YO.fold(m.get('title')), 'own': 1}  # the e-book's own page: only a witness for Hardcover's year (F2070), the imprint pass decides its year
+        tw = [t for t in fo.get(folder_key739(it.get('path'))) or by.get(who(m)) or [] if who(md(t[1])) == who(m)]
+        if len(tw) != 1: continue
+        k = f"{tw[0][0]}_{tw[0][1]['id']}"; new = {'y': a[0], 'g': a[1], 't': A.YO.fold(md(tw[0][1]).get('title'))}; out[k] = new if out.get(k, new) == new else {}  # two e-books that disagree say nothing
+    return {**own, **{k: v for k, v in out.items() if v}}
+
+
 def imprint_pass1107(books, dry, st):
     """F1107: writes what imprint_plan1107 decided and keeps it in year_imprint1107.json - also where the right year stands already: no other step moves it (A.imprint_year1107)."""
     import year_imprint as YI
     A.journal_last('', 'publishedYear'); path, by = os.path.join(A.SCRIPT_DIR, YI.FILE), {f"{l_}_{it['id']}": it for l_, it in books}
     kept = dict(A.YEAR_IMPRINT1107) if dry or A.DRY_RUN else A.rw_json(path, track=False) or {}
-    plan = imprint_plan1107(books, kept, (A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_content.json'), track=False) or {}).get('books') or {}); new = {}; A.YEAR_IMPRINT1107.clear()  # the gate is shut while the decisions are renewed
+    read_ = (A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_content.json'), track=False) or {}).get('books') or {}
+    if read_ and (pg_ := page_years2072(books, read_)) != A.PAGE_YEARS2072:  # F2072
+        A.PAGE_YEARS2072.clear(); A.PAGE_YEARS2072.update(pg_)
+        if not dry and not A.DRY_RUN: A.rw_json(os.path.join(A.SCRIPT_DIR, 'page_years2072.json'), pg_)
+    plan = imprint_plan1107(books, kept, read_); new = {}; A.YEAR_IMPRINT1107.clear()  # the gate is shut while the decisions are renewed
     for k, d in plan.items():
         if k not in by: continue
         if not d['y']: new[k] = d; continue  # your year: remembered, not touched

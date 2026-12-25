@@ -8,11 +8,11 @@ A new name here means: make it thread-local (_TLDict / _TL) if it holds per-book
 import ast, os
 
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'abs_ratings.py')
-CONTAINER_CALLS = {'dict', 'set', 'list', 'defaultdict', 'OrderedDict', 'Counter', 'deque'}
+CONTAINER_CALLS = {'ManualFields', 'dict', 'set', 'list', 'defaultdict', 'OrderedDict', 'Counter', 'deque'}
 
 # State of 2026-11-17, taken over as it was (run-wide caches, owner maps, file state, report lists, constants); per-book values are _TLDict.
 KNOWN = {
-    'YEAR_IMPRINT1107', 'YEAR_PAIR877', 'SERIES_TEXT1210', 'CO_AUTHORS889', 'TYPO1403', 'CARRY1398', 'NUMBER880', 'CLEAN_TITLE879', 'SAME_TITLE867', 'SIDE_CREDIT868',  # F867 / F868: what the passes after a run settled (loaded in main, written by the e-book task only)
+    'PAGE_YEARS2072', 'YEAR_IMPRINT1107', 'YEAR_PAIR877', 'SERIES_TEXT1210', 'CO_AUTHORS889', 'TYPO1403', 'CARRY1398', 'NUMBER880', 'CLEAN_TITLE879', 'SAME_TITLE867', 'SIDE_CREDIT868',  # F867 / F868: what the passes after a run settled (loaded in main, written by the e-book task only)
     'GENRES_LATE',  # F1332: run-wide: books whose genres were written after the genre clean-up (IO_LOCK), emptied by it
     'AUTHOR_FORMS1420',  # F1420: run-wide author spelling -> books of the library listing (IO_LOCK), like SOLO_AUTHORS
     'WROTE1471', 'READ1471',  # F1471: run-wide person -> audiobooks written / read of the library listing (IO_LOCK), like AUTHOR_FORMS1420
