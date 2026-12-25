@@ -145,7 +145,7 @@ class _World:
     def update(self, i, k, t, up, *a, **kw):
         self.log.append((i, up)); m = self.its[i]['media']['metadata']; self.its[i]['updatedAt'] = int(time.time() * 1000) + 9000
         if 'authors' in up: m['authorName'] = ', '.join(x['name'] for x in up['authors'])
-        m.update({f: v for f, v in up.items() if f != 'authors'}); return True
+        m.update({f: v for f, v in up.items() if f != 'authors'}); kw['written'].update(up) if kw.get('written') is not None else None; return True
 
     def run(self, **kw): self.log, self.asked, self.done = [], [], []; return E.run_task(A, ['L'], str(self.tmp / 'state.json'), **kw)
 

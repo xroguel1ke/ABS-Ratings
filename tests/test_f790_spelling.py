@@ -57,7 +57,7 @@ def test_f797_titles(monkeypatch):
     em = {'title': 'The Faraway Paladin: Volume 2', 'authors': [{'name': 'Kanata Yanagino'}], 'series': [], 'language': 'English', 'subtitle': ''}
     it = {'id': '1', 'path': '/data/E/K/S/02 - The Archer of Beast Woods', 'media': {'metadata': {'title': em['title'], 'authorName': 'Kanata Yanagino', 'language': 'English'}}}
     monkeypatch.setattr(E, '_fields_all733', lambda *a, **k: ({'title': 'The Archer of Beast Woods'}, ['x'])); monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': em, 'tags': []}})
-    monkeypatch.setattr(E, 'lib_series_names732', lambda l: None); got = []; monkeypatch.setattr(A, 'abs_update', lambda *a, **k: got.append(a[3]) or True)
+    monkeypatch.setattr(E, 'lib_series_names732', lambda l: None); got = []; monkeypatch.setattr(A, 'abs_update', lambda *a, **k: got.append(a[3]) or k['written'].update(a[3]) or True)
     monkeypatch.setattr(E, '_AUDIO_BY750', {('__folder__', E.folder_key739(it['path'])): ('AU', {'media': {'metadata': {'title': em['title']}}})})
     assert not E.fields_step733('L', it, False, {}) and not got
     monkeypatch.setattr(E, '_AUDIO_BY750', {}); assert E.fields_step733('L', it, False, {}) and got == [{'title': 'The Archer of Beast Woods'}]

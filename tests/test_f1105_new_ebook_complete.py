@@ -140,6 +140,7 @@ def test_a_stock_book_changed_in_abs_stays_due(task):
     """The end of a quick run noted 'done' for every book that was newer than its state - also the one you had just changed: no full run looked at it again."""
     old, new = shelf(task); task.its['s1']['updatedAt'] += 60000; t = lambda i: A.rw_json(task.sf, track=False)[i]['t']; was = t('s1'), t('s3')
     task.go(); assert (t('s1'), t('s3')) == was and t('new') and task.its['s1']['updatedAt'] > t('s1')
+    s_ = A.rw_json(task.sf, track=False); [v.update(rv=E.program1291()) for v in s_.values()]; A.rw_json(task.sf, s_)  # F1565: judged by this program version already, so only a due book is looked at
     seen = []; real = E.fields_step733
     try: E.fields_step733 = lambda l_, it, *a: seen.append(it['id']) or real(l_, it, *a); task.go(new_only=False)
     finally: E.fields_step733 = real

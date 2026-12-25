@@ -347,6 +347,54 @@ RE_PREVIEW1462 = re.compile(r'(?:^|\|)special\|*[a-z]?sneak\|*p?review[iltj1]?(?
 RE_INSIDE1462 = re.compile(r'nclud|featur|inside|bonus|plus|contain|with|dontmiss|chapter|excerpt|sequel|next|continue|coming|peek|previewof')
 
 
+# F1560 ('The Return of the King' as 'The Rerurn of the Ring', 'Edited by: Rafat Allam / Al-Mashreq eBookstore'): a shop's own make. Read on the line as it stands: without the spaces 'THE BOOKSTORE' ends in 'ebookstore', too
+RE_SHOP1560 = re.compile(r'(?:(?<![^\W\d_])[eE]-?|(?<![^\W\d_])e |(?<=[a-z])(?<![Tt]h)e(?=B))[bB][oO]{2}[kK]s?[ -]?(?:[sS](?:tore|TORE|hop|HOP)|[lL](?:aden|ADEN))s?\b')
+RE_STORE1560, RE_MADE1560 = re.compile(r'(?:book|buch)s?(?:store|shop|laden|handlung)$'), re.compile(r'^(?:edited|formatted|converted|digiti[sz]ed|designed|published)by')
+# F1561 ('Der Trafikant' 'eBOOK / KEIN & ABER', 'The Blood of Gods' 'EBOOK EXCLUSIVE CONTENT', 'Die Akte Vaterland' 'KiWieBook'): the label is the whole line, at most one word (the publisher's) in front of it. 'This e-book explains
+# the ending' and 'Tantor Audio & eBook Classics' are none. 'E BOOK' in capitals is what is left of 'THE BOOK'. 'KiWie Book': the same corner read from copies 500 - 1200 px high
+RE_LABEL1561 = re.compile(r"(?:(?:(?!the )[\w&.'’-]{3,15} )?e-?|(?:kiwi|piper|knaur|droemer|ullstein|heyne|rowohlt|fischer) ?e[ -]?)books?(?:[ .:-]*(?:exclusive(?: ?content)?|exklusiv|edition|ausgabe|original|only))?[ .!]*", re.I)
+
+
+def shop1560(T, own):
+    """F1560: the line of a shop that made this cover itself -> the line or None. A bookshop in the title ('The Haunted Bookstore') or in a line of praise ("author of Mr. Penumbra's 24-Hour Bookstore") says nothing: only an 'eBookstore', or a shop right below 'Edited by'."""
+    if re.search(r'store|shop|laden|handlung', own): return None
+    for r in T.sure:
+        if r in T.praise: continue
+        if RE_SHOP1560.search(r[0]) and not re.search(r'(?i)#|\bn(?:o|r)\.? ?\d|\b(?:kindle|amazon|apple|kobo|nook|available|erh(?:ä|a)ltlich)\b', r[0]): return r[0]  # '#1 IN THE KINDLE EBOOK STORE' is advertising on a publisher's cover
+        if RE_STORE1560.search(_plain(r[0])) and any(RE_MADE1560.search(_plain(q[0])) and 0 <= r[3] - q[3] <= 2.5 * max(r[4], q[4]) for q in T.sure): return r[0]
+    return None
+
+
+def label1561(T, own):
+    """F1561: an 'eBook' label or bar at the upper or lower edge -> the line or None. The 'e' in a coloured circle is a picture to the reader ('Tintenherz', 'Tintenblut', 'Die Farbe der Rache'): what is left is 'book' in small letters,
+    alone in its row at the very bottom ('BOOK' / 'Book' there is the number of the volume: 'BOOK | FIVE')."""
+    if 'ebook' in own: return None
+    for r in T.sure:
+        t = r[0].strip()
+        if r in T.praise or 180 < r[3] < 820 or r[4] < 30: continue  # small type is a publisher's mark on its real cover (F1221: 'VINTAGE eBOOKS', 18); the labels are 44 - 75 of 1000 high
+        if RE_LABEL1561.fullmatch(t) or re.match(r'e [bB]', t) and 'thebook' not in own and RE_LABEL1561.fullmatch('e' + t[2:]): return t
+        if t == 'book' and r[1] >= 95 and r[3] >= 880 and not own.endswith('book') and not any(q is not r and q[1] >= 60 and abs(q[3] - r[3]) <= 0.8 * r[4] for q in T.x): return 'e-book logo'
+    return None
+
+
+def title1562(T, b, others):
+    """F1562 ('The Return of the King' with 'The Rerurn of the Ring' on it): a slip made of two titles. other_book() asks for ALL the words of the other work ('Fellowship' is not there) and nameless() for a cover without ANY word of ours ('Return' is
+    nearly there), so both let it pass. Here: the two words before ours are there, and right behind them, large, stands the word another work of the author has at that very place ('of the Ring'). One such word may be the
+    reader's mistake ('King' / 'Ring'; 'The Android's Dream' was read as 'Team'): a second word of our title must be missing in its right spelling, too. -> that other title or None"""
+    own = fold(re.sub(r'\s*[(\[][^()\[\]]*[)\]]', '', b['t'])).split(); known = {_k(w) for v in (b['t'], b.get('sub'), *(n for n, _ in b.get('s') or []), *(b.get('a') or [])) for w in fold(v).split()}
+    lost = [w for w in dict.fromkeys(own) if len(w) >= 4 and w not in STOP and w not in GENERIC and not w.isdigit() and not T.stands(w, praise=True)]
+    if len(lost) < 2: return None
+    said = [f' {fold(o)} ' for o in others]
+    for key in (lambda r: (r[3], r[2]), lambda r: (r[2] // 200, r[3])):
+        toks = [(w, r) for r in sorted(T.sure, key=key) if r[4] >= 0.5 * T.tall and r not in T.praise for w in fold(r[0]).split()]
+        for i in (i for i in range(2, len(own)) if own[i] in lost):
+            for j in range(2, len(toks)):
+                w, r = toks[j]
+                if len(w) < 4 or r[1] < 88 or _k(w) in known or w in GENERIC or [toks[j - 2][0], toks[j - 1][0]] != own[i - 2:i]: continue
+                if o := next((o for o, f in zip(others, said) if f' {own[i - 2]} {own[i - 1]} {w} ' in f), None): return o
+    return None
+
+
 def alone1220(T, b, o, new, ours):
     """F1220: o stands in the library, and is the only other volume named on the cover. An omnibus of the series' name (#1-3) or a list of the volumes names several."""
     sure = b.get('sure') or (); new = {_k(w) for w in new}
@@ -497,13 +545,15 @@ def judge(x, b, others=(), titles=()):
         if not m.group(0).startswith('basedon') or any(0 <= by.find(w) <= 2 for w in ours): return 'adaptation', m.group(0)  # 'based on a story by Haden Blackman': a novel to a game
     if not b.get('audio') and (m := next((r for r in T.sure if RE_FILM.search(_plain(r[0]))), None)) and (ours := [_k(w) for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]) and max(_near(w, _k(T.flat)) for w in ours) < 0.7:
         return 'adaptation', f'a film poster: {m[0]}'  # F1221: 'RED CLARK PRESENTS / GRAY MATTER' without our author; with him it may be the novel to the film
+    if w := shop1560(T, own): return 'shop', w
     if m := re.search(r'animprintof|isbn.*(?:newyork\d{5}|copyright|allrightsreserved)|(?:newyork\d{5}|copyright|allrightsreserved).*isbn', T.flat): return 'page', m.group(0)
     if not b.get('audio') and T.tall <= BLANK_TALL and (m := RE_BLANK.search(T.flat)): return 'page', m.group(0)
     if w := cut1231(T, b): return 'cut', w
     if w := foreign(T, b, titles): return 'foreign', w
-    if w := other_book(T, b, others): return 'other book', w
+    if w := other_book(T, b, others) or title1562(T, b, others): return 'other book', w
     if not b.get('audio') and (m := RE_READ.search(T.plain) or RE_AUDIO.search(T.flat)) and not RE_READ.search(own) and not RE_AUDIO.search(own): return 'audio', m.group(0)
     if w := reader1260(x, b): return 'reader', w
+    if w := label1561(T, own): return 'label', w
     return None
 
 
@@ -519,7 +569,7 @@ def nameless(x, b):
 REFUSED = 'cover_refused.json'
 EVERYWHERE = ''  # an entry without a book: the picture is bad on every book
 LISTED = 'on the list of refused covers (F1182)'
-SAME_DESIGN = ('MARK', 'TECH', 'PROOF', 'PHOTO', 'BARS')  # the right cover, a bad picture of it: the same design in a better picture is welcome
+SAME_DESIGN = ('MARK', 'TECH', 'PROOF', 'PHOTO', 'BARS', 'LABEL')  # the right cover, a bad picture of it: the same design in a better picture is welcome
 A = E = None
 
 
@@ -573,8 +623,8 @@ def refused(data, books):
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 4  # a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again
-RULES_AUDIO = 0  # added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
+RULES = 5  # a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562
+RULES_AUDIO = -1  # -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
@@ -682,7 +732,7 @@ def book_of(m, hid, audio):
     return {'t': str(m.get('title') or ''), 'sub': m.get('subtitle'), 'a': au, 's': [(n, q) for n, q in se], 'n': na, 'lang': E.lang_of(m.get('language')), 'pub': m.get('publisher'), 'hid': str(hid or ''), 'audio': audio}
 
 
-CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK', 'cut': 'TECH', 'reader': 'READER'}
+CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK', 'cut': 'TECH', 'reader': 'READER', 'shop': 'REPRINT', 'label': 'LABEL'}
 
 
 def verdict(data, b, im=None):
@@ -827,11 +877,15 @@ def answered(ent, data):
 PER_RUN, PER_DAY = 8, 36  # e-books of this list per full run / per day: each may ask Hardcover's editions once, Apple Books once and Amazon's pictures up to four times (~8 s)
 
 
-def portion(due):
-    """due: [key] of e-books whose entry this file made and whose search is due. -> those that wait for a later run."""
-    s = store(); day = time.strftime('%Y-%m-%d'); n = (s.get('n') or [day, 0]); n = n[1] if n[0] == day else 0
-    take = max(0, min(PER_RUN, PER_DAY - n))
-    if due[:take]: s['n'] = [day, n + len(due[:take])]; _S['new'] += 1
+def portion(due, urgent=()):
+    """due: [key] of e-books whose entry this file made and whose search is due. urgent: another book's or a foreign cover: half of the places are theirs before all others (else hundreds of new 'eBook' labels go before a wrong
+    cover that is due again), not more: they come back at once when Apple does not answer. -> those that wait for a later run.
+    F1563: who was searched longest ago (or never) comes first. In the order of the ids those in front were due again after a day, or at once when Apple had not answered, and used the 36 of the day up: 'The Return of the
+    King' (d7c950b3) and 'The Curious Incident of the Dog in the Night-Time' (db8d0da3), listed on 2026-12-23, had not been searched to the end once by the 25th."""
+    s = store(); day = time.strftime('%Y-%m-%d'); o = s.get('n') or [day, 0]; n = o[1] if o[0] == day else 0; now = int(time.time())
+    last = {k: t for k, t in (o[2] if len(o) > 2 and isinstance(o[2], dict) else {}).items() if now - t < 100 * 86400}; due = sorted(due, key=lambda k: last.get(k, 0))
+    take = max(0, min(PER_RUN, PER_DAY - n)); front = [k for k in due if k in urgent][:(take + 1) // 2]; due = front + [k for k in due if k not in front]
+    if due[:take]: s['n'] = [day, n + len(due[:take]), {**last, **dict.fromkeys(due[:take], now)}]; _S['new'] += 1
     return set(due[take:])
 
 

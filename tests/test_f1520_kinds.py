@@ -80,7 +80,7 @@ def test_trilogy_number_alone_is_no_proof(series, sub): assert E.subtitle_series
 def test_step_writes_series_and_takes_the_subtitle(monkeypatch):
     wrote = []; md = {'title': 'Battleground', 'subtitle': 'Unification War Trilogy, Book 1', 'language': 'English', 'authors': [{'name': 'Joshua Dalzelle'}], 'series': [{'name': EW, 'sequence': '7'}]}
     tags = []; monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': md, 'tags': tags}}); monkeypatch.setattr(E, 'own_names869', lambda lid, s: s); monkeypatch.setattr(A, 'hc_facts', lambda k: {})
-    monkeypatch.setattr(A, 'abs_update', lambda i, k, t, up, *a, **kw: wrote.append(up) or True)
+    monkeypatch.setattr(A, 'abs_update', lambda i, k, t, up, *a, **kw: wrote.append(up) or kw['written'].update(up) or True)
     ctx = {'idx': {}, 'eb_counts': {}, 'by_title': {}, 'only': (), 'names858': {(E.series_key732('Unification War'), 'dalzelle'): {'The Unification War Trilogy': {'english': 2}}}}
     it = {'id': 'x', 'path': '/ebooks/Joshua Dalzelle/The Expansion Wars Trilogy/07 - Battleground', 'media': {'metadata': {}}}
     ser = [{'name': 'The Unification War Trilogy', 'sequence': '1'}]
