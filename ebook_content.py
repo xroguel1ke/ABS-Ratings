@@ -19,7 +19,7 @@ import brake, year_imprint as YI
 FILE = 'ebook_content.json'
 FAN_FILE = 'ebook_fan.json'   # F1153: {key: order for the chain, with 'p' = [size, time] of the file it was seen in}
 VERSION = 2            # of the judgement: books that were not 'right' are read again under a new one
-JUDGE = 5              # of judge() alone: the books with a digest ('wrong', new 'unclear' ones) are judged again from it, no file is read (F1133)
+JUDGE = 6              # of judge() alone: the books with a digest ('wrong', new 'unclear' ones) are judged again from it, no file is read (F1133)
 MODE = os.getenv('EBOOK_TEXT_CHECK', 'auto').strip().lower()  # auto = new files at once, the stock 02:00-05:00; all = the stock now; new = only new files; off
 PER_NIGHT = int(os.getenv('EBOOK_TEXT_PER_NIGHT', '1500') or 0)
 SEVERAL = 1            # F1290 / F1154: version of the rules that need the file itself: a book judged before them is read once more at night, newest books first, and judged anew by all rules
@@ -517,20 +517,32 @@ BOOK, SMALL = 100_000, 40_000        # letters of a complete book (17,000 words)
 RE_NO_BOOK = re.compile(r"(?i)\b(?:excerpts?|extract|preview|sneak peek|teaser|leseprobe|auszug|bonus\w*|commentar(?:y|ies)|kommentar\w*|notes?|anmerkungen|appendi(?:x|ces)|anhang|glossar\w*|index|bibliograph\w*|introduct\w*|einleitung|einführung|foreword|preface|vorwort|"
                         r"afterword|nachwort|acknowledg\w*|danksagung|guide|companion|criticism|essays?|biograph\w*|about the|über (?:den|die)|(?:also|books|novels|titles) by|praise|maps?|dramatis personae|characters|timeline|chronology|interview|discussion|short stor(?:y|ies)|side stor(?:y|ies)|kurzgeschichten?)\b")
 RE_ADDED = re.compile(r"(?i)^\W*(?:an? )?(?:excerpt|extract|preview|sneak peek|teaser|leseprobe|auszug|bonus|commentary|kommentar)\b")
+# F1495: a sample under another name than 'excerpt' ('Turn the page for Touch the Ember'): without a copyright or contents page of its own what follows is a question at most (between two novels of a collection 'Coming Soon' is the end of the first one)
+RE_SAMPLE = re.compile(r"(?i)^\W*(?:(?:an? |the )?(?:\w+ )?(?:sample|sampler)\b|(?:turn the page|keep reading|read on|continue reading|coming soon|next in)\b|(?:the )?(?:first|opening) (?:\w+ )?chapters?\b|(?:chapter|kapitel) \w+ (?:of|from|aus|von)\b|vorschau\b|blick ins buch|lesen sie|weiterlesen|(?:die )?ersten kapitel)")
+RE_SINGLE = re.compile(r'(?i)^\W*(?:novel|book|roman) (?:by|von)\b')   # 'Touch the Ember / Novel by / Jack Hargrove': a title page, no list
 RE_BACK = re.compile(r"(?i)^\W*(?:(?:an? )?(?:excerpt|extract|preview|sneak peek|teaser|leseprobe|bonus)\b|appendi|anhang|glossar|index\b|bibliograph|notes\b|anmerkungen|about the auth|über d(?:en|ie) autor|acknowledg|danksagung|afterword|nachwort|(?:also|books|other \w+) by|copyright|impressum)")
 RE_KIND = {'title page': re.compile(r'(?i)^\W*(?:half[ -]?)?title(?: ?page)?\W*$|^\W*titel(?:seite|ei|blatt)?\W*$'), 'contents': re.compile(r'(?i)^\W*(?:(?:table of )?contents|inhalt(?:sverzeichnis)?)\W*$'), 'copyright': re.compile(r'(?i)^\W*(?:copyright\b|impressum\b|©)'),
            'cover': re.compile(r'(?i)^\W*(?:cover|umschlag)(?: ?page)?\W*$'), 'dedication': re.compile(r'(?i)^\W*(?:dedication|widmung)\W*$')}
 _N1290 = r'(\d{1,3}|' + '|'.join(sorted(NUM_WORDS, key=len, reverse=True)) + r')'
 RE_CHAPTER = re.compile(rf'(?i)^\W*(?:(?:chapter|kapitel|chapitre|cap[ií]tulo|ch\.)\W{{0,3}}{_N1290}(?!\w)|{_N1290}\W*$|(\d{{1,3}})\s*[.:–—-]\s+\S)')
-RE_TOGETHER = re.compile(r"(?i)\b(?:bundle|duets?|dilogie|doppelband|bände|romane|compendium|treasury|(?:pent|hex|hept)alog(?:y|ie)|(?:\d+|two|three|four|five|zwei|drei|vier|fünf)(?: (?:books|novels|bücher))?[ -]?in[ -]?(?:\d+|one|einem?|eins))\b")   # a title that says 'several books' and is no word of RE_OMNIBUS
+RE_TOGETHER = re.compile(r"(?i)\b(?:bundle|duets?|dilogie|doppelband|bände|romane|compendium|treasury|(?:pent|hex|hept)alog(?:y|ie)|(?:\d+|two|three|four|five|zwei|drei|vier|fünf)(?: (?:books|novels|bücher))?[ -]?in[ -]?(?:\d+|one|einem?|eins)|novellas|novellen)\b")   # a title that says 'several books' and is no word of RE_OMNIBUS
 RE_BONUS = re.compile(r'(?i)\b(?:bonus|gratis|free|extra)\b')
 RE_TRANSLATED = re.compile(r'(?i)\W*\b(?:(?:newly )?translated|(?:a |the )?(?:new )?translation (?:by|of)|übersetzt|aus dem \w+en)\b.*$')
 _EDITIONS = set('original uncut complete version translation modern english deutsch german abridged annotated restored preferred facsimile bilingual simplified extended updated full'.split())
 _LABELS = set('book books volume vol part band buch teil novel novels roman edition revised unabridged illustrated deluxe anniversary text ein eine by von'.split())
 
 
+# F1490: the heading of a list of the author's books, beside RE_ALSO
+RE_LIST = re.compile(r"(?i)^\W*(?:(?:also|other|more|further|previous|weitere|andere)\b(?: [\w'’]+){0,4} (?:titles?|books?|novels?|works?|series|titel|bücher|romane|werke)\W*$|also (?:in|by)\b|(?:all |the )?(?:books|novels|works|titles) (?:of|in|by)\b|"
+                     r"vo[nm] (?:dem|der)?selben autor(?:in)?\b|von .{3,50}\b(?:erschienen|erhältlich|lieferbar)\b|(?:auch|außerdem|bereits|ebenfalls)\b.{0,40}\b(?:von|erschienen|erhältlich|lieferbar)\b)")
+RE_RIGHTS = re.compile(r'(?i)©|\(c\)|\bcopyright\b|\ball rights reserved\b|\balle rechte\b|\bisbn\b|\b(?:first )?published (?:by|in|as)\b')   # F1491: the lines of a copyright page name no author and no title
+_TENS = {w: i * 10 for i, w in enumerate('twenty thirty forty fifty sixty seventy eighty ninety'.split(), 2)}
+RE_TENS = re.compile(rf"(?i)^\W*((?:chapter|ch\.)\W{{0,3}})?({'|'.join(_TENS)})(?:[\s-]+({'|'.join(list(NUM_WORDS)[:9])}))?(?!\w)(\W*$)?")
+
+
 def chapter_number(x):
-    """'Chapter 3', 'Three', '3', 'III', '3. The Bridge' -> 3; anything else None."""
+    """'Chapter 3', 'Three', '3', 'III', '3. The Bridge', F1492: 'Chapter Thirty-Two The King's Traitor' -> its number; anything else None."""
+    if len(x) <= 120 and (m := RE_TENS.match(x)) and (m[1] or m[4] is not None): return float(_TENS[m[2].lower()] + NUM_WORDS.get((m[3] or '').lower(), 0))
     m = RE_CHAPTER.match(x) if len(x) <= 120 else None; return number(m[1] or m[2] or m[3]) if m else None
 
 
@@ -559,7 +571,8 @@ def several(d, b, lib):
     """F1290 -> None, or {'sure', 'titles'}: the file of a single volume holds this book AND at least one other complete one. Both are named by the table of contents, a heading or a title page, both are of a book's length,
     the other one is written in the same language, its chapters do not go on from ours, and it shows itself as a book of its own:
     sure = its chapters begin again at 1 and it has a title page with the author, two pieces of front matter (title page, contents, copyright ...), is called like our series with another number, or stands beside ours in the file's
-    record; not numbered: title page + one more piece. A novel in parts has none of that ('Book Two: Muad'Dib'), an excerpt or a bonus novella not the length. Else, with one of these signs = very probable."""
+    record; not numbered: title page + one more piece. F1490-F1493: a list of the author's books is no beginning, nor is a chapter called like a book; the text before the middle of our own chapters is ours; only the table of contents
+    or a title page of its own makes the other one sure. A novel in parts has none of that ('Book Two: Muad'Dib'), an excerpt or a bonus novella not the length. Else, with one of these signs = very probable."""
     mp = d.get('map'); t = plain_title(b['t'])
     if not mp or mp['len'] < 2 * SMALL or omnibus({**b, 'sub': ''}) or RE_TOGETHER.search(b['t']): return None
     ser = {key(n) for n, _ in b['ser']}; pos = {(key(n), number(q)) for n, q in b['ser']}; nums = {q for _, q in pos if q is not None}; au = surnames(b['au'])
@@ -569,12 +582,13 @@ def several(d, b, lib):
         return tuple(w for w in W if w not in junk and number(w) is None) or tuple(w for w in W if w not in junk)
     mine = {*variants(b)}; cores = {c for x in [t, *title_parts(t)[1:]] if key(x) in mine and (c := core(x))}; root, num = split_number(t); serial = num is not None and (key(root) in ser or num in nums)
     if serial: cores = set()
-    known, vols = set(), set()   # keys of the author's / series' other books; the ones with another whole number of our series
+    known, vols = {}, set()   # known: with the ids of the books of that title; keys of the author's / series' other books; the ones with another whole number of our series
     for o in lib.others(b):
         if omnibus(o) or same_title(b, o): continue
         at = {(key(n), number(q)) for n, q in o['ser']}
         if pos & {x for x in at if x[1] is not None}: continue
-        k = {key(x) for i, x in enumerate(title_parts(o['t'])) if len(key(x)) >= (8 if i else 5) and not split_only_label(x)} - mine - ser; known |= k
+        k = {key(x) for i, x in enumerate(title_parts(o['t'])) if len(key(x)) >= (8 if i else 5) and not split_only_label(x)} - mine - ser
+        for x in k: known.setdefault(x, set()).add(o['id'])
         if any(n == n2 and None not in (q, q2) and q != q2 and q.is_integer() for n, q in at for n2, q2 in pos): vols |= k
     in_title = {core(x) for x in re.split(r'(?i)\s*[,;&+]\s*|\s+(?:and|und|with|mit|plus)\s+', f"{t}, {b.get('sub') or ''}")}
     rk = key(d.get('opf') or '')
@@ -583,22 +597,42 @@ def several(d, b, lib):
     def ident(x):
         """'ours', the core words of another title, or None (chapter, part, front matter, no title)."""
         x = RE_TRANSLATED.sub('', x) if x else x   # 'Meditations (translated by George Long)': the same book once more
-        if not x or len(x) > 120 or RE_NO_BOOK.search(x) or RE_AD.search(x): return None
+        if not x or len(x) > 120 or RE_NO_BOOK.search(x) or RE_AD.search(x) or RE_RIGHTS.search(x): return None
         if key(x) in mine: return 'ours'
+        if any(q.match(x) for q in RE_KIND.values()): return None   # the label 'Title'
         if chapter_number(x) is not None or split_only_label(x): return None
         r, n = split_number(re.sub(r'(?i)\s*\bby\b.*$', '', x) or x)
         if serial and n is not None and key(r) in ser | {key(root)}: return 'ours' if n == num or n in nums else (key(r), n)
+        if n is not None and (n in nums or not nums) and all(fold(w) in junk for w in RE_WORD.findall(r)): return None   # F1491 'Otherworldly / Anarchist / Book Five / Dreamer's Riot': the number line of our own title page, broken in two
         c = core(x)
         if not c or RE_GENERIC.match(x) or len(c) > 12 or len(key(x)) < 4: return None
         if c in cores: return (*c, n) if None not in (n, num) and n != num else 'ours'
         if any(set(o) < set(c) and set(c) - set(o) <= _EDITIONS for o in cores): return 'ours'   # 'Frankenstein: The Original 1818 Version'
         return None if c in in_title and key(x) not in vols else c
 
+    def other(x): return known.get(key(RE_LABEL.sub('', x)), set())
+
+    @functools.lru_cache(None)
+    def is_list(L, n):
+        """F1490: a page that lists books, no beginning of one ('ALSO BY JOHN GRISHAM / A Time to Kill / The Firm ...', 'BOOKS BY JEFF WHEELER / The Kingfountain Series / The Queen's Poisoner ...'): by its heading; a short one also by the titles
+        of two different books on lines of their own, or by eight lines that may all be titles (books the library does not have)."""
+        if any(len(x) <= 80 and x[-1:] not in '.,;!?' and (RE_ALSO.match(x) or RE_LIST.match(x)) and not RE_SINGLE.match(x) and ident(x) != 'ours' and not other(x) for x in L[:3]): return True
+        if n >= SHORT: return False
+        T = [{'ours'} if ident(x) == 'ours' else other(x) for x in L if len(x) <= 120 and split_number(x)[1] is None]; T = [x for x in T if x]
+        if any(not x & y for x in T for y in T): return True
+        if any(up and len(x) >= 4 for ids in names_at(L[:4]) for x, _, up in ids): return False   # a title above the author's name, then 'New York / London / Toronto ...': a title page with the places of the publisher
+        return sum(len(x) <= 60 and isinstance(ident(x), tuple) and not re.search(r'\d|www|©|["“”.!?]\W*$', x) for x in L) >= 8
+
+    def begins_ours(L):
+        """F1491: the page starts with our title: what else stands on it is no other book. Not 'The Slow Cleric / Volume 2' in the file of volume 1, 'The Slow Cleric': the whole of it is another one's title."""
+        J = [' '.join(L[a:z]) for a in (0, 1) for z in range(a + 1, a + 5) if z <= len(L)]
+        return any(ident(x) == 'ours' for x in J) and not any(other(x) for x in J)
+
     @functools.lru_cache(None)
     def names_at(L):
         """The titles beside a line that is our author's name alone: [[(text, who, stands above the name)]], one list for each such line."""
-        if any(RE_NO_BOOK.search(x) or re.fullmatch(r'(?i)\W*(?:part|teil)\W+\w+\W*', x) or RE_ALSO.match(x) for x in L[:8]): return []
-        name = lambda x: 0 < len(W := {fold(w) for w in RE_WORD.findall(re.sub(r'(?i)^\W*(?:by|von)\b', '', x))}) <= 5 and W & au and not RE_CREDIT.search(x) and x[-1:] not in ',;:?!…'; out = []
+        if any(RE_NO_BOOK.search(x) or re.fullmatch(r'(?i)\W*(?:part|teil)\W+\w+\W*', x) or RE_ALSO.match(x) and not RE_SINGLE.match(x) for x in L[:8]): return []
+        name = lambda x: 0 < len(W := {fold(w) for w in RE_WORD.findall(re.sub(r'(?i)^\W*(?:by|von)\b', '', x))}) <= 5 and W & au and not RE_CREDIT.search(x) and not RE_RIGHTS.search(x) and x[-1:] not in ',;:?!…'; out = []   # not 'Copyright © 2022 by Jack Hargrove / All rights reserved.'
         for i in [i for i, x in enumerate(L[:12]) if name(x)]:
             near = [(' '.join(L[a:z]), True) for a in range(max(0, i - 4), i) for z in range(a + 1, i + 1)] + [(' '.join(L[i + 1:z]), False) for z in range(i + 2, min(i + 5, len(L) + 1))]
             out.append([(x, y, up) for x, up in near if len(x) <= 120 and x[-1:] not in ',;' and (y := ident(x))])
@@ -606,6 +640,7 @@ def several(d, b, lib):
 
     def title_page_at(L, want):
         """The page names this title (None = any other one) and, on a line of its own, our author -> the title."""
+        if want != 'ours' and begins_ours(L): return ''
         for ids in names_at(tuple(L)):
             if want is None: who = None if any(y == 'ours' for _, y, _ in ids) else next((y for x, y, up in reversed(ids) if up and len(x) >= 4), None) or next((y for _, y, _ in ids), None)
             else: who = want if any(y == want for _, y, _ in ids) else None
@@ -614,12 +649,16 @@ def several(d, b, lib):
 
     # the places where a title stands: [position, label, who, depth or None, index in the table of contents]
     toc, pg = mp['toc'], mp['pg']; seen = [[p, x, w, dep, i] for i, (dep, x, p) in enumerate(toc) if (w := ident(x))]
+    lists = [(p, p + min(n, SHORT)) for p, n, _, L in pg if L and is_list(tuple(L), n)]; listed = lambda p: (i := bisect.bisect_right(lists, (p, float('inf')))) > 0 and p <= lists[i - 1][1]
+    on = Counter(q for q, w in {(bisect.bisect_right(lists, (y[0], float('inf'))), y[2]) for y in seen if listed(y[0])}); seen = [y for y in seen if not listed(y[0]) or on[bisect.bisect_right(lists, (y[0], float('inf')))] < 2]   # a table of contents made from the lines of the list
     for p, n, _, L in pg:
-        for x in (*L[:3], ' '.join(L[:2]), ' '.join(L[:3])):
+        if listed(p): continue
+        for x in (*L[:3], ' '.join(L[:2]), ' '.join(L[:3])) if not L or chapter_number(L[0]) is None else L[:1]:   # F1492: 'CHAPTER TWENTY / The Thief's Daughter': a chapter called like the book
             if (w := ident(x)) and (w == 'ours' or key(RE_LABEL.sub('', x)) in known): seen.append([p, x, w, None, None])
         if n < SHORT and (x := title_page_at(L, None)): seen.append([p, x, ident(x), None, None])
-    seen += [[p, x, w, None, None] for p, x in mp['h'] if (w := ident(x)) and (w == 'ours' or key(RE_LABEL.sub('', x)) in known)]
-    kind_at = sorted((q, k) for x, q in [*((x, q) for _, x, q in toc), *((L[0], q) for q, _, _, L in pg if L)] for k, r in RE_KIND.items() if r.match(x)); short = [(q, L) for q, n, _, L in pg if n < SHORT and any({fold(w) for w in RE_WORD.findall(x)} & au for x in L)]
+    under = {(q, x) for (p, y), (q, x) in zip(mp['h'], mp['h'][1:]) if q - p < 200 and chapter_number(y) is not None}   # F1492
+    seen += [[p, x, w, None, None] for p, x in mp['h'] if not listed(p) and (p, x) not in under and (w := ident(x)) and (w == 'ours' or key(RE_LABEL.sub('', x)) in known)]
+    kind_at = sorted((q, k) for x, q in [*((x, q) for _, x, q in toc), *((L[0], q) for q, _, _, L in pg if L)] for k, r in RE_KIND.items() if r.match(x)); short = [(q, L) for q, n, _, L in pg if n < SHORT and not listed(q) and any({fold(w) for w in RE_WORD.findall(x)} & au for x in L)]
     span = lambda of, a, z: of[bisect.bisect_left(of, (a,)):bisect.bisect_left(of, (z,))]
     def signs(p, x, who):
         s = {k for _, k in span(kind_at, p, p + FRONT)}
@@ -633,8 +672,8 @@ def several(d, b, lib):
         if who != 'ours' and span(ads, p - FRONT, p + 1): continue   # the title page behind 'Excerpt from ...'
         s = signs(p, x, who) if who != 'ours' else set()
         if who != 'ours' and not s & {'author', 'volume', 'known', 'record'} and len(s) < 2: continue
-        if cand and cand[-1]['who'] == who: cand[-1]['signs'] |= s; cand[-1]['x'] = min(cand[-1]['x'], x, key=len); continue   # cover, half title, title page of one book
-        cand.append({'p': p, 'x': x, 'who': who, 'dep': dep, 'i': i, 'signs': s})
+        if cand and cand[-1]['who'] == who: cand[-1]['signs'] |= s; cand[-1]['x'] = min(cand[-1]['x'], x, key=len); cand[-1]['toc'] |= dep is not None; continue   # cover, half title, title page of one book
+        cand.append({'p': p, 'x': x, 'who': who, 'dep': dep, 'i': i, 'signs': s, 'toc': dep is not None})
     if not any(c['who'] != 'ours' for c in cand): return None
     for i, c in enumerate(cand):   # where each one ends: its branch of the table of contents, else the next title or back matter
         if c['i'] is not None and c['i'] + 1 < len(toc) and toc[c['i'] + 1][0] > c['dep']: z = next((q for dep, _, q in toc[c['i'] + 1:] if dep <= c['dep']), mp['len'])
@@ -649,16 +688,19 @@ def several(d, b, lib):
     if ours['n'] < max(SMALL, 0.25 * max(c['n'] for c in cand if c['who'] != 'ours')): return None   # 'The Lord of the Rings' in one volume: only foreword and prologue stand under its own title
     ads_ = [key(x) for q in d['start'][:12] for x in q if len(x) <= 200 and RE_BONUS.search(x)]
     first_again = begins_again(ch, ours['p'], ours['z']); found, sure = {}, False
+    samples = sorted((q,) for x, q in [*((x, q) for _, x, q in toc), *((x, q) for q, x in mp['h']), *((L[0], q) for q, _, _, L in pg if L)] if RE_SAMPLE.match(x) and not other(x) and ident(x) != 'ours'); start = next((q for p, q in ch if ours['p'] <= p < ours['z']), 0)
     for c in cand:
         if c['who'] == 'ours' or ours['p'] <= c['p'] < ours['z'] or c['p'] <= ours['p'] < c['z']: continue   # a part within ours, or ours within it
         if c['n'] < SMALL or not (c['n'] >= 0.6 * ours['n'] or c['n'] >= 240_000 and c['n'] >= 0.25 * ours['n']) or '' != lang(c) != lang(ours) != '': continue
-        again = begins_again(ch, c['p'], c['z']); s = c['signs']; part = bool(RE_LABEL.match(c['x'])) or any(split_only_label(x) for q, _, _, L in pg if c['p'] <= q < c['p'] + SHORT for x in L[:3] if re.match(rf'(?i)\W*{_L}\W*\w', x)); kinds = len(s - {'author', 'volume', 'known', 'record'}); own = 'author' in s or kinds > 1
+        again = begins_again(ch, c['p'], c['z']); s = c['signs']; part = bool(RE_LABEL.match(c['x'])) or any(split_only_label(x) for q, _, _, L in pg if c['p'] <= q < c['p'] + SHORT for x in L[:3] if re.match(rf'(?i)\W*{_L}\W*\w', x)); kinds = len(s - {'author', 'volume', 'known', 'record'}); named = c['toc'] or 'author' in s; own = named and ('author' in s or kinds > 1)
         if again is False: continue   # its chapters go on from ours: a part of one novel
+        if first_again is False and c['p'] < ours['p'] and max([q for p, q in ch if c['p'] <= p < c['z']][-3:], default=0) <= start: continue   # F1492: 'ours' begins with chapter 20: the 19 before it are no other book; behind 12 chapters ours begins with 2 (its first one has no heading): it does not go on from them
         if any(key(RE_LABEL.sub('', c['x'])) in x for x in ads_): continue   # 'With the bonus novel The Lamp Lighter' on the first pages
         # a known volume of the series without a title page may be a part of this novel, too ('Quicksilver' holds 'King of the Vagabonds', also sold by itself): a question, no order
-        yes = own or ('record' in s or isinstance(c['who'][-1], float)) and not part if again and first_again else kinds > 0 and ('author' in s or kinds > 1 and bool(s & {'volume', 'known', 'record'}))
+        # F1493: a line or heading alone never orders: the front matter behind it is the file's own
+        yes = own or named and ('record' in s or isinstance(c['who'][-1], float)) and not part if again and first_again else kinds > 0 and ('author' in s or kinds > 1 and bool(s & {'volume', 'known', 'record'})) and named
         if not yes and not (own or again and first_again and not part): continue
-        sure |= yes and min(c['n'], ours['n']) >= BOOK; found.setdefault(c['who'], (c['p'], c['x']))
+        sure |= yes and min(c['n'], ours['n']) >= BOOK and (bool(s & {'copyright', 'contents'}) or not span(samples, c['p'] - FRONT, c['p'] + 1)); found.setdefault(c['who'], (c['p'], c['x']))
     if not found: return None
     return {'sure': sure and named_ and not omnibus(b) and not RE_TOGETHER.search(b.get('sub') or ''), 'titles': [x[:80] for _, x in sorted([(ours['p'], t), *found.values()])][:12]}
 
@@ -937,7 +979,7 @@ def book_of(A, E, lid, it, twin=None):
 def meta_sig(b): return hashlib.md5('|'.join(str(b[k]) for k in ('t', 'sub', 'ser', 'au', 'd', 'tw', 'lang', 'isbn', 'folder')).encode()).hexdigest()[:10] + f':{VERSION}.{JUDGE}'
 
 
-def work_sig(): return f'{VERSION}.{SEVERAL}.{YI.VERSION}'
+def work_sig(): return f'{VERSION}.{SEVERAL}.{YI.VERSION}.{JUDGE}'   # F1494: a repaired rule: the night job looks once for what has no digest (due())
 
 
 def open_work(st):
@@ -953,7 +995,7 @@ class Check:
     """One run. new() before the wrong-file orders of ebook_meta.run_task, orders() -> the orders, stock() at its end."""
     def __init__(self, A, E, ebooks, audio, dry):
         self.A, self.E, self.dry, self.path = A, E, dry or A.DRY_RUN, os.path.join(A.SCRIPT_DIR, FILE)
-        self.st = A.rw_json(self.path, track=False) or {}; self.books = self.st.setdefault('books', {}); self.tries = self.st.setdefault('tries', {}); self.lib = None; self.changed = self.old = False; self.fails = 0; self.asked_ = [time.time(), False]; self.count = Counter(); self.found = {}  # F1131: {key: what the file read in this run says about ABS's ISBN and description}
+        self.st = A.rw_json(self.path, track=False) or {}; self.books = self.st.setdefault('books', {}); self.tries = self.st.setdefault('tries', {}); self.lib = None; self.gone = self.room = 0; self.changed = self.old = False; self.fails = 0; self.asked_ = [time.time(), False]; self.count = Counter(); self.found = {}  # F1131: {key: what the file read in this run says about ABS's ISBN and description}
         self.audio, self.items = audio, {f"{l_}_{it['id']}": (l_, it) for l_, it in ebooks if not it.get('isMissing') and str((it.get('media') or {}).get('ebookFormat') or 'epub').lower() == 'epub'}
 
     @staticmethod
@@ -990,12 +1032,13 @@ class Check:
         if d.get('opf') is not None: e['o'] = 1   # its record is known
         self.fan(e, d)
         if 'map' in d: e['mv'] = SEVERAL   # F1290: looked for
-        if r.get('many'): e['many'] = r['why'][:300]
+        e.pop('mj', None)
+        if r.get('many'): e.update(many=r['why'][:300], mj=JUDGE)   # F1494: by which rule
         if 'imp' in d: self.imprint(e, d, b)
         if r['v'] != 'right': e['why'] = r['why'][:300]
         if r['v'] != 'wrong': e.pop('hold', None)
         if r['v'] != 'wrong' and omnibus(b) and (d.get('firsts')) and (x := missing_parts(d, b, self.library())): e['miss'] = x[:12]
-        if r['v'] == 'wrong' or self.recent(it, 14 * 24) and r['v'] == 'unclear' or (it.get('addedAt') or 0) > (time.time() - 14 * 86400) * 1000 and may_hold_several(d) or not asked and e.get('ht', 0) < 3: e['dg'] = pack(d)   # F1290: the entry may still be renamed from the collection to its first volume
+        if r['v'] == 'wrong' or r.get('many') or self.recent(it, 14 * 24) and r['v'] == 'unclear' or (it.get('addedAt') or 0) > (time.time() - 14 * 86400) * 1000 and may_hold_several(d) or not asked and e.get('ht', 0) < 3: e['dg'] = pack(d)   # F1290: the entry may still be renamed from the collection to its first volume
         if not asked and e.get('ht', 0) < 3: e.update(m='', w=int(time.time()), ht=e.get('ht', 0) + 1)   # Hardcover did not answer: tomorrow again, three times
         self.changed = True
         if r['v'] == 'wrong' and (p := e.get('p')) and p not in (t := self.tries.setdefault(it.get('path') or k, [])): t.append(p); del t[:-10]   # by folder: a new file may come as a new item
@@ -1016,12 +1059,41 @@ class Check:
         else: e.pop('hold', None)
         self.st['finds'] = [x for x in self.st.get('finds') or [] if x.get('k') != k and x.get('t', 0) > time.time() - FINDINGS_DAYS * 86400][-499:] + [{'t': int(time.time()), 'k': k, 'n': b['t'][:120], 'au': ', '.join(b['au'])[:80], 'was': was, 'o': o, 'why': e.get('why') or e.get('many') or ''}]
 
+    def withdraw(self, k, r, m=''):
+        """F1494 (2026-12-25, 4 of the first 5 finds were false): the same file, judged by the repaired rule, is no find any more: its order no longer counts for the brake, the summary says so. An order that is only a question now stays in the summary as one.
+        m = the find's old signature: only a find of older rules (JUDGE) may open the brake (`room`), not one that goes because of a new description: else a faulty rule got eight more orders on every day one of its finds went."""
+        for x in self.st.get('finds') or []:
+            if x.get('k') != k or x['o'] not in ('ordered', 'noted', 'question') or r['v'] == 'wrong' or r.get('many') and x['o'] == 'question': continue
+            self.room += x['o'] != 'question' and str(m).split(':')[-1] != f'{VERSION}.{JUDGE}'; self.gone += 1; self.changed = True; was, x['o'] = x['why'], 'question' if r.get('many') else 'withdrawn'
+            logging.info(f"   📕 '{x['n']}': withdrawn, {'only a question' if r.get('many') else 'no wrong file'} by the rules of today (was: {was})")
+
+    def rebrake(self):
+        """F1494: withdrawn orders leave room under STOCK_ORDERS: the hold of the brake ends (not one you have answered) and the held finds that still stand by the rules of today are ordered, what is too much is held anew.
+        One not judged again yet (NEW_SEC) waits for the next run ('again')."""
+        if self.dry or not self.room and not self.st.get('again'): return
+        try:
+            A = self.A; brake.begin(A)
+            with A.IO_LOCK:
+                h = brake.RUN.held.get(RULE) or {}; dec = A.rw_json(os.path.join(A.SCRIPT_DIR, 'review_decisions.json'), track=False) or {}
+                if self.room and 'wave' in h and sum(x.get('o') == 'ordered' and x.get('t', 0) > time.time() - 86400 for x in self.st.get('finds') or []) < STOCK_ORDERS and f"{brake.KIND}|{brake.entry_key(RULE)}|{h['wave']}" not in dec:
+                    for q, v in brake._load(A)[0].items(): brake.RUN.held.setdefault(q, v)   # another process may have added one
+                    del brake.RUN.held[RULE]; brake._save(A, True); self.st['again'] = 1; self.changed = True
+            if not self.st.get('again'): return
+            if 'wave' in (brake.RUN.held.get(RULE) or {}): self.st.pop('again'); self.changed = True; return   # the limit is reached again: the rest is held as before
+            was = {x['k']: x.get('was') for x in self.st.get('finds') or []}; held = sorted((k for k, e in self.books.items() if e.get('hold') and e.get('v') == 'wrong' and k in self.items), key=lambda k: -(self.items[k][1].get('addedAt') or 0))
+            ready = [k for k in held if self.books[k].get('m') == meta_sig(self.book(k))]
+            if ready or not held: self.changed = True
+            if ready: logging.info(f"   📕 Finds withdrawn, the brake is open again: {len(ready)} held finds are looked at anew")
+            for k in ready: self.finding(k, self.books[k], self.book(k), was.get(k, 'right'))
+            if len(ready) == len(held): self.st.pop('again', None)
+        except Exception as x: logging.warning(f"   📕 The brake of the text check was not renewed ({type(x).__name__}: {x})")
+
     def summary(self, since):
         """The findings of the pass, in the log and in reports/ebook_text_findings.txt (14 days, newest night first): to be looked through by a person."""
         F = sorted(self.st.get('finds') or [], key=lambda x: (time.strftime('%Y-%m-%d', time.localtime(x['t'])), {'ordered': 2, 'noted': 1}.get(x['o'], 0), x['t']), reverse=True)
-        says = {'ordered': 'ORDERED (another file is loaded)', 'noted': 'NOTED ONLY (no order: too many in one night)', 'question': 'QUESTION (only probable, no order)'}
+        says = {'ordered': 'ORDERED (another file is loaded)', 'noted': 'NOTED ONLY (no order: too many in one night)', 'question': 'QUESTION (only probable, no order)', 'withdrawn': 'WITHDRAWN (a repaired rule finds no other book in it, no order)'}
         L = [f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(x['t']))}  {says.get(x['o'], x['o'])}\n    {x['n']} - {x['au']}\n    {x['why']}\n    id {x['k'].split('_', 1)[-1]}\n" for x in F]
-        now = [x for x in F if x['t'] >= since]
+        now = [x for x in F if x['t'] >= since and x['o'] != 'withdrawn']
         if now: logging.warning(f"📕 Old e-books with a doubtful file, found in this pass: {len(now)} (all in reports/{FINDINGS})\n" + '\n'.join(f"      {x['o']}: '{x['n']}' [{x['k'].split('_', 1)[-1]}]: {x['why']}" for x in now))
         d = getattr(self.A, 'REPORT_DIR', None) or os.path.join(self.A.SCRIPT_DIR, 'reports'); p = os.path.join(d, FINDINGS); text = 'Pass over the e-books of the library: files that do not hold the book they are entered as\n\n' + '\n'.join(L)
         try:
@@ -1105,8 +1177,8 @@ class Check:
         self.changed = True; self.count['read'] += 1; f, w = ('yf', 'yw') if years else ('mf', 'mw'); d = None
         try:
             d = read(fetch(self.A, it['id'], (p or [it.get('size') or 0])[0])); self.fails = 0
-            if not d['cut']: self.verdict(k, d)
-            else: self.imprint(e, d, self.book(k)); self.fan(e, d); e['mv'] = SEVERAL
+            if not d['cut']: m = e.get('m'); self.withdraw(k, self.verdict(k, d), m)
+            else: self.imprint(e, d, self.book(k)); self.fan(e, d); e.update(mv=SEVERAL, **({'mj': JUDGE} if e.get('many') else {}))
             for x in ('mf', 'mw'): e.pop(x, None)
         except Exception as x:
             self.fails += not (d or isinstance(x, Unreadable))
@@ -1121,7 +1193,7 @@ class Check:
         if 'v' not in e: return 'again' if e.get('f', 0) < 3 and time.time() - e.get('w', 0) > 86400 else ''
         if (e.get('ver') != VERSION or not e.get('o')) and e['v'] not in ('right', 'unreadable'): return 'again'   # 'o': judged without the file's own record (before F1133), read once more
         if e['v'] in ('right', 'unclear') and e.get('yv') != YI.VERSION: return 'years' if e.get('yf', 0) < 3 and time.time() - e.get('yw', 0) > 86400 else ''   # F1107: only its imprint was never read (that pass looks for F1290, too)
-        return 'several' if e['v'] in ('right', 'unclear') and e.get('mv') != SEVERAL and e.get('mf', 0) < 3 and time.time() - e.get('mw', 0) > 86400 else ''
+        return 'several' if e['v'] in ('right', 'unclear') and (e.get('mv') != SEVERAL or e.get('many') and e.get('mj') != JUDGE and 'dg' not in e) and e.get('mf', 0) < 3 and time.time() - e.get('mw', 0) > 86400 else ''
 
     def loop(self, keys, limit, until, tick=None):
         n = 0
@@ -1146,17 +1218,18 @@ class Check:
         end = time.time() + NEW_SEC
         for k, e in sorted(self.books.items(), key=lambda x: x[1].get('v') != 'wrong'):   # an order that may be false first
             if e.get('dg') and k in self.items:
-                if e['v'] != 'wrong' and not self.recent(self.items[k][1], 14 * 24) and e.get('m'): del e['dg']; self.changed = True; continue
+                if e['v'] != 'wrong' and not e.get('many') and not self.recent(self.items[k][1], 14 * 24) and e.get('m'): del e['dg']; self.changed = True; continue
                 try:
                     if e.get('m') == meta_sig(self.book(k)) or time.time() > end or time.time() - e.get('w', 0) < 86400: continue
                     if not e.get('m') and not self.recent(self.items[k][1]) and not night(): continue   # F1154, Hardcover did not answer: an old book's file is opened again at night only
                     if (r_ := judge(d := unpack(e['dg']), self.book(k), self.library()))['v'] == 'wrong' or r_['ev'].get('work'):   # only the file itself is evidence for an order
                         try: self.count['read'] += 1; d = read(fetch(self.A, self.items[k][1]['id'], (e.get('p') or [self.items[k][1].get('size') or 0])[0]))
                         except Exception as x: e['w'] = int(time.time()); self.changed = True; logging.info(f"   📕 '{self.book(k)['t']}': file not read ({type(x).__name__}: {x})"); continue   # tomorrow again
-                    elif e['v'] == 'right': e['m'] = meta_sig(self.book(k)); self.changed = True; continue   # F1290: its digest is there for that question only
-                    e.pop('w', None); self.verdict(k, d)
-                except Exception as x: e.pop('dg', None); self.changed = True; logging.info(f"   📕 Text check of {k} not repeated ({type(x).__name__})")
-        self.save()
+                    elif e['v'] == 'right' and not r_.get('many'): e['m'] = meta_sig(self.book(k)); self.changed = True; continue   # F1290: its digest is there for that question only
+                    e.pop('w', None); m = e.get('m'); self.withdraw(k, self.verdict(k, d), m)
+                except Exception as x: e.update(w=int(time.time())) if e.get('v') == 'wrong' else e.pop('dg', None); self.changed = True; logging.info(f"   📕 Text check of {k} not repeated ({type(x).__name__})")   # F1494: an order without its digest could never be judged again: tomorrow
+        self.rebrake(); self.save()
+        if self.gone: self.summary(float('inf'))
 
     def orders(self, known, now_iso=''):
         """{key: download order for the chain (kind 'ebook_wrong_file')} + the review list ('text', 'several', 'omnibus', 'unreadable'). A changed file has no finding until it is read

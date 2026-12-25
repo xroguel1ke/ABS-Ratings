@@ -360,7 +360,7 @@ def genre_like(s): return bool(re.match(r"(?i)^\(?an?\s+(?:[\w'’-]+\s+){0,5}(?
 def fresh1382(added_ms):
     """F1382: an audiobook of the last days (NEW_BOOK_DAYS); for the e-books the pass knows whose first run it is (raw). The form of the other volumes is for these, not for a title that has stood here."""
     import time
-    a = float(added_ms or 0) / 1000; return bool(a and time.time() - a <= A.NEW_BOOK_DAYS * 86400)
+    a = float(added_ms or 0) / 1000; return bool(a and time.time() - a <= mod().NEW_BOOK_DAYS * 86400)
 
 
 def forms1382(rows):
@@ -570,7 +570,7 @@ def _f(x): return float(x) if re.fullmatch(r'\d+(?:\.\d+)?', _q(x)) else None
 def series_plan(rows, umbrella=lambda n: False, clean=lambda n: n):
     """F1323 / F1324: what the other volumes in the library prove about a book's series. rows: one dict per book of both libraries: k (key), t (folded title; the same title
     or the same 'series folder / number' = one work in two editions), au (author
-    surnames), la (language or ''), ser [(name, number)], dir (series folder 'author/series', '' = none), no (its 'NN - '), rg (its 'A-B - '), fs (name of that folder), fix (may be changed),
+    surnames), la (language or ''), ser [(name, number)], dir (series folder 'author/series', '' = none), no (its 'NN - '), rg (its 'A-B - '), two (the title joins two names), fs (name of that folder), fix (may be changed),
     raw (its own first run is not over: it can speak against a change, never for one), new (its first run is this one: its series is the file's word). clean: a series name without shop words.
     F1323 (raw-import bench 2026-12-24) one series under two names: 'Mickey Haller' #2 beside 'Lincoln Lawyer' #2, 'Lightbringer Saga' #2 beside 'Licht-Saga' #2 on the German book - the name no
     other volume carries goes; 'Pern Pass 3' #3 in 'Pern/19', 'Realist Hero' in the folder of 'How a Realist Hero Rebuilt the Kingdom' - every other volume of the folder has the series, the number is the folder's.
@@ -686,7 +686,7 @@ def row(key, title, authors, language, series, path, fix, mod=None, raw=False, n
     """One book for series_plan; path: with the author folder ('.../ebooks/Author/Series/NN - Title' or relPath)."""
     p = [x for x in str(path or '').replace('\\', '/').split('/') if x]; r_ = next((i for i, x in enumerate(p) if x in ('audiobooks', 'non_fiction_audiobooks', 'ebooks', 'non_fiction_books', 'manga')), -1); p = p[r_ + 1:]
     m = re.match(r'^(\d+(?:\.\d+)?)\s+-\s+', p[-1]) if p else None; g = re.match(r'^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\s+-\s+', p[-1]) if len(p) >= 3 else None; la = (mod or A).map_language(language) if language and (mod or A) else language
-    return {'k': key, 't': ' '.join(_w(title)), 'au': {(_w(a) or [''])[-1] for a in authors or []} - {''}, 'la': str(la or '').lower(), 'ser': [(str(n), str(q or '')) for n, q in series if n],
+    return {'k': key, 't': ' '.join(_w(title)), 'two': bool(re.search(r'(?i)[&+/]|\b(?:and|und)\b', str(title or ''))), 'au': {(_w(a) or [''])[-1] for a in authors or []} - {''}, 'la': str(la or '').lower(), 'ser': [(str(n), str(q or '')) for n, q in series if n],
             'dir': '/'.join(p[:-1]).lower() if len(p) >= 3 else '', 'fs': p[-2] if len(p) >= 3 else '', 'no': m[1] if m else '', 'rg': f'{_q(g[1])}-{_q(g[2])}' if g and float(g[1]) < float(g[2]) else '', 'fix': fix, 'raw': raw, 'new': new}
 
 

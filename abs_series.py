@@ -6202,7 +6202,11 @@ def first_series1323(ctx, records):
     """F1323 / F1324 (first_run.series_plan) at the audiobooks: 'The Great Cleric: White-Collar ...' #11 is the folder's 'The Great Cleric' #11, 'Ile-Rien' #3 beside 'Fall of Ile-Rien' #1."""
     import first_run as FR, ebook_meta as E
     lock_, changed = {'lock_series', 'lock_all', 'lock_metadata'}, 0; ok_ = ctx.get('series_free') or (lambda key, series, cur: True)
-    plan = FR.series_plan([FR.row(r['id'], r['title'], r['authors'], r.get('language'), [(x['name'], x.get('sequence')) for x in r['series']], r.get('path'), not lock_ & r['tags'], ctx.get('mod'), FR.raw_now(f"{r['lib']}_{r['id']}", r.get('added'))) for r in records], umbrella_series692, E.clean_series818)
+    rows = [FR.row(r['id'], r['title'], r['authors'], r.get('language'), [(x['name'], x.get('sequence')) for x in r['series']], r.get('path'), not lock_ & r['tags'], ctx.get('mod'), FR.raw_now(f"{r['lib']}_{r['id']}", r.get('added'))) for r in records]
+    plan = FR.series_plan(rows, umbrella_series692, E.clean_series818)
+    if ctx.get('mod'):  # F1472 / F1473 / F1481, before fill_folder_series: it adds the folder's series without a number
+        for x, r in zip(rows, records): x['fresh'] = FR.fresh1382(r.get('added')); x['omni'] = bool(E.RE_OMNI759.search(str(r['title'] or '')))
+        lib_ = {r['id']: r['lib'] for r in records}; plan = __import__('first_proofs').more_series(rows, plan, lambda i: ctx['mod'].hc_facts(f'{lib_[i]}_{i}'), None, umbrella_series692)
     for r in records:
         if r['id'] not in plan: continue
         new, why = plan[r['id']]; new = [{'name': n, 'sequence': q or None} for n, q in new]

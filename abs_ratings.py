@@ -2201,6 +2201,7 @@ CARRY1398 = {}  # F1398: key -> how many OTHER volumes carry the words in front 
 TYPO1403 = {}  # F1403: name_key of an author's misspelled name -> {'b': the right one, 't': the book it was proven on, 'w': by what} (author_typo1403.json, ebook_meta.typo_pass1403)
 CO_AUTHORS889 = {}  # F889: {library_item: {'a': the co-authors added, 't': the title then}}
 NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the number it replaced}}
+import first_proofs as FP  # F1470 - F1482: proofs a first run had in its hands
 import first_run as FR  # F1320 - F1326: a new book is right after its first run
 import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN against the stored answers
 import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
@@ -11305,6 +11306,7 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
     """Same strict rules as the other sources. Returns (ok, score, reason).
     pure=True is the title search: stricter, because the hit is not tied to our ASIN/ISBN."""
     if why849_ := hc_other849(book, targets, abs_series): return False, 0, why849_  # F849
+    if hc_series_check(book, abs_series) is not True and FP.other_name1485(targets, book.get('title'), abs_series, [*(book.get('alternative_titles') or []), *(extra_names or [])]): return False, 0, 'another name behind the same series name'  # F1485
     # A Hardcover book without any author entry cannot contradict us; for ASIN/ISBN-tied hits (not a title search) the identifier decides.
     if authors and (hc_authors(book) or pure) and not match_author(authors, ', '.join(a for a in hc_authors(book) if a)) and not hc_doubled1096(targets, authors, book, abs_series) and not __import__('ebook_meta').typo_hc1403(targets, authors, book):
         return False, 0, f"author {hc_authors(book)[:3]}"
@@ -13287,6 +13289,9 @@ def _narr_squashed650(s, others):
             if i == len(to) and joined: return True
     return False
 
+WROTE1471, READ1471 = {}, {}  # F1471: name key -> audiobooks he has written / read, those with the folder's author as the reader left out (they are the question)
+
+
 def note_listing_item(lib_id, it):
     """Library-wide facts from the listing: ASIN/ISBN owners (duplicate guards), runtimes, and which books share a series number."""
     key, md_ = f"{lib_id}_{it['id']}", (it.get('media') or {}).get('metadata') or {}
@@ -13305,6 +13310,11 @@ def note_listing_item(lib_id, it):
             with IO_LOCK:
                 from collections import Counter as _C
                 NARR_LANG801.setdefault(n_, _C())[KEY_LANG[key]] += 1
+    a1471_, n1471_ = ({name_key(x) for x in str(md_.get(f_) or '').split(', ') if x.strip()} for f_ in ('authorName', 'narratorName')); f1471_ = name_key(str(it.get('relPath') or '').replace('\\', '/').strip('/').split('/')[0])
+    if f1471_ in a1471_ or f1471_ not in n1471_:
+        with IO_LOCK:
+            for d_, ns_ in ((WROTE1471, a1471_), (READ1471, n1471_)):
+                for n_ in ns_: d_[n_] = d_.get(n_, 0) + 1
     KEY_DUR[key] = (it.get('media') or {}).get('duration')
     LISTING690[key] = listing_facts690(it)
     if t_ := normalize_title_text(md_.get('title') or ''): TITLE_OWNERS.setdefault((lib_id, t_), set()).add((key, _first_author(md_.get('authorName'))))
@@ -14488,7 +14498,8 @@ def audible_title_label_cut(t, series, cur=None):
     ser = [x for x in series or [] if isinstance(x, dict) and (x.get('name') or '').strip()]
     if any(normalize_title_text(head) == normalize_title_text(x['name']) for x in ser): return t
     pl = lambda s: ' ' + re.sub(r'[\W_]+', ' ', fold_accents(s or '').lower()).strip() + ' '
-    named = any(pl(x['name']).strip() and pl(x['name']) in pl(tail) for x in ser)
+    # 'Tom Clancy Commander in Chief: Jack Ryan, Book 11' in 'A Jack Ryan Novel (chronological order)/16 - Commander-in-Chief': the label's name is inside the book's series name
+    tn_ = pl(re.sub(r'(?i)[\s,]*(?:vol\.?|volume|book|part|band|teil|#)\s*\d+(?:\.\d+)?\s*$', '', tail)); named = any(pl(x['name']).strip() and (pl(x['name']) in pl(tail) or len(tn_.split()) >= 2 and tn_ in pl(x['name'])) for x in ser)
     if cur is not None:
         # pre-deploy review: 'Neon Genesis Evangelion: ANIMA, Vol. 2' / 'Star Wars: Thrawn Ascendancy, Book 1' - the tail IS the book's
         # title (its series name is in the current title) or the head shares no word with it: nothing is cut
@@ -15504,6 +15515,8 @@ def first_people1430(iid, key, title, item_data, meta, tags, authors, new=True):
     ha_, hn_ = held1430(key, 'authors', tags, meta.get('authors')), held1430(key, 'narrators', tags, meta.get('narrators')); n0_ = list(meta.get('narrators') or [])
     a_, n_, why_ = FR.people1430(authors, n0_, p_[0], folder_narrators(item_data), title, ser_, (), ft_)
     f_ = FR.folder_person1430(p_[0], title, ser_)
+    sw_ = FP.swapped1471(authors, n0_, p_[0], lambda n: WROTE1471.get(name_key(n), 0), lambda n: READ1471.get(name_key(n), 0)) if new and not ha_ and not hn_ else None
+    if sw_: a_, n_ = sw_; why_ = [f"authors {authors} -> {a_} (F1471: swapped with the narrator in the file)", f"narrators {n0_} -> {n_} (F1471)"]
     if not a_ and new and not ha_ and not meta.get('asin') and f_ and len(authors or []) == 1 and ft_ and FR.fits1431(title, ft_) and not FR.akin1430(authors[0], f_) and online1431(authors[0], f_, ft_):  # several people in an anthology are its writers
         a_ = [f_]; why_.append(f"authors {authors} -> {a_} (F1431: the folder's author, and so says Hardcover for this title)")
     if n_ and meta.get('asin') and not a_ and not any(FR.nobody1430(x_, True) for x_ in n0_): n_ = None  # 'read by the author', and there is an ASIN: its product says who reads, the folder may be a guess
@@ -15511,7 +15524,7 @@ def first_people1430(iid, key, title, item_data, meta, tags, authors, new=True):
     if not up_ or not abs_update(iid, key, title, up_, meta, 'first_people1430', written=wr_) or not (DRY_RUN or wr_): return authors  # refused (you undid it) or no answer of ABS: the old names are what stands there
     up_ = {k_: wr_.get(k_, v_) for k_, v_ in up_.items() if DRY_RUN or k_ in wr_}; meta.update(up_)
     logging.info(f"      -> 👤 {'; '.join(w_ for w_ in why_ if w_.split(' ', 1)[0] in up_)}{' (DRY_RUN, not saved)' if DRY_RUN else ''}")
-    if 'narrators' in up_ and not DRY_RUN and n_ != [x_ for x_ in n0_ if x_ in n_]:
+    if 'narrators' in up_ and not DRY_RUN and not sw_ and n_ != [x_ for x_ in n0_ if x_ in n_]:
         with IO_LOCK: FILLED_NARR.add(key)  # the folder's name is no second witness for a recording
     if 'authors' not in up_: return authors
     if not DRY_RUN and (SOURCE_STATE.get(key) or {}).get('hardcover', {}).get('st') in ('missing', 'paused'): SOURCE_STATE[key].pop('hardcover')  # it was searched with the wrong name ('Iron Fist' had to wait 20 h for the next question)
@@ -16254,7 +16267,7 @@ def process_queue(work_queue, history, failed, recheck):
                             # F639 (import check 2026-12-11, user: one title form per series): 'Tom Clancy Chain of Command' by Marc Cameron ->
                             # 'Chain of Command' like 'Locked On' / 'Command Authority' - the franchise owner's name is no part of the title
                             logging.info(f"        ✂️ Audible's title '{aud_nb_}' without the franchise name in front: '{bp_}'")
-                            aud_nb_ = bp_
+                            aud_nb_ = audible_title_label_cut(bp_, aud_ser_, cur_)
                         # F639 (import check 2026-12-11): '[Cormoran Strike 08] - The Hallmarked Man' normalises to Audible's 'The Hallmarked Man'
                         # (brackets dropped) - the bracketed junk made it 'the same title' and it stayed
                         brj_ = not same_lbl and bracket_junk639(cur_, aud_nb_)
@@ -16281,20 +16294,22 @@ def process_queue(work_queue, history, failed, recheck):
                             logging.info(f"        ⏭️ Title kept: Audible's '{new_t}' only adds / is a series label of '{cur_}'")
                             new_t = (folder_title_spelling(title, kp_, None, item_data, ser_) if kp_ else None) or kl_ or cur_
                         if new_t != cur_: new_t = title_word_repair(new_t, cur_)  # F462: one word Audible cut short
+                        art1470_ = False
                         if new_t != cur_ and (ar617_ := re.match(r'(?i)^(?:the|an?)\s+(.+)$', cur_)) and not re.match(r'(?i)^(?:the|an?)\s', new_t) \
                                 and re.sub(r'[\W_]+', ' ', ar617_.group(1).lower()).strip() == re.sub(r'[\W_]+', ' ', new_t.lower()).strip():
                             # F617 (new-book path = loop rules): Audible's title only drops the current title's article and punctuation
                             # ('Sixth Realm Part 1' for The Ten Realms' 'The Sixth Realm, Part 1' - the series' form): no better title, kept
                             logging.info(f"        ⏭️ Title kept: Audible's '{new_t}' only drops the article of '{cur_}'")
-                            new_t = cur_
+                            new_t = cur_; art1470_ = True
                         if new_t != cur_ and title_drops_volume(cur_, new_t, aud_ser_) and not (folder_style_same_title680(cur_, new_t) or folder_style_same_title680(title, new_t)):
                             # F680 (messy corpus pop1 'Ringworld 01 - Ringworld', 'Imperium 01 - Imperium'): a folder-style 'Series NN - Title'
                             # whose title part IS Audible's title (book named like its series) keeps nothing - Audible's title is taken
                             # F454 (shadow test 2026-12-03 P5): 'Hell Mode - Volume 1' -> Audible's 'Hell Mode' (the bare series name) lost the volume
                             logging.info(f"        ⏭️ Title kept: Audible's '{new_t}' is only the series name, '{cur_}' has the volume number")
                             new_t = folder_series_spelling(cur_, _aud_series_list(md_raw.get('series'))) or cur_  # F461: like the sibling volumes
+                        # F1470 ('The Hitchhiker's Guide to the Galaxy' #1, Audible: 'Hitchhiker's Guide to the Galaxy'): not the title F617 has just kept, Audible's has nothing the series' name does not have
                         if new_t == cur_ and title_is_series_name(cur_, ser_, fmt_(aud_title), md_raw.get('series')):
-                            new_t = fmt_(aud_title)  # audit 2026-11-28 ('Nevermoor' #1 = Audible 'Nevermoor: The Trials of Morrigan Crow'): only the series name
+                            new_t = cur_ if art1470_ else fmt_(aud_title)  # audit 2026-11-28 ('Nevermoor' #1 = Audible 'Nevermoor: The Trials of Morrigan Crow'): only the series name
                         nb_sub_ = not own689_  # F689: a 1 %-runtime match alone opens no Hardcover-only subtitle fill
                         if new_t == cur_ and (f410_ := folder_title_spelling(title, aud_title, aud_sub, item_data, ser_)):
                             new_t = f410_  # F410 (shadow test): the folder spelling 'A Thousand Li - The Fourth Wall' takes Audible's punctuation

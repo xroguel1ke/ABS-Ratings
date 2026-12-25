@@ -15,6 +15,7 @@ KNOWN = {
     'YEAR_IMPRINT1107', 'YEAR_PAIR877', 'SERIES_TEXT1210', 'CO_AUTHORS889', 'TYPO1403', 'CARRY1398', 'NUMBER880', 'CLEAN_TITLE879', 'SAME_TITLE867', 'SIDE_CREDIT868',  # F867 / F868: what the passes after a run settled (loaded in main, written by the e-book task only)
     'GENRES_LATE',  # F1332: run-wide: books whose genres were written after the genre clean-up (IO_LOCK), emptied by it
     'AUTHOR_FORMS1420',  # F1420: run-wide author spelling -> books of the library listing (IO_LOCK), like SOLO_AUTHORS
+    'WROTE1471', 'READ1471',  # F1471: run-wide person -> audiobooks written / read of the library listing (IO_LOCK), like AUTHOR_FORMS1420
     'NUM_TAKEN915',  # F915: run-wide (library, series, number) -> the book that got it in this run (IO_LOCK)
     '_AUTHORS_OFF917',  # F917: filled with _JOURNAL_LAST (IO_LOCK), read once per run
     '_GENRES_SRC1092',  # F1092: the same

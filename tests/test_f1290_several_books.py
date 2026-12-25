@@ -266,3 +266,11 @@ def test_titles_that_say_so_in_other_words():
 
 def test_sure_only_when_the_file_names_ours():
     P = [novel('', heads=False), *three()[1:]]; b = book('x', 'Some Other Name'); assert one(P, b) == 'wrong' and C.judge(C.read(epub(P)), b, C.Library([b]))['v'] != 'wrong'
+
+
+def test_copyright_line_with_the_title():
+    """F1486: 'Burning Tower: Benjamin Ashwood Book 5', whose copyright page says 'BURNING TOWER TEXT COPYRIGHT © 2018', was 'wrong' ('holds 2 books'): a new download was ordered. Another book named like that is still one."""
+    b = book('b', 'Quiet Tower: Ben Ashdown Book 5', AU, [('Ben Ashdown', '5')])
+    def file(line): ps = [(f'{i}. {x}', f'<p>{i}</p><p>{x}</p><p>{text(45_000, x)}</p>') for i, x in enumerate(('Akewood', 'The Deep', 'The Village', 'The Mages', 'Quiet Tower', 'The Road', 'Venmoor', 'Dawn', 'A Dead King'), 1)]; return [(None, [('Title Page', f'<p>Quiet Tower</p><p>Ben Ashdown Book 5</p><p>{AU}</p>'), ('Copyright', f'<p>{line}</p><p>{AU.upper()} ALL RIGHTS RESERVED</p>'), *ps])]  # a chapter is called like the book
+    for x in ('QUIET TOWER TEXT COPYRIGHT © 2018', 'Quiet Tower © 2018', 'Quiet Tower Copyright (c) 2018', 'Copyright © 2018'): assert judge(file(x), b, C.Library([b]), toc='flat', before=())['v'] == 'right', x
+    P = three(**tp('The Heron Has Landed')); P[1] = novel('Touch the Ember', kinds=('Contents',), page=('Touch the Ember', AU, 'TOUCH THE EMBER TEXT COPYRIGHT © 1982')); assert 'Touch the Ember' in judge(P, toc='none')['why']
