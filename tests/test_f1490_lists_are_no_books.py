@@ -43,7 +43,7 @@ def test_real_collections_with_lists_stay(toc):
     """'The Eagle Has Landed': lists before, between and behind the novels, one page that names all three."""
     also = ('Also by', P(f'Also by {AU}', ONE, THREE, 'The Iron Winter')); box = ('Title', P('The Heron Has Landed, Touch the Ember, and Confessional', AU)); parts = []
     for t in (OURS, ONE, THREE): x, ps = novel(t, **tp(t), **CON); parts.append((x, [*ps, also]))
-    for lib in (ALONE, BOTH, L3): assert look(parts, lib=lib, toc=toc, before=[box, also], after=[also]) == 'wrong' and look(parts, DEVIL, lib, toc=toc, before=[box, also]) == 'wrong'
+    for lib in (ALONE, BOTH, L3): x = 'question' if lib is ALONE and toc in ('titles', 'none') else 'wrong'; assert look(parts, lib=lib, toc=toc, before=[box, also], after=[also]) == x and look(parts, DEVIL, lib, toc=toc, before=[box, also]) == ('wrong' if lib is ALONE else x)   # F1540
 
 
 def test_a_novel_that_begins_with_such_words_is_no_list():

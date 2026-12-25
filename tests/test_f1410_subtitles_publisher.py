@@ -136,7 +136,8 @@ def test_title_form_leaves_titles_of_their_own():
     assert _form(s, ('Mushoku Tensei', 1), mt) is None and _form(s, ('Mushoku Tensei: Jobless Reincarnation, Vol. 3', 6), mt) is None  # the title names another number
     assert _form(s, ('Mushoku Tensei: Jobless Reincarnation VI', 6), mt[:2]) is None  # two volumes are no form
     assert _form(s, ('Mushoku Tensei: Jobless Reincarnation VI', 6), mt, want=()) is None  # only new books
-    assert _form(s, ('Mushoku Tensei: Jobless Reincarnation VI', 6), [*mt, ('Redundancy', 7)]) is None  # not all volumes agree
+    assert _form(s, ('Mushoku Tensei: Jobless Reincarnation VI', 6), [*mt, ('Redundancy', 7), ('Jobless', 8), ('Old Dragon', 9)]) is None  # fewer than two thirds agree
+    assert _form(s, ('Mushoku Tensei: Jobless Reincarnation VI', 6), [*mt, ('Redundancy', 7)]) == (s + ', Vol. 6', '')  # F1520: one exception does not stop the form (F1418 alone wanted all)
 
 
 def test_one_author_too_many():

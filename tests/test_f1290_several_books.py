@@ -17,10 +17,10 @@ def text(n, seed, words=FILL):
     return ' '.join(out)
 
 
-def novel(title, size=150_000, n=12, first=1, page=(), kinds=(), label='Chapter {}', words=FILL, heads=True):
+def novel(title, size=150_000, n=12, first=1, page=(), kinds=(), label='Chapter {}', words=FILL, heads=True, author=True):
     """[(label in the contents, page)] of one novel: its title page (lines), other front matter, n chapters."""
     out = [('Title Page', ''.join(f'<p>{x}</p>' for x in page))] if page else []
-    out += [(k, f'<p>{k}</p><p>{text(200, k)}</p>') for k in kinds]
+    out += [(k, f'<p>{title}</p><p>{AU}</p>' if k == 'Title Page' and title and author else f'<p>{k}</p><p>{text(200, k)}</p>') for k in kinds]   # F1540: a title page names title and author, as those of 'The Liam Devlin Novels' do
     for i in range(first, first + n): x = label.format(i); out.append((x, (f'<h2>{x}</h2>' if heads else '') + f'<p>{text(size // n, f"{title}{i}", words)}</p>'))
     return title, out
 
@@ -61,12 +61,17 @@ def test_the_case_other_titles_unknown(toc):
     assert judge(three(), DEVIL, toc=toc)['v'] == 'wrong'                       # entered as the second one
 
 
+def test_unknown_titles_without_an_author_are_only_a_question():   # F1540
+    P = [novel(t, author=False, **FRONT) for t in ('The Heron Has Landed', 'Touch the Ember', 'Confessional')]; r = judge(P); assert r['v'] == 'unclear' and r['many'] and judge(P, lib=BOTH)['v'] == 'wrong'
+
+
 def test_title_pages_without_a_table_of_contents():
     P = [novel(t, **tp(t, 'A Liam Darrow Novel')) for t in ('The Heron Has Landed', 'Touch the Ember', 'Confessional')]
-    for toc in ('none', 'titles', 'flat', 'nested'): r = judge(P, toc=toc); assert r['v'] == 'wrong' and 'Touch the Ember; Confessional' in r['why'], toc
+    for toc in ('none', 'titles', 'flat', 'nested'): r = judge(P, lib=BOTH, toc=toc); assert r['v'] == 'wrong' and 'Touch the Ember; Confessional' in r['why'], toc
+    for toc in ('none', 'titles', 'flat', 'nested'): r = judge(P, toc=toc); assert r['v'] == ('unclear' if toc in ('none', 'titles') else 'wrong') and 'Touch the Ember; Confessional' in r['why'], toc   # F1540: titles nobody knows need a table of contents with the chapters of both
 
 
-def test_whole_novels_as_single_pages(): assert judge(three(), one_page=True)['v'] == 'wrong' and judge(three(), one_page=True, toc='flat')['v'] == 'wrong'
+def test_whole_novels_as_single_pages(): assert all(judge(three(), lib=BOTH, one_page=True, toc=t)['v'] == 'wrong' and judge(three(), one_page=True, toc=t)['many'] for t in ('nested', 'flat'))   # F1540: titles nobody knows, no title page of their own: a question
 def test_nothing_but_the_titles_and_the_record(): assert judge(three(n=12), opf='The Heron Has Landed, Touch the Ember, and Confessional')['v'] == 'wrong'
 def test_a_known_volume_without_front_matter_is_only_a_question():   # it may be a part of the novel that is also sold by itself
     r = judge(three(n=12), lib=BOTH); assert r['v'] == 'unclear' and r['many'] and judge(three(n=12))['v'] == 'right'
@@ -256,7 +261,7 @@ def test_the_same_book_in_two_versions(toc):
 @TOCS
 def test_bonus_novel_announced_at_the_beginning(toc):
     h = EAGLE['t']; P = lambda *x: [novel(h, **tp(h, *x)), novel('The Lamp Lighter', **tp('The Lamp Lighter'), **CON)]
-    assert one(P('With the bonus novel The Lamp Lighter'), EAGLE, toc=toc) == 'none' and one(P(), EAGLE, toc=toc) == 'wrong'
+    assert one(P('With the bonus novel The Lamp Lighter'), EAGLE, toc=toc) == 'none' and one(P(), EAGLE, book('ll', 'The Lamp Lighter', AU), toc=toc) == 'wrong' and one(P(), EAGLE, toc=toc) == ('wrong' if toc in ('nested', 'flat') else 'question')
 
 
 def test_titles_that_say_so_in_other_words():
@@ -265,7 +270,7 @@ def test_titles_that_say_so_in_other_words():
 
 
 def test_sure_only_when_the_file_names_ours():
-    P = [novel('', heads=False), *three()[1:]]; b = book('x', 'Some Other Name'); assert one(P, b) == 'wrong' and C.judge(C.read(epub(P)), b, C.Library([b]))['v'] != 'wrong'
+    P = [novel('', heads=False), *three()[1:]]; b = book('x', 'Some Other Name', AU); assert one(P, b) == 'wrong' and C.judge(C.read(epub(P)), b, C.Library([b]))['v'] != 'wrong'
 
 
 def test_copyright_line_with_the_title():

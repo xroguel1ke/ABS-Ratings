@@ -20110,7 +20110,7 @@ def ebook_series_task754(update, kinds):
         'genre_cleanup': False, 'book_languages': [], 'remove_empty_authors': REMOVE_EMPTY_AUTHORS, 'role_names': sorted(ROLE_NAMES),
         'aud_authors': {}, 'journal': journal_change, 'author_seed': author_seed769(LIBRARY_IDS, 2),  # F769: the audiobooks' spelling counts double
         'audible_series_names': set(SERIES_ASINS), 'franchise_members': franchise_members692(),
-        'lead_editors': MF.lead_editors(sys.modules[__name__]), 'twin_kinds': kinds,  # F924 / F1081
+        'lead_editors': MF.lead_editors(sys.modules[__name__]), 'hc_facts': hc_facts, 'twin_kinds': kinds,  # F924 / F1081
         'genre_max': GENRE_MAX, 'load_workers': int(os.getenv('ABS_PARALLEL', '6') or 3), 'extra': {},
     })
     logging.info(f"   📕 E-book series & author task: {json.dumps({k_: v_ for k_, v_ in (eb_res_ or {}).items() if isinstance(v_, (int, str, bool))}, ensure_ascii=False)[:300]}")

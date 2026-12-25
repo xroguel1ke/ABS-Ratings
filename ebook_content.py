@@ -19,7 +19,7 @@ import brake, year_imprint as YI
 FILE = 'ebook_content.json'
 FAN_FILE = 'ebook_fan.json'   # F1153: {key: order for the chain, with 'p' = [size, time] of the file it was seen in}
 VERSION = 2            # of the judgement: books that were not 'right' are read again under a new one
-JUDGE = 6              # of judge() alone: the books with a digest ('wrong', new 'unclear' ones) are judged again from it, no file is read (F1133)
+JUDGE = 7              # of judge() alone: the books with a digest ('wrong', new 'unclear' ones) are judged again from it, no file is read (F1133)
 MODE = os.getenv('EBOOK_TEXT_CHECK', 'auto').strip().lower()  # auto = new files at once, the stock 02:00-05:00; all = the stock now; new = only new files; off
 PER_NIGHT = int(os.getenv('EBOOK_TEXT_PER_NIGHT', '1500') or 0)
 SEVERAL = 1            # F1290 / F1154: version of the rules that need the file itself: a book judged before them is read once more at night, newest books first, and judged anew by all rules
@@ -273,7 +273,7 @@ class Library:
     """What the descriptions and titles of the whole library say: which words are everyday words, which titles are other books."""
     def __init__(self, books):
         """books: [{'id', 't', 'sub', 'ser': [(name, number)], 'au': [names], 'd': plain description, 'lang', 'isbn', 'tw': twin description}] (audiobooks too)."""
-        self.low, by, self.titles, self.last, self.series = Counter(), ({}, {}), {}, {}, {}
+        self.more = {}; self.low, by, self.titles, self.last, self.series = Counter(), ({}, {}), {}, {}, {}
         for b in books:
             who = surnames(b['au']); w0 = next(iter(sorted(who)), '')
             seen = {(w[0].isupper(), fold(w)) for w in RE_WORD.findall(f"{b.get('d') or ''} . {b.get('t') or ''}")}
@@ -296,6 +296,19 @@ class Library:
         W = [(w[0].isupper(), fold(w)) for w in RE_WORD.findall(text or '')]; F = [f for _, f in W]
         no = {*no, *(f for p in zip(F, F[1:]) if p in self.people for f in p)}   # 'By Justina Ireland and Daniel José Older': other writers, not persons of the story
         return {f for up, f in W if up and f not in no and self.rare(f, german)}
+
+    @functools.cached_property
+    def labels(self):
+        """F1540: first halves of titles with two or more different second ones ('Star Wars: Kenobi', 'Star Wars: Knight Errant'): the name of a series, no book - unless a book has just this title."""
+        by, whole = {}, set()
+        for x in [*(y for v in self.last.values() for y in v), *(y for v in self.more.values() for y in v)]:
+            P = title_parts(x['t']); whole.add(key(P[0]))
+            if len(P) > 2: by.setdefault(key(P[1]), set()).add(key(' '.join(P[2:])))
+        return {k for k, v in by.items() if len(v) > 1} - whole
+
+    def listed(self, b):
+        """F1540: books of our author the library does not have: {surname: [book]} from the kept lists (Check.library)."""
+        return [x for a in surnames(b['au']) for x in self.more.get(a, ())]
 
     def others(self, b):
         """The other books this file could be: same author or same series."""
@@ -526,6 +539,7 @@ RE_KIND = {'title page': re.compile(r'(?i)^\W*(?:half[ -]?)?title(?: ?page)?\W*$
 _N1290 = r'(\d{1,3}|' + '|'.join(sorted(NUM_WORDS, key=len, reverse=True)) + r')'
 RE_CHAPTER = re.compile(rf'(?i)^\W*(?:(?:chapter|kapitel|chapitre|cap[ií]tulo|ch\.)\W{{0,3}}{_N1290}(?!\w)|{_N1290}\W*$|(\d{{1,3}})\s*[.:–—-]\s+\S)')
 RE_TOGETHER = re.compile(r"(?i)\b(?:bundle|duets?|dilogie|doppelband|bände|romane|compendium|treasury|(?:pent|hex|hept)alog(?:y|ie)|(?:\d+|two|three|four|five|zwei|drei|vier|fünf)(?: (?:books|novels|bücher))?[ -]?in[ -]?(?:\d+|one|einem?|eins)|novellas|novellen)\b")   # a title that says 'several books' and is no word of RE_OMNIBUS
+RE_GENRE = re.compile(r'(?i)^\W*(?:an?|eine?)\b.*\b(?:litrpg|gamelit|fantasy|adventure|epic|romance|thriller|mystery|memoir|saga|isekai|introduction|roman|krimi|abenteuer)\W*$')   # F1540: 'Dungeon Heart: A LitRPG Adventure' (30 of the kept titles): a second half that names the kind, no title
 RE_BONUS = re.compile(r'(?i)\b(?:bonus|gratis|free|extra)\b')
 RE_TRANSLATED = re.compile(r'(?i)\W*\b(?:(?:newly )?translated|(?:a |the )?(?:new )?translation (?:by|of)|übersetzt|aus dem \w+en)\b.*$')
 _EDITIONS = set('original uncut complete version translation modern english deutsch german abridged annotated restored preferred facsimile bilingual simplified extended updated full'.split())
@@ -571,7 +585,8 @@ def several(d, b, lib):
     """F1290 -> None, or {'sure', 'titles'}: the file of a single volume holds this book AND at least one other complete one. Both are named by the table of contents, a heading or a title page, both are of a book's length,
     the other one is written in the same language, its chapters do not go on from ours, and it shows itself as a book of its own:
     sure = its chapters begin again at 1 and it has a title page with the author, two pieces of front matter (title page, contents, copyright ...), is called like our series with another number, or stands beside ours in the file's
-    record; not numbered: title page + one more piece. F1490-F1493: a list of the author's books is no beginning, nor is a chapter called like a book; the text before the middle of our own chapters is ours; only the table of contents
+    record; not numbered: title page + one more piece. F1540: sure only when the other one is KNOWN to be a book (a title of the author or series in the library or the kept lists, another number of our series, named beside ours in the record), or
+    both have a title page with the author and numbered chapters from 1 in the table of contents. F1490-F1493: a list of the author's books is no beginning, nor is a chapter called like a book; the text before the middle of our own chapters is ours; only the table of contents
     or a title page of its own makes the other one sure. A novel in parts has none of that ('Book Two: Muad'Dib'), an excerpt or a bonus novella not the length. Else, with one of these signs = very probable."""
     mp = d.get('map'); t = plain_title(b['t'])
     if not mp or mp['len'] < 2 * SMALL or omnibus({**b, 'sub': ''}) or RE_TOGETHER.search(b['t']): return None
@@ -582,12 +597,13 @@ def several(d, b, lib):
         return tuple(w for w in W if w not in junk and number(w) is None) or tuple(w for w in W if w not in junk)
     mine = {*variants(b)}; cores = {c for x in [t, *title_parts(t)[1:]] if key(x) in mine and (c := core(x))}; root, num = split_number(t); serial = num is not None and (key(root) in ser or num in nums)
     if serial: cores = set()
-    known, vols = {}, set()   # known: with the ids of the books of that title; keys of the author's / series' other books; the ones with another whole number of our series
-    for o in lib.others(b):
+    known, vols, side = {}, set(), set()   # side: stories between the volumes; known: with the ids of the books of that title; keys of the author's / series' other books; the ones with another whole number of our series
+    for o in [*lib.others(b), *lib.listed(b)]:
         if omnibus(o) or same_title(b, o): continue
         at = {(key(n), number(q)) for n, q in o['ser']}
         if pos & {x for x in at if x[1] is not None}: continue
-        k = {key(x) for i, x in enumerate(title_parts(o['t'])) if len(key(x)) >= (8 if i else 5) and not split_only_label(x)} - mine - ser
+        if any(n == n2 and q is not None and q2 is not None and q2.is_integer() and not q.is_integer() for n, q in at for n2, q2 in pos): side |= {key(x) for x in title_parts(o['t'])} - mine - ser; continue   # F1541: 'The Man Who Sought Infinity' (#4.5) stands behind #5, 'Warring Insanity', as its bonus story; not beside a half volume (#2.1 and #2.2 of a German edition)
+        k = {key(x) for i, x in enumerate(title_parts(o['t'])) if len(key(x)) >= (8 if i else 5) and not split_only_label(x) and not (i and RE_GENRE.search(x))} - mine - ser - lib.labels
         for x in k: known.setdefault(x, set()).add(o['id'])
         if any(n == n2 and None not in (q, q2) and q != q2 and q.is_integer() for n, q in at for n2, q2 in pos): vols |= k
     in_title = {core(x) for x in re.split(r'(?i)\s*[,;&+]\s*|\s+(?:and|und|with|mit|plus)\s+', f"{t}, {b.get('sub') or ''}")}
@@ -603,7 +619,6 @@ def several(d, b, lib):
         if chapter_number(x) is not None or split_only_label(x): return None
         r, n = split_number(re.sub(r'(?i)\s*\bby\b.*$', '', x) or x)
         if serial and n is not None and key(r) in ser | {key(root)}: return 'ours' if n == num or n in nums else (key(r), n)
-        if n is not None and (n in nums or not nums) and all(fold(w) in junk for w in RE_WORD.findall(r)): return None   # F1491 'Otherworldly / Anarchist / Book Five / Dreamer's Riot': the number line of our own title page, broken in two
         c = core(x)
         if not c or RE_GENERIC.match(x) or len(c) > 12 or len(key(x)) < 4: return None
         if c in cores: return (*c, n) if None not in (n, num) and n != num else 'ours'
@@ -615,18 +630,11 @@ def several(d, b, lib):
     @functools.lru_cache(None)
     def is_list(L, n):
         """F1490: a page that lists books, no beginning of one ('ALSO BY JOHN GRISHAM / A Time to Kill / The Firm ...', 'BOOKS BY JEFF WHEELER / The Kingfountain Series / The Queen's Poisoner ...'): by its heading; a short one also by the titles
-        of two different books on lines of their own, or by eight lines that may all be titles (books the library does not have)."""
+        of two different books on lines of their own."""
         if any(len(x) <= 80 and x[-1:] not in '.,;!?' and (RE_ALSO.match(x) or RE_LIST.match(x)) and not RE_SINGLE.match(x) and ident(x) != 'ours' and not other(x) for x in L[:3]): return True
         if n >= SHORT: return False
         T = [{'ours'} if ident(x) == 'ours' else other(x) for x in L if len(x) <= 120 and split_number(x)[1] is None]; T = [x for x in T if x]
-        if any(not x & y for x in T for y in T): return True
-        if any(up and len(x) >= 4 for ids in names_at(L[:4]) for x, _, up in ids): return False   # a title above the author's name, then 'New York / London / Toronto ...': a title page with the places of the publisher
-        return sum(len(x) <= 60 and isinstance(ident(x), tuple) and not re.search(r'\d|www|©|["“”.!?]\W*$', x) for x in L) >= 8
-
-    def begins_ours(L):
-        """F1491: the page starts with our title: what else stands on it is no other book. Not 'The Slow Cleric / Volume 2' in the file of volume 1, 'The Slow Cleric': the whole of it is another one's title."""
-        J = [' '.join(L[a:z]) for a in (0, 1) for z in range(a + 1, a + 5) if z <= len(L)]
-        return any(ident(x) == 'ours' for x in J) and not any(other(x) for x in J)
+        return any(not x & y for x in T for y in T)
 
     @functools.lru_cache(None)
     def names_at(L):
@@ -640,7 +648,6 @@ def several(d, b, lib):
 
     def title_page_at(L, want):
         """The page names this title (None = any other one) and, on a line of its own, our author -> the title."""
-        if want != 'ours' and begins_ours(L): return ''
         for ids in names_at(tuple(L)):
             if want is None: who = None if any(y == 'ours' for _, y, _ in ids) else next((y for x, y, up in reversed(ids) if up and len(x) >= 4), None) or next((y for _, y, _ in ids), None)
             else: who = want if any(y == want for _, y, _ in ids) else None
@@ -656,7 +663,7 @@ def several(d, b, lib):
         for x in (*L[:3], ' '.join(L[:2]), ' '.join(L[:3])) if not L or chapter_number(L[0]) is None else L[:1]:   # F1492: 'CHAPTER TWENTY / The Thief's Daughter': a chapter called like the book
             if (w := ident(x)) and (w == 'ours' or key(RE_LABEL.sub('', x)) in known): seen.append([p, x, w, None, None])
         if n < SHORT and (x := title_page_at(L, None)): seen.append([p, x, ident(x), None, None])
-    under = {(q, x) for (p, y), (q, x) in zip(mp['h'], mp['h'][1:]) if q - p < 200 and chapter_number(y) is not None}   # F1492
+    under = {(q, x) for (p, y), (q, x) in zip(mp['h'], mp['h'][1:]) if q - p < 200 and chapter_number(y) is not None}   # F1492: 'Chapter 3' / 'Confessional': a chapter called like another book cuts no novel in two
     seen += [[p, x, w, None, None] for p, x in mp['h'] if not listed(p) and (p, x) not in under and (w := ident(x)) and (w == 'ours' or key(RE_LABEL.sub('', x)) in known)]
     kind_at = sorted((q, k) for x, q in [*((x, q) for _, x, q in toc), *((L[0], q) for q, _, _, L in pg if L)] for k, r in RE_KIND.items() if r.match(x)); short = [(q, L) for q, n, _, L in pg if n < SHORT and not listed(q) and any({fold(w) for w in RE_WORD.findall(x)} & au for x in L)]
     span = lambda of, a, z: of[bisect.bisect_left(of, (a,)):bisect.bisect_left(of, (z,))]
@@ -672,35 +679,40 @@ def several(d, b, lib):
         if who != 'ours' and span(ads, p - FRONT, p + 1): continue   # the title page behind 'Excerpt from ...'
         s = signs(p, x, who) if who != 'ours' else set()
         if who != 'ours' and not s & {'author', 'volume', 'known', 'record'} and len(s) < 2: continue
-        if cand and cand[-1]['who'] == who: cand[-1]['signs'] |= s; cand[-1]['x'] = min(cand[-1]['x'], x, key=len); cand[-1]['toc'] |= dep is not None; continue   # cover, half title, title page of one book
+        if cand and cand[-1]['who'] == who: cand[-1]['signs'] |= s; cand[-1]['x'] = min(cand[-1]['x'], x, key=len); cand[-1]['toc'] |= dep is not None; cand[-1].update({'i': i, 'dep': dep} if cand[-1]['i'] is None and i is not None and p - cand[-1]['p'] < FRONT else {}); continue   # cover, half title, title page of one book
         cand.append({'p': p, 'x': x, 'who': who, 'dep': dep, 'i': i, 'signs': s, 'toc': dep is not None})
     if not any(c['who'] != 'ours' for c in cand): return None
+    ch = chapter_starts(mp); own_ch = sorted((p, q) for _, x, p in toc if (q := chapter_number(x)) is not None)
     for i, c in enumerate(cand):   # where each one ends: its branch of the table of contents, else the next title or back matter
         if c['i'] is not None and c['i'] + 1 < len(toc) and toc[c['i'] + 1][0] > c['dep']: z = next((q for dep, _, q in toc[c['i'] + 1:] if dep <= c['dep']), mp['len'])
         else: z = min([y['p'] for y in cand[i + 1:] if y['who'] != c['who']][:1] + [q for _, x, q in toc if q > c['p'] + FRONT and RE_BACK.match(x)][:1] + [mp['len']])
+        if c['i'] is not None and not any(title_page_at(L, c['who']) for _, L in span(short, c['p'] - SHORT, c['p'] + FRONT)[:12]): z = min([z, *(q for dep, x, q in toc[c['i'] + 1:] if c['p'] + FRONT < q < z and dep <= c['dep'] and not RE_LABEL.match(x) and ident(x) and next((n for p, n in ch if p >= q), 0) == 1)])   # F1541: the next story of a collection, counted from 1 again ('Everything's Eventual'); not the named parts of a novel with a title page of its own, nor its 'Cast of Characters' before chapter 1
         c['z'] = z; c['n'] = z - c['p']
     first = next(c for c in cand if c['who'] != 'ours')
     ours = max((c for c in cand if c['who'] == 'ours'), key=lambda c: c['n'], default=None); named_ = ours is not None; ours = ours or {'p': 0, 'z': first['p'], 'n': first['p'], 'x': t}   # it begins the file without an entry of its own
     branch = next((w for (dep, x, p), (dep2, *_) in zip(toc, toc[1:]) if dep2 > dep and ours['p'] <= p < ours['p'] + FRONT and (w := ident(x))), 'ours')
     if branch != 'ours': return None   # the first book under this title page has another name: a collection with a title of its own
-    ch = chapter_starts(mp)
     def lang(c): q = Counter(); [q.update({l_: n}) for p, n, l_, _ in pg if l_ and c['p'] <= p < c['z']]; return max(q, key=q.get, default='')
     if ours['n'] < max(SMALL, 0.25 * max(c['n'] for c in cand if c['who'] != 'ours')): return None   # 'The Lord of the Rings' in one volume: only foreword and prologue stand under its own title
     ads_ = [key(x) for q in d['start'][:12] for x in q if len(x) <= 200 and RE_BONUS.search(x)]
     first_again = begins_again(ch, ours['p'], ours['z']); found, sure = {}, False
     samples = sorted((q,) for x, q in [*((x, q) for _, x, q in toc), *((x, q) for q, x in mp['h']), *((L[0], q) for q, _, _, L in pg if L)] if RE_SAMPLE.match(x) and not other(x) and ident(x) != 'ours'); start = next((q for p, q in ch if ours['p'] <= p < ours['z']), 0)
     for c in cand:
-        if c['who'] == 'ours' or ours['p'] <= c['p'] < ours['z'] or c['p'] <= ours['p'] < c['z']: continue   # a part within ours, or ours within it
+        if c['who'] == 'ours' or ours['p'] <= c['p'] < ours['z'] - SHORT or c['p'] <= ours['p'] < c['z'] - SHORT: continue   # a part within ours, or ours within it (SHORT: in a file of one page a book the headings are placed a little before the table of contents)
         if c['n'] < SMALL or not (c['n'] >= 0.6 * ours['n'] or c['n'] >= 240_000 and c['n'] >= 0.25 * ours['n']) or '' != lang(c) != lang(ours) != '': continue
         again = begins_again(ch, c['p'], c['z']); s = c['signs']; part = bool(RE_LABEL.match(c['x'])) or any(split_only_label(x) for q, _, _, L in pg if c['p'] <= q < c['p'] + SHORT for x in L[:3] if re.match(rf'(?i)\W*{_L}\W*\w', x)); kinds = len(s - {'author', 'volume', 'known', 'record'}); named = c['toc'] or 'author' in s; own = named and ('author' in s or kinds > 1)
+        if key(RE_LABEL.sub('', c['x'])) in side: continue
         if again is False: continue   # its chapters go on from ours: a part of one novel
         if first_again is False and c['p'] < ours['p'] and max([q for p, q in ch if c['p'] <= p < c['z']][-3:], default=0) <= start: continue   # F1492: 'ours' begins with chapter 20: the 19 before it are no other book; behind 12 chapters ours begins with 2 (its first one has no heading): it does not go on from them
         if any(key(RE_LABEL.sub('', c['x'])) in x for x in ads_): continue   # 'With the bonus novel The Lamp Lighter' on the first pages
         # a known volume of the series without a title page may be a part of this novel, too ('Quicksilver' holds 'King of the Vagabonds', also sold by itself): a question, no order
         # F1493: a line or heading alone never orders: the front matter behind it is the file's own
         yes = own or named and ('record' in s or isinstance(c['who'][-1], float)) and not part if again and first_again else kinds > 0 and ('author' in s or kinds > 1 and bool(s & {'volume', 'known', 'record'})) and named
-        if not yes and not (own or again and first_again and not part): continue
-        sure |= yes and min(c['n'], ours['n']) >= BOOK and (bool(s & {'copyright', 'contents'}) or not span(samples, c['p'] - FRONT, c['p'] + 1)); found.setdefault(c['who'], (c['p'], c['x']))
+        # F1540 (2026-12-25: 23 false orders of 24, each by a new kind of line: 'All rights reserved.', 'An Hachette UK company', 'This book is for', a Pottermore advert ...): what the line looks like proves nothing
+        book = bool(s & {'volume', 'known', 'record'}); two = 'author' in s and any(title_page_at(L, 'ours') for _, L in span(short, ours['p'] - SHORT, ours['p'] + FRONT)[:12]); pages_ = bool(two and again and first_again)
+        if book and not yes and not (own or again and first_again and not part): continue
+        if not book and not ((pages_ or two and kinds > 0 or again and first_again and c['toc'] and kinds > 1) and len(c['x']) <= 80 and not re.search(r'\.\s|\.\W*$', c['x'])): continue   # an unknown title: a question only when both parts look like books (chapters without numbers: by both title pages)
+        sure |= bool(yes) and bool(book and (again and first_again or two or 'record' in s) or pages_ and all(begins_again(own_ch, y['p'], y['z']) for y in (c, ours))) and min(c['n'], ours['n']) >= BOOK and (bool(s & {'copyright', 'contents'}) or not span(samples, c['p'] - FRONT, c['p'] + 1)); found.setdefault(c['who'], (c['p'], c['x']))
     if not found: return None
     return {'sure': sure and named_ and not omnibus(b) and not RE_TOGETHER.search(b.get('sub') or ''), 'titles': [x[:80] for _, x in sorted([(ours['p'], t), *found.values()])][:12]}
 
@@ -1006,8 +1018,23 @@ class Check:
         return book_of(self.A, self.E, l_, it, tw[1] if tw else None)
 
     def library(self):
-        if self.lib is None: self.lib = Library([book_of(self.A, self.E, l_, it, False) for l_, it in [*self.items.values(), *self.audio]])
+        if self.lib is None: self.lib = Library([book_of(self.A, self.E, l_, it, False) for l_, it in [*self.items.values(), *self.audio]]); self.kept()
         return self.lib
+
+    def kept(self):
+        """F1540: titles that are certainly books though the library does not have them: the gap list of the series and the kept Hardcover answers. No request; without them only the library counts."""
+        B = []
+        try: B += [{'id': f"gap {x.get('asin') or x.get('title')}", 't': str(x.get('title') or ''), 'sub': '', 'ser': [(g['series'], x.get('num'))], 'au': self.E.author_list732(g.get('author'))} for g in (self.A.rw_json(os.path.join(self.A.REPORT_DIR, 'missing_in_series.json'), track=False) or {}).get('series') or [] for x in g.get('missing') or []]
+        except Exception as x: logging.debug(f"Gap list not read ({type(x).__name__}: {x})")
+        try:
+            for k, (_, v) in list(self.E.answers1044().items()):   # expired ones too: a book stays a book, the verdict does not change with the age of the answer
+                if not k.startswith('aut871:'): continue
+                try: y = json.loads(zlib.decompress(v)).get('b') or []
+                except Exception: continue   # one broken answer hides no other
+                if len(y) == 2 and y[0]: B.append({'id': k, 't': str(y[0]), 'sub': '', 'ser': [], 'au': [str(a) for a in y[1] or []]})
+        except Exception as x: logging.debug(f"Kept Hardcover answers not read ({type(x).__name__}: {x})")
+        for b in B:
+            for a in surnames(b['au']): self.lib.more.setdefault(a, []).append(b)
 
     def shelf(self, b):
         """Hardcover's books of the author, None when it did not answer. One request, only for a file that passed all the other conditions of F1154."""

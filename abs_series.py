@@ -7028,6 +7028,17 @@ def franchise_head692(series, aud_series, title, subtitle):
     return None
 
 
+_ERA1523 = r'(?:(?:[ab]by|vsy|nsy)\s*\d[\d.,]*|\d[\d.,]*\s*(?:[ab]by|vsy|nsy))'
+# nothing but dates and the words between them (franchise_series692 has made ' - ' a blank: '5000 3000 BBY'); 'Star Wars: 25 ABY: The New Jedi Order' has a name behind the date and is a series
+RE_ERA1523 = re.compile(rf'(?i)\(?(?:\d[\d.,]*\s*[-–]?\s*)?{_ERA1523}(?:\s*(?:[-–]|to|bis)?\s*{_ERA1523})?(?:\s*(?:and|und|&)?\s*(?:beyond|later|after|onwards?|before|earlier|später|danach|früher))?\)?')
+
+
+def era1523(x):
+    """F1523: an era of the timeline as sub-series ('Star Wars: BBY 3643' #1 = 'Fatal Alliance', 'Star Wars: 44 ABY and beyond' #2 = 'Vortex'): a date, no series, and its number counts nothing.
+    'Star Wars: The High Republic Prequel Era' and 'Mistborn, Era 2: Wax & Wayne' are lines with a name of their own."""
+    return bool((c := franchise_series692((x or {}).get('name'))) and c[0] == 'sub' and RE_ERA1523.fullmatch(c[2].split(': ', 1)[1]))
+
+
 def franchise_series_fix692(series, aud_series=None, umbrella=None):
     """F692: (new series list, notes). Catch-all series ('Star Wars' #55, 'Star Wars: Legends', 'Star Wars (Zahn)') go, sub-series take
     the '<head>: <Sub-series>' name, Audible's sub-series of the book (aud_series: [{'name', 'sequence'}] of the verified product / its
@@ -7047,6 +7058,7 @@ def franchise_series_fix692(series, aud_series=None, umbrella=None):
             if not (umbrella and x['name'] == umbrella and not x.get('sequence')):
                 notes.append(f"'{x['name']}'{' #' + str(x['sequence']) if x.get('sequence') else ''} removed (franchise catch-all)")
             continue
+        if era1523(x): notes.append(f"'{x['name']}' removed (an era of the timeline, no series)"); continue  # F1523
         if c[2].lower() in nonum_ and not _seq692(x.get('sequence')):
             notes.append(f"'{x['name']}' removed (Audible lists this book without a number in that numbered series)"); continue
         if c[2] != x['name']: notes.append(f"'{x['name']}' -> '{c[2]}'")
@@ -7420,6 +7432,10 @@ def franchise_books692(ctx, records):
         tags = r['tags']
         if tags & {'lock_all', 'lock_metadata'}: continue
         aud = members.get(str(r.get('asin') or '').strip().upper()) or []
+        if not aud and any(map(era1523, r['series'])):  # F1523: Hardcover's series of the matched book instead, in the spelling the library or Audible has
+            sp_ = ((ctx.get('hc_facts') or getattr(ctx.get('mod'), 'hc_facts', None) or (lambda k: {}))(f"{r['lib']}_{r['id']}") or {}).get('sp')
+            c_ = franchise_series692(sp_[0]) if isinstance(sp_, (list, tuple)) and len(sp_) > 1 and sp_[0] else None; n_ = c_[2].split(': ', 1)[1].lower() if c_ and c_[0] == 'sub' else ''
+            if n_ and (own_ := next((s for s in sorted(subs) if s.lower() == n_), None)): aud = [{'name': f'{c_[1]}: {own_}', 'sequence': None if sp_[1] is None else f'{float(sp_[1]):g}'}]
         # a sub-series the cached lists do not know yet (Light of the Jedi: 'Star Wars' #4 from its folder, Audible's 'The High Republic'
         # list not cached) comes with the book step (verified product's own series list); here the catch-all number goes
         dec_ = None

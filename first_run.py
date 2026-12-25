@@ -433,7 +433,37 @@ def forms1418(rows, want):
                 labs = [m.lower() for m in re.findall(r'([A-Za-z]+)\.? \0', f)]; got = [re.findall(rf'(?i)\b{x}\.? (\d+)\b', t) for x in labs]
                 if len(labs) == 2 and all(x in _VOL1418 for x in labs) and all(len(x) == 1 for x in got) and len(re.findall(r'\d+', t)) == 2: new = f.replace('\0', got[0][0], 1).replace('\0', got[1][0], 1)
             if new and new != t and new.lower() not in {o.lower() for o, _ in oth}: out[r[0]] = (new, tail)
+    for g in grp.values():
+        for r, n, q in g:
+            if r[0] in want and r[0] not in out and len(g) >= 4 and (x := major1520(r, n, q, [y for y in g if y[0][0] != r[0] and y[0][0] not in want])): out[r[0]] = x
     return out
+
+
+def major1520(r, n, q, oth):
+    """F1520, one book against the form MOST of its series has ('Jobless Reincarnation 18, Mushoku Tensei' beside 26 'Mushoku Tensei: Jobless Reincarnation, Vol. N' and one 'Recollections'; 'Epilogue' beside 'Spice and Wolf, Vol. N', five of
+    them with ': Spring Log III' behind it; 'The Great Cleric: White-Collar Survival in Another World, Vol. 8'): forms1418 wanted ALL of them and gave up at the first exception. Three other volumes and two thirds of them set the form, what
+    stands behind a colon after the number is no other form. The book must say its number: (a) series, number and label words are its whole title, in any order; (b) '<series>: <name>, Vol. N'; (c) Hardcover's title is '<series> ... N: <title>'; (d) '<series> N: <name>', also as F890 has just built it.
+    The name is the subtitle, unless Hardcover's titles or ours have it on another volume too (then it belongs to the series). r, oth: rows of forms1418, oth [(row, series name, number)] -> (title, subtitle or '') or None"""
+    fold_ = lambda x: re.sub(r'\s+', ' ', re.sub(r'(?i)\s*[(\[](?:light |web )?novel[)\]]', '', str(x or ''))).strip(); t = re.sub(r'(?i)\s*\(premium\)$', '', fold_(r[1])); forms = {}; nos = set()
+    for x, _, z in oth:
+        o = re.sub(r'\s+', ' ', str(x[1] or '')).strip(); nos.add(z); m = re.match(rf'^(.*\D)0*{re.escape(z)}(?=$|:\s)', o)
+        if m: forms.setdefault(m[1], set()).add(z)
+    f = max(forms, key=lambda x: len(forms[x]), default=''); lab = _VOL1418 | {'vol'}
+    if not f or len(forms[f]) < 3 or 3 * len(forms[f]) < 2 * len(nos) or q in nos or not t: return None
+    new = f + q; core = set(_k(f)) - lab - _ART; base = set(_k(f)) | set(_k(n)) | lab | _ART; line = lambda x: ' '.join(_k(x))
+    if not core or set(core) - set(_k(n)) or line(new) == line(t) and new.lower() == t.lower(): return None  # the form must be the series' own name
+    no = lambda ws: [_num(w) or w for w in ws]; w = _k(t); name = None; vol = r'(?:vol(?:ume|\.)?|book|band|part)\s*#?0*'
+    left = list(w); [left.remove(b) for b in _k(f) if b in left]; left = [x for x in left if x not in base]
+    if no(left) == [q] and set(w) & (core | set(_k(n)) - _ART - lab): name = ''  # (a)
+    elif (m := re.match(rf'(?i)^(.+?)\s*(?::|\s[-–—])\s+(.+?),?\s+{vol}(\w+)$', t)) and _num(m[3].lower()) == q and set(_k(m[1])) <= base and core & set(_k(m[1])) and _real(m[2]) and not _numbered(m[2]): name = m[2]  # (b)
+    elif (m := re.match(r'^(.+?)(?::|\s[-–—])\s+(\S.*)$', t)) and no([x for x in _k(m[1]) if x not in base]) == [q] and core & set(_k(m[1])) and _real(m[2]) and (not _numbered(m[2]) or len(_k(RE_VOL1380.sub('', m[2]))) > 2): name = m[2]  # (d)
+    elif (h := fold_(r[5])) and (m := re.match(rf'^(.+?\D)0*{re.escape(q)}\s*:\s+(.+)$', h)) and core <= set(_k(m[1])) <= base and [x for x in _k(m[2]) if x != 'the'] == [x for x in w if x != 'the'] and _real(t): name = t  # (c)
+    if name is None: return None
+    if name and 2 * sum(bool(re.search(rf'(?<!\d){re.escape(z)}:\s+\S', str(x[1] or ''))) for x, _, z in oth) > len(nos): return None  # review: most of them carry their name behind the number ('Sword Art Online 14: Alicization Uniting'): that is the form, it stays
+    # 'Spring Log III', 'Unital Ring III': a part of the series with volumes of its own; two others here have it in the title ('Spice and Wolf, Vol. 20: Spring Log III'), a form of their own that stays
+    if (a := _k(name))[1:] and _num(a[-1]) and sum(f" {' '.join(a[:-1])} " in f' {line(x[1])} ' for x, _, _ in oth) >= 2: return None
+    if name and any(f' {line(name)} ' in f' {line(y)} ' for x, _, _ in oth for y in (x[1], x[5])): name = ''
+    return new, name
 
 
 def title1320(t, ser, folder='', hc='', hc_series=(), others=0, parent='', mates=(), mates_f=(), authors=(), folder1st=True):
