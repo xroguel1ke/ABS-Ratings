@@ -41,6 +41,7 @@ def works_of(books):
     for b in books:
         for w in YS.cached(b.get('key') or '').get('wd') or []:
             if isinstance(w, dict) and re.fullmatch(r'Q\d+', str(w.get('q'))) and w.get('l') and not w.get('x') and w['q'] not in out: out.append(w['q'])
+        if all(str(x.get('key') or '').split('_', 1)[0] in getattr(M.A, 'MANGA_LIBRARY_IDS', ()) for x in books): out += [q for q in __import__('manga_meta').works1958(M.A, b['key']) if q not in out]  # F1958: a volume has no entry of its own, its series has
     return out
 
 

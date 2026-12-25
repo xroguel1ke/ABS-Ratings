@@ -149,6 +149,8 @@ API_TOKEN, _TOKEN_REMOVED = clean_env('API_TOKEN', r'A-Za-z0-9._\-')  # JWT: onl
 LIBRARY_IDS = [l.strip() for l in os.getenv('LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip()]  # F347: ';' as in the web UI
 # F729 (user 2026-12-20): e-book libraries - Hardcover + Goodreads only (never Audible), audiobook twins share their book data; after the run
 EBOOK_LIBRARY_IDS = [l.strip() for l in os.getenv('EBOOK_LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip() and l.strip() not in LIBRARY_IDS]
+# F1950 (user 2026-12-25): manga libraries - a step and sources of their own (manga_meta.py); no other step, list or state file knows these books
+MANGA_LIBRARY_IDS = [l.strip() for l in os.getenv('MANGA_LIBRARY_IDS', '').replace(';', ',').split(',') if l.strip() and l.strip() not in LIBRARY_IDS + EBOOK_LIBRARY_IDS]
 EBOOK_PER_RUN = int(os.getenv('EBOOK_PER_RUN', '300') or 300)
 EBOOK_SERIES_AUDIO = os.getenv('EBOOK_SERIES_AUDIO', 'false').lower() == 'true'  # F730: e-book-only series -> their audiobooks on the missing list
 EBOOK_ONLY = os.getenv('EBOOK_ONLY', 'false').lower() == 'true'  # F744: the web UI's quick mode found new e-books only - just the e-book task
@@ -20582,6 +20584,16 @@ def closing_task1105():
     for l_ in EBOOK_LIBRARY_IDS: LIB_SERIES_NAMES.pop(l_, None)  # the series it has just given these books
 
 
+def manga_step1950(new_only=False):
+    """F1950: the manga libraries (manga_meta.py). Its failure never stops a run."""
+    if not MANGA_LIBRARY_IDS: return
+    try:
+        import manga_meta
+        wait_for_abs_scan('the manga step')
+        manga_meta.run(sys.modules[__name__], MANGA_LIBRARY_IDS, DRY_RUN, new_only)
+    except Exception as e: logging.exception(f"Manga step failed: {e}"); TASK_FAILED.add('manga step failed')
+
+
 def main():
     start_time = datetime.now(); tune_process1042()
     log_file = setup_logging()
@@ -20691,6 +20703,8 @@ def main():
                 save_source_caches(force=True); YS.save()
             except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
             keep_own_writes(genres_late1332)  # F1332: an audiobook of the stock whose gaps this run has filled from its new e-book
+        manga_step1950(new_only=True)  # F1950: before the author task
+        if EBOOK_LIBRARY_IDS:
             if AUTHOR_META and (eb_st_ or {}).get('keys1105'):  # F773 / F1105: photo + biography of their authors
                 try:
                     import authors_meta
@@ -20716,7 +20730,7 @@ def main():
             try:
                 import authors_meta, sys as sys_
                 wait_for_abs_scan('the author task')
-                authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN, max_seconds=3 * 3600, now_all=True)
+                authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS) + list(MANGA_LIBRARY_IDS), DRY_RUN, max_seconds=3 * 3600, now_all=True)
             except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
@@ -20885,13 +20899,14 @@ def main():
             if ebook_meta.origin_task851(list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN) and not DRY_RUN:
                 rw_json(LAST_WRITTEN_FILE, LAST_WRITTEN); refresh_own_fingerprints()  # our own writes are no 'manual update' in the next run
         except Exception as e: logging.exception(f"Years of the originals failed: {e}"); TASK_FAILED.add('years of the originals failed')
+    if (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY: manga_step1950()  # F1950
     keep_own_writes(genres_late1332)  # F1332: what the e-book task has filled; the fingerprints were taken before it (its writes were 'manual updates' in the next run)
     embed_step1330(not series_due_ or series_done_)  # F1330: the last step that touches a book; the author task below writes to no book and may take long
     if AUTHOR_META and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F773: photo + biography of new authors (after every author merge)
         try:
             import authors_meta, sys as sys_
             wait_for_abs_scan('the author task')
-            authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN)
+            authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS) + list(MANGA_LIBRARY_IDS), DRY_RUN)  # F1958: the manga authors, too
         except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
     if not ONLY_ITEMS:  # source traffic light for the web UI overview (user 2026-11-09)
         st_ = lambda s_, on: ({'status': 'off', 'why': SOURCE_DOWN[s_]} if s_ in SOURCE_DOWN else {'status': 'ok' if on else 'disabled'})

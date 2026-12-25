@@ -161,7 +161,7 @@ def items(lib_id):
     else:
         its = r.json()['results']; _ITEMS1043.pop(lib_id, None)
         if type(raw) is bytes and raw: _ITEMS1043[lib_id] = (raw, marshal.dumps(its))
-    __import__('new_books').note(lib_id, its); __import__('brake').note(lib_id, its)  # F900 / F922
+    if lib_id not in getattr(A, 'MANGA_LIBRARY_IDS', ()): __import__('new_books').note(lib_id, its); __import__('brake').note(lib_id, its)  # F900 / F922; F1958: the author task lists the manga, too - no volume on the lists of the others
     return its
 
 

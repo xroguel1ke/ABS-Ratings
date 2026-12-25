@@ -242,7 +242,7 @@ def test_main_wiring(w, monkeypatch, ebook_only):
         def get(self, url, **kw): asked.append(url); return Resp({'results': [item('5', time.time(), ebook=True)] if '/E/' in url else []})
     for k, v in {'abs_session': S(), 'ABS_URL': 'http://abs', 'API_TOKEN': 'x', 'EBOOK_ONLY': ebook_only, 'GR_BACKGROUND': False, 'ABS_BACKUP': False, 'REWRITE_RATING_SYMBOLS': False,
                  'REMOVE_RATINGS': [], 'SERIES_MERGE': False, 'LIBRARY_REPORT': False, 'FILL_COVERS': False, 'UPDATE_COVERS': False, 'MISSING_SERIES': False, 'AUTHOR_META': False,
-                 'EMBED_NEW_BOOKS': False}.items(): monkeypatch.setattr(A, k, v)
+                 'EMBED_NEW_BOOKS': False, 'MANGA_LIBRARY_IDS': []}.items(): monkeypatch.setattr(A, k, v)
     monkeypatch.setattr(A.YO, 'ENABLED', False)
     for f in ('setup_logging', 'log_run_header', 'log_run_summary', 'write_env_file', 'write_debug_bundle', 'source_canaries', 'backfill_release_dates', 'run_libraries', 'group_confirm',
               'export_review', 'save_reports', 'save_source_caches', 'wait_for_abs_scan'): monkeypatch.setattr(A, f, lambda *a, **k: None)
@@ -265,7 +265,7 @@ def test_main_quick_run_then_full_run(w, monkeypatch):
     class S:
         def get(self, url, **kw): return Resp({'results': list(shelf.values()) if '/A/items' in url else [], 'total': 2 if '/A/items' in url else 0})
     for k, v in {'abs_session': S(), 'ABS_URL': 'http://abs', 'API_TOKEN': 'x', 'GR_BACKGROUND': False, 'ABS_BACKUP': False, 'REWRITE_RATING_SYMBOLS': False, 'REMOVE_RATINGS': [], 'EBOOK_LIBRARY_IDS': [],
-                 'SERIES_MERGE': False, 'LIBRARY_REPORT': False, 'FILL_COVERS': False, 'UPDATE_COVERS': False, 'MISSING_SERIES': False, 'AUTHOR_META': False, 'EMBED_NEW_BOOKS': False}.items(): monkeypatch.setattr(A, k, v)
+                 'SERIES_MERGE': False, 'LIBRARY_REPORT': False, 'FILL_COVERS': False, 'UPDATE_COVERS': False, 'MISSING_SERIES': False, 'AUTHOR_META': False, 'EMBED_NEW_BOOKS': False, 'MANGA_LIBRARY_IDS': []}.items(): monkeypatch.setattr(A, k, v)
     monkeypatch.setattr(A.YO, 'ENABLED', False)
     for f in ('setup_logging', 'log_run_header', 'log_run_summary', 'write_env_file', 'write_debug_bundle', 'source_canaries', 'backfill_release_dates', 'group_confirm', 'export_review', 'save_reports',
               'save_source_caches', 'wait_for_abs_scan', 'load_series_names', 'refresh_own_fingerprints'): monkeypatch.setattr(A, f, lambda *a, **k: None)
