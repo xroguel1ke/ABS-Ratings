@@ -140,7 +140,7 @@ def test_collection_with_a_part_missing_stays_f1003():
 
 
 def test_german_split_editions():
-    b = book('g', 'Die Furcht des Wanderers', AU, [('Die Chronik', '2')]); P = [novel(f'Die Furcht des Wanderers Teil {n}', words=DE, **tp(f'Die Furcht des Wanderers Teil {n}')) for n in (1, 2)]
+    b = book('g', 'Die Furcht des Wanderers', AU, [('Die Chronik', '2')], lang='German'); P = [novel(f'Die Furcht des Wanderers Teil {n}', words=DE, **tp(f'Die Furcht des Wanderers Teil {n}')) for n in (1, 2)]
     assert judge(P, b, C.Library([b]))['v'] == 'right'
 
 

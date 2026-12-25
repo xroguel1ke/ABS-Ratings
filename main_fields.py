@@ -853,6 +853,7 @@ def new_audio(A, keys):
     import ebook_meta as E
     E.A = A; st = {}; ls = lambda libs: [(l_, i_) for l_ in libs for i_ in E.items(l_)]
     ids = {k.partition('_')[2] for k in keys if k.partition('_')[0] in A.LIBRARY_IDS}; run(A, E, ls(A.EBOOK_LIBRARY_IDS), ls(A.LIBRARY_IDS), A.DRY_RUN, st, only=ids)
+    if ids: A.SP.run(A, E, ls(A.EBOOK_LIBRARY_IDS), ls(A.LIBRARY_IDS), A.DRY_RUN, st, only=ids)  # F1610
     if ids: now = ls(A.LIBRARY_IDS); isbn_volumes1311(A, E, ls(A.EBOOK_LIBRARY_IDS), now, A.DRY_RUN, st, ids); nobody1017(A, E, now, A.DRY_RUN, st, ids); publishers(A, E, [], now, A.DRY_RUN, st, ids)  # F1010 / F1012 / F1017: the first result, before the embed
     if ids: E.number_pass880(ls([*A.LIBRARY_IDS, *A.EBOOK_LIBRARY_IDS]), A.DRY_RUN, st, ids)  # F1500: the number of another book
     return st
@@ -919,6 +920,53 @@ def audible_house1010(own, pub, ours, theirs, dur, sec, siblings=(), moved=False
     if not pub or not ours or ours != theirs or not dur or not sec: return ''
     d, k = abs(sec - dur) / dur, lambda p: spell_key790(house980(p, True)); same = sum(k(p) == k(pub) for p in siblings)
     return pub if d <= (0.01 if own else 0.005) and not moved or d <= 0.1 and same >= 2 and same >= 0.9 * len(siblings) else ''
+
+
+RE_AUDIO1585 = re.compile(r'(?i)audio|audible|h(?:ö|oe)r(?:buch|verlag|spiel)|sprechende b(?:ü|ue)cher|recorded books|books on tape|listening library|young listeners|soundbooth|w\.? ?f\.? howes|argon verlag|lausch medien|oetinger media|'
+                          r'\b(?:tantor|brilliance|podium(?! publishing)|blackstone|highbridge|dreamscape|oakhill|bolinda|naxos|osterwold|skyboat|goya|griot|steinbach|headroom)\b')  # a house that makes recordings: its name says so, or it makes nothing else ('Podium Publishing' is its e-book side)
+_LABEL1585 = {'osterwold': 'horbuchhamburg', 'argon': 'argonverlag'}  # a label Audible files under the company that sells it ('Die Zwerge': OSTERWOLDaudio is a label of Hörbuch Hamburg)
+
+
+def core1585(p):
+    """One house whatever it calls its audio arm: 'Tantor Audio' / 'Tantor Media', 'Random House Audio, Deutschland', 'Audible Gmbh' / 'Audible Studios', 'HarperAudio' / 'Harper', 'Macmillan Audio' / 'Macmillan Young Listeners'."""
+    from abs_series import spell_key790
+    k = spell_key790(re.sub(r'(?i)(?:audio)?(?:books?)?\b|\byoung listeners\b|\b(?:digital|media|studios?|originals?|publishing|publishers?|publications?|group|verlag|gmbh|limited|ltd|llc|inc|deutschland)\b', lambda m: '', str(p or '')))
+    return _LABEL1585.get(k, k) or spell_key790(p)
+
+
+def reads_for1585(A, key, cur, narrators):
+    """Another audiobook here, read by one of these narrators, whose own product Audible files under the house `cur`: it does make recordings with them."""
+    c, n = core1585(cur), {A.name_key(x) for x in narrators or () if x} - {''}
+    return any(core1585(p) == c and n & {A.name_key(x) for x in ((A.SOURCE_STATE.get(k) or {}).get('aud') or {}).get('narrators_raw') or () if x} for k, r in list(A.RESULTS.items())
+               if k != key and isinstance(r, dict) and r.get('status') == 'ok' and (p := ((r.get('compare') or {}).get('Verlag') or ['', ''])[1:2]) and (p := p[0]))
+
+
+def audible_publisher1585(A, key, cur, pub, authors=(), lang=None, narrators=(), moved=False, tag=False):
+    """F1585 (2026-12-25, 'Antimatter Blues' with 'Doss About Publishing', 'The Final Empire' with 'Gollancz' from the file's tags): the publisher Audible names for the book's own verified recording, in this library's
+    spelling, or '' = what stands there stays. Only a value that is wrong for a recording goes: a print house or the author's own name for the audio house that made it (the author's name also for his company:
+    'Tao Wong' -> 'Starlit Publishing'). It stays: the same house under another label (core1585, or one of two houses named together: 'Seven Seas Entertainment, Seven Seas Siren'), the author's name as Audible's value
+    ('J.L.Mullins' for 'Mountaindale Press'), print house against print house ('Orion' / 'DAW', 'Gollancz' / 'Orbit'), a real audio house against a print or digital one ('Woken Furies': 'Tantor Audio', Audible 'Gollancz';
+    'Hogfather': 'Penguin Audio' / 'Transworld Digital'). An audio house gives way to another one only when nothing here speaks for it: 'Audible Studios' is the shop's own name; the ASIN was another one before (moved,
+    or the journal: the house of the other market's listing of this recording, 'Dogs of War'); Audible files another book with this narrator under it (reads_for1585).
+    tag = F691: the value is known to come from the file's tags of a new import, there Audible's wins over any house but an audio house for a print one."""
+    from abs_series import apply_spellings790, spell_key790 as sk
+    say = lambda p: apply_spellings790({'publisher': p}, A.spell_map790(), audio=True)['publisher'] if p else ''
+    tidy = lambda p: re.sub(r'\s+', ' ', A.html_lib.unescape(str(p or ''))).strip()
+    ours, cur, pub = bool(RE_AUDIO1585.search(tidy(cur))), say(tidy(cur)), say(tidy(pub)); theirs = bool(RE_AUDIO1585.search(pub)); by = {sk(a) for a in authors or ()}
+    if not cur or not pub or sk(cur) == sk(pub) or A.placeholder_publisher(pub) or A.PRINT_PLACEHOLDER_PUB_RE.search(pub) or A.PUB_FORMAT_TAG_RE.search(pub) or sk(pub) in by: return ''
+    if (A.map_language(str(lang or '')) or '').lower() in ('english', '') and A.FOREIGN_EDITION_NEW_RE.search(pub): return ''  # F624: 'Editorial Planeta' on an English recording
+    parts = lambda p: {core1585(x) for x in re.split(r'\s*[,;/]\s*|\s+and\s+', p) if x} - {''}
+    if (ours or not theirs) and (core1585(cur) == core1585(pub) or core1585(cur) in parts(pub) or core1585(pub) in parts(cur)): return ''  # 'Simon & Schuster' -> 'Simon & Schuster Audio' says more
+    if ours and (not theirs or core1585(pub) == 'audible'): return ''
+    if tag: return pub
+    if not theirs: return pub if sk(cur) in by else ''
+    return '' if ours and (moved or (A.journal_last(key, 'asin') or {}).get('old') or reads_for1585(A, key, cur, narrators)) else pub
+
+
+def own_recording1585(A, dur, narrators, aud):
+    """The length within 1 % and a common narrator. Beyond that it is the other market's edition of the recording, and the file's own house is right ('Steelheart' +3.7 %, 'Song of Susannah' +3.6 %: audible_house1010)."""
+    s = (aud or {}).get('runtime_sec') or 0; n = lambda xs: {A.name_key(x) for x in xs or () if x} - {''}
+    return bool(dur and s and abs(s - dur) <= 0.01 * dur and (n(narrators) & n(aud.get('narrators_raw')) or A.same_recording(dur, narrators, aud)))
 
 
 def isbn_blocks1011(pairs, labels=()):

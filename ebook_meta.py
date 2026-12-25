@@ -15,9 +15,11 @@ import cover_text as CT
 
 import apple_text  # F1310
 import main_fields as MF
+import series_proofs as SP
 import anthologies as AN  # F1351
 import first_run as FR
 import first_proofs as FP
+import first_kinds as FK
 import settle as RL
 A = None  # the abs_ratings module (bound by run_task)
 
@@ -1531,6 +1533,20 @@ def twin_hc_year833(key, em, hc=None, ask=True):
     return None if any('translat' in str((c or {}).get('contribution') or '').lower() for c in b_.get('contributions') or [] if isinstance(c, dict)) else str(f_)
 
 
+def framed_year1596(em, hc, oy=None):
+    """F1596 for one e-book: only from 2005 on, like hc_year767 (older books wait for Wikidata), without a translator, no light novel, no compilation. -> (year, why) or None"""
+    if not str(hc.get('year') or '').isdigit() or int(hc['year']) < 2005 or hc.get('compilation') or A.is_light_novel(em.get('genres') or []) or lang_of(em.get('language')) != 'english' \
+            or any('translat' in str((c or {}).get('contribution') or '').lower() for c in hc.get('contributions') or [] if isinstance(c, dict)): return None
+    lo, hi, all_, own = [], [], [], core_title(em.get('title'))
+    for s in em.get('series') or []:
+        q = num(s.get('sequence'))
+        if not re.fullmatch(r'\d+', q or ''): continue
+        v = {n: ys for n, x in (_YEARS1596.get((str(s.get('name')).lower(), 'english')) or {}).items() if (ys := [y for t, y in x if t != own])}; all_ += [y for ys in v.values() for y in ys]
+        if a := [n for n in v if n < int(q)]: lo.append(max(v[max(a)]))
+        if b := [n for n in v if n > int(q)]: hi.append(min(v[min(b)]))
+    return FK.framed1596(int(hc['year']), hc.get('edition_years'), hc.get('edition_days'), max(lo, default=None), min(hi, default=None), min(all_, default=None), oy)
+
+
 def year_step766(iid, key, em, tags, path, hc=None):
     """-> True when the twin's proven first publication decided the year (written or already right)."""
     if 'lock_year' in tags or 'lock_publishedYear' in tags or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}): return False
@@ -1542,8 +1558,10 @@ def year_step766(iid, key, em, tags, path, hc=None):
     if not y_ and not hc and not str(em0_.get('publishedYear') or '').strip() and (y_ := hc_year827(key, em0_)): src_, why_ = 'year_hc767', f"Hardcover's first year {y_}, no earlier edition"
     if not y_ and (not hc or 'wd' in A.YS.cached(key)) and (y_ := twin_hc_year833(key, em0_, hc)):  # full step: Wikidata is asked first (year690)
         src_, why_ = 'year_hc767', f"{y_} = the audiobook's year and most of Hardcover's first editions"
-    if not y_: return False
     cur_ = str(em.get('publishedYear') or '').strip()
+    if not y_ and hc and (not cur_ or not re.fullmatch(r'1[4-9]\d\d|20\d\d', cur_)) and (r_ := framed_year1596(em, hc, ((A.YS.cached(key) or {}).get('ol') or {}).get('y'))): y_, src_, why_ = str(r_[0]), 'year_hc767', r_[1]  # F1596
+    if not y_: return False
+    if src_ == 'year_hc767' and FK.omnibus_year1597(hc, y_, cur_, ((A.YS.cached(key) or {}).get('ol') or {}).get('y')): return True  # F1597
     if cur_ != y_:
         # F847: Hardcover's single edition does not raise the year again that its series put right
         if src_ == 'year_hc767' and cur_.isdigit() and int(y_) > int(cur_) and any(e_.get('source') == 'year_series847' and str(e_.get('new')) == cur_ for e_ in year_writes847(key)): return False
@@ -1641,6 +1659,16 @@ def hc_sub1411(hc, title, series, lang, authors=(), genres=(), desc='', path='',
     return ''
 
 
+def worlds1591(lid, authors, lang='english'):
+    """{series: (works, works with a number)} of the authors' books in the library, both editions; a franchise ('Star Wars') has its own rules."""
+    out = {}
+    for (n, la), (_, w) in _WORLD1591.items():
+        if la != lang: continue  # the German books have their own names of a series
+        ws = {t for a in authors or [] for t in w.get(surname(a), ())}
+        if len(ws) >= 3 and not __import__('abs_series').umbrella_series692(n): out[n] = (len(ws), len({t for t in ws if t in _WORLD1591[n, la][0]}))
+    return out
+
+
 def hc_step(lid, iid, st):
     """Stage 2 for one e-book (fresh metadata). -> 'pending' when the year step waits for Wikidata, else None."""
     f_ = full(iid); em = f_['media']['metadata']; key = f"{lid}_{iid}"
@@ -1702,6 +1730,9 @@ def hc_step(lid, iid, st):
         if hs and (d_ := A.strip_rating_block(em.get('description'))) and not MF.sub_backed(hs, d_, *(em.get('genres') or []), *(s_.get('name') for s_ in em.get('series') or []), MF.folder_tail(sys.modules[__name__], f_.get('path'))): hs = ''
         if hs and A.sub_dropped672(key, hs): hs = ''
         if hs and not RE_AUDIO_SUB.search(hs) and not A.sub_repeats667(hs, title, up.get('series') or em.get('series')): up['subtitle'] = hs
+    if not {'lock_series', 'lock_metadata'} & tags and 'series' not in (A.MANUAL_FIELDS.get(key) or {}) and (wn_ := FK.named_world1591([hc.get('subtitle'), em.get('subtitle')], [(s_.get('name'),) for s_ in em.get('series') or []], worlds1591(lid, authors, lang_of(em.get('language'))))):  # F1591
+        se_ = [{'name': s_.get('name'), 'sequence': s_.get('sequence')} for s_ in em.get('series') or [] if s_.get('name')] + [{'name': wn_, 'sequence': None}]
+        if A.without_user_dropped_series(key, se_, em.get('series') or []) == se_ and not taken_off1161(key, series_key732(wn_)): up['series'] = se_
     if up:
         logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}': {', '.join(sorted(up))}")
         if A.abs_update(iid, key, title, up, em, HC_SOURCE2): st['written'] = st.get('written', 0) + 1
@@ -3283,6 +3314,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Fixed series list: failed ({type(e).__name__}: {e})")
         try: MF.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F924-F937
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Main fields: failed ({type(e).__name__}: {e})")
+        try: SP.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F1610-F1616
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Series proofs: failed ({type(e).__name__}: {e})")
         try: MF.isbn_volumes1311(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F1311
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 One ISBN on two volumes: failed ({type(e).__name__}: {e})")
         try: audible_series905([(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], dry, st)  # before the numbers and the twins: the e-books follow
@@ -4404,6 +4437,12 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
     for name, seq in series:
         # F858: a name the author's audiobooks (or the twin) really carry is no junk - 'Woolsey-Ferriday [chronological order]': the twin step wrote it, this one took it off again, every run
         own858_ = any(name in (idx.get(s_) or {}) for s_ in surs) or any(name == n_ for n_, _ in twin_series or [])
+        # F1448 ('The Hundred Thousand Kingdoms', 'Inheritance Trilogy [Jemisin]' #1): the author in a bracket tells two series of one name apart, it is no junk; the whole entry with its number was thrown away
+        if not own858_ and (m_ := re.fullmatch(r'(.*\w.*?)\s*[(\[]([^()\[\]]+)[)\]]', name)) and surname(m_[2]) in surs and not RE_SERIES_JUNK732.search(m_[1]):
+            # review: a series is ONE entry per name in Audiobookshelf - where only another author's books have the bare name, the bracket keeps the two apart
+            who_ = {s_ for s_, d_ in idx.items() if any(str(n_).lower() == m_[1].lower() for n_ in d_ or ())} | {s_ for n_, a_ in _EB_AUTH858.items() if n_.lower() == m_[1].lower() for s_ in a_}
+            if who_ and not who_ & surs: new.append((name, seq)); continue
+            why.append(f"'{name}' -> '{m_[1]}' (the author in brackets)"); name = m_[1]
         if not own858_ and RE_SERIES_JUNK732.search(name) or (_is_author_name732(name, authors) and fold(name) not in fold(title)):
             why.append(f"junk series '{name}' removed"); continue
         if __import__('abs_series').umbrella_series692(name): new.append((name, seq)); continue  # 'Star Wars' next to its sub-series stays
@@ -5105,6 +5144,7 @@ def missing_plan865(hc, books, alias=None, langs=None, edition=lambda k: False):
     for k, t, au, ser in books:
         t_, src = hc.get(k) or ('', '')
         if ser or not src or not au: continue
+        if (SP.STATE.get(k) or {}).get('was'): continue  # F1610: taken off with a proof, it would be tried again in every run
         abroad = core_title(t_) != core_title(t) and A.title_similarity(t, t_) < 0.8; la = (langs or {}).get(k, ''); ed_ = la and edition(k) if abroad else True; ours_ = lambda v: [x for x in v if not la or x[3] in (la, '')]
         if not ed_ or A.is_boxset_title(t) or RE_OMNI759.search(t): continue
         if '#' not in src or re.search(r'#\d+(?:\.\d+)?\s*[-–]', src): continue  # no volume of it / an omnibus
@@ -6872,6 +6912,18 @@ def clean_titles_pass879(books, dry, st, raw=()):
             if k not in form_ and not (A.SAME_TITLE867.get(k) or {}).get('s'):
                 plan[k] = t_; tail_.pop(k, None)
                 if s_: tail_[k] = s_
+        now_ = {k for k, l_, _, _ in rows if (by[k]['id'] in raw if l_ not in A.LIBRARY_IDS else FR.fresh1382(by[k].get('addedAt')))}  # F1444
+        for k, (t_, s_) in FR.forms1444([(k, plan.get(k) or m.get('title'), ser, l_ in A.LIBRARY_IDS, lang_of(m.get('language')), folder_title854(by[k]), A.hc_facts(k).get('t') or (hc_.get(ids_.get(k)) or [''])[0]) for k, l_, m, ser in rows if not RE_OMNI759.search(str(m.get('title') or ''))],
+                                        now_).items():
+            if k not in form_ and not (A.SAME_TITLE867.get(k) or {}).get('s'):
+                plan[k] = t_; tail_.pop(k, None)
+                if s_ and k.split('_', 1)[0] not in A.LIBRARY_IDS: tail_[k] = s_
+        # review (bench with Hardcover's shelves: 'Town of Strife I' became 'Spice and Wolf, Vol. 8: The Town of Strife I', Hardcover's title from F890, seventeen others are '..., Vol. N'): that title is new as well - F1382's form for it, too
+        if n890_ := {k for k in t890_ if k in now_ and k not in form_ and plan.get(k) == t890_[k] and k.split('_', 1)[0] not in A.LIBRARY_IDS}:
+            for k, (t_, s_) in FR.forms1382([(k, plan[k] if k in n890_ else m.get('title'), ser, m.get('subtitle'), l_ in A.LIBRARY_IDS) for k, l_, m, ser in rows if not RE_OMNI759.search(str(m.get('title') or ''))])[0].items():
+                if k in n890_:
+                    plan[k] = t_
+                    if s_: tail_[k] = s_
     except Exception as e: logging.warning(f"   📚 Title form of the other volumes: failed ({type(e).__name__}: {e})")
     who_ = lambda m: (fold(m.get('title')), surname((author_list732(m.get('authorName')) or [''])[0]))
     # F890: the audiobook of the same title goes with its e-book ('The Great Cleric' 7, 9-11 have no Hardcover book of their own, only 6 and 8 would have changed)
@@ -7448,9 +7500,10 @@ def first_series_pass1323(books, dry, st, raw=(), new=()):
         rows.append(FR.row(k, m.get('title'), author_list732(m.get('authorName')), m.get('language'), A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)), it.get('path') or it.get('relPath'),
                            not out1105(k) and not lock_(it['media'].get('tags')) and 'series' not in (A.MANUAL_FIELDS.get(k) or {}) and not (A.OVERRIDES.get(k) or {}).get('ignore'), A,
                            it['id'] in raw if l_ not in A.LIBRARY_IDS else FR.raw_now(k, it.get('addedAt')), it['id'] in new))
+        if l_ not in A.LIBRARY_IDS and not (h_ := A.HC_CACHE.get(k) or {}).get('ro') and h_.get('sp'): rows[-1]['hc'] = h_['sp']  # F1455
     for r in rows:  # F1472: what is new (new: its first look was in this very run, its state is written already); an omnibus has no single number
         l_, it = by[r['k']]; r['fresh'] = it['id'] in raw or it['id'] in new if l_ not in A.LIBRARY_IDS else FR.fresh1382(it.get('addedAt')); r['omni'] = bool(RE_OMNI759.search(str(((it.get('media') or {}).get('metadata') or {}).get('title') or '')))
-    plan = FP.more_series(rows, FR.series_plan(rows, Q.umbrella_series692, clean_series818), A.hc_facts, hc_lists1161 if A.HARDCOVER_ENABLED else None, Q.umbrella_series692); sound = {r['w'] for r in rows if by[r['k']][0] in A.LIBRARY_IDS}
+    plan = FP.more_series(rows, FR.series_plan(rows, Q.umbrella_series692, clean_series818), A.hc_facts, hc_lists1161 if A.HARDCOVER_ENABLED else None, Q.umbrella_series692); plan = FK.file_name1592(rows, plan, A.hc_facts, Q.umbrella_series692, hc_lists1161 if A.HARDCOVER_ENABLED else None); sound = {r['w'] for r in rows if by[r['k']][0] in A.LIBRARY_IDS}
     for r in rows:
         k = r['k']; l_, it = by[k]
         if k not in plan or l_ not in A.LIBRARY_IDS and (r['w'] in sound or _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path'))))): continue
@@ -7781,7 +7834,7 @@ def polish736(title, year, series, it, ref):
     t_ = up.get('title', title)
     fits_ = bool(ref and t_ and (core_title(t_) == core_title(ref[1]) or (_words(t_) and (_words(t_) <= _words(ref[1]) or _words(ref[1]) <= _words(t_)))))  # 'Half the World' in '01 - Half a King': no
     if fs_ and fn_ and fn_ != '0' and series and fits_:  # F1414: '00 - ' names no number, it neither takes one away nor brings the 0 back in every run ('Rescue Run' in 'Pern/00 - ...')
-        new = [(n, fn_ if fold(n) == fold(fs_) and num(q) != fn_ and series_key732(n) not in MF.NO_NUMBER else q) for n, q in series]  # the same series ONLY ('The Witcher' is not '... (Publication order)')
+        new = [(n, fn_ if fold(n) == fold(fs_) and num(q) != fn_ and not SP.range_from(q, fn_) and series_key732(n) not in MF.NO_NUMBER else q) for n, q in series]  # the same series ONLY ('The Witcher' is not '... (Publication order)')
         if new != series:
             up['series'] = new; why.append(f"series number -> #{fn_} (folder '{fs_}/{fn_:>02} - ...')")
     return up, why
@@ -7797,6 +7850,8 @@ _FOLD1380 = {}  # F1380: series folder -> {item id: the title in the folder name
 _READS1405 = {}  # F1405: narrator (lower case) -> the author lists of the audiobooks he reads
 _CO1419 = {}  # F1419: series key -> [(title, author keys)] of its volumes, both editions
 _AUTH1383 = {}  # F1383: author (lower case) -> the works by this name, both editions together
+_WORLD1591 = {}  # F1591: (series, language) -> ({titles with a number}, {author's surname: {titles}})
+_YEARS1596 = {}  # F1596: (series, language) -> {whole number: {(title, year)}} of both libraries
 _MATES1323 = {}  # F1323: series folder of the e-books -> {title: language}
 
 
@@ -7806,7 +7861,7 @@ def series_dir1323(it):
 
 
 def siblings1320(books, audio=()):
-    _CO1419.clear(); _ABROAD1413.clear(); _SIB1320.clear(); _HELD1323.clear(); _MATES1323.clear(); _TITLES1320.clear(); _FOLD1380.clear(); _SUBS1477.clear(); _AUTH1383.clear(); _READS1405.clear()
+    _WORLD1591.clear(); _YEARS1596.clear(); _CO1419.clear(); _ABROAD1413.clear(); _SIB1320.clear(); _HELD1323.clear(); _MATES1323.clear(); _TITLES1320.clear(); _FOLD1380.clear(); _SUBS1477.clear(); _AUTH1383.clear(); _READS1405.clear()
     for l_, it in audio:
         m = (it.get('media') or {}).get('metadata') or {}
         for n in {x.strip().lower() for x in str(m.get('narratorName') or '').split(',')} - {''}: _READS1405.setdefault(n, []).append(author_list732(m.get('authorName')))
@@ -7818,6 +7873,11 @@ def siblings1320(books, audio=()):
         m = (it.get('media') or {}).get('metadata') or {}
         for a in author_list732(m.get('authorName')): _AUTH1383.setdefault(a.lower(), set()).add(core_title(m.get('title')))
         for n, _ in A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)): _CO1419.setdefault(series_key732(n), []).append((core_title(m.get('title')), {person_key871(a) for a in author_list732(m.get('authorName'))}))
+        for n, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)):
+            w_ = _WORLD1591.setdefault((n, lang_of(m.get('language'))), (set(), {})); t_, y_ = core_title(m.get('title')), str(m.get('publishedYear') or '').strip()
+            if num(q): w_[0].add(t_)
+            for a in author_list732(m.get('authorName')): w_[1].setdefault(surname(a), set()).add(t_)
+            if re.fullmatch(r'\d+', num(q)) and re.fullmatch(r'1[4-9]\d\d|20\d\d', y_): _YEARS1596.setdefault((n.lower(), lang_of(m.get('language'))), {}).setdefault(int(num(q)), set()).add((t_, int(y_)))
         for n, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)): _HELD1323.setdefault(n.lower(), {}).setdefault(num(q), set()).add((core_title(m.get('title')), lang_of(m.get('language'))))
     for l_, it in books:
         m = (it.get('media') or {}).get('metadata') or {}; t = str(m.get('title') or '')
@@ -7858,6 +7918,28 @@ def file_sub1412(sub, title, authors, series, lang, lid):
     c = core_title(sub); return bool(c) and ':' not in str(sub) and c != core_title(title) and A.library_fiction756(lid) and any(c in _AUTH1383.get(str(a).lower(), ()) for a in authors or [])
 
 
+def lost_line1440(it, title, series):
+    """F1440 ('Casual Farming 8', 'The King's Curse', 'Mimic & Me 5'): before F1410 the publisher's genre line cut off an e-book's title was thrown away. The journal still has the title it stood in: the line comes back as the subtitle, once - any entry of
+    the journal for the subtitle (this write too, or a rule that took one off) and any value of yours end it. Not beside an audiobook (twin_step's own search: folder, plan, title, Hardcover's book): that one's subtitle decides.
+    Review: the old title must be this book's ('100th Run - Book Five: A Regressor's LitRPG Adventure' stood on what is 'Engineer's Odyssey' today: another book's file). -> line or ''"""
+    lid = it.get('libraryId'); key = f"{lid}_{it.get('id')}"
+    if A.journal_last(key, 'subtitle') or key not in A._LINE1440 or 'subtitle' in (A.MANUAL_FIELDS.get(key) or {}) or _same_twin(md_ := (it.get('media') or {}).get('metadata') or {}, _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, it.get('path'))[0] or hc_twin834(key, md_): return ''
+    if not {w for w in FR._k(title) if not FR._num(w) and w not in FR._LABEL} <= set(FR._k(A._LINE1440[key])): return ''
+    g = FR.tagline1410(A._LINE1440[key], [{'name': n, 'sequence': q} for n, q in series or []])
+    if A._UNDONE_VAL.get((key, 'subtitle')): return ''  # an undone write leaves no last entry in the journal: you decided about the subtitle, whatever stood in it
+    return g[1] if g and A.normalize_title_text(g[1]) not in A.normalize_title_text(title) else ''
+
+
+def junk_language1590(language, title, desc, series, it):
+    """F1590 for one e-book whose text said nothing (language751 came first): a code that is none of the languages we know ('ar-SA', 'UND', empty; a real 'Spanish' stays). What we wrote ourselves - Hardcover's text and number - proves nothing. -> (language, why) or None"""
+    if A.map_language(language) in set(A.LANGUAGE_MAP.values()): return None
+    k = f"{it.get('libraryId')}_{it.get('id')}"; m = (it.get('media') or {}).get('metadata') or {}; own = core_title(title); L = lambda x: x if x in ('English', 'German') else None
+    mates = [l for n, _ in series or [] for l in {t: l for v in (_HELD1323.get(str(n).lower()) or {}).values() for t, l in v if t != own}.values()] + [l for t, l in (_MATES1323.get(series_dir1323(it)) or {}).items() if t != fold(title)]
+    r = FK.e_language1590(title, L(A.text_language(A._plain_text(A.strip_rating_block(desc or '')))) if desc and not A.journal_last(k, 'description') else None, [str(l).capitalize() for l in mates if l],
+                          m.get('isbn') if not A.journal_last(k, 'isbn') else None, L(A.search_lang_hint680(title, None)))
+    return r if r and A.book_lang_allowed(r[0]) else None
+
+
 def _fields_all733(title, authors, year, series, it, language=False, genres=None, desc=None, subtitle=None):
     ref = folder_ref733(it)
     p_ = FR.people1396(authors, ref[0]) if ref else None  # F1396
@@ -7875,12 +7957,14 @@ def _fields_all733(title, authors, year, series, it, language=False, genres=None
     elif language is not False and not str(language or '').strip() and len(ls_ := _MATES1323.get(series_dir1323(it), {})) >= 3 and len(set(ls_.values())) == 1 and (l_ := next(iter(ls_.values()))):
         # F1323 ('Ahren' in 'Der dreizehnte Paladin': no language and no readable text - the English audiobook 'Ahren' became its twin): three or more volumes in its folder, all in one language
         up['language'] = l_; why2 = why2 + [f"language (empty) -> '{l_}' (all other volumes of its folder)"]
+    elif language is not False and (l_ := junk_language1590(language, title, desc, series, it)): up['language'] = l_[0]; why2 = why2 + [f"language '{language or ''}' -> '{l_[0]}' ({l_[1]})"]  # F1590
     if genres is not None and (g_ := [x for x in ebook_genres752(codes_here1373(genres, it.get('libraryId'))) if not A.genre_blocked756(x, it.get('libraryId'))]) != list(genres) and (g_ or genres):  # F752: audiobook vocabulary, no doubles; F756
         up['genres'] = g_; why2 = why2 + [f"genres {list(genres)[:6]} -> {g_}"]
     if subtitle and not A.journal_last(f"{it.get('libraryId')}_{it.get('id')}", 'subtitle') and file_sub1412(subtitle, title, up.get('authors') or authors, up.get('series') or series, up.get('language') or language or '', it.get('libraryId')):
         subtitle = up['subtitle'] = ''; why2 = why2 + ['subtitle removed (another language, series label or another book of the author)']  # F1412
     if subtitle == '' and 'title' in up and (g_ := FR.tagline1410(title, [{'name': n, 'sequence': q} for n, q in up.get('series') or series or []])) and A.normalize_title_text(g_[1]) not in A.normalize_title_text(up['title']) \
             and not _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path')))): subtitle = up['subtitle'] = g_[1]; why2 = why2 + [f"subtitle '{g_[1]}' (from the file's title)"]  # F1410
+    if subtitle == '' and (l_ := lost_line1440(it, up.get('title', title), up.get('series') or series)): subtitle = up['subtitle'] = l_; why2 = why2 + [f"subtitle '{l_}' (cut off the title in an earlier run)"]  # F1440
     if subtitle is not None:  # F755: the audiobook library's Audible-independent title / subtitle rules
         tr_, w_ = title_rules755(up.get('title', title), series, up.get('authors') or authors, language if language is not False else None, subtitle)
         if tr_.get('title'): up['title'] = tr_['title']

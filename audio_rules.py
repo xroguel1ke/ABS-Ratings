@@ -3,13 +3,13 @@
 REFRESH_DAYS (90) away. After a program change (ebook_meta.program1291) the rules of the book step that ask nobody look at every finished audiobook once more, newest first, SECS1570 seconds per run, noted book by book.
 What is NOT here: the rules that see every book in every full run anyway (abs_series.run, main_fields.run, the passes at the end of ebook_meta.run_task), the rules for the first look at a raw file (new_book / recent_ in process_queue:
 they take the file's values for junk, a finished book has better ones), and what needs an answer of Hardcover, Audible or a shop.
-A new rule of the book step for title, subtitle, authors, narrators or series that needs no request: into the function a rule below calls, or as one more function in RULES."""
+A new rule of the book step for title, subtitle, authors, narrators, series or publisher that needs no request: into the function a rule below calls, or as one more function in RULES."""
 import logging, os, time
 
 SECS1570 = 120            # a run over the library spends at most so long on it; the rest follows in the next ones
 STATE1570 = 'audio_rules1570.json'  # {library_item: fingerprint of the program that judged it last, [fingerprint, n] = it failed n times}
 SOURCE1570 = 'audio_rules1570'
-FIELDS = ('title', 'subtitle', 'authors', 'narrators', 'series')
+FIELDS = ('title', 'subtitle', 'authors', 'narrators', 'series', 'publisher')
 
 
 class Book:
@@ -17,11 +17,12 @@ class Book:
     def __init__(self, A, lib, it, md, tags=None):
         Q, E = __import__('abs_series'), __import__('ebook_meta'); self.A, self.it, self.lib, self.key, self.md = A, it, lib, f"{lib}_{it['id']}", md
         names = lambda f, joined: [str((x.get('name') if isinstance(x, dict) else x) or '').strip() for x in md[f]] if isinstance(md.get(f), list) else joined
-        self.m = {'title': str(md.get('title') or ''), 'subtitle': str(md.get('subtitle') or ''), 'authors': names('authors', E.author_list732(md.get('authorName'))),
+        self.m = {'title': str(md.get('title') or ''), 'subtitle': str(md.get('subtitle') or ''), 'publisher': str(md.get('publisher') or ''), 'authors': names('authors', E.author_list732(md.get('authorName'))),
                   'narrators': names('narrators', [n for n in str(md.get('narratorName') or '').split(', ') if n]),
                   'series': [(s.get('name'), str(s.get('sequence') or '')) for s in md['series'] if s.get('name')] if isinstance(md.get('series'), list) else [(n, str(q or '')) for n, q in A.split_series_name(md.get('seriesName') or '', E.lib_series_names732(lib)) if n]}
         self.tags = Q.expand_locks({t.strip() for t in (tags if tags is not None else (it.get('media') or {}).get('tags')) or [] if isinstance(t, str)})
         a, r = (A.SOURCE_STATE.get(self.key) or {}).get('aud') or {}, A.RESULTS.get(self.key) or {}; self.aud = a if r.get('status') == 'ok' and a.get('asin') and a.get('asin') == md.get('asin') else {}
+        self.pub = str((((r.get('compare') or {}).get('Verlag') or ['', ''])[1:2] or [''])[0] or '') if self.aud and r.get('asin') == a['asin'] else ''  # Audible's publisher of exactly this product
         self.dur = (it.get('media') or {}).get('duration'); self.lang = A.map_language(md.get('language')) if md.get('language') else None
         self.same = bool(self.aud) and A.same_recording(self.dur, self.m['narrators'], self.aud)  # runtime to 2 minutes and a common narrator
 
@@ -56,6 +57,14 @@ def subtitle(b):
     return {'subtitle': n}, 'series label / kind of book / spelling'
 
 
+def publisher(b):
+    """F1585: the publisher of its own recording at Audible, not the one of the file's tags ('Doss About Publishing' on 'Antimatter Blues')."""
+    MF, A, m = __import__('main_fields'), b.A, b.m
+    if not b.pub or not m['publisher'].strip() or not MF.own_recording1585(A, b.dur, m['narrators'], b.aud): return
+    n = MF.audible_publisher1585(A, b.key, m['publisher'], b.pub, [*m['authors'], *(b.aud.get('authors_raw') or [])], b.lang, m['narrators'])
+    if n and not A.publisher_none981(n, {**b.md, **{f: m[f] for f in ('title', 'authors', 'narrators')}, 'series': b.ser()}): return {'publisher': n}, "Audible's, for this very recording"
+
+
 def nobody(b):
     """F1430 / F1432: a credit that names nobody ('The Great Courses', 'NLS BARD Program') goes, the folder's names stand in when nobody is left. Only while such a credit is there - all else of people1430 is for raw files."""
     FR, A, a, n = __import__('first_run'), b.A, b.m['authors'], b.m['narrators']; p = [x for x in str(b.it.get('relPath') or '').replace('\\', '/').strip('/').split('/') if x.strip()]
@@ -74,7 +83,7 @@ def authors(b):
     if (n := list(dict.fromkeys(n))) != a and n: return {'authors': n}, 'a contributor id / an HTML entity in the name'
     if aud and (n := A.joined_authors_split(a, [x for x in aud if not __import__('abs_series').is_role_credit(x)], [*b.m['narrators'], *(b.aud.get('narrators_raw') or [])])): return {'authors': n}, 'names joined in one field'
     if aud and (n := A.audible_author_spelling(a, aud, str(b.it.get('relPath') or '').replace('\\', '/').split('/')[0])): return {'authors': n}, "Audible's spelling, the author folder agrees"
-    if (n := [x for x in a if not A.publisher_credit(x, b.md.get('publisher'))]) and n != a: return {'authors': n}, 'the publisher is no author'
+    if (n := [x for x in a if not A.publisher_credit(x, b.m['publisher'])]) and n != a: return {'authors': n}, 'the publisher is no author'
 
 
 def narrators(b):
@@ -92,7 +101,7 @@ def narrators(b):
     for y in (z for x in n for p in A.re.split(r'\s*;\s*', x) if p for z in role(p) if z):
         c = 'Full Cast' if A.name_key(y) in ('fullcast', 'afullcast') else A.narrator_canonical(y)
         if not any(A.narr_fold(c) == A.narr_fold(x) for x in new): new.append(c)
-    new, why = A.narr_list_fix(new, raw, au, b.same, publisher=[p for p in [b.md.get('publisher')] if isinstance(p, str) and p.strip()])
+    new, why = A.narr_list_fix(new, raw, au, b.same, publisher=[p for p in [b.m['publisher']] if p.strip()])
     return ({'narrators': new}, '; '.join(why) or 'one spelling per narrator') if new and new != n else None
 
 
@@ -102,7 +111,7 @@ def series(b):
     return {'series': [('Very Short Introductions', '')]}, 'the subtitle names the collection'
 
 
-RULES = (title, nobody, authors, narrators, series, subtitle)  # the order of the book step; each sees what the ones before it have made
+RULES = (publisher, title, nobody, authors, narrators, series, subtitle)  # the order of the book step; each sees what the ones before it have made
 
 
 def judge(b):
@@ -139,6 +148,13 @@ def write(A, lib, it):
     return done
 
 
+def full1585(A, up):
+    """F1585: 108 books got another publisher at once, the brake (100 in 24 hours) would have kept the rest from it for weeks: the pass stays at three quarters, the others follow a day later."""
+    B = A.BR
+    if 'publisher' not in up or not B.ON: return False
+    now = time.time(); return sum(t >= now - B.WINDOW_H * 3600 for t in (B.RUN.seen.get(B.rule_of(SOURCE1570, 'publisher')) or {}).values()) >= B.limit('publisher') * 3 // 4
+
+
 def due(A, rows, state, history):
     """The finished audiobooks last judged by another program, the newest first. A book without a complete run of its own (not in the history, still 'new') is the book step's."""
     fp = __import__('ebook_meta').program1291()
@@ -159,7 +175,7 @@ def run(A, history, seconds=None):
         n += 1; k = f"{l}_{i['id']}"
         if n % 200 == 0: save()  # a stopped container does not begin again
         try:
-            if (w := judge(Book(A, l, i, i['media']['metadata']))[0] and write(A, l, i)) is None: continue
+            if full1585(A, up := judge(Book(A, l, i, i['media']['metadata']))[0]) or (w := up and write(A, l, i)) is None: continue
             hit += bool(w)
         except Exception as e:
             bad += 1; net = isinstance(e, A.requests.exceptions.RequestException); m = 0 if net else state[k][1] + 1 if isinstance(state.get(k), list) and state[k][0] == fp else 1
@@ -168,5 +184,5 @@ def run(A, history, seconds=None):
             if m: state[k] = [fp, m]  # as F1565: a book that fails every time would warn in every run
             continue
         state[k] = fp
-    if todo: logging.info(f"   📚 New program version: titles, subtitles, authors, narrators and series of {n} finished audiobooks judged once more, {hit} changed, {len(todo) - n} more wait ({time.monotonic() - t0:.0f} s)")
+    if todo: logging.info(f"   📚 New program version: titles, subtitles, authors, narrators, series and publishers of {n} finished audiobooks judged once more, {hit} changed, {len(todo) - n} more wait ({time.monotonic() - t0:.0f} s)")
     save(); return hit

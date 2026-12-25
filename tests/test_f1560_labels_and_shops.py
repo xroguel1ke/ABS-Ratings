@@ -41,6 +41,13 @@ def test_an_ebook_label(t, x):
 def test_no_label(x): assert CT.judge(rows(('SMALL FAVOR', 300, 110), *x), book('Small Favor')) is None
 
 
+def test_the_circle_in_two_pieces():  # F1586: it covers the title, 'RNES FLEISCH' stands in the row of 'book'
+    x = [['CORNELIAFUNKE', 97, 502, 59, 47], ['RECKLESS', 98, 502, 163, 141], ['SE', 36, 969, 604, 32], ['e', 99, 201, 802, 112], ['book', 99, 183, 917, 73], ['RNES FLEISCH', 95, 637, 951, 43]]; b = book('Steinernes Fleisch', 'Cornelia Funke', s=[('Reckless', '1')], lang='german')
+    assert CT.judge(x, b) == ('label', 'e-book logo')
+    for far in (['e', 99, 600, 802, 112], ['E', 99, 201, 802, 112], ['e', 99, 201, 400, 112]): assert (CT.judge([far if q[0] == 'e' else q for q in x], b) or ('',))[0] != 'label'
+    assert (CT.judge(x, book('The Book Thief', 'Cornelia Funke')) or ('',))[0] != 'label' and (CT.judge([*x, ['t', 97, 201, 600, 90], ['h', 97, 201, 700, 100]], b) or ('',))[0] != 'label'  # a title with 'book' in it, letters one below the other
+
+
 def test_a_book_about_ebooks_and_the_empty_form():
     assert CT.judge(rows(('HOW TO PUBLISH', 100, 90), ('eBooks', 850, 90)), book('How to Publish eBooks')) is None and CT.judge(rows(('THE LAST', 700, 90), ('book', 900, 90)), book('The Last Book')) is None
     x = [['INTAGE', 99, 552, 52, 44], ['eBooks', 99, 502, 138, 33], ['THECURIOUSINCIDENT OF', 97, 500, 528, 33], ['THE DOGIN THENIGHT-TIME', 96, 501, 563, 36], ['MARKHADDON', 99, 500, 930, 36]]

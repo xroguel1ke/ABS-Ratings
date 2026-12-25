@@ -374,6 +374,8 @@ def label1561(T, own):
         if r in T.praise or 180 < r[3] < 820 or r[4] < 30: continue  # small type is a publisher's mark on its real cover (F1221: 'VINTAGE eBOOKS', 18); the labels are 44 - 75 of 1000 high
         if RE_LABEL1561.fullmatch(t) or re.match(r'e [bB]', t) and 'thebook' not in own and RE_LABEL1561.fullmatch('e' + t[2:]): return t
         if t == 'book' and r[1] >= 95 and r[3] >= 880 and not own.endswith('book') and not any(q is not r and q[1] >= 60 and abs(q[3] - r[3]) <= 0.8 * r[4] for q in T.x): return 'e-book logo'
+        # F1586 ('Steinernes Fleisch' 2026-12-25): the circle read as two pieces, a small 'e' right above 'book'; it covers the title, so a title line stands in the same row. Not a 'book' of the title ('The Book Thief'), nor the end of a word in letters one below the other ('t', 'h', 'e')
+        if t == 'book' and r[1] >= 95 and 'book' not in own and sum(len(q[0].strip()) == 1 and q[0].strip().isalpha() and abs(q[2] - r[2]) <= 100 for q in T.x) == 1 and any(q[0].strip() == 'e' and q[1] >= 95 and abs(q[2] - r[2]) <= 100 and 0 < r[3] - q[3] <= 2 * r[4] and q[4] >= r[4] for q in T.x): return 'e-book logo'
     return None
 
 
@@ -623,8 +625,8 @@ def refused(data, books):
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 5  # a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562
-RULES_AUDIO = -1  # -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
+RULES = 6  # a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
+RULES_AUDIO = -2  # -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 

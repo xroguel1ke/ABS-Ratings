@@ -10,6 +10,8 @@ F1005 state ebook_content.json: each file is read once and again only when its s
 F1107 the years of the imprint are read in the same pass (year_imprint.py) and kept as 'yr'.
 F1152 the volume in the chapter headings ('VOLUME 14: CHAPTER 1'). F1154 nearly all pages headed with another work of the author, our title nowhere: Hardcover's shelf of the author decides. F1153 fan translations: ebook_fan.json -> review.json, kind 'ebook_fan_edition'.
 F1290 several(): a single volume whose file holds several complete books ('The Eagle Has Landed' was 'The Liam Devlin Novels') = 'wrong' when it is certain, a review entry when only very probable.
+F1630-F1635 proof(): what is 'unclear' is looked at once more: the number and title the author gives at the end, the imprint, the file's record with the author, the length of the audiobook, the cover of a picture book; the rest gets a 'kind' and never an order.
+F1636 rival(), F1637 stranger(): a 'right' becomes 'unclear' when the file shows itself as another volume or book, names another author or is in another language.
       Old books: look_again() reads the file once more at night (full run or the web UI's job 'texts') and makes years and verdict anew; more than 8 orders a day are only noted (brake.order).
 Nothing is deleted or changed here: 'wrong' becomes an order of the kind 'ebook_wrong_file' and an entry of the review list, both gone with the next file."""
 import base64, bisect, difflib, functools, hashlib, io, json, os, re, time, html, logging, posixpath, unicodedata, urllib.parse, zipfile, zlib
@@ -18,7 +20,7 @@ import brake, year_imprint as YI
 
 FILE = 'ebook_content.json'
 FAN_FILE = 'ebook_fan.json'   # F1153: {key: order for the chain, with 'p' = [size, time] of the file it was seen in}
-VERSION = 2            # of the judgement: books that were not 'right' are read again under a new one
+VERSION = 3            # of the judgement: books that were not 'right' are read again under a new one
 JUDGE = 7              # of judge() alone: the books with a digest ('wrong', new 'unclear' ones) are judged again from it, no file is read (F1133)
 MODE = os.getenv('EBOOK_TEXT_CHECK', 'auto').strip().lower()  # auto = new files at once, the stock 02:00-05:00; all = the stock now; new = only new files; off
 PER_NIGHT = int(os.getenv('EBOOK_TEXT_PER_NIGHT', '1500') or 0)
@@ -27,6 +29,7 @@ SEVERAL_NIGHT = 8000   # so many of these a night, beside PER_NIGHT (the window 
 RUN_SEC, MAX_FAILS = 1800, 5       # a run over the library reads at most 30 minutes; so many files in a row that ABS did not deliver end the pass
 STOCK_ORDERS, RULE = 8, 'ebook_text_check|file'   # F1290: more wrong files than that among the old books in 24 hours: brake.order() - the others are only noted
 FINDINGS, FINDINGS_DAYS = 'ebook_text_findings.txt', 14   # in the reports folder: what the pass over the old books found
+KINDS = {'long': 'several volumes in one file?', 'short': 'only a part, or another version?', 'version': 'an older or newer version of the book?', 'other': 'signs of another volume', 'author': 'another book of this title?', 'language': 'an edition in another language?', 'open': 'it says too little'}   # F1633
 MAX_TRIES = 3          # that many different files with a wrong text in one folder: no further order, the owner looks
 NEW_H, NEW_MAX, NEW_SEC = 48, 40, 60   # a file is new for 48 h (still on the cache disk); at most 40 files / 60 s of an import run
 MAX_DOC, MAX_TEXT, MAX_DOCS, MAX_SEC = 6_000_000, 40_000_000, 4000, 25   # bytes of one page / of all pages, pages, seconds per file
@@ -191,7 +194,7 @@ def read(f):
             with z.open(info[n]) as h: return h.read(cap).decode('utf-8', 'replace')
         enc = page('META-INF/encryption.xml', 500_000) if 'META-INF/encryption.xml' in info else ''
         try:
-            on = next(n for n in info if n.lower().endswith('.opf')); opf = page(on, 3_000_000)
+            on = next((n for x in re.findall(r'(?i)\bfull-path\s*=\s*["\']([^"\'<>]{1,500})', page('META-INF/container.xml', 200_000) if 'META-INF/container.xml' in info else '') if (n := posixpath.normpath(html.unescape(x))) in info and n.lower().endswith('.opf')), None) or next(n for n in info if n.lower().endswith('.opf')); opf = page(on, 3_000_000)   # F1630: the one the file itself names: 'Der Richter und sein Henker' holds a second one of an advertisement (10 words)
         except StopIteration: raise Unreadable('the file is damaged: its table of contents is missing')
         except Exception as e: raise Unreadable(f'the file is damaged: its table of contents cannot be read ({type(e).__name__})')
         at = lambda tag: {k.lower(): html.unescape(v) for k, _, v in re.findall(r'([\w:-]{1,40})\s*=\s*(["\'])(.*?)\2', tag, re.S)}
@@ -203,6 +206,7 @@ def read(f):
                  opf=re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub('', html.unescape(m[1])))).strip()[:300] if (m := re.search(r'(?is)<dc:title\b[^<>]*>(.{0,2000}?)</dc:title', opf)) else '',
                  opf_au=[x for v in re.findall(r'(?is)<dc:creator\b[^<>]*>([^<>]{0,300})</dc:creator', opf)[:20] if (x := re.sub(r'\s+', ' ', html.unescape(html.unescape(v))).strip())])
         got, bad, keys, front = 0, 0, [], 0; edge, page_heads = [], []; many_ = len(set(pages))
+        said, prints = [], []   # F1630
         toc = toc_of(page, info, next((path_(a) for a in its if 'nav' in (a.get('properties') or '').split()), '')); size, where, marks, anch = 0, {}, {'pg': [], 'h': []}, {}   # F1290: what stands where, counted in letters of text
         for t_ in toc: anch.setdefault(t_[2], set()).add(t_[3])
         for i, n in enumerate(dict.fromkeys(pages)):
@@ -218,6 +222,9 @@ def read(f):
             for x in dict.fromkeys(L[:4]):   # F1152
                 if (q := heading_volume(x)) is not None: d['inside'].setdefault(q, set()).add(key(x)[:80])
             if i < FAN_PAGES or i >= many_ - FAN_PAGES: page_heads.append(raw[:min(5000, (raw[:5000].lower().find('</head') + 1 or 5001) - 1)])   # 'EpubPress' stands in the page's own record
+            for x in L if not said or len(said) < 200 else ():
+                if len(x) <= 400 and (m := RE_END_OF.match(x) or RE_THANKS.search(x) or RE_THIS_IS.search(x)): said.append((size, 'end' if m.re is RE_END_OF else 'thanks' if m.re is RE_THANKS else 'is', x[:300] if m.re is RE_THIS_IS else m[1][:200]))
+            if len(L) <= 120 and any(len(x) <= 300 and RE_PRINT.search(x) for x in L): prints.append([x[:200] for x in L[:60]]); del prints[6:-6]
             text = ' '.join(L); low = text.lower(); where[n] = (size, {m[1]: m.start() / len(raw) for m in RE_ANCHOR.finditer(raw)} if anch.get(n, set()) - {''} else {}, len(text))   # F1290
             c_ = {q: sum(map(low.count, w)) for q, w in LANG_WORDS.items()} if len(low) > 1500 else {}; q_ = max(c_, key=c_.get, default='')
             marks['pg'].append([size, len(text), q_ if c_.get(q_, 0) >= 5 else '', [x[:120] for x in L[:15 if len(text) < SHORT else 4]]]); marks['h'] += [[size + int(a * len(text)), x[:120]] for a, x in hs]; size += len(text) + 1
@@ -239,8 +246,13 @@ def read(f):
         for x in d['heads']:
             if (q := heading_volume(x)) is not None: d['inside'].setdefault(q, set()).add(key(x)[:80])
         d['map'] = {**marks, 'toc': [[a, x, where[n][0] + int(where[n][1].get(c, 0) * where[n][2])] for a, x, n, c in toc if n in where], 'len': size}
+        d['says'] = [[k, x] for p, k, x in said if p >= 0.9 * size or k == 'is' and p <= 0.05 * size or k == 'end'][-40:]; d['prints'] = prints[:3] + prints[3:][-4:]; d['edge'] = [x for x in edge if len(x) <= 80][:40] + [x for x in edge if len(x) <= 200][-60:]
         d['inside'] = {q: len(v) for q, v in d['inside'].items()}; d['fan'] = fan_sign(edge, opf + ' '.join(page_heads))
         d['key'] = '|'.join(keys); d['heads'] = d['heads'][:600]; d['sec'] = round(time.time() - t0, 2)
+        if d['n'] < 1500 and d['pics'] >= 20 and not bad:   # F1634: a picture book: its cover, for the lettering
+            c = next((x for x in [*(path_(a) for a in its if 'cover-image' in (a.get('properties') or '').split()), man.get(next((a.get('content') for a in map(at, re.findall(r'<(?:\w{1,20}:)?meta\b[^<>]{0,2000}>', opf)) if a.get('name') == 'cover'), None))] if x in info and re.search(r'(?i)\.(?:jpe?g|png|webp)$', x)), None)
+            if c and info[c].file_size <= 20_000_000:
+                with z.open(info[c]) as h: d['cover'] = h.read()
         if bad and bad >= len(pages) / 2: raise Unreadable('copy-protected or damaged: ' + (f'{bad} of {len(pages)} pages cannot be read' + (' (encrypted)' if 'EncryptedData' in enc else '')))
         return d
 
@@ -254,6 +266,14 @@ _L = r'(?:volumes?|vol\.?|books?|bk\.?|band|bd\.?|buch|no\.?|#|part|teil)'
 RE_VOL = re.compile(rf'(?i)[\s,:;(\[–—-]+{_L}?\s*#?\s*{_N}(?:\.\s*band)?\s*[)\]:.–—-]*\s*$')
 RE_LABEL = re.compile(rf'(?i)^\W*{_L}\s*{_N}\s*[:.–—-]+\s*')
 RE_HEAD_VOL = re.compile(rf"(?i)^\W*(?:volume|vol\.?|book|bk\.?|band|bd\.?|buch)\s*#?\s*{_N}\s*[:.,|–—-]+\s*(?:(?:chapters?|kapitel|ch\.?|part|teil|arc)\W{{0,3}}(?:{_N}|[a-z]+[- ]?[a-z]*)\b|(?:prologue?|epilogue?|prolog|epilog|interlude|afterword|nachwort|side story|intermission)\b)")
+
+
+# F1630: what the book says about itself at its end ('END OF VOLUME 2', 'Thank you so much for reading A Traitor in Skyhold, Book 3 of Mage Errant!') or beginning ('Dies ist der dritte Teil von ...'), and its imprint, wherever it stands
+_ORD = {w + e: i + 1 for i, w in enumerate('erst zweit dritt viert fünft sechst siebt acht neunt zehnt'.split()) for e in ('e', 'er', 'es')} | {w: i + 1 for i, w in enumerate('first second third fourth fifth sixth seventh eighth ninth tenth'.split())}
+RE_END_OF = re.compile(rf'(?i)^\W*(?:this is )?(?:the\s+)?ende?\s+(?:of|von)\s+(?:volume|vol\.?|book|band|buch)\s*#?\s*{_N}\W*$')
+RE_THANKS = re.compile(r"(?i)\b(?:thank(?:s| you)\b[^.!?]{0,40}?\bfor (?:\w+ ){0,2}?(?:reading|finishing|buying|purchasing|picking up)|proud to (?:deliver|present)|hope(?:d)? (?:that )?you(?:['’]ve| have)? enjoyed(?: reading)?)\s+(\S.{2,200})")
+RE_THIS_IS = re.compile(rf"(?i)^\W*(?:this is the|(?:dies(?:es)?|das) ist (?:der|das))\s+({'|'.join(sorted(_ORD, key=len, reverse=True))})\s+(?:volume|book|part|band|buch|teil)\s+(?:of|in|von|des|der)\b")
+RE_PRINT = re.compile(r'(?i)©|\(c\)|\bcopyright\b')
 
 
 def heading_volume(x):
@@ -309,6 +329,12 @@ class Library:
     def listed(self, b):
         """F1540: books of our author the library does not have: {surname: [book]} from the kept lists (Check.library)."""
         return [x for a in surnames(b['au']) for x in self.more.get(a, ())]
+
+    def hours(self, b):
+        """F1632: the lengths of the audiobooks of this very volume (title or number in the series, one author, one language), whole recordings only."""
+        k = key(plain_title(b['t'])); at = lambda x: {(key(n), number(q)) for n, q in x['ser'] if number(q) is not None}; pos = at(b)
+        return sorted({x['id']: x['dur'] / 3600 for a in surnames(b['au']) for x in self.last.get(a, ()) if x.get('dur', 0) > 600 and (not x['lang'] or not b['lang'] or x['lang'] == b['lang']) and omnibus(x) == omnibus(b)
+                       and (key(plain_title(x['t'])) == k or pos & at(x)) and not re.search(r'(?i)\b(?:abridged|gekürzt\w*|dramati[sz]\w*|h[öo]rspiel|graphic ?audio)\b', re.sub(r'(?i)\b(?:un|not )(?:abridged|gekürzt\w*)', '', f"{x['t']} {x.get('sub') or ''}"))}.values())
 
     def others(self, b):
         """The other books this file could be: same author or same series."""
@@ -719,7 +745,14 @@ def several(d, b, lib):
 
 def judge(d, b, lib):
     """judge_text() and F1290: a file that holds this book and others besides is the wrong one for a single volume (its ISBN, years and record are the collection's); only very probably = 'unclear' + 'many'."""
-    r = judge_text(d, b, lib); s = several(d, b, lib)
+    r = judge_text(d, b, lib); s = several(d, b, lib); told = r['v'] == 'right'
+    if not s and r['v'] == 'unclear': r = proof(d, b, lib, r)
+    if not s and r['v'] == 'right' and not r['ev'].get('isbn') and d['n'] >= 5000 and (x := stranger(d, b)): return {'v': 'unclear', 'why': f"{r['why']}, but {x}", 'ev': r['ev'], 'kind': 'author' if x[:3] == 'our' else 'language'}
+    if not s and r['v'] == 'right' and not re.match(r'volume \d+ in|counts itself as (?:part|volume [\d.]+ \()|picture book', r['why']) and (o := rival(d, b, lib, r['why'])): return {'v': 'unclear', 'why': f"{r['why']}, but the file shows itself as '{o[:90]}'", 'ev': {**r['ev'], 'other': o}, 'kind': 'other'}
+    if not s and r['v'] == 'right' and r['why'].startswith(WEAK) and (x := proof(d, b, lib, {**r, 'v': 'unclear'}))['v'] == 'unclear' and (x.get('hard') or x.get('kind') == 'other'): return x   # its end, title page, imprint, ISBN or the persons say another volume: the record alone does not stand against that
+    if not s and told and r['v'] == 'right' and (z := length(d, b, lib))[0] in ('long', 'short') and not omnibus(b):   # F1632: 'Assassin' (Darkblade 1): 126,665 words, the audiobook has 26.6 h: the author's old version. What only the names of the series
+        if r['why'].startswith(WEAK) and (x := proof(d, b, lib, {**r, 'v': 'unclear'}))['v'] == 'unclear': return x   # or a word prove does not stand against that; a title, number or ISBN of its own does, with a note
+        return {**r, 'size': f"{z[1]:,} words, the audiobook has {'/'.join(f'{h:.1f}' for h in z[2][:3])} h: {KINDS[z[0]]}"}
     if not s: return r
     ev = {**r['ev'], 'several': s['titles'], 'isbn': False}; ev.pop('work', None); why = f"file holds {len(s['titles'])} books: {'; '.join(s['titles'])}"
     if s['sure']: return {'v': 'wrong', 'why': why, 'ev': ev}
@@ -835,6 +868,227 @@ def judge_text(d, b, lib):
         return res('wrong', f"the file names itself '{x[:80]}'; no word of the title and {len(hit)} of {len(nm)} names of the description in it")
     return res('unclear', 'too little evidence')
 
+# ---------------------------------------------------------------- F1630 - F1635: what the text alone leaves open
+NORMAL, LONG, SHORT_ = (7300, 13500), 16500, 6500   # F1632: words of the book itself an hour of its audiobook. Measured on 1,055 e-books that are 'right': middle 9,600, 98 % within 7,700 - 13,300
+
+
+def rival(d, b, lib, why=''):
+    """F1635 / F1636: another book has the better claim: the running title, a title page with the author, an ISBN or the file's own record names ANOTHER volume of the series or book of the author (or our series with another number), and nothing of that kind names ours
+    -> what it names, or ''. A line in a list, the names of the series or a word prove little then. Never an order. A record of ours proves nothing here (a tool may have written it), one of another book does.
+    A title that is part of the other one ('Merchant Crab' in '[Traveling] Merchant Crab', 'Legion' in 'Legion: Skin Deep') or of the name of the series ('The Dark Tower VI Song of Susannah') is the other one's; of a page that names both alone on lines neither is sure."""
+    if omnibus(b): return ''
+    ser = {key(n) for n, _ in b['ser']}; pos = {(key(n), number(q)) for n, q in b['ser'] if number(q) is not None}; t = plain_title(b['t']); full = key(t); root, num = split_number(t); au = surnames(b['au'])
+    ours = {q for _, q in pos} | ({num} if num is not None else set()); ours |= {float(int(q)) for q in ours}; names = {n for n, _ in b['ser'] if len(key(n)) >= 4} | ({root} if num is not None or full in ser else set()); twice = len(labels(t)) == 2
+    O = {}
+    for o in [*lib.others(b), *(x for x in lib.listed(b) if x['ser'])]:
+        at = {(key(n), number(q)) for n, q in o['ser']}
+        if omnibus(o) or same_title(b, o) or pos & at or o.get('lang') and b.get('lang') and o['lang'] != b['lang']: continue   # the original title of a translation
+        for i, x in enumerate(title_parts(o['t'])):
+            if len(k := key(x)) >= (8 if i else 3) and k != full and k not in ser and not split_only_label(x) and not (i and (RE_GENRE.search(x) or has(k, full))): O.setdefault(k, o['t'])
+    mine = [k for k in dict.fromkeys([full, *variants(b, list(O)), *(key(plain_title(o['t'])) for o in lib.others(b) if same_title(b, o))]) if len(k) >= 3]; O = {k: v for k, v in O.items() if k not in mine}; soft_ = lambda k: k in ser or any(k in n for n in ser)
+
+    first = {full for full in ser if 1.0 not in ours and any(key(plain_title(o['t'])) == full or key((y := split_number(o['t']))[0]) == full and y[1] == 1 for o in lib.others(b))}   # volume 1 called like the series: its name alone, when nothing but a list or the names speaks for ours
+
+    after = any(key((y := split_number(o['t']))[0]) == full and y[1] is not None for o in lib.others(b))   # the other volumes are called like ours with a number: '<our title> Book 2: A LitRPG' is not ours
+
+    behind = re.compile(full + r'(?:(?:volume|book|band)(\d{1,2}(?!\d)|' + '|'.join(list(NUM_WORDS)[:20]) + r')|0?(\d{1,2})(?!\d))')
+
+    says = {q: '|'.join([rf'0?{q:g}', *(y for y, i in NUM_WORDS.items() if i == q)]) for q in {float(i) for i in range(100)}}
+
+    @functools.lru_cache(None)
+    def whose(x):
+        """'ours', 'ours?' (called like the series), 'first' (the name of the series alone, which is a volume too), the other title or ''."""
+        x = re.split(r'(?i)\W*(?:copyright\b|©|\(c\))', x)[0]; w = key(x)
+        if not w or len(x) > 160 or RE_AD.search(x): return ''
+        P = {key(y) for z in (x, re.sub(r'\s*[(\[][^()\[\]]*[)\]]', '', x)) for y in title_parts(z)}; bare = lambda k: functools.reduce(lambda y, n: y.replace(n, '|'), [n for n in ser if len(n) >= 8 and k in n], w); w2 = key(re.sub(r'\s*[(\[][^()\[\]]*[)\]]', '', x))   # 'High Druid of Shannara: Straken' does not name 'The Druid of Shannara'
+        fits = lambda k, w: k in P or len(k) >= 5 and w.startswith(k) and has(k, w) or len(k) >= 8 and has(k, w) or len(w) >= 10 and w not in first and w not in mine and k.startswith(w) and not re.match(r'(?:volume|book|band|teil|part)?\d', k[len(w):])
+        a = [k for k in mine if fits(k, w)]; o = [k for k in O if fits(k, bare(k))]; best = max(o, key=len, default='')
+        def counts():
+            if not ours or twice: return ''
+            if (m := behind.match(w) if after or w[len(full):].isdigit() else None) and number(m[1] or m[2]) not in ours: return x[:80]   # 'Amelia the Level Zero Hero 2', the series is called 'Amelia'
+            if q := {q for q, how in volume_numbers({'places': [(('title', 1), w, x)]}, names).items() if how == 'label' or re.search(rf'(?i)\w\s*[#(]?\s*(?:{says.get(q, q)})(?!\w)', x)}: return 'ours' if q & ours else x[:80]   # not a page number: 'THE STORY BEHIND "FOUNDATION". 2'
+            return ''
+        n = counts() if num is not None or after else ''   # 'Forge of Destiny 3' is no 'Forge of Destiny'
+        if n: return n
+        if a := [k for k in a if not any(k in y for y in o)]:
+            if best and ((w.endswith(best) or w2.endswith(best)) and best in P and len(P) > 1 and not soft_(best) and not any(w.endswith(k) for k in a) or w.startswith(best) and not any(w.startswith(k) or k in P for k in a)): return O[best]   # 'Life Reset: EvP' is EvP; 'Night of the Hunter: Companions Codex, I' is no 'The Companions'
+            if any(not soft_(k) for k in a): return 'ours'
+        if best: return O[best]
+        if n := counts(): return n
+        return 'first' if w in first or P & first and len(P) > 1 and RE_GENRE.search(title_parts(x)[-1]) else 'ours?' if a else ''
+    A, B, maybe, one = set(), {}, set(), set()
+    def add(kind, y): (A.add(kind) if y == 'ours' else maybe.add(kind) if y == 'ours?' else one.add(kind) if y == 'first' else B.setdefault(kind, y) if y else None)
+    run = Counter()
+    for x, c in d['titles'].items(): run[whose(x)] += c / max(1, d['docs'])
+    for y, c in run.items():
+        if y and c >= 0.4: add('title of its pages', y)
+    aw = {fold(w) for a in b['au'] for w in RE_WORD.findall(a)} | {'by', 'von', 'and', 'und', 'novel', 'a'}
+    def name(x): W = {fold(w) for w in RE_WORD.findall(x)}; return len(W) <= 9 and bool(au & W) and len(W - aw) <= 1 and x[-1:] not in '.,;:?!…' and not re.search('[“”‘"„»«]', x) and not RE_CREDIT.search(x)   # not 'Stay Informed With Ross Buzzell'
+    lists = list_pages(d, set(O) | set(mine)) | {p for p, pg in enumerate(d['start']) if any(len(x) <= 80 and x[-1:] not in '.,;!?' and (RE_LIST.match(x) or RE_ALSO.match(x)) and not RE_SINGLE.match(x) and key(x) not in ser and key(x) not in mine for x in pg[:3])}; seen = 0   # 'ALSO IN SERIES / Mage Tank / Mage Tank 2' stands in volume 1
+    for p, pg in enumerate(d['start'][:12]):
+        if seen > 90: break
+        seen += len(pg); got = set()
+        if p in lists: continue
+        for i in [i for i, x in enumerate(pg[:60]) if name(x)]:
+            for a_, n in {(a_, n) for n in range(1, 5) for a_ in range(max(0, i - 3 - n), i + 4) if a_ + n <= i and i - a_ - n <= 3 or a_ > i and a_ + n <= min(len(pg), i + 5)}:
+                if len(x := ' '.join(pg[a_:a_ + n]).strip()) <= 120 and x and x[0] not in '—–-“‘"„»«' and not RE_ALSO.match(x) and (y := whose(x)): got.add(y)
+        o = sorted(got - {'ours', 'ours?', 'first'}, key=len)
+        if 'ours' in got:
+            if o or 'first' in got: lists.add(p)
+            else: A.add('title page')
+        elif o and 'ours?' in got and set(o) <= set(O.values()): pass
+        elif o: B.setdefault('title page', o[0])
+        elif got: (one if 'first' in got else maybe).add('title page')
+    for k, x in d.get('says') or []:   # the author's closing words
+        if k == 'thanks' and (y := whose(x := re.split(r'(?<=\w)[.!?,;](?=\s)|\s(?:and|to|as|und)\s', x[:160])[0])) and y != 'first' and (y[:4] == 'ours' or y not in O.values() or any(key(x).startswith(k) for k, v in O.items() if v == y)): add('closing words', y)
+    if ours and num is None and (q := inside_numbers(d, b, lists)) and 'chapter' in q[1] and q[0] not in ours: B['chapters'] = f'volume {q[0]:g} ({q[1]})'
+    if (i := _isbn13(b.get('isbn'))) and i in d['isbn'] and not any((j := _isbn13(o.get('isbn'))) and j != i and j in d['isbn'] for o in lib.others(b)): A.add('ISBN')
+    elif len(d['isbn']) <= 2 and (o := next((o['t'] for o in lib.others(b) if o['t'] in O.values() and (j := _isbn13(o.get('isbn'))) and j != i and j in d['isbn']), None)): B['ISBN'] = o
+    ro = d.get('opf') or ''; rec = '' if RE_NO_RECORD.search(ro) else whose(ro)
+    if B and not A and not (rec[:4] == 'ours' and (B.keys() <= {'ISBN', 'closing words'} or 'title of its pages' in maybe and not any(full in key(x) for x in B.values()))): return next(iter(B.values()))
+    if rec and rec[:4] != 'ours' and rec != 'first' and len(A) <= len(B) + bool(B): return rec
+    if A == {'ISBN'} and one and rec == 'first': A = set()
+    # nothing stronger than a line for ours: where does it stand?
+    if not A and why.startswith(('title at the beginning', 'volume number', 'its ISBN', *WEAK)):
+        listed = not why.startswith(('title at', 'volume num')) or not any(kind[0] == 'title' and kind[1] >= 0.4 or kind[0] == 'line' and kind[2] <= 8 and kind[1] not in lists and kind[3] <= 3 and len(key(y := re.split(r'©|(?i:\bcopyright\b)', x)[0])) <= len(full) + 40 and (y != x or x[-1:] not in '.,;' or {fold(z) for z in RE_WORD.findall(x)} & au) for kind, w, x in places(d) if whose(x)[:4] == 'ours')
+        if listed and rec != 'ours' and (one or rec == 'first'): return f"{next(n for n, _ in b['ser'] if key(n) in first)[:70]}' (volume 1)"
+        if listed and rec[:4] != 'ours' and why.startswith(('title at', 'volume num')): return 'something else: ours stands only in a list'
+    return ''
+
+
+LANGUAGES = {'en': 'English', 'de': 'German', 'fr': 'French', 'es': 'Spanish', 'it': 'Italian', 'nl': 'Dutch'}
+
+
+def stranger(d, b):
+    """F1637: what only looks like ours: the text is in another language than the book, or our author is nowhere in it and its copyright line or its record names somebody else (another book of the same title). -> text or ''."""
+    au = surnames(b['au']); own = {fold(w) for w in RE_WORD.findall(f"{b['t']} {d.get('opf') or ''}")}; q = Counter()
+    for _, n, l_, _ in (d.get('map') or {}).get('pg') or []: q.update({l_: n} if l_ else {})
+    if q and b.get('lang') in LANGUAGES.values() and (l_ := max(q, key=q.get)) and q[l_] >= 0.8 * sum(q.values()) and LANGUAGES[l_] != b['lang']: return f"the text is {LANGUAGES[l_]}, the book {b['lang']}"
+    who = [x for x in [other_author(d, b), *(d.get('opf_au') or [])] if ((w := {fold(y) for y in RE_WORD.findall(x)}) and len(w) >= 2 or re.fullmatch(r'\W*\w{5,30}\W*', x) and not RE_NO_RECORD.search(x.strip('<> '))) and not w <= own]   # 'Son of Shadows' or '<unknown>' in the place of the author names nobody
+    if not au or not who or author_seen(d, b) or any(a in key(x) or alike(a, fold(y)) for a in au for x in who for y in RE_WORD.findall(x)): return ''   # 'LeGuin' = 'Le Guin'
+    return f"our author is nowhere in it, it names {who[0][:60]}"
+
+
+WEAK = ('its own record', 'names of the description', 'word of the title', 'title in the text')
+
+
+def own_words(d):
+    """F1632: the words of the book itself: without the excerpts, the bonus book ('Silver' brings the whole 'Treasure Island') and the notes behind it, as far as its table of contents names them."""
+    mp = d.get('map') or {}; size = mp.get('len') or 0
+    p = min((p for _, x, p in mp.get('toc') or [] if p >= 0.4 * size and (RE_BACK.match(x) or RE_ADDED.search(x) or RE_SAMPLE.match(x) or re.search(r'(?i)\b(?:excerpt|leseprobe|bonus)\b', x))), default=size)
+    return int(d['n'] * p / size) if size else d['n']
+
+
+def length(d, b, lib):
+    """F1632 -> (None no audiobook of this volume known / 'fits' / 'long' / 'short' / 'odd', words, [hours])."""
+    H = lib.hours(b); n = own_words(d)
+    if not H: return None, n, H
+    R = [n / h for h in H]
+    return 'fits' if any(NORMAL[0] <= x <= NORMAL[1] for x in R) else 'long' if min(R) > LONG else 'short' if max(d['n'] / h for h in H) < SHORT_ else 'odd', n, H
+
+
+def labels(x):
+    """'Part 1, Volume 3' -> {'part': 1, 'volume': 3}: a series counted twice."""
+    return {'part' if re.match(r'(?i)part|teil', m[1]) else 'volume': number(m[2]) for m in re.finditer(rf'(?i)\b({_L})\W{{0,3}}{_N}(?!\w)', x)}
+
+
+def proof(d, b, lib, r):
+    """F1630: an 'unclear' of judge_text() looked at once more. Nothing here makes a file 'wrong'. 'right' by ONE of
+    - the number the file gives itself: in its chapter heads, at its end, in the author's closing words, twice counted ('Part 1 ... Volume 2'), with the record of the file or the author beside it,
+    - its own title in the author's closing words ('Thank you for reading ...') or beside the author on its imprint ('Throne of glass / by Sarah J. Maas. - 1st U.S. ed.'),
+    - the file's own record (title, and number if it has one) together with the author in the text, when nothing speaks for another volume and the audiobook of this volume is as long; volume 1 called like its series only with that length,
+    - a picture book: the lettering of its cover.
+    What speaks for another volume (number, title, the names of its description, the length) keeps it 'unclear', with 'kind' = 'long' (several volumes?), 'short' (part, or another version), 'version', 'other' or 'open'."""
+    why = r['why']; ev = r['ev']; au = surnames(b['au']); ser = {key(n) for n, _ in b['ser']}; t = plain_title(b['t']); full = key(t); root, num = split_number(t); names = {n for n, _ in b['ser']} | ({root} if num is not None else set())
+    ours = {number(q) for _, q in b['ser']} | {num}; ours.discard(None); one = not any(full == key(n) for n in names) or None
+    says, edge, prints = d.get('says') or [], d.get('edge') or [], d.get('prints') or []; aw = {fold(w) for a in b['au'] for w in RE_WORD.findall(a)}
+    sib = {}   # the titles of the other volumes and of the author's other books
+    for o in lib.others(b):
+        if omnibus(o) or ours & {number(q) for n, q in o['ser'] if key(n) in ser} or same_title(b, o) or (y := split_number(o['t']))[1] in ours and key(y[0]) in ser: continue   # 'The Wandering Inn: Volume 2' of the web edition
+        for i, x in enumerate(title_parts(o['t'])):
+            if len(k := key(x)) >= (8 if i else 4) and k != full and k not in ser and not split_only_label(x): sib.setdefault(k, o)
+    mine = [k for k in dict.fromkeys([full, *variants(b, [k for k, o in sib.items() if k == key(plain_title(o['t']))])]) if k and k not in ser and k not in sib]
+    says_own = lambda x: next((k for k in mine if len(k) >= 6 and key(x).startswith(k) and not any(y != k and y.startswith(k) and key(x).startswith(y) for y in sib)), '')
+    def told(x): return {q for q, how in volume_numbers({'places': [(('title', 1), key(x), x)]}, names).items() if how == 'label' or num is not None}
+    def res(v, w, kind=None, hard=False): return {'v': v, 'why': w, 'ev': ev, **({'kind': kind} if kind else {}), **({'hard': True} if hard else {})}
+    size, n, H = length(d, b, lib); hrs = f"{n:,} words, the audiobook has {'/'.join(f'{h:.1f}' for h in H[:3])} h"; ev['length'] = size
+    if omnibus({**b, 'sub': ''}) or r.get('many') or ev.get('work'): return res('unclear', why, 'open')
+    # which numbers the file gives itself
+    ins, how = inside_numbers(d, b, list_pages(d, set(sib) | set(mine))); ends = {number(RE_END_OF.match(f'end of book {x}')[1]) for k, x in says if k == 'end'}
+    thanks = [x for k, x in says if k == 'thanks']; closing = set().union(*(told(x[:160]) for x in thanks)) if thanks else set()
+    this = {float(_ORD[m[1].lower()]) for k, x in says if k == 'is' and (m := RE_THIS_IS.match(x)) and {fold(w) for w in RE_WORD.findall(x[m.end():])} & {fold(w) for n_ in names for w in RE_WORD.findall(n_)} - STOP}
+    nums = ({ins} if ins is not None else set()) | (ends if len(ends) == 1 else set()) | closing | this; twice = labels(t); two = len(twice) == 2
+    if two and (T := [labels(x) for x in [*edge, *(x for pg in d['start'][:3] for x in pg[:12]), *thanks] if len(x) <= 240 and any(k in key(x) for k in ser) and len(labels(x)) == 2]):
+        if all(x == twice for x in T): return res('right', f"counts itself as {', '.join(f'{k} {v:g}' for k, v in twice.items())}")
+        return res('unclear', 'counts itself as another part or volume', 'other', True)
+    if len(ends) > 1 and ours & ends and size == 'long': return res('unclear', f"file holds volumes {min(ends):g} to {max(ends):g} ({hrs})", 'long')   # proven by the marks at their ends
+    # the file's own record
+    ro = d.get('opf') or ''; rk = [key(x) for x in (ro, re.sub(r'\s*[(\[][^()\[\]]*[)\]]', '', ro), ' '.join(d.get('opf_au') or [])) if x and not RE_NO_RECORD.search(x)]
+    W = lambda x: [fold(w) for w in RE_WORD.findall(x)]; rw = W(ro); core = [w for w in W(t) if w not in STOP and w not in NUM_WORDS]; sw = {w for n_ in names for w in W(n_)}
+    rn = {float(x) for x in re.findall(r'(?<![\d.])\d{1,2}(?:\.\d)?(?![\d.])', ro)}; tn = {float(x) for x in re.findall(r'(?<![\d.])\d{1,2}(?:\.\d)?(?![\d.])', t)}
+    rec = bool(rk) and full not in ser and (any(k == full or len(full) >= 5 and has(full, k) or k in mine and len(k) >= 5 for k in rk) or any(len(m) >= 6 and has(m, k) for m in mine for k in rk)
+                                            or num is None and set(core) - sw - {'volume'} != set() and set(core) <= set(rw) and tn <= rn)
+    if num is not None: rec = bool(rk) and (rec or bool(told(ro) & ours) or bool(set(core) - sw) and set(core) <= set(rw) and tn <= rn and bool(tn)) and not (told(ro) and not told(ro) & ours)
+    elif set(core) - sw and set(core) <= set(rw) and tn and tn <= rn: rec = True   # 'Volume 3 Secundus' = '3 Secundus: The Lord of the Rust Mountains'
+    if any(len(k) >= 6 and k not in full and has(k, x) and not any(k in m for m in mine if has(m, x)) for k in sib for x in rk): rec = False   # it names another volume
+    bare = full in ser and 1.0 in ours or num == 1 and key(root) in ser   # volume 1 called like its series
+    first = bare and any(k == key(root if num is not None else t) or k.startswith(key(root if num is not None else t)) and RE_GENRE.search(re.split(r'\s*[:–—-]\s+', ro)[-1]) for k in rk[:2]) and not told(ro) - {1.0}
+    # the author in the text: on the copyright line, alone on a line, 'about the author', 'this is Asato Asato'
+    def by(x): w = set(W(x)); return bool(w & au) and (RE_PRINT.search(x) and not re.search(r'(?i)\b(?:cover|illustrat\w*|excerpt|foreword|translat\w*|preview|photo\w*)\b', x) or len(w) <= 5 and len(w - aw) <= 1 or bool(re.search(r"(?i)about the author|über den autor|über die autorin|\bthis is \w|\bI am \w|\b(?:by|von)\b.{3,40}$", x)) and len(x) <= 240)
+    front = [x for pg in d['start'][:8] for x in pg[:60]]; who = any(by(x) for pg in prints for x in pg) or any(by(x) for x in [*edge, *front] if len(x) <= 240)
+    # what speaks for another volume or book; 'The Wandering Inn: Volume 2' is ours when that is our number
+    x = ev.get('other') or ''; against = f"names '{x[:60]}'" if x and key(x) not in mine and not (ours and split_number(x)[1] in ours and key(split_number(x)[0]) in ser) else ''
+    ger = b.get('lang') == 'German'; need = 1 if d['n'] < 20000 else 2; share = lambda s: sum(d['caps'][w] >= need for w in s) / max(1, len(s)); soft = ''; nm = lib.names(b.get('d'), aw, ger)
+    lists = list_pages(d, set(sib) | set(mine)); lines = {}
+    for kind, w, x in places(d):
+        if kind[0] == 'title' and kind[1] < 0.2 or kind[0] == 'line' and (kind[1] in lists or kind[1] > 7): continue
+        if w in sib and len(w) >= 5: lines.setdefault(w, x)
+        if kind[0] == 'line' and kind[3] <= 2 and len(x) <= 120 and not re.search(r'(?i)previous|last time|recap|story so far|chapter|kapitel|excerpt|leseprobe', x) and (q := {q for q, h in volume_numbers({'places': [(('title', 1), w, x)]}, {n for n, _ in b['ser']}).items() if h == 'label'}) and ours and not q & ours: against = against or f"'{x[:60]}' at the beginning"
+    before = {number(q) for k in lines for n, q in sib[k]['ser'] if key(n) in ser} | {number(m[1]) for _, x, _ in ((d.get('map') or {}).get('toc') or [])[:12] if lines and (m := RE_LABEL.match(x)) and key(x[m.end():]) in sib}   # a summary of ALL the volumes before this one speaks for it ('Band 1: Der Drachenbeinthron' ... 'Band 3: Die Nornenkönigin' in volume 4)
+    if lines and not (len(before) > 1 and ours and before == {float(q) for q in range(1, int(min(ours)))}): against = f"names '{next(iter(lines.values()))[:60]}'"
+    vol = [(o, lib.names(o.get('d'), aw, ger)) for o in {o['id']: o for o in sib.values() if ser & {key(n) for n, _ in o['ser']}}.values()]; all_ = Counter(w for _, n2 in vol for w in n2)
+    for o, n2 in vol:
+        a, z = {w for w in n2 - nm if all_[w] < 2}, nm - n2   # a name of several descriptions is one of the whole series
+        if len(a) >= 3 and share(a) >= 0.5 and share(a) > share(z) + 0.2: soft = soft or f"the names of '{o['t'][:60]}'"
+    if len(nm) >= 6 and not any(d['caps'][w] for w in nm): soft = soft or 'none of the names of the description'
+    if len(d['isbn']) <= 2 and (_isbn13(b.get('isbn')) or '-') not in d['isbn'] and (o := next((o for o, _ in vol if (i := _isbn13(o.get('isbn'))) and i in d['isbn']), None)): against = against or f"the ISBN of '{o['t'][:60]}'"
+    hard = bool(ours and nums - ours)   # enough to take a 'right' by the names alone away; a line in front may advertise the next volume ('MURTAGH' in 'Eragon')
+    if hard: against = against or f"counts itself as volume {min(nums - ours):g}, not {min(ours):g}"
+    if (x := next((x for x in thanks if not says_own(x) and any(len(k) >= 6 and key(x).startswith(k) and k not in full and not any(k in n for n in ser) for k in sib)), None)): hard = True; against = against or f"its author closes '{x[:60]}'"
+    for pg in d['start'][:3]:   # 'Darkblade Protector / Hero of Darkness (Book 3)': the title page counts it in another series
+        for i, x in enumerate(pg[:8]):
+            if key(x) in mine or any(len(m) >= 6 and has(m, key(x)) and len(key(x)) <= len(m) + 20 for m in mine) or rec and key(x) == key(ro):
+                q = {v for y in pg[i + 1:i + 3] if len(y) <= 80 and not RE_AD.search(y) for k, v in labels(y).items() if k == 'volume'}
+                if ours and q and not q & ours: return res('unclear', f"its title page: '{' / '.join(pg[i:i + 3])[:100]}', here #{min(ours):g}" + (f'; {hrs}' if size in ('short', 'long') else '') + ': perhaps another version of the book', 'version', True)
+    if size in ('long', 'short'): return res('unclear', f"{hrs}: " + ('several volumes in one file?' if size == 'long' else 'only a part, or another version?'), size)
+    if ours and nums and nums <= ours and not against and (rec or first or who or how.startswith('beside') or this): return res('right', f'counts itself as volume {min(nums):g}' + (f' ({how})' if ins is not None else ' at its end' if ends or closing else ''))
+    if (x := next((x for x in thanks if says_own(x) and not (told(x) and ours and not told(x) & ours)), None)) and not against: return res('right', f"its author closes: '{x[:80]}'")
+    flat = lambda x: key(re.sub(r'(?i)\bvs\b\.?', 'versus', x)); T_ = {flat(t)} | {k for k in mine if len(k) >= 6}
+    for pg in prints:   # the library's catalogue entry on the imprint, or the title above / below the author on it
+        for i, x in enumerate(pg):
+            if (m := re.match(r'(.{3,120}?)\s+/\s+(?:by|von)?\s*(.{3,80})', x)) and flat(m[1]) in T_ and set(W(m[2])) & au and not against: return res('right', f"its imprint: '{x[:80]}'")
+            if len(full) >= 6 and full not in ser and key(x) == full and any(by(y) for y in pg[max(0, i - 2):i + 3] if y != x) and not against and not any(key(y) in sib for y in pg): return res('right', f"title and author on its imprint: '{x[:60]}'")
+    if d['n'] < 1500: return letters(d, b, res, rec or full in rk, au, names, ours, ro)
+    against = against or soft   # the persons of another volume: numbers, closing words and imprint above weigh more
+    phrase = len(RE_WORD.findall(t)) >= 4 and full and count(d, full) >= 3
+    if not against and (rec and (who or phrase) and (size == 'fits' or size is None and any(d['caps'][w] >= need for w in nm)) or first and (who or phrase) and size == 'fits'):
+        return res('right', f"its own record '{ro[:60]}'" + (' and the author in the text' if who else ', the title in the text') + (f'; {hrs}' if size else ''))
+    return res('unclear', f'{why}; {against}' if against and against not in why else why, 'other' if against else 'open', hard)
+
+
+def letters(d, b, res, rec, au, names, ours, ro):
+    """F1634: a picture book has no text. The lettering of the cover IN THE FILE (Check.verdict has it read) or the label of its table of contents says title and volume: both numbers must be ours; no number at all = volume 1,
+    or any volume the file's record names with its author."""
+    root, num = split_number(plain_title(b['t'])); k = key(root); want = num if num is not None else min(ours, default=1.0); got = set(); seen = False; near = False
+    if len(k) < 4: return res('unclear', 'little text', 'open')
+    for x in [' '.join(d.get('letters') or []), *(x for _, x, _ in (d.get('map') or {}).get('toc') or [])]:
+        if (i := (y := fold(x).replace(' ', '')).find(re.sub(r'\W+', '', fold(root)))) < 0: continue
+        seen = True; got |= {number(m) for m in re.findall(r'^\W*(?:v(?:ol(?:ume)?)?\.?|book|band|#)?0*(\d{1,2})(?!\d)', y[i + len(re.sub(r'\W+', '', fold(root))):])}
+    if seen and got - {want}: return res('unclear', f'picture book: its cover or contents say volume {min(got - {want}):g}, not {want:g}', 'other')
+    rec = rec and bool({fold(w) for a in d.get('opf_au') or [] for w in RE_WORD.findall(a)} & au)
+    if seen and (want in got or rec and (want == 1 or num in {split_number(ro)[1]})): return res('right', 'picture book: ' + ('title and volume on its cover or in its contents' if want in got else 'title on its cover, volume in its record'))
+    return res('unclear', 'little text', 'open')
+
 
 def title_words(t): return tuple(w for x in RE_WORD.findall(t) if (w := fold(x)) not in {'the', 'a', 'an', 'der', 'die', 'das', 'illustrated', 'annotated', 'edition'})
 
@@ -948,7 +1202,7 @@ def pack(d):
     title in the text): 'wrong' from a digest is only a reason to read the file again (Check.new)."""
     c = {w: n for w, n in d['caps'].items() if n >= (1 if d['n'] < 20000 else 2)}
     x = {'titles': d['titles'].most_common(40), 'start': [[y[:200] for y in p[:80]] for p in d['start'][:14]], 'heads': d['heads'][:150], 'isbn': sorted(d['isbn']), 'firsts': sorted(d['firsts'])[:400],
-         'caps': c, 'words': {w: d['words'][w] for w in c}, 'n': d['n'], 'docs': d['docs'], 'asked': d.get('asked') or {}, **({'inside': {f'{float(q):g}': n for q, n in d['inside'].items()}} if d.get('inside') is not None else {}), **({'fan': d['fan']} if 'fan' in d else {}), 'opf': d.get('opf'), 'opf_au': d.get('opf_au') or [], **({'map': d['map']} if d.get('map') else {})}
+         'caps': c, 'words': {w: d['words'][w] for w in c}, 'n': d['n'], 'docs': d['docs'], 'asked': d.get('asked') or {}, **({'inside': {f'{float(q):g}': n for q, n in d['inside'].items()}} if d.get('inside') is not None else {}), **({'fan': d['fan']} if 'fan' in d else {}), 'opf': d.get('opf'), 'opf_au': d.get('opf_au') or [], **{q: d[q] for q in ('says', 'prints', 'edge', 'pics', 'letters') if q in d}, **({'map': d['map']} if d.get('map') else {})}
     return base64.b64encode(zlib.compress(json.dumps(x, ensure_ascii=False).encode(), 9)).decode()
 
 
@@ -985,7 +1239,7 @@ def book_of(A, E, lid, it, twin=None):
     parts = str(it.get('path') or '').rstrip('/').split('/')
     return {'id': it['id'], 't': str(m.get('title') or ''), 'sub': m.get('subtitle') or '', 'ser': [(n, q) for n, q in A.split_series_name(m.get('seriesName') or '', E.lib_series_names732(lid))],
             'au': E.author_list732(m.get('authorName')), 'd': plain(m.get('description')), 'lang': m.get('language') or '', 'isbn': m.get('isbn'), 'tw': plain(((twin.get('media') or {}).get('metadata') or {}).get('description')) if twin else '',
-            'folder': E.folder_title854(it).replace('_', ' ') if twin is not False and len(parts) > 2 else ''}
+            'folder': E.folder_title854(it).replace('_', ' ') if twin is not False and len(parts) > 2 else '', 'dur': float((it.get('media') or {}).get('duration') or 0)}
 
 
 def meta_sig(b): return hashlib.md5('|'.join(str(b[k]) for k in ('t', 'sub', 'ser', 'au', 'd', 'tw', 'lang', 'isbn', 'folder')).encode()).hexdigest()[:10] + f':{VERSION}.{JUDGE}'
@@ -1048,12 +1302,16 @@ class Check:
         except Exception: return None
 
     def verdict(self, k, d):
-        l_, it = self.items[k]; b = self.book(k); r = judge(d, b, self.library()); e = self.books[k]; asked = True; was = e.get('v'), bool(e.get('many'))
+        l_, it = self.items[k]; b = self.book(k)
+        if d.get('cover') and 'letters' not in d:   # F1634
+            try: d['letters'] = [x[0] for x in (__import__('cover_text').examine(d.pop('cover')) or {}).get('x') or [] if x[1] >= 50][:40]
+            except Exception as x: logging.debug(f"   📕 Cover of the picture book '{b['t']}' not read ({type(x).__name__}: {x})")
+        r = judge(d, b, self.library()); e = self.books[k]; asked = True; was = e.get('v'), bool(e.get('many'))
         if r['v'] == 'unclear' and (x := r['ev'].get('work')):   # F1154 ('The Universe in a Nutshell' held 'The Theory of Everything' under a record that names ours)
             shelf = self.shelf(b)
             if shelf is None: asked = False
             elif t := other_work(b, x, shelf): r = {**r, 'v': 'wrong', 'why': f"the pages are headed '{x[:80]}', another work of the author ('{t[:80]}' at Hardcover); this book's title is nowhere in the text"}
-        for x in ('why', 'miss', 'dg', 'bad', 'f', 'many', 'mf', 'mw'): e.pop(x, None)
+        for x in ('why', 'miss', 'dg', 'bad', 'f', 'many', 'mf', 'mw', 'kind', 'size'): e.pop(x, None)
         h_, n_ = map(int, str(r['ev'].get('names') or '0/0').split('/')); self.found[k] = {'isbn': bool(r['ev'].get('isbn')), 'names': h_ >= 3 and h_ >= 0.2 * n_ or h_ >= 2 and h_ >= 0.34 * n_} if not r['ev'].get('several') else {'isbn': False, 'names': False}   # F1290: a collection proves neither
         e.update(v=r['v'], m=meta_sig(b)); e.pop('o', None)
         if d.get('opf') is not None: e['o'] = 1   # its record is known
@@ -1063,6 +1321,11 @@ class Check:
         if r.get('many'): e.update(many=r['why'][:300], mj=JUDGE)   # F1494: by which rule
         if 'imp' in d: self.imprint(e, d, b)
         if r['v'] != 'right': e['why'] = r['why'][:300]
+        if r['v'] == 'unclear' and not r.get('many'):   # F1633: no order and no entry of the review list (nobody has to do anything): 'kind', one line in the log, the list in reports/ebook_text_findings.txt
+            e['kind'] = r.get('kind') or 'open'
+            if was[0] != 'unclear': logging.info(f"   📕 '{b['t']}': the text does not prove the book ({KINDS[e['kind']]}), noted, no download - {e['why']}")
+        e['nw'] = d['n']
+        if r.get('size'): e['size'] = r['size'][:200]; logging.info(f"   📕 '{b['t']}': right ({r['why']}), but {r['size']}")
         if r['v'] != 'wrong': e.pop('hold', None)
         if r['v'] != 'wrong' and omnibus(b) and (d.get('firsts')) and (x := missing_parts(d, b, self.library())): e['miss'] = x[:12]
         if r['v'] == 'wrong' or r.get('many') or self.recent(it, 14 * 24) and r['v'] == 'unclear' or (it.get('addedAt') or 0) > (time.time() - 14 * 86400) * 1000 and may_hold_several(d) or not asked and e.get('ht', 0) < 3: e['dg'] = pack(d)   # F1290: the entry may still be renamed from the collection to its first volume
@@ -1123,6 +1386,8 @@ class Check:
         now = [x for x in F if x['t'] >= since and x['o'] != 'withdrawn']
         if now: logging.warning(f"📕 Old e-books with a doubtful file, found in this pass: {len(now)} (all in reports/{FINDINGS})\n" + '\n'.join(f"      {x['o']}: '{x['n']}' [{x['k'].split('_', 1)[-1]}]: {x['why']}" for x in now))
         d = getattr(self.A, 'REPORT_DIR', None) or os.path.join(self.A.SCRIPT_DIR, 'reports'); p = os.path.join(d, FINDINGS); text = 'Pass over the e-books of the library: files that do not hold the book they are entered as\n\n' + '\n'.join(L)
+        if N := sorted((e.get('kind') or 'open', str(((self.items[k][1].get('media') or {}).get('metadata') or {}).get('title')), k, e.get('why') or '') for k, e in self.books.items() if k in self.items and e.get('v') == 'unclear' and not e.get('many')) + sorted(('right, but', str(((self.items[k][1].get('media') or {}).get('metadata') or {}).get('title')), k, e['size']) for k, e in self.books.items() if k in self.items and e.get('v') == 'right' and e.get('size')):   # F1633
+            L = L or N; text += f"\n\nNot proven by their text or of an odd length, no order, nothing to do ({len(N)})\n\n" + '\n'.join(f"{KINDS.get(q, q)}\n    {t}\n    {w}\n    id {k.split('_', 1)[-1]}\n" for q, t, k, w in N)
         try:
             if self.dry or not L and not os.path.exists(p) or os.path.exists(p) and open(p, encoding='utf-8').read() == text: return
             os.makedirs(d, exist_ok=True)
@@ -1188,7 +1453,7 @@ class Check:
     def look(self, k):
         """Reads one file. A file ABS did not deliver is asked again after a day, three times."""
         l_, it = self.items[k]; old = self.books.get(k) or {}; p = self.file(it)
-        if p and old.get('p') == p and 'v' in old and old.get('ver') == VERSION and (old.get('o') or old['v'] in ('right', 'unreadable')) and self.due(k) not in ('years', 'several'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
+        if p and old.get('p') == p and 'v' in old and (old.get('ver') == VERSION and old.get('o') or old['v'] in ('right', 'unreadable')) and self.due(k) not in ('years', 'several'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
         if self.due(k) in ('years', 'several'): return self.look_again(k, it, old, p, self.due(k) == 'years')
         e = self.books[k] = {'s': self.sig(it), 'p': p, 'ver': VERSION}; self.changed = True; self.count['read'] += 1
         try:

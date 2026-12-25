@@ -99,16 +99,19 @@ def test_f624_the_four_real_cases():
 
 
 def test_f624_controls():
-    # a merely different house stays (UK imprint vs Audible's US one)
-    assert run_book('Blackwing', 'Orion', 'Penguin Audio') is None
+    # a merely different house stays (UK imprint vs Audible's US one): print against print
     assert run_book('Baptism of Fire', 'Gollancz', 'Orbit') is None
+    # F1585 (2026-12-25; until then these three stayed, too): the book's own ASIN, its narrator and the same length prove the recording - the audio house that made it takes the place of the print house
+    assert run_book('Blackwing', 'Orion', 'Penguin Audio') == 'Penguin Audio'
+    assert run_book('Blackwing 2', 'Orion', 'Penguin Audio', abs_minutes=765) is None  # 2 %: the British edition (the real 'Blackwing')
     # lock_publisher
     assert run_book('Locked Castle', 'Hayabusa', 'Tantor Audio', tags=['lock_publisher']) is None
     assert run_book('Locked Farm', 'Independently Published', 'Wolfe Locke', tags=['lock_publisher']) is None
     assert run_book('Locked Tag', 'Oakhill Publishing (CD)', 'HarperCollins', tags=['lock_publisher']) is None
-    # a German book with a German house stays (also next to another Audible house)
-    assert run_book('Der Spiegel im Schloss', 'Hayabusa', 'Hörbuch Hamburg', language='German', aud_lang='german') is None
-    assert run_book('Die Furcht des Weisen', 'Carlsen', 'Der Hörverlag', language='German', aud_lang='german') is None
+    # a German book likewise: the audio house for the print one, an audio house stays next to a print one
+    assert run_book('Der Spiegel im Schloss', 'Hayabusa', 'Hörbuch Hamburg', language='German', aud_lang='german') == 'Hörbuch Hamburg'
+    assert run_book('Die Furcht des Weisen', 'Carlsen', 'Der Hörverlag', language='German', aud_lang='german') in ('Der Hörverlag', 'der Hörverlag')
+    assert run_book('Die Furcht des Weisen 2', 'der Hörverlag', 'Klett-Cotta', language='German', aud_lang='german') is None
     # another recording (runtime off by 30 min): the foreign house and the placeholder stay, the format tag is only cut
     assert run_book('Other Castle', 'Panini España', 'Yen Audio', abs_minutes=780) is None
     assert run_book('Other Farm', 'Independently Published', 'Wolfe Locke', abs_minutes=780) is None
