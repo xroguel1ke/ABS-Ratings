@@ -64,7 +64,7 @@ def test_editor_first_stays_first_and_narrators_are_no_authors():
 
 
 def test_narrator_role_suffix_and_library_gate():
-    assert "aud_narr = list(dict.fromkeys(_nr650(_rb_n(n_) if _irc_n(n_) else n_) for n_ in (aud_data.get('narrators_raw') or [])))" in SRC  # F650
+    assert "aud_narr = list(dict.fromkeys(_nr650(_rb_n(n_) if _irc_n(n_) else n_) for n_ in __import__('abs_series').heard1825(aud_data.get('narrators_raw'))))" in SRC  # F650, F1825
     assert "c_ = narrator_canonical(_rb_n(n_) if lib_ok_ and _irc_n(n_) else _nr650(n_) if lib_ok_ else n_)" in SRC  # F650
     assert "lib_ok_ = recent_ or NEW_RULES_LIBRARY" in SRC and A.NEW_RULES_LIBRARY is True  # user 2026-11-28: on
 

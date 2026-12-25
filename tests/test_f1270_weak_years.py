@@ -27,7 +27,8 @@ def test_announcements():
 def test_the_original_of_a_translation():
     yr = {'c': [2021], 'f': [2021], 't': [2023]}
     assert D(yr, [0], hc=[2023], ey=[2023]) == 2021 and D(yr, [2023], ol=[2023]) == 2021                                        # Yami-hara
-    assert D(yr, [2023], wd=[2023]) is None and D({'f': [2021], 'c': [2021]}, [2023], hc=[2023], ey=[2023]) is None
+    assert D({'c': [2021]}, [2023], hc=[2023], ey=[2023]) is None and D({'f': [2021], 'c': [2021, 2023]}, [2023], hc=[2023], ey=[2023]) is None and D({'f': [2021]}, [2023], hc=[2023], ey=[2023]) is None
+    assert D(yr, [2023], wd=[2023]) is None and D({'f': [2021], 'c': [2021]}, [2022], hc=[2022], ey=[2022]) is None   # two years apart: F1840
 
 
 def test_not_later_than_this_edition():

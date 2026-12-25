@@ -140,3 +140,59 @@ def too_many1645(series, aud, size, own=lambda n, z: False):
     if not any(str(s.get('name') or '').lower() in at and not big(s) and str(s.get('sequence') or '').strip() for s in series): return None
     out = [s for s in series if not big(s) or str(s.get('name') or '').lower() in at or own(s['name'], size(s['name']))]
     return out if len(out) < len(series) else None
+
+
+_NAME1820 = r"(?:[^\W\d_a-z]\w{0,2}\.|[^\W\d_a-z][\w'’-]*)(?:\s*(?<=\.)\s*(?:[^\W\d_a-z]\.)|\s+(?:(?:de|der|den|van|von|la|le|du|di|del|af|al|bin|ten)\s+)*(?:[^\W\d_a-z]\.|[^\W\d_a-z][\w'’-]*)){1,3}"  # a full stop ends the name but behind an initial
+_LIST1820 = rf"{_NAME1820}(?:\s*(?:,\s*(?:and\s+|&\s*)?|\band\b|&)\s*{_NAME1820}){{0,3}}"
+_SPLIT1820 = re.compile(r'\s*(?:,\s*(?:and\s+|&\s*)?|\band\b|&)\s*')
+_HOUSE1820 = re.compile(r"(?i)\b(?:books?|press|publish\w*|inc|llc|ltd|limited|group|house|estate|trust|company|partnership|propert(?:y|ies)|holdings|heirs|associates|enterprises|society|institute|museum|magazine|network|productions?|pictures|films?|media|entertainment|corporation|foundation|university|studios?|times|tribune|newspaper|games?|editions?|verlag|gmbh)\b")
+_HOLD1820 = re.compile(rf"(?i:©|\(c\)|copyright)[\s©,]*(?:\([cC]\)\s*)?(?:(?:19|20)\d\d(?:\s*(?:,|and|&)\s*)?)+\s*,?\s*(?i:by\s+)?({_LIST1820})(?=\s*(?:[.,;|]|(?i:all rights)|$))")
+_NOVEL1820 = re.compile(rf"(?i:\b(?:adapted\s+(?:as|into)\s+a\s+novel|a\s+novel\s+adapted|novel[iy][sz]ed|noveli[sz]ation)\s+by|^\W*as\s+told\s+to)\W*\s*({_NAME1820})\s*$")
+
+_SHELF1820 = re.compile(r'(?i)^\W*(?:also\b|(?:other|more|further) (?:\w+ ){0,3}(?:by|from)\b|(?:books|novels|works|titles|e-?books|plays) by\b|by the same author|available)')
+_ART1820 = r'(?:photograph(?:s|y|ed)?|pictures|paintings|drawings|art|maps|translation|recipes)'
+
+
+def _pages1820(text):
+    """The first pages as lines, with their capitals; the description of the file's record is not among them."""
+    t = html.unescape(re.sub(r'<[^>]+>', ' ', re.sub(r'(?i)</?(?:p|div|h\d|li|br|td|tr|title|head|body|html|section|header|blockquote|center|hr)\b[^>]*>', '\n', str(text or '').partition('<!--dc:description-->')[0])))
+    return [x for x in (re.sub(r'\s+', ' ', y).strip(' *•') for y in t.split('\n')) if x]
+
+
+def more1820(title, ours, text, named, same):
+    """F1820 ('Surely You're Joking, Mr. Feynman!' without Ralph Leighton, 'Shadowed Souls' without Kerrie L. Hughes, 'My Own Words' without Mary Hartnett and Wendy W. Williams, 'Black Coffee' without Charles Osborne): the further authors of a book
+    that Hardcover (and mostly Audible) names by the first one alone. Two witnesses, one of them the book's own pages:
+    - the copyright line of the WHOLE book gives the rights to one of ours and to him ('© 1985 by Richard P. Feynman and Ralph Leighton') AND he stands there with a deed ('as told to Ralph Leighton', 'edited by Jim Butcher and Kerrie L. Hughes') or
+      a record names him as an author (named: Audible's list for the recording, the file's own record; None = everybody on the line, asked for again later). The copyright alone proves nothing ('Dragonheart': 'Todd McCaffrey and Anne McCaffrey', he alone wrote it), nor a line for a part of the book.
+    - the title page itself, with the title and our author right above: he made the novel out of our author's play or film ('adapted as a novel by / Charles Osborne') or wrote down what he told ('as told to Ralph Leighton').
+    same(a, b): one person. -> their names as the title page writes them, or []"""
+    b = _pages1820(text); out = []; ours = [o for o in ours if o]; F = lambda x: ' '.join(re.findall(r'\w+', _flat(re.sub(r"['’‘`]", '', x)))); T = F(title.split(':')[0])
+    if not b or not ours: return []
+    mine = lambda n: any(same(n, o) for o in ours); names = lambda s: [re.sub(r'\s+', ' ', x).strip(" .,'’") for x in _SPLIT1820.split(s) if x.strip(" .,'’")]
+    good = lambda n: len(n.split()) > 1 and not _HOUSE1820.search(n)
+    whole = []
+    for i, l in enumerate(b):
+        for m in _HOLD1820.finditer(l):
+            if RE_PART1704.search(l[:m.start()].lower()) or RE_PART1704.search(l[m.end():m.end() + 25].lower()) or i and len(b[i - 1].split()) <= 3 and not l[:m.start()].strip() and RE_PART1704.search(b[i - 1].lower()): continue
+            if (h_ := l[:m.start()].strip(' (')) and h_[-1] not in '.:;!|,' and T not in F(h_) and not re.search(r'(?i)\b(?:text|book|work|novel)$', h_): continue  # '“Eye of Newt” copyright © ...': one story of it
+            if len(L := names(m[1])) > 1 and all(map(good, L)) and any(map(mine, L)): whole += [n for n in L if not mine(n) and not any(same(n, x) for x in whole)]
+    j = ' '.join(b)
+    # 'by Todd McCaffrey' on the title page, above the copyright line: he alone wrote it (behind it stands the list of stories)
+    c_ = next((i for i, l in enumerate(b) if _HOLD1820.search(l)), 0)
+    alone = any(re.fullmatch(rf'(?i)(?:written )?(?:by|von) {re.escape(o)}', l) and not re.match(r'(?i)(?:and|&|with|as told)\b', b[i + 1]) for i, l in enumerate(b[:c_]) for o in ours)
+    rest = ''.join(f'<p>{html.escape(l)}</p>' for l in b if not _HOLD1820.search(l))  # without the line that made him a candidate
+    for n in whole if not alone else ():
+        # the pages call him translator / illustrator / writer of the foreword, or he is one of ours under another name
+        if deed1640(rest, n) or re.search(rf"(?i)\b{_ART1820}\s+by\s+{re.escape(n)}\b", j) or re.search(rf"(?i)(?:{'|'.join(map(re.escape, [n, *ours]))})\W{{1,4}}(?:writing|published|also known)\s+as\b|\ba\.?\s?k\.?\s?a\b\.?|\bpseudonym|\bpen name", j): continue
+        f = n if named is None else next((x for x in named if same(x, n)), None)
+        told = re.search(rf"\b(?i:as\s+told\s+to)\s+({_NAME1820})", j); told = told and same(told[1], n) and told[1]
+        ed = next((x for m in re.finditer(rf"(?i:\b(?:edited|compiled)\s+by)\W*({_LIST1820})", j) if any(map(mine, L := names(m[1]))) for x in L if same(x, n)), None)
+        if (w := told or ed or f): out.append(w if len(w) >= len(n) and not w.isupper() else n)
+    line_ = lambda x: _flat(re.sub(r'(?i)^by ', '', x)); own_ = {_flat(o) for o in ours}; shelf = next((i for i, l in enumerate(b[:120]) if _SHELF1820.match(l)), 999)
+    for i, l in enumerate(b[:120]):  # the title page (behind contents and praise): the deed, the title and our author close by
+        z = l if re.search(rf'(?i:\b(?:by|to))\W*\s*{_NAME1820}\s*$', l) else f"{l} {(b + [''])[i + 1]}"; up = b[max(0, i - 5):i + 1]
+        if not (m := _NOVEL1820.search(z)) or not good(m[1]) or m[1].lower().startswith('the ') or mine(m[1]) or not T or not any(line_(x) in own_ for x in up) or any(same(m[1], x) for x in out): continue
+        # what stands right above the deed is this book: a list of his books has another one there ('Curtain', 'Black Coffee', 'novelised by Charles Osborne'). Only 'as told to' may have the subtitle between, on no such list
+        d = i + (m.start() > len(l)); pre = F(z[:m.start()]) if d == i else ''; above = [x for x in b[max(0, d - 5):d] if line_(x) not in own_]
+        if any(F(x).startswith(T) for x in ([pre] if pre else above[-2:] if re.match(r'(?i)\W*as\s+told', b[d]) and i < shelf else above[-1:])): out.append(m[1].strip(" .,'’"))
+    return out[:3]

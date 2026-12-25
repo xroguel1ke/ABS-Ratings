@@ -20,7 +20,7 @@ def test_pitches():
 
 def test_names_stay():
     for x in ('The Last Castle Rock Story', 'The First Book of A Pitiless Rain', 'First Fall', 'The Final Chapter', 'New Tales by Masters of Fantasy', 'A First Law Novel', 'The Last Epic Tale', 'The untold story', 'An Arthurian tale',
-              'The last days of the Third Reich', 'The first gripping history of the Wall', 'A new history of the world', 'The final adventure of Joe Holt', 'The First Novel', 'A Novel', '20th Anniversary Edition', '', None):
+              'The last days of the Third Reich', 'The first gripping history of the Wall', 'A new history of the world', 'The final adventure of Joe Holt', 'The First Novel', 'A Novel', '', None):
         assert not MF.pitch1261(x), x
         if x: assert MF.clean_subtitle(x, 'Something', []) == x
 

@@ -41,7 +41,7 @@ RE_FORMAT = re.compile(r'(?i)\b(?:this|diese\w*|paperback|hardback|hardcover|mas
 RE_ORIG = re.compile(r'(?i)\boriginal(?!\s+(?:cover|concept|art|illustr|map))\w*\b')
 RE_NEW = re.compile(r'(?i)\b(?:renew\w*|revis\w*|erneuert\w*|überarbeit\w*|updated|expanded|erweitert\w*|restored)\b')
 RE_REGION = re.compile(r'\b(?:Great Britain|Britain|UK|U\.K\.|United Kingdom|England|Ireland|USA?|U\.S\.(?:A\.)?|United States|America|American|North America|Canada|Australia|New Zealand|India|British|Deutschland|Germany)\b')
-RE_STORY = re.compile(r'(?i)\b(?:stor(?:y|ies)|magazine|serial\w*|periodical|analog|anthology)\b')
+RE_STORY = re.compile(r'(?i)\b(?:stor(?:y|ies)|magazine|serial\w*|periodical|analog|anthology|asimov\W?s|clarkesworld|lightspeed|new yorker|science fiction (?:magazine|age|& fact)|fantasy (?:&|and) science fiction|strand|playboy|uncanny|tor\.com|issue)\b')
 RE_ORIG_LINE = re.compile(r'(?i)^\W*original(?:ausgabe|veröffentlichung)\b(?!.*\berschien)')
 RE_CUT = re.compile(r'(?<=[^\W\d_]{2})[.;!]["”»)]?\s+(?=[A-ZÄÖÜ©“"„»(\d])|(?<=\d{4})[.;]\s+(?=[A-ZÄÖÜ©“"„»(])|\s*[|•·]\s*')
 
@@ -127,11 +127,26 @@ def years(pages, authors=()):
 
 
 # ---------------------------------------------------------------- the decision
+def works1841(yr):
+    """F1841 ("Hercule Poirot's Casebook" 1984 -> 1937, our own mistake: "first published" 1937, 1947, 1960 on its page): three or more years 'first published' that lie ten years or more apart are those of several works,
+    the page of a collection. It says nothing about the first publication of this book."""
+    F = {int(y) for y in (yr or {}).get('f') or ()}; return len(F) >= 3 and max(F) - min(F) >= 10
+
+
+def only1840(yr, S, before=0):
+    """F1840 ('The Last Dog on Earth' 2019, 'A Good Marriage' 2014 = the film, 'Rising of the Shield Hero 4' 2014; really 2017, 2010, 2013): "first published" names ONE year, the copyright line the same one alone, and every
+    source has a later year (S): the sources know a later edition, the film, or the translation. Two statements of the page agree; of the 105 such pages whose book Wikidata dates 102 name the same year, two of the others
+    were Wikidata's film and a line about the original ('o' alone is no 'first published' here). Never the page of a translation: original1270 judges those, with its guards ('Sphären der Macht' = 'The Broken Eye', 2014,
+    carries the page of volume 2; 'Solo Leveling' 1 - 8 all say 2017). Review: before = the latest year of an earlier volume of its series: a page older than that repeats the line of volume 1. Two years apart at least: a book of January carries the year before ('Daughter of Fate': 2025 on the page, on sale everywhere in 2026). -> True"""
+    s = lambda k: {int(y) for y in (yr or {}).get(k) or ()}; F = s('f')
+    return len(F) == 1 and not yr.get('x') and (s('c') | s('o')) == F and not s('n') and not s('t') and bool(S) and min(F) <= min(S) - 2 and min(F) >= before
+
+
 def answer(yr):
     """(year, grade) - 'first': the page says first published / Originalausgabe / copyright of the original; 'print': the copyright's year is that of the first edition or printing, too; 'both':
     this edition's copyright and an older one ('1. Auflage 2008 © 2008, 2007'); 'c' / 'p': only a copyright line. None when the page contradicts itself or names several works."""
     s = lambda *k: {int(y) for q in k for y in (yr or {}).get(q) or ()}
-    if not yr or yr.get('x'): return None
+    if not yr or yr.get('x') or works1841(yr): return None
     F, C, U = s('f', 'o'), s('c') or (set() if yr.get('t') else s('p')), s('r', 'e')
     if F:
         y = min(F)
@@ -244,7 +259,7 @@ def novelized1270(yr, cur, hc, c, aud):
     return (h, "the novelization's year (imprint and Hardcover), the earlier one is the play's or the film's") if page and min(page) in (h - 1, h) and cur and max(cur) < h - 1 and c[h] >= 3 and 2 * c[h] >= sum(c.values()) and not (aud and h > aud) else None
 
 
-def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=False, asked=True, novelized=False):
+def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=False, asked=True, novelized=False, before=0):
     """The first publication when the imprint can choose between the years the sources name -> (year, why) or None. cur: the years of the editions here (0 = empty), wd / ol / hc: years Wikidata, Open Library
     and Hardcover state, ey: Hardcover's edition years, aud: Audible's release of the recording.
     A copyright line proves that the text was there, no more: the author may have published it himself years before the publisher's file ('Daemon' © 2009, really 2006), and a book of January carries the
@@ -269,7 +284,8 @@ def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=Fa
         return (y, 'the imprint, no source has a year') if not S and y >= 1950 and grade in ('first', 'print', 'both', 'c') else None
     if asked and (w := later1270(y, grade, cur, wd, ol, hc, c, int(aud or 0))): return y, w
     # F1241 ("Merlin's Tour of the Universe", 'Revised and Updated', 2024 everywhere, "first published 1989" in the file): the sources know only the revised edition - its own page names the first one
-    if y not in (S := cur | wd | ol | hc | set(c)) and not (revised and grade == 'first' and y < min(S)): return None
+    if only1840(yr, S := cur | wd | ol | hc | set(c), before) and asked and not wd & cur: return y, 'the imprint: first published and copyright, the sources know later editions'
+    if y not in S and not (revised and grade == 'first' and y < min(S)): return None
     for x in (cur | wd) - {y}:
         if x not in cur and cur == {y} and grade in ('first', 'print'): ok = True   # only Wikidata says otherwise ("Spinning Silver": the short story of 2016)
         elif y < x:

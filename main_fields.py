@@ -176,7 +176,7 @@ def missing_narrators(A, have, raw, folder, runtime, duration):
     """F928 ('You Like It Darker' lacks Maggie Siff): Audible's record of this very ASIN, the same length (2 %) and the folder name them all -> the full list in Audible's
     order; None otherwise. A name one slip away from one the book has is that one ('Joy Osmanksi')."""
     from abs_series import one_slip909, role_base
-    k = A.name_key; raw = [role_base(n) for n in raw or [] if isinstance(n, str) and k(n) not in A.NARR_PLACEHOLDERS]; h, r = {k(n) for n in have}, {k(n) for n in raw}
+    k = A.name_key; raw = [role_base(n) for n in __import__('abs_series').heard1825(raw) if isinstance(n, str) and k(n) not in A.NARR_PLACEHOLDERS]; h, r = {k(n) for n in have}, {k(n) for n in raw}
     if not h or not h < r or not runtime or not duration or abs(runtime - duration) > 0.02 * runtime or not r - h <= {k(n) for n in folder or []}: return None
     if any(one_slip909(a, b) for a in r - h for b in h): return None
     own = {k(n): n for n in have}
@@ -284,6 +284,26 @@ def title_series(rows, ordered=()):
 RE_ED_ONLY = re.compile(r'(?i)^\W*(?:(?:fully|completely|newly)\s+)?(?:revised|updated|expanded)(?:\s*(?:,|and|&)\s*(?:revised|updated|expanded))*(?:\s+(?:edition|version))?\W*$')
 
 
+# F1826: subtitles that say which edition it is, which prize it won, what kind of text it is or which film it inspired
+# an ordinal is written out here: 'The Best Edition', 'The Lost Edition', 'The Standard Edition' only end like one
+_ORD1826 = r'(?:\d+(?:st|nd|rd|th)?|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]?)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|(?:ten|eleven|twelf|(?:thir|four|fif|six|seven|eigh|nine)teen|hundred(?:\s+and\s+fif)?)th|(?:twent|thirt|fort|fift|sixt|sevent|eight|ninet)ieth)'
+RE_ANNIV1826 = re.compile(rf'(?i)\W*(?:(?:the|an?)\s+)?(?:(?:{_ORD1826}|\d+\s+year|centenary|centennial)[\s-]+(?:anniversary[\s-]+)?|anniversary\s+)(?:(?:special|deluxe|collector\W?s|limited)\s+)?edition\W*')
+RE_PRIZE1826 = re.compile(r"(?i)\s*[(\[](?!\s*(?:or|and|how|why|what|when|where|who|my|our|after|before|without|with)\b)(?=[^()\[\]]*\b(?:prize|award|bestseller|book club|finalist|winner)\b)[^()\[\]]*[)\]]\s*$")
+RE_KIND1826 = re.compile(r'(?i)(?<=\w)\s*\((?:an?\s+|the\s+)?(?:light\s+)?novel\)\s*$')
+RE_PICK1826 = re.compile(r"(?i)(?:.*\b(?:book club|book club pick|pick|prize|award)|.*\b(?:bestseller|(?:prize|award)[\w\s-]*\b(?:winner|finalist)))")  # what is left beside '(A Novel)' is the advert itself: 'A GMA Book Club Pick (A Novel)'
+RE_INSPIRED1826 = re.compile(r'(?i)(?:the|a)\s+(?!(?:[\w-]+\s+){0,2}(?:true|real|untold)\s)(?:[\w-]+\s+){0,3}(?:classic|novel|book|story)s?\s+(?:that|which|behind)\s+(?:has\s+)?inspired\s+(?:the|a|an)\s+(?:[\w-]+,?\s+){0,5}(?:film|movie|series|show|adaptation|musical)\W*')
+
+
+def remark1826(sub):
+    """F1826 ('Tenth Anniversary Special Edition', 'A Novel (Pulitzer Prize for Fiction)', 'Complete Metamorphosis (Novel)', 'The classic that inspired the beloved animated film', "Or `The Modern Prometheus'"): the remark goes, what stands beside it
+    stays; new books lose the first two on the way in (F642), the stock had kept them. Names stay: 'Dunkle Edition', 'The Complete Illustrated Edition', 'A LitRPG Adventure'. -> subtitle"""
+    s = str(sub or '').strip()
+    if RE_ANNIV1826.fullmatch(s) or RE_INSPIRED1826.fullmatch(s): return ''
+    x = RE_KIND1826.sub('', RE_PRIZE1826.sub('', s)).strip(' ,;:-–—') if RE_PRIZE1826.search(s) or RE_KIND1826.search(s) else s
+    if x != s and (re.fullmatch(r'(?i)(?:an?\s+|the\s+)?(?:novel|book|roman)', x) or RE_PICK1826.fullmatch(x)): return ''  # 'A Memoir' says what it is and stays
+    return re.sub(r"(?<!\w)`([^`'‘’]{2,}(?:['’](?=\w)[^`'‘’]*)*)'(?!\w)", '‘\\1’', x)
+
+
 # F993: one quoted text from end to end, and who said it. The praise words alone decide nothing: 'The Magnificent Seven' in quotation marks is a name
 _Q993 = r'"[^"“”„]+"|[“„][^"“”„]+[”“"]|«[^«»]+»|»[^«»]+«|[\'‘‚](?:[^\'‘’]|(?<=\w)[\'’](?=\w))+[\'’‘]'
 RE_QUOTE993 = re.compile(rf'^\s*({_Q993})\s*[.,!]?\s*(?:(?:[-–—|,:]\s*|\(\s*|\b(?:by|from|says)\s+)?([^"“”„«»]{{2,60}}?)\)?)?\s*$')
@@ -356,13 +376,61 @@ def no_credit1089(s, whole=True):
 
 def clean_subtitle(sub, title, series):
     """F936: 'A Very Short Introduction (Very Short Introductions)' -> without the own series behind it; '...; ungekürzte Lesung' -> without the recording. F973 (import 2026-12-23
-    Freakonomics, the file's tag 'Revised Edition' came back with every scan): a subtitle that is nothing but 'Revised / Updated / Expanded Edition' is none; a named edition ('20th Anniversary
-    Edition', 'Dunkle Edition') stays. -> subtitle"""
+    Freakonomics, the file's tag 'Revised Edition' came back with every scan): a subtitle that is nothing but 'Revised / Updated / Expanded Edition' is none; a named edition ('Dunkle Edition') stays; an anniversary does not (F1826). -> subtitle"""
     from ebook_meta import fold
-    if RE_ED_ONLY.match(str(sub or '')) or blurb993(sub) or WORLDS and fold(sub) in WORLDS: return ''  # F1084
-    s = RE_SUB_AUDIO.sub('', no_credit1089(sub).strip()).strip()
+    if RE_ED_ONLY.match(str(sub or '')) or blurb993(sub) or WORLDS and fold(sub) in WORLDS or not (r_ := remark1826(sub)): return ''  # F1084, F1826
+    s = RE_SUB_AUDIO.sub('', no_credit1089(r_).strip()).strip()
     if (m := re.match(r'^(.{4,}?)\s*\(([^()]+)\)$', s)) and fold(m[2]) in {fold(n) for n in series}: s = m[1]
     return s
+
+
+RE_VOL1828 = re.compile(r'(?i)^(.*?)(?:\s*\((?:light )?novel\))?\s*[,:]?\s+(?:vol(?:ume|\.)?|band)\s*#?0*(\d+(?:\.\d+)?)$')
+
+
+def names1828(A, E, books):
+    """F1828 ('Spice and Wolf, Vol. 7' without 'Side Colors', 'Black Summoner: Volume 2' without 'The False Champions', 'Ishura, Vol. 3 / 4 / 6'): a volume called after its series and number has no name, at least three other volumes of the
+    series here - and most of them - have one, each its own, as subtitle. Its name stands in the title of the stored Hardcover entry behind the same series and the same number ('Spice and Wolf, Vol. 7: Side Colors') or in the folder the import chain
+    named ('The False Champions - Black Summoner, Volume 2'). No request. -> {key: name}"""
+    rows, by, out, names = [], {}, {}, {}
+    for k, l_, it, m, ser in books:
+        v = RE_VOL1828.match(str(m.get('title') or '').strip())
+        if not v or it.get('isMissing'): continue
+        for n, q in ser:
+            if E.num(q) != E.num(v[2]) or not E.series_key732(v[1]) or E.series_key732(v[1]) != E.series_key732(n): continue
+            s = (E.series_key732(n), E.lang_of(m.get('language'))); x = by.setdefault(s, {}); sub = str(m.get('subtitle') or '').strip(); x[E.num(q)] = x.get(E.num(q)) or E.fold(sub); rows.append((k, s, E.num(q), it, m, n)); sub and clean_subtitle(sub, str(m.get('title') or ''), [n]) == sub and not re.fullmatch(r'(?i)\W*(?:light novel|vol(?:ume|\.)?\s*\d+)\W*(?:light novel\W*)?', sub) and names.setdefault((s, E.num(q)), sub); break
+    for k, s, q, it, m, n in rows:
+        if str(m.get('subtitle') or '').strip(): continue
+        others = [x for p, x in by[s].items() if p != q]; have = [x for x in others if x and not RE_ED_ONLY.match(x) and not re.search(r'\d', x)]
+        if len(set(have)) < 3 or len(set(have)) != len(have) or 2 * len(have) < len(others): continue
+        if (s, q) in names: out[k] = names[(s, q)]; continue  # its other edition has it already ('Dum Spiro, Spero: Part 1')
+        name = ''; h = str(A.hc_facts(k).get('t') or ''); f = re.sub(r'\s*\{[^{}]*\}\s*$', '', re.sub(r'^\d+(?:\.\d+)?\s+-\s+', '', str(it.get('path') or '').rstrip('/').split('/')[-1]))
+        if ': ' in h and s[1] in ('', 'english') and (v := RE_VOL1828.match(h.rpartition(': ')[0].strip())) and E.series_key732(v[1]) == s[0] and E.num(v[2]) == q: name = h.rpartition(': ')[2].strip()
+        if not name and ' - ' in f and (v := RE_VOL1828.match(f.rpartition(' - ')[2].strip())) and E.series_key732(v[1]) == s[0] and E.num(v[2]) == q: name = f.rpartition(' - ')[0].strip()
+        if len(re.findall(r'[^\W\d_]', name)) < 4 or '_' in name or E.fold(name) in have or (E.series_key732(name) or '').startswith(s[0]) or A.name_key(name) in {A.name_key(x) for x in [*E.author_list732(m.get('authorName')), *str(m.get('narratorName') or '').split(', ')]} or not clean_subtitle(name, str(m.get('title') or ''), [n]) or re.search(r'(?i)\b(?:light novel|audiobook|edition|vol(?:ume)?)\b', name): continue
+        out[k] = name; names.setdefault((s, q), name)
+    for k, s, q, it, m, n in rows:  # the audiobook and the e-book of the volume alike
+        if k not in out and (s, q) in names and not str(m.get('subtitle') or '').strip(): out[k] = names[(s, q)]
+    return out
+
+
+def audible_sub1827(A, a, it, m, ser, other=''):
+    """F1827 ('The Better Angels of Our Nature', 'Packing for Mars', 'The Coming Wave' without any subtitle): in non-fiction the subtitle belongs to the title. Audible's own for this very recording (same ASIN, checked by the caller, running time within
+    2 %) comes into an empty field as it does for a new book, through the same checks. other: the subtitle of its e-book here - the fuller form of the same words is right ('My Battle with Stephen Hawking to Make the World Safe for
+    Quantum Mechanics', Audible leaves Hawking out). -> subtitle or ''"""
+    from ebook_meta import fold
+    sub, dur, rt = str(a.get('subtitle_raw') or '').strip(), (it.get('media') or {}).get('duration') or 0, a.get('runtime_sec') or 0; md = a.get('meta_raw') or {}; pub = md.get('publisher'); t = str(m.get('title') or '')
+    if not sub or not dur or not rt or abs(dur - rt) > 0.02 * rt: return ''
+    s = [{'name': n, 'sequence': q} for n, q in ser]; p = pub.get('name') if isinstance(pub, dict) else pub
+    x = A.new_book_subtitle(sub, s, md.get('series'), A.map_language(m.get('language')), t, authors=[y for y in str(m.get('authorName') or '').split(', ') if y], publisher=p)
+    x = x and clean_subtitle(x, t, [n for n, _ in ser])
+    if not x or A.RE_GENERIC_SUBTITLE.fullmatch(x) or len(x.split()) < 3 or RE_EDWORD1827.search(x) or A.sub_repeats667(x, t, s): return ''
+    w = [y for y in re.findall(r"[^\W\d_][\w'’-]*", x)[1:] if len(y) > 3]
+    if A.map_language(m.get('language')) in (None, '', 'English') and len(w) > 3 and 2 * sum(y[:1].islower() for y in w) >= len(w): return ''  # a sentence of the shop: "A 'fascinating, accessible' guide to thriving in a world our brains weren't made for"
+    return other if other and set(fold(x).split()) < set(fold(other).split()) and clean_subtitle(other, t, [n for n, _ in ser]) == other and not RE_EDWORD1827.search(other) else x
+
+
+RE_EDWORD1827 = re.compile(r'(?i)\b(?:edition|unabridged|abridged|audiobook|bestseller|winner|prize|translation|foreword)\b')
+
 
 
 def stored_subtitle(A, k, it, m, title, ser):
@@ -711,6 +779,8 @@ def run(A, E, ebooks, audio, dry, st, only=None):
             if q: p994.setdefault(q, set()).update([*names(m), *E.author_list732(m.get('authorName'))])
     p972 = partners972(A, E, books, aud)  # F972
     wide = wider1244(A, E, books)
+    v1828 = names1828(A, E, books)
+    sub1827 = {q: str(m['subtitle']).strip() for k, _, it, m, _ in books if k not in aud and nf1243(it) and str(m.get('subtitle') or '').strip() for q in ed994(it, m) if q}
     new = {k: dict(e) for k, e in STATE.items() if k not in ('no_number', 'worlds') and now.get(k, E.fold(e.get('t'))) == E.fold(e.get('t'))}  # a book that is not listed keeps its entry
     for k, e in new.items():
         if any(held.get(E.fold(n), set()) - {E.fold(e['t'])} for n in e.get('so', ())) or e.get('so1') and k in named1085: e.pop('so'); e.pop('so1', None)  # another volume has come, or a source names it now: a real series
@@ -754,8 +824,12 @@ def run(A, E, ebooks, audio, dry, st, only=None):
                     up['authors'] = [{'name': x} for x in au]; more['authors'] = {'noau': sorted(A.name_key(x) for x in E.author_list732(m.get('authorName')) if P(x) in p['noau'])}; why.append('who wrote the radio play is not the author')
                 if p.get('order') and 'authors' not in up: up['authors'] = [{'name': x} for x in p['order']]; more['authors'] = {'ord': [A.name_key(x) for x in p['order']]}; why.append('authors in the order the other volumes / Hardcover and the e-book file name them')
             if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t), [{'name': n, 'sequence': q} for n, q in ser]) or E.RE_NOVEL_OF1371.fullmatch(sub) and E.sub_series761(sub, [{'name': n} for n, _ in ser]) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
-                if not x and (RE_ED_ONLY.match(sub) or blurb993(sub) or not no_credit1089(sub)): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
+                if not x and (RE_ED_ONLY.match(sub) or blurb993(sub) or not no_credit1089(sub) or not remark1826(sub)): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
                 up['subtitle'] = x; why.append('subtitle without label / repeat')
+            if re.search(r':\s+\([^()]+\)$', up.get('title', t)): up['title'] = re.sub(r':\s+(\([^()]+\))$', r' \1', up.get('title', t)); why.append('no colon in front of a bracket')  # F1829: 'EvP: (Environment vs. Player)'
+            if not sub and 'subtitle' not in up:
+                if x := v1828.get(k) if up.get('title', t) == t else None: up['subtitle'] = x; why.append('the name of the volume, as the other volumes have theirs')  # F1828
+                elif ok and nf1243(it) and (x := audible_sub1827(A, a, it, m, ser, next((sub1827[q] for q in ed994(it, m) if q in sub1827 and not E.lecture1823(it)), ''))) and not A.sub_dropped672(k, x): up['subtitle'] = x; why.append("Audible's own for this recording")  # F1827
             if w972 := bool(sub) and 'subtitle' not in up and wrong_sub972(A, E, k, it, m, aud, *p972): up['subtitle'] = ''; why.append("Hardcover's subtitle of another book")
             if up and put(A, E, Q, k, it, m, up, '; '.join(why), new, {**(one.get(k) or {}), **d994} if k in aud else None, alone.get(k) or p.get('so1'), dry, st, {n.lower(): q for n, q in no991.get(k, ()) if (n, q) not in ser0}, more) and w972 and k in aud:
                 for q in p972[0](k, it, m): p972[2].setdefault(q, set()).add(E.fold(sub))  # the e-books come behind the audiobooks: the copy goes in the same run
@@ -902,6 +976,7 @@ PUB_MAX, PUB_WAIT = 300, (30, 90, 180)  # books per run that ask Hardcover; days
 SRC_PUB, SRC_BLOCK, SRC_HC, SRC_WRONG, SRC_MARKET = 'publisher_audible1010', 'publisher_isbn1011', 'publisher_hc1012', 'publisher_house1164', 'publisher_market1240'
 SRC_BACK1646 = 'publisher_back1646'
 SRC_SWAP1780, SRC_SELF1785 = 'publisher_swap1780', 'publisher_self1785'
+SRC_ODD1844 = 'publisher_series1844'
 RE_SELF1011 = re.compile(r'(?i)independently published|self[- ]?published|createspace|kindle direct|\bkdp\b|amazon digital services|lulu|bookbaby|ingram')  # their number block belongs to thousands of authors
 HC_AUDIO1012 = ("query($ids:[Int!]){ books(where:{id:{_in:$ids}}){ id editions(where:{_or:[{reading_format_id:{_eq:2}}, {audio_seconds:{_gt:0}}]}, order_by:{users_count:desc_nulls_last}, limit:40){ "
                 "asin isbn_13 audio_seconds publisher{ name } language{ language } contributions{ contribution author{ name } } } } }")
@@ -1101,6 +1176,36 @@ def other_house1164(pub, isbn, book, blocks):
     return g if g and g != f and {f, g} not in _KIN1164 else ''
 
 
+def odd_houses1844(rows, voice, other=lambda k, isbn, house: False):
+    """F1844 ('War of Honor' with 'Cambridge University Press', 'Unmapped' with 'Seven Seas', 'Sword Art Online 11' with a Chinese house): an e-book whose publisher no other volume of its series has. Three witnesses for the house of
+    the series, as real other editions are the rule (Puffin / Hodder / Orbit beside the American house, 95 of 106): three quarters of the other volumes, three at least, have it; the start of the book's own ISBN (10, else 9
+    digits) is that house's at two or more other books and never the present one's (nine of ten - in a series of ten or more, nine of ten of one house, one such book is enough); and the audiobook of the book is
+    of the same house, or the series is that long. Never between two houses of one group ('Yen On' / 'Yen Press').
+    Review: 59 of the 110 odd ones have their ISBN from the audiobook or from Hardcover (F1164: that says nothing about the publisher, which came from the file) - Hodder's file of 'How to Be a Pirate' with the American number
+    would have got the American house. other(key, ISBN, publisher key) -> True: the number is not the file's own and the present house is a real one: it has other books here or another edition of this book.
+    rows: [(key, ISBN-13 or '', publisher, book, {series})]; voice(key) -> publishers of its audiobooks. -> {key: (publisher, why)}"""
+    from collections import Counter
+    from abs_series import house980, spell_key790
+    hk = lambda p: house_key1011(p) or spell_key790(house980(p)); first = lambda p: (re.findall(r'[^\W_]+', re.sub(r'(?i)^the\s+', '', house980(p or ''))) or [''])[0].lower(); ser, blk, out = {}, {}, {}
+    for k, i, p, b, ss in rows:
+        for s in ss: ser.setdefault(s, {})[k] = p
+        for n in (9, 10) if i else (): blk.setdefault(i[:n], {})[b] = hk(p)
+    for k, i, p, b, ss in rows:
+        me = hk(p); best = None
+        for s in ss if i and me else ():
+            o = [q for x, q in ser[s].items() if x != k]; c = Counter(hk(q) for q in o); (h, x) = c.most_common(1)[0] if c else ('', 0)
+            if x >= 3 and x >= 0.75 * len(o) and h and not c[me] and (not best or x > best[1]): best = (h, x, len(o), Counter(q for q in o if hk(q) == h).most_common(1)[0][0])
+        if not best or (f_ := family1164(p)) and f_ == family1164(best[3]): continue
+        h, x, n_, name = best; long_ = n_ >= 9 and x >= 0.9 * n_ - 1e-9; mates = [ser[s] for s in ss]
+        odd = {y for k2, _, p2, y, _ in rows for o in mates if k2 in o and hk(p2) != h and sum(hk(q) == hk(p2) for q in o.values()) == 1}  # 'War of Honor' and 'Field of Dishonor' are no witnesses against each other
+        for n in (10, 9):
+            c = Counter(q for y, q in blk.get(i[:n], {}).items() if y != b and y not in odd)
+            if c: break
+        if c[me] or c[h] < (1 if long_ else 2) or c[h] < 0.9 * sum(c.values()) or other(k, i, me): continue
+        if long_ or first(name) in {first(v) for v in voice(k) if v}: out[k] = (name, f"{x} of {n_} other volumes, and its ISBN {i} stands among the numbers of that house")
+    return out
+
+
 def file_isbn1164(A, key):
     """F1164 review: the number is the e-book file's own - this tool never wrote it, or only from the file's record. 172 of 206 differing e-books carry a number from their audiobook or from another edition at Hardcover
     ('Sapiens': the file is Random House's, the number HarperCollins'): that proves nothing about the publisher, which came from the file.
@@ -1266,6 +1371,21 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
                 continue
             wrong[k] = (g, was)
             if due1012(state, k, i, now): ask_e.append((k, l_, it, i))
+    try:  # F1844
+        at_ = {f"{l_}_{it['id']}": (l_, it) for l_, it in ebooks if not empty(md(it))}
+        rows_ = [(k, E.isbn13_755(md(it).get('isbn')) or '', md(it)['publisher'], (A.HC_CACHE.get(k) or {}).get('id') or it['id'], {(s, E.lang_of(md(it).get('language')) or 'english') for s in ser(l_, md(it))}) for k, (l_, it) in at_.items()]
+        def voice_(k): t_ = E._AUDIO_BY750.get(('__folder__', E.folder_key739(at_[k][1].get('path')))); return [md(t_[1]).get('publisher')] if t_ else []
+        hk_ = lambda p: house_key1011(p) or sk(Q.house980(p)); here_, more_ = Counter((hk_(r[2]), E.lang_of(md(at_[r[0]][1]).get('language')) or 'english') for r in rows_), {}
+        for h, e in E.kept_editions1011():
+            if (p := (e.get('publisher') or {}).get('name')) and not E.edition_audio755(e): more_.setdefault((h, hk_(p)), []).append((E.isbn13_755(e.get('isbn_13') or e.get('isbn_10')), E.lang_of((e.get('language') or {}).get('language')) or 'english'))
+        def other_(k, i, me):
+            g_ = E.lang_of(md(at_[k][1]).get('language')) or 'english'
+            return not file_isbn1164(A, k) and (here_[me, g_] > 1 or any(j_ and j_ != i and l2_ == g_ for j_, l2_ in more_.get(((A.HC_CACHE.get(k) or {}).get('id'), me), ())))
+        for k, (p, why_) in odd_houses1844(rows_, voice_, other_).items():
+            l_, it = at_[k]; was = md(it)['publisher']
+            if only is not None and it['id'] not in only or held_(A, Q, k, it, 'publisher') or A.yours981(k, 'publisher', was) or none(md(it))(p) or A.listing_value('publisher', p) in A._UNDONE_VAL.get((k, 'publisher'), ()): continue
+            if write(l_, it, {'publisher': p}, SRC_ODD1844, why_, was): wrong.pop(k, None)
+    except Exception as e: logging.warning(f"   📚 Publishers against their series: failed ({type(e).__name__}: {e})")
     for l_, it in ebooks:  # F1014
         k, m = f"{l_}_{it['id']}", md(it); h = A.HC_CACHE.get(k) or {}
         if only is not None and it['id'] not in only or not empty(m, 'publishedYear') or not h.get('id') or E.lang_of(m.get('language')) != 'english' or A.is_light_novel(m.get('genres') or []) or held_(A, Q, k, it, 'publishedYear') or held_(A, Q, k, it, 'year'): continue

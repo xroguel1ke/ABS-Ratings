@@ -1,4 +1,4 @@
-"""F1610-F1616 (reading of the stock 2026-12-25): series, numbers and the authors of an anthology that every source repeats and the library itself proves wrong - judged per KIND of error, never per book.
+"""F1610-F1616, F1800-F1804 (reading of the stock 2026-12-25): series, numbers and the authors of an anthology that every source repeats and the library itself proves wrong - judged per KIND of error, never per book.
 run() looks at the listing of all books right after main_fields.run() (new audiobooks: new_audio()), asks nobody outside. Each rule needs stored evidence of its own; plan() is pure. A work is judged once with the
 answers of ALL its editions, so the audiobook and the e-book never get two answers. What was settled stands in series_proofs1610.json ('was' -> 'now'); guard() keeps Audible, Hardcover, the folder and the twin
 step from writing it back. The proof is made again in every run as if the old value still stood ('was' put back in): when it is gone (a volume of the own series turns up in the other one, Hardcover names it) the entry goes, too -
@@ -127,7 +127,7 @@ def range_from(number, start):
 def plan(rows, same, key, umbrella):
     """rows: [{'k', 'w' (work: title, author, language), 't' (title), 'sub', 'd' (description), 'au' [name keys], 'ser' [(name, number)], 'nf' its library is non-fiction, 'hc' {(name, number or range)} Hardcover's stored series (its ONE leading series: that it names no second proves nothing),
     'a' Audible's verified record {'said' (title and subtitle), 'ser': [(name, part)], 'ed' [editors' keys], 'co' [the others' keys], 'wr' [those of them who are proven to be only writers]} or None}]; same(a, b): one series; key(name); umbrella(name).
-    -> {k: {'ser': [(name, number)], 'why': [..], 'noau': [..], 'by': ['a:<k>' (Audible) / 'h:<k>' (Hardcover) / 'n:<k>' (kind of the library): the answers it rests on]}}"""
+    -> {k: {'ser': [(name, number)], 'why': [..], 'noau': [..], 'by': ['a:<k>' (Audible) / 'h:<k>' (Hardcover) / 't:<k>' (Hardcover's title) / 'n:<k>' (kind of the library): the answers it rests on]}}"""
     works, held, out = collections.defaultdict(list), collections.defaultdict(lambda: collections.defaultdict(set)), {}
     for r in rows:
         works[r['w']].append(r)
@@ -217,13 +217,100 @@ def plan(rows, same, key, umbrella):
     return out
 
 
+RE_WIDE1802 = re.compile(r'(?i)^(.+?) (?:universe|world|cosmos)$')
+_WORDS1804 = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
+
+
+def plan1800(rows, same, key, umbrella, merged=(), heard=()):
+    """F1800-F1804 (whole library read 2026-12-25): the name of a series and its count, judged from all its volumes together. rows as in plan(), and 'tx' the description without the rating block (above or below the text), 'ht' Hardcover's title, 'fo' (key of the series folder, number, key of the
+    title behind it) of 'Series/01 - Title', 'lone' the names of Audible's series whose kept list holds this book alone. merged: keys of names the library chose on purpose (series_aliases.json). heard: every series name in a kept record of Audible, also of books that are gone. 'isa' the row is an audiobook. 'ren1800' {old name: new name} and 'gone' [keys] of an entry made before: what is settled does not need the whole proof again, only nothing against it - a new volume (no number yet, another number at Hardcover, a second series,
+    a title of its own) took the proof away from all and split the series. -> as plan(), without 'noau'; 'ren' {old: new name}, 'undo' True: the value goes back when the proof is refuted"""
+    works, held, out = collections.defaultdict(list), collections.defaultdict(lambda: collections.defaultdict(set)), {}
+    for r in rows:
+        works[r['w']].append(r)
+        for n, q in r['ser']: held[key(n)][r['w']].add((n, q))
+    hc = {w: {x for r in v for x in r['hc']} for w, v in works.items()}
+    text = {w: ' '.join(f" {key(x)} " for r in v for x in (r['sub'], re.sub(r'<[^>]+>', ' ', r['tx']))) for w, v in works.items()}
+    said = lambda w: [(n, p) for r in works[w] if r['a'] for n, p in r['a']['ser']]; by_ = lambda ws, t: {f'{t}:' + r['k'] for w in ws for r in works[w] if r.get({'a': 'a', 'h': 'hc', 't': 'ht'}[t])}
+    who = lambda w: {a for r in works[w] for a in r['au']}
+    def put(w, k, h, why, by):  # the series k is called h from now on (None: it goes)
+        for r in works[w]:
+            ser = out.get(r['k'], r)['ser']; old = next((n for n, _ in ser if key(n) == k), None)
+            if old is None: continue  # an edition that has the right name already keeps it
+            q_ = next((q for n, q in ser if key(n) == k and q), '') or next((q for n, q in ser if h and key(n) == key(h)), ''); new, seen = [], False
+            for n, q in ser:
+                if key(n) != k and not (h and key(n) == key(h)): new.append((n, q))
+                elif h and not seen: new.append((h, q_)); seen = True
+            o = out.setdefault(r['k'], {'why': [], 'by': []}); o['ser'] = new; o['why'] = [*o['why'], why]; o['by'] = sorted({*o['by'], *by})
+            if h: o['ren'] = {**o.get('ren', {}), old: h}
+            else: o['undo'] = True
+    def settled(k, vols):  # the name given before to volumes of this series, and the volumes of their authors
+        done = {(b, w) for w in vols for r in works[w] for a, b in (r.get('ren1800') or {}).items() if key(a) == k}; kin = {a for _, w in done for a in who(w)}
+        return (min(b for b, _ in done), [w for w in vols if who(w) & kin]) if len({b for b, _ in done}) == 1 else (None, [])
+    for k, vols in held.items():
+        name = min(n for e in vols.values() for n, _ in e)
+        if umbrella(name): continue
+        one = {w: next(iter(e))[1] for w, e in vols.items() if len({q for _, q in e}) == 1}
+        aud_own = any(same(n, name) for w in vols for n, _ in said(w))
+        silent = lambda: not aud_own and not any(r.get('isa') and not r['a'] for w in vols for r in works[w]) and (heard or not any(r.get('isa') for r in rows)) and not any(same(n, name) for n in heard)  # Audible really does not know the name: without its answers 'Harry Potter (Narrated by Stephen Fry)' became 'Harry Potter'
+        done, mine = settled(k, vols) if k not in merged else (None, [])
+        if done and (sure := [w for w in mine if any(key(h) == key(done) for h, _ in hc[w])]):  # F1800, settled: Hardcover still has the name
+            for w in mine: put(w, k, done, f"'{name}' is called '{done}' by its publisher and Hardcover", by_(sure, 'h'))
+            continue
+        # F1800 ('Muirwood and Mirrowen' 1-3, a folder's name): Hardcover has every volume (2+) under one other name with the same number, the publisher's text of two of them writes that name out, nobody writes ours.
+        # Audible's name always stays (some 60 series are called otherwise at Hardcover), so does a name the library merged on purpose, and a book with a second series ('First Law World' beside 'The First Law Trilogy') is left alone
+        if len(vols) >= 2 and len(one) == len(vols) and all(one.values()) and all(len(r['ser']) == 1 for w in vols for r in works[w]) and k not in merged and not any(f' {k} ' in f' {key(r["t"])} {text[w]}' for w in vols for r in works[w]) and len(known := [w for w in vols if hc[w]]) >= 2 and len(known) * 2 > len(vols) and all(who(w) & {a for x in known for a in who(x)} for w in vols):  # a new volume of the same author without an answer yet follows the others
+            oth = [{key(h): h for h, p in sorted(hc[w], reverse=True) if p == one[w]} for w in known]; oth = [x for x in oth if x]  # sorted: 'whispers ...' first, the spelling with capitals wins
+            if len(oth) == len(known) and not any(same(h, name) for w in vols for h, _ in hc[w]) and len(c := set.intersection(*map(set, oth))) == 1 and len((c := next(iter(c))).split()) >= 2:
+                h = next((n for e in held.get(c, {}).values() for n, _ in e), oth[0][c]); told = [w for w in vols if f' {c} ' in text[w]]
+                if h != h.lower() and not umbrella(h) and len(told) >= 2 and silent() and not any(one[w] == q for w in vols for x, e in held.get(c, {}).items() if x not in vols for _, q in e):
+                    for w in vols: put(w, k, h, f"'{name}' is called '{h}' by its publisher and Hardcover", by_(vols, 'h'))
+                    continue
+        # F1801 a single novel has no series: one book here, Hardcover does not know the series and Audible's record of the book does not either ...
+        w = next(iter(vols)); was_ = any(k in (r.get('gone') or ()) for r in works[w])
+        if len(vols) == 1 and not any(same(h, name) for h, _ in hc[w]):
+            t = works[w][0]['t']; rec = [r for r in works[w] if r['a']]
+            # ... 'Musashi: An Epic Novel of the Samurai Era' #1-7: its name is the book's title WITH the subtitle, its number counts the parts of the book itself. '#1' stays: a first volume whose second one is not here
+            if rec and not aud_own and RE_RANGE.fullmatch(str(one.get(w) or '')) and (was_ or any(r['sub'] and k == key(f"{r['t']} {r['sub']}") for r in works[w])): put(w, k, None, f"'{name}' is the title and subtitle of the book itself", by_([w], 'a')); continue
+            # ... or lists it without a number and with this book alone, beside the numbered series the book belongs to ('I Had That Same Dream Again' #1 in 'The Yoru Sumino Collection' #3)
+            if k == key(t) and any(p and not same(n, name) and (was_ or len(held[key(o)]) >= 2) for n, p in said(w) for o, q in works[w][0]['ser'] if q and same(o, n)) and any(same(n, name) and not p for n, p in said(w)) \
+                    and not any(same(n, name) for r in rec for n in r.get('more', ())) and (was_ or any(same(n, name) for r in rec for n in r.get('lone', ()))):  # settled: a list that is not kept any more says nothing
+                put(w, k, None, f"'{name}' is the title of the book itself", by_([w], 'a')); continue
+        # F1802 ('Esrahaddon' #3 without the 'Riyria Universe' of #1 and #2): an unnumbered '... Universe' that only volumes of ONE series carry, all but one of them (2+), and the publisher's text of the last one names that world.
+        # A wider series other books carry as well proves nothing ('Secret Projects' and 'The Cosmere': 'The Frugal Wizard's Handbook' is no Cosmere book). What was added stays while two volumes of its series carry the name: a fourth one or another series of that world is no proof against it
+        if len(vols) >= 2 and not any(one.get(w) for w in vols) and (m := RE_WIDE1802.match(name)):
+            num = lambda w: {key(n) for r in works[w] for n, q in r['ser'] if q}; own = set.intersection(*map(num, vols)); gave = {w for w, v in works.items() if w not in vols and any(k in (r.get('gave') or ()) for r in v)}
+            miss = {w for w in gave if sum(bool(num(w) & num(x)) for x in vols) >= 2}
+            if len(own) == 1 and len(new := set(held[next(iter(own))]) - set(vols) - gave) == 1 and f' {key(m[1])} ' in text[w := next(iter(new))]: miss.add(w)
+            for w in miss:
+                for r in works[w]: out[r['k']] = {'ser': [(name, ''), *(x for x in out.get(r['k'], r)['ser'] if key(x[0]) != k)], 'why': [f"'{name}' like the other volumes"], 'by': []}
+        # F1803 ("Young God's Tournament" on 'Young Gods Tournament' and 'Young Gods Tournament 2'): every volume (2+) carries the name in its title, all without the apostrophe, Hardcover's title of one, too; Audible does not know the series
+        head = lambda x: re.sub(r'(?i)(?:,? book)?\s+\d+$', '', x or '').replace('’', "'")
+        if done and (sure := [w for w in mine if any(head(r.get('ht')) == done for r in works[w])]):  # settled: a third volume may be called otherwise
+            for w in mine: put(w, k, done, f"'{name}' is spelled '{done}' in its titles", by_(sure, 't'))
+        elif len(vols) >= 2 and k not in merged and "'" in (nm := name.replace('’', "'")) and silent():
+            heads = {head(r['t']) for w in vols for r in works[w]}; bare = lambda x: x.replace("'", '')
+            if len(heads) == 1 and (t := next(iter(heads))) != nm and "'" not in t and bare(t) == bare(nm) and any(head(r.get('ht')) == t for w in vols for r in works[w]):
+                for w in vols: put(w, k, t, f"'{name}' is spelled '{t}' in all its titles", by_(vols, 't'))
+    # F1804 ('Dark Screams' in the folder 'Dark Screams/01'): a book without a series whose full title at Hardcover is its own + 'Volume One', the same words in the publisher's text, the same number in its folder
+    for w, v in works.items():
+        t = v[0]['t']
+        for r in v:
+            if any(x['ser'] for x in v) or not (m := re.fullmatch(r'(.+?):? volume (\w+)', str(r.get('ht') or ''), re.I)) or key(m[1]) != key(t): continue
+            q = _WORDS1804.get(m[2].lower(), m[2]); fo = next((x['fo'] for x in v if x.get('fo')), None)
+            if fo and fo[1] == str(q) and key(fo[0]) == key(t) == fo[2] and f" {key(t + ' volume ' + m[2])} " in text[w]:
+                for x in v: out[x['k']] = {'ser': [(t, str(q))], 'why': [f"volume {q} at Hardcover, in its text and folder"], 'by': ['t:' + r['k']]}
+                break
+    return out
+
+
 def back(ser, e):
     """The listing's series as if the entry had not been made."""
     old = {str(b).lower(): a for a, b in (e.get('ren') or {}).items()}; ser = [(old.get(n.lower(), n), q) for n, q in ser]  # F1782
     was, now = {n.lower(): (n, q) for n, q in e.get('was', ())}, {n.lower(): q for n, q in e.get('now', ())}; here = {n.lower() for n, _ in ser}
     for b, a in old.items():
         if b in now: now[a.lower()] = now[b]
-    out = [(n, was[n.lower()][1]) if n.lower() in was and q == now.get(n.lower(), None) else (n, q) for n, q in ser]
+    out = [(n, was[n.lower()][1]) if n.lower() in was and q == now.get(n.lower(), None) else (n, q) for n, q in ser if n.lower() in was or n.lower() not in now]  # a name plan1800 gave is not of the listing
     return out + [x for k, x in was.items() if k not in now and k not in here]
 
 
@@ -233,7 +320,7 @@ def guard(A, key, up, old, source=''):
     if not e or str(source).startswith((*OWN, SOURCE)): return up
     from ebook_meta import fold, num, same_series859
     if fold(up.get('title') or old.get('title') or e['t']) != e['t']: return up  # another book in this entry now
-    if isinstance(up.get('series'), list) and e.get('was'):
+    if isinstance(up.get('series'), list) and 'now' in e:
         low = lambda x: str(x.get('name') or '').lower(); seq = lambda x: plain(num, x.get('sequence')); ren = {str(a).lower(): b for a, b in (e.get('ren') or {}).items()}; ent = lambda L: sorted((low(x), seq(x)) for x in L or [] if isinstance(x, dict)); s = []
         now = {n.lower(): q for n, q in e['now']}; gone = [n for n, _ in e['was'] if n.lower() not in now]; nr = {n.lower(): q for n, q in e['was'] if now.get(n.lower(), q) != q}
         for x in up['series']:
@@ -241,6 +328,8 @@ def guard(A, key, up, old, source=''):
             if ren and isinstance(x, dict) and any(low(x) == low(y) for y in s if isinstance(y, dict)): continue
             if isinstance(x, dict) and low(x) not in now and any(low(x) == n.lower() or same_series859(x.get('name'), n) for n in gone): continue
             s.append({**x, 'sequence': now[low(x)] or None} if isinstance(x, dict) and low(x) in nr and (seq(x) in ('', nr[low(x)]) or range_from(now[low(x)], seq(x))) else x)
+        old_names = {n.lower() for n, _ in e['was']}  # F1800-F1804: the name (or the wider series) that came with the entry stays, a source's list without it does not take it off
+        s = [{'name': n, 'sequence': q or None} for n, q in e['now'] if n.lower() not in old_names and not any(isinstance(x, dict) and (low(x) == n.lower() or same_series859(x.get('name'), n)) for x in s)] + s
         if ent(s) != ent(up['series']):
             up = {**up, 'series': s}
             if ent(s) == ent(old.get('series')): up.pop('series')
@@ -272,6 +361,7 @@ def rows_of(A, E, books, aud, fw=None):
     """The listing with the stored answers -> rows of plan(); what was settled before stands in them as it was."""
     label = re.compile(r'(?i)\s-\s.*\b(?:editor|herausgeber)'); raws = lambda k: [str(x) for x in ((A.SOURCE_STATE.get(k) or {}).get('aud') or {}).get('authors_raw') or []]
     edits = {A.name_key(re.split(r'\s-\s', x)[0]) for b in books for x in raws(b[0]) if label.search(x)}  # who edits any book here
+    lists = A._members_file_cache(); lists = lists if isinstance(lists, dict) else {}
     rows, folder = [], {}  # an e-book beside its audiobook is the same work, whatever it is called ('The Best Horror of the Year' in the folder of 'The Best Horror of the Year, Volume 4')
     for k, l_, it, m, ser in books:
         e = STATE.get(k) or {}; e = e if e.get('t') == E.fold(m.get('title')) else {}
@@ -289,7 +379,12 @@ def rows_of(A, E, books, aud, fw=None):
                    'ed': [A.name_key(re.split(r'\s-\s', x)[0]) for x in raw if label.search(x)], 'co': [A.name_key(x) for x in raw if ' - ' not in x], 'wr': wr}
         w = (E.fold(m.get('title')), au[0] if au else '', E.lang_of(m.get('language'))); fk = (E.folder_key739(it.get('path')), *w[1:])
         if fk[0]: w = folder.setdefault(fk, w) if k in aud else folder.get(fk, w)
-        rows.append({'k': k, 'w': w, 't': str(m.get('title') or ''), 'sub': str(m.get('subtitle') or ''), 'd': str(m.get('description') or ''), 'nf': bool(A.library_nonfiction1103(l_)), 'au': au, 'ser': back(ser, e), 'hc': hc, 'a': rec, 'y': str(m.get('publishedYear') or ''), 'ren': e.get('ren') or {}, 'turn': {E.fold(n) for n, q in e.get('was', ()) for n2, q2 in e.get('now', ()) if n == n2 and q != q2 and q.isdigit() and q2.isdigit()}, 'fw': (fw or {}).get(k) or []})
+        p_ = str(it.get('path') or '').rstrip('/').split('/'); fk_ = E.folder_key739(it.get('path')) or (); fn_ = E.folder_number858(it); lone, more = [], []
+        for x in (rec and a['meta_raw']['series'] or ()):  # Audible's kept list of a series (no request) that holds this book alone, also as another recording
+            if isinstance(x, dict) and x.get('asin') and (c := lists.get(f"v2|api.{str(a.get('domain') or 'www.audible.com').replace('www.', '')}|{x['asin']}")) and (mem := c.get('members')): (lone if all(y.get('asin') == a['asin'] or y.get('title') and E.fold(y['title']) == E.fold(a.get('title_raw')) for y in mem) else more).append(str(x.get('name')))
+        names_ = lambda f, g: {E.fold(n) for n, _ in e.get(f, ())} - {E.fold(n) for n, _ in e.get(g, ())}
+        rows.append({'isa': k in aud, 'tx': A.strip_rating_block(str(m.get('description') or '')) or '', 'ht': str(h.get('t') or (((E.answer_get855(E.key863(h['id'])) or {}).get('b') or [''])[0] if h.get('id') else '') or ''), 'lone': lone, 'more': more, 'gone': names_('was', 'now') if e.get('undo') else set(), 'gave': names_('now', 'was') if not e.get('ren') else set(), 'ren1800': e.get('ren') or {},
+                     'fo': (p_[-2].replace('_ ', ': '), fn_, E.fold(E.folder_title854(it))) if len(fk_) == 3 and fn_ is not None else None, 'k': k, 'w': w, 't': str(m.get('title') or ''), 'sub': str(m.get('subtitle') or ''), 'd': str(m.get('description') or ''), 'nf': bool(A.library_nonfiction1103(l_)), 'au': au, 'ser': back(ser, e), 'hc': hc, 'a': rec, 'y': str(m.get('publishedYear') or ''), 'ren': e.get('ren') or {}, 'turn': {E.fold(n) for n, q in e.get('was', ()) for n2, q2 in e.get('now', ()) if n == n2 and q != q2 and q.isdigit() and q2.isdigit()}, 'fw': (fw or {}).get(k) or []})
     return rows
 
 
@@ -300,13 +395,25 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     aud = {f"{l_}_{it['id']}" for l_, it in audio}; lead = {A.name_key(x) for *_, m, _ in books for x in E.author_list732(m.get('authorName'))[:1]}
     rows = {r['k']: r for r in rows_of(A, E, books, aud, helpers1783(A, E, [(k, it, m) for k, _, it, m, _ in books if k not in aud], lead))}
     p = plan(list(rows.values()), E.same_series859, E.fold, Q.umbrella_series692)
-    lost = lambda x: (r := rows.get(str(x)[2:])) and not r[{'a': 'a', 'h': 'hc', 'b': 'fw'}.get(str(x)[0], 'nf')]  # the answer is missing now
+    heard = sorted({str(x['name']) for a in list(A.SOURCE_STATE.values()) if isinstance(a, dict) and isinstance(a.get('aud'), dict) and isinstance(z := (a['aud'].get('meta_raw') or {}).get('series'), list) for x in z if isinstance(x, dict) and x.get('name')})
+    kept = {E.fold(v) for d in A.SERIES_ALIASES.values() if isinstance(d, dict) for v in d.values()}
+    for k, x in plan1800(list(rows.values()), E.same_series859, E.fold, Q.umbrella_series692, kept, heard).items():
+        o = p.get(k)
+        if o and o['ser'] == rows[k]['ser']: x = {**o, **x, 'by': sorted({*o['by'], *x['by']}), 'why': [*o['why'], *x['why']]}  # only authors go there
+        elif o: x = {**o, 'ser': [(x.get('ren', {}).get(n, n), q) for n, q in o['ser']], 'ren': {**o.get('ren', {}), **x.get('ren', {})}, 'by': sorted({*o['by'], *x['by']})}
+        p[k] = x
+    lost = lambda x: (r := rows.get(str(x)[2:])) and not r[{'a': 'a', 'h': 'hc', 't': 'ht', 'b': 'fw'}.get(str(x)[0], 'nf')]  # the answer is missing now
     new = {k: e for k, e in STATE.items() if k not in rows or k in p or e.get('t') == E.fold(rows[k]['t']) and any(map(lost, e.get('by', ())))}  # a book that is not listed keeps its entry
+    for k, l_, it, m, ser in books:  # F1801: a second volume turned up - the first one gets the series back that was taken off
+        e = STATE.get(k) or {}
+        if k in p or k in new or not e.get('undo') or e.get('t') != E.fold(m.get('title')) or sorted(ser) != sorted(tuple(y) for y in e['now']): continue
+        p[k] = {'ser': [*ser, *(tuple(y) for y in e['was'] if y not in e['now'])], 'why': ['the proof is gone, the series is back'], 'by': [], 'back': True}; new[k] = e  # until it is written
     for k, l_, it, m, ser in books:
         if k not in p or only is not None and it['id'] not in only: continue
         try:
-            x = p[k]; up = {}; e = {'t': E.fold(m.get('title')), 'by': x['by']}
-            if x['ser'] != rows[k]['ser']:
+            x = p[k]; up = {}; e = {'t': E.fold(m.get('title')), 'by': x['by'], **({'undo': True} if x.get('undo') else {})}
+            if x.get('back'): up['series'] = [{'name': n, 'sequence': q or None} for n, q in x['ser']]
+            elif x['ser'] != rows[k]['ser']:
                 e.update(was=sorted(list(y) for y in rows[k]['ser']), now=sorted(list(y) for y in x['ser']))
                 if x.get('ren'): e['ren'] = x['ren']
                 if sorted(ser) != sorted(x['ser']): up['series'] = [{'name': n, 'sequence': q or None} for n, q in x['ser']]
@@ -320,7 +427,8 @@ def run(A, E, ebooks, audio, dry, st, only=None):
                 if any(MF.held_(A, Q, k, it, f, tags) or A.listing_value(f, v) in A._UNDONE_VAL.get((k, f), ()) for f, v in up.items()): new.pop(k, None); continue
                 if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), up, em, SOURCE)): continue
                 st['series_proofs'] = st.get('series_proofs', 0) + 1; logging.info(f"   📚 '{em.get('title')}': {', '.join(sorted(up))} corrected ({'; '.join(x['why'])})")
-            new[k] = e
+            if x.get('back'): new.pop(k, None)
+            else: new[k] = e
         except Exception as e_: logging.warning(f"   📚 Series proofs of '{m.get('title')}' failed ({type(e_).__name__}: {e_})")
     if new != STATE:
         STATE.clear(); STATE.update(new); aliases1782(A)

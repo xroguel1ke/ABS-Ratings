@@ -1120,6 +1120,7 @@ def _same_twin(m, audio, by_title, links, path):
     # F739 (chain 2026-12-21: 'City of Golden Shadow' holds a file whose OPF says 'Otherland'): the audiobook in the SAME folder first
     if (fk_ := folder_key739(path)) and (tw := by_title.get(('__folder__', fk_))): return tw, 'folder'
     tw = audio.get(links.get(path, '')); how = 'plan'
+    if tw and lecture1823(tw[1]): tw = None  # F1823
     if not tw:
         c_ = by_title.get((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), [])
         tw = c_[0] if len(c_) == 1 else None; how = 'title'
@@ -1341,10 +1342,17 @@ def twins_waiting1092(books, audio, by_title, state, faulty):
     return any((s_ := state.get(it['id']) or {}).get('t') and f"{l_}_{it['id']}" not in faulty and not it.get('isMissing') and (d_ := twin_due1092(l_, it, audio, by_title, links, journal)) and s_.get('tg') != d_ for l_, it in books)
 
 
+def lecture1823(it):
+    """F1823 ('How Jesus Became God': 24 lectures of The Great Courses beside Bart Ehrman's print book of the same name, which lost its subtitle to them): a lecture course is not the reading of the book of the same title and
+    stands in no index of the pairs (F727 says so for Hardcover's record). it: an audiobook of the listing."""
+    return bool(A.RE_LECTURE727.search(str((((it or {}).get('media') or {}).get('metadata') or {}).get('publisher') or '')))
+
+
 def audio_index1092(audio):
     """The audiobooks {path: (library, item)} by title and by folder, for the twin rules."""
     by_title = {}
     for alid, it in audio.values():
+        if lecture1823(it): continue
         m = it['media']['metadata']; by_title.setdefault((core_title(m.get('title')), surname((m.get('authorName') or '').split(',')[0])), []).append((alid, it))
         if fk_ := folder_key739(it.get('path')): by_title[('__folder__', fk_)] = (alid, it)
     return by_title
@@ -1420,10 +1428,68 @@ def recorded1404(key, path=None):
     recorded it. key: an e-book. -> the year in which Audible brought out the recording in its folder (the product proven for that audiobook) - or the audiobook's own year when that is later: then Audible's date is wrong
     ('Der Augensammler': 2009, the book is from 2010) -, or None"""
     l_, _, i_ = str(key or '').partition('_')
-    if A is None or not i_ or l_ in A.LIBRARY_IDS or not (p_ := path or _PATH766.get(i_)) or not (tw := _AUDIO_BY750.get(('__folder__', folder_key739(p_)))): return None
+    if A is None or not i_ or l_ in A.LIBRARY_IDS: return None
+    more_ = [y for y in (_OMNI1842.get(key), removed1842(key)) if y]; none_ = min(more_, default=None)  # F1842: beside the volume's own recording, never instead of it
+    if not (p_ := path or _PATH766.get(i_)) or not (tw := _AUDIO_BY750.get(('__folder__', folder_key739(p_)))): return none_
     s_ = A.SOURCE_STATE.get(f"{tw[0]}_{tw[1]['id']}") or {}; y_ = str((s_.get('aud') or {}).get('release') or '')[:4]
-    if (s_.get('audible') or {}).get('st') != 'found' or not y_.isdigit() or int(y_) <= 1900: return None
-    o_ = str(((tw[1].get('media') or {}).get('metadata') or {}).get('publishedYear') or ''); return max(int(y_), int(o_) if o_.isdigit() else 0, _SCRIPT1580.get(f"{tw[0]}_{tw[1]['id']}", 0))
+    if (s_.get('audible') or {}).get('st') != 'found' or not y_.isdigit() or int(y_) <= 1900: return none_
+    o_ = str(((tw[1].get('media') or {}).get('metadata') or {}).get('publishedYear') or ''); return min([max(int(y_), int(o_) if o_.isdigit() else 0, _SCRIPT1580.get(f"{tw[0]}_{tw[1]['id']}", 0)), *more_])
+
+
+RE_COMIC1842 = re.compile(r'(?i)\b(?:comics?|manga|manhwa|webtoons?|graphic novels?)\b')
+_OMNI1842 = {}  # F1842: e-book key -> year in which a recording of a collection with this volume came out (omnibus_years1842)
+
+
+def removed1842(key):
+    """Review of F1842: the year this rule took away was proven impossible: it does not come back while the collection is not known (the book steps before the first pass of a run, a lost source_state.json). Only while
+    our last word on the year is that one: a year of yours or of another step ends it. -> the latest year possible, or None"""
+    j = A.journal_last(key, 'publishedYear') or {}; o = str(j.get('old') or '').strip()
+    return int(o) - 1 if j.get('source') == 'year_omnibus1842' and o.isdigit() else None
+
+
+def omnibus_bounds1842(books):
+    """F1842 ('The Beginning After the End' 3 and 4: 2024, Audible brought out the recording of volumes 1 - 5 in 2020): a volume cannot be younger than a collection that contains it. Only the day of a RECORDING counts, of the
+    product proven for that audiobook: the year of a printed collection may be one volume's own ('The Lord of the Rings' 1954, its third volume is of 1955) - or the collection's own year when that is later (F1404: then
+    Audible's date is wrong). Same author, language and series, the collection has a range of whole numbers there; a comic or manga counts its volumes otherwise ('The Beginning After the End' has both). Of the 52 volumes the 22 recorded collections hold only these four were younger or without a year. -> {key of the e-book: year}"""
+    md = lambda it: (it.get('media') or {}).get('metadata') or {}; who = lambda m: (surname((author_list732(m.get('authorName')) or [''])[0]), lang_of(m.get('language')) or 'english'); box, out = {}, {}
+    for l_, it in books:
+        if not (it.get('media') or {}).get('duration') or not who(md(it))[0]: continue
+        s_ = A.SOURCE_STATE.get(f"{l_}_{it['id']}") or {}; y_ = str((s_.get('aud') or {}).get('release') or '')[:4]
+        if (s_.get('audible') or {}).get('st') != 'found' or not y_.isdigit() or int(y_) <= 1900: continue
+        for n, q in A.split_series_name(md(it).get('seriesName') or '', lib_series_names732(l_)):
+            if (r_ := re.fullmatch(r'\s*(\d+)\s*[-–]\s*(\d+)\s*', str(q or ''))) and int(r_[1]) < int(r_[2]): box.setdefault((who(md(it)), series_key732(n)), []).append((int(r_[1]), int(r_[2]), max(int(y_), int(o_) if (o_ := str(md(it).get('publishedYear') or '')).isdigit() else 0)))
+    for l_, it in books if box else ():
+        if (it.get('media') or {}).get('duration') or RE_COMIC1842.search(' | '.join(str(x or '') for x in (md(it).get('title'), md(it).get('subtitle'), *(md(it).get('genres') or [])))): continue
+        for n, q in A.split_series_name(md(it).get('seriesName') or '', lib_series_names732(l_)):
+            if not re.fullmatch(r'\d+(?:\.0)?', str(q or '')): continue
+            for a, b, y in box.get((who(md(it)), series_key732(n)), ()):
+                if a <= float(q) <= b: out[f"{l_}_{it['id']}"] = min(y, out.get(f"{l_}_{it['id']}", y))
+    return out
+
+
+def omnibus_year1842(cur, bound, hc, ey, others=()):
+    """F1842: the year of a volume whose own is later than the collection's recording, or empty: Hardcover's own when it has an edition of that year and is not later than the recording, else one the other sources
+    (Wikidata, Open Library) name; else '' = the wrong one goes, none is guessed. None = nothing to do. Review: an empty year stays empty - the bound says nothing for Hardcover's 2017 of 'New Heights' (really January 2016)."""
+    if not str(cur or '').strip().isdigit() or int(cur) <= bound: return None
+    ok = [int(y) for y in (hc if str(hc or '') in {str(e) for e in ey or ()} else None, *others) if str(y or '').isdigit() and 1400 < int(y) <= bound]
+    return str(ok[0]) if ok else ''
+
+
+def omnibus_years1842(books, dry, st):
+    """F1842: writes what omnibus_year1842 says; the bound itself stays for recorded1404: no step of this run writes a later year."""
+    from abs_series import expand_locks
+    _OMNI1842.clear(); _OMNI1842.update(omnibus_bounds1842(books)); by = {f"{l_}_{it['id']}": it for l_, it in books} if _OMNI1842 else {}
+    for k, b_ in _OMNI1842.items():
+        m = by[k]['media']['metadata']; cur = str(m.get('publishedYear') or '').strip(); h, q = A.hc_facts(k), A.YS.vol840(A.YS.cached(k))
+        y = omnibus_year1842(cur, b_, h.get('y'), h.get('ey'), (A.YS.wd_year(q.get('wd'))[0], (q.get('ol') or {}).get('y')))
+        held = lambda tags: {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'} & expand_locks({t.strip() for t in tags or [] if isinstance(t, str)})
+        if y is None or held(by[k]['media'].get('tags')) or 'publishedYear' in (A.MANUAL_FIELDS.get(k) or {}) or A.user_year666(k, cur, False) or A.origin_year851(k, m.get('title'), cur) \
+                or str((A.journal_last(k, 'publishedYear') or {}).get('source') or '').startswith(('manual', 'applied:', 'review')) or y in A._UNDONE_VAL.get((k, 'publishedYear'), ()): continue
+        f_ = full(by[k]['id']); em = f_['media']['metadata']; old = str(em.get('publishedYear') or '').strip()
+        if old != cur or held(f_['media'].get('tags')) or em.get('title') != m.get('title'): continue
+        if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'publishedYear': y}, em, 'year_omnibus1842'):
+            st['year_omnibus'] = st.get('year_omnibus', 0) + 1; logging.info(f"   📅 '{em.get('title')}': year '{old}' -> '{y}' (a collection with this volume was recorded in {b_})")
+            if not dry and not A.DRY_RUN: m['publishedYear'] = y
 
 
 _SCRIPT1580 = {}  # F1580: audiobook key -> year in which the script of an original audio drama came out as a book, decided in this run (from the next one on the audiobook has that year itself)
@@ -1511,7 +1577,7 @@ def index_hc833(pairs):
     _AUDIO_HC833.clear(); _AUDIO_ITEM834.clear(); two_, n_ = set(), {}
     for l_, a_ in pairs:
         am_, h_ = (a_.get('media') or {}).get('metadata') or {}, str((A.HC_CACHE.get(f"{l_}_{a_['id']}") or {}).get('id') or '')
-        if (A.HC_CACHE.get(f"{l_}_{a_['id']}") or {}).get('eb'): continue  # F1095
+        if (A.HC_CACHE.get(f"{l_}_{a_['id']}") or {}).get('eb') or lecture1823(a_): continue  # F1095
         if h_: _AUDIO_ITEM834[h_] = (l_, a_); n_[h_] = n_.get(h_, 0) + 1
         if not h_ or lang_of(am_.get('language')) != 'english': continue
         if h_ in _AUDIO_HC833 and _AUDIO_HC833[h_].get('publishedYear') != am_.get('publishedYear'): two_.add(h_)
@@ -3137,6 +3203,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     due = due[:max_books]
     logging.info(f"📕 E-books: {st['due']} due, this run {len(due)} (Hardcover + Goodreads only, audiobook twins)")
     links, journal = plan_links(), load_year_journal()
+    if new_only:  # review of F1842: a new volume gets no impossible year for the time until the pass behind the books
+        try: _OMNI1842.clear(); _OMNI1842.update(omnibus_bounds1842([*audio.values(), *all_]))
+        except Exception as e: logging.warning(f"   📅 Years against the recorded collections: failed ({type(e).__name__}: {e})")
     if not new_only:
         # F877 also before the books: the twin step gives a due e-book the audiobook's year ('Ender's Game': 1977 over the right 1985) and the proof is gone
         try: year_pair_pass877([*audio.values(), *all_], dry, st)
@@ -5826,6 +5895,7 @@ def person_key871(n):
 
 
 CO_FILE889, TP_MAX889 = 'co_authors889.json', 25  # {key: {'a': [added names]}}; at most so many title pages are read per run
+MAX1820 = 25  # F1820: books of the stock whose first pages are read in a run, only at night; 0 = the rule is off
 
 
 RE_BY889 = re.compile(r'(?:edit\w*|translat\w*|illustrat\w*|narrat\w*|read|perform\w*|introduc\w*|foreword|afterword|preface|cover\w*|art\w*|design\w*|maps?|photo\w*|select\w*|compil\w*|also|books|novels|titles|works)(?:\s+\w+)?\s+(?:by|von):?\s*$')
@@ -6522,6 +6592,10 @@ def imprint_plan1107(books, kept, content):
         c = content.get(f"{l_}_{it['id']}") or {}
         if (c.get('yr') or {}).get('t') and c.get('v') == 'right' and (a_ := YI.answer(c['yr'])) and a_[1] == 'first':
             for s, q in volume(md(it)): vols.setdefault(s, {})[q] = a_[0]
+    row1840 = {}  # review of F1840: series -> [(number, year)]
+    for l_, it in books:
+        if re.fullmatch(r'\d{4}', y_ := str(md(it).get('publishedYear') or '')):
+            for s, q in volume(md(it)): row1840.setdefault(s, []).append((q, int(y_)))
     def repeated(k, m): return bool(((content.get(k) or {}).get('yr') or {}).get('t')) and any(s in vols and YI.repeated1270(vols[s]) and q > min(vols[s]) for s, q in volume(m))
     for l_, it in books:
         k, m = f"{l_}_{it['id']}", md(it)
@@ -6540,7 +6614,7 @@ def imprint_plan1107(books, kept, content):
         ey_ = max((x['ey'] for x in E_), key=len)
         r = YI.settle(c['yr'], [int(x['cur']) if re.fullmatch(r'\d{4}', x['cur'] or '') else 0 for x in E_], yr_('wd'), yr_('ol'), yr_('hc'), ey_, min(yr_('aud'), default=0),
                       any(RE_OMNI759.search(str(x['m'].get('title') or '')) or '/' in str(x['m'].get('title') or '') for x in E_) or any(re.search(r'\d\s*[-–&,]\s*\d', q) for q in num), any(x['rev'] for x in E_),
-                      asked=any(x['asked'] for x in E_), novelized=any(YI.RE_NOVELIZED1270.search(str(x['m'].get('description') or '')) for x in E_))
+                      asked=any(x['asked'] for x in E_), novelized=any(YI.RE_NOVELIZED1270.search(str(x['m'].get('description') or '')) for x in E_), before=max((y for s, q in volume(m) for p, y in row1840.get(s, ()) if p < q), default=0))
         if r and any(y < r[0] for y in yr_('hc')) and YI.foreign1648(c['yr'], r, lang_of(m.get('language')), 'other', yr_('hc'), ey_) \
                 and YI.foreign1648(c['yr'], r, lang_of(m.get('language')), lang_of(A.YS.author_lang723((author_list732(m.get('authorName')) or [''])[0], live=A.YS.budget_left() > 0) or ''), yr_('hc'), ey_): r = None  # his language is only asked for when it decides
         if r and any(str(r[0]) in A._UNDONE_VAL.get((x['k'], 'publishedYear'), ()) for x in E_): r = None
@@ -6548,6 +6622,10 @@ def imprint_plan1107(books, kept, content):
             S_ = {*yr_('wd'), *yr_('ol'), *yr_('hc'), *(int(v) for v in ey_ if str(v).isdigit() and 1450 <= int(v) <= time.gmtime().tm_year)}
             if r and not S_ and not asked1230(it['id'], k) and not YI.early1230(c['yr']) and not any(x['now'] == str(r[0]) for x in E_): r = None  # the next pass, behind the book's own steps, decides; a year that stands keeps its decision
             if not r: out.update({x['k']: {'y': '', 't': A.YO.fold(x['m'].get('title')), 'e': k, 'open': x['now'], 'top': t_} for x in E_ if x['now'] and (t_ := YI.again1230(c['yr'], x['now'], S_))})
+        if not r and YI.works1841(c['yr']):  # F1841: what this rule wrote from such a page goes back to the year it had replaced, and stays there (Hardcover's 1923 is a story's)
+            f_ = {str(y) for y in c['yr']['f']}  # review: a year that is not from this page stands already (the state is lost: the journal's old value is the wrong 1937 by then)
+            back = {x['k']: str(b_) for x in E_ if x['now'] and x['src'] == YI.SOURCE and re.fullmatch(r'\d{4}', b_ := x['now'] if x['now'] not in f_ else str((kept.get(x['k']) or {}).get('bad') or (x['cur'] if x['cur'] != x['now'] else ''))) and b_ not in A._UNDONE_VAL.get((x['k'], 'publishedYear'), ())}
+            if len(back) == len(E_) and len(set(back.values())) == 1: r = (int(next(iter(back.values()))), 'the imprint names several works, the year from before is back')
         said.setdefault(E_[-1]['k'], []).append((r, [{'k': x['k'], 'y': str(r[0]), 't': A.YO.fold(x['m'].get('title')), 'e': k, 'why': r[1]} for x in E_] if r else []))
     for v in said.values():
         if len({r and r[0] for r, _ in v}) == 1: out.update({x.pop('k'): x for _, xs in v for x in xs})
@@ -6645,6 +6723,8 @@ def translated1163(rows, writes):
 
 
 def year_pair_pass877(books, dry, st):
+    try: omnibus_years1842(books, dry, st)  # F1842: before the others, its bound holds for all of them
+    except Exception as e: logging.warning(f"   📅 Years against the recorded collections: failed ({type(e).__name__}: {e})")
     try: imprint_pass1107(books, dry, st)  # F1107: first - the plans below leave its books alone
     except Exception as e: logging.warning(f"   📅 Years of the imprints: failed ({type(e).__name__}: {e})")
     A.journal_last('', 'publishedYear'); Q = __import__('abs_series'); path = os.path.join(A.SCRIPT_DIR, 'year_pair877.json'); kept = A.rw_json(path, track=False) or {}; rows, by = [], {}
@@ -6762,7 +6842,9 @@ def year_pair_pass877(books, dry, st):
         yr_ = {r[0]: str(r[4] or '') for r in as_(plan)}
         for r in rows:
             if r[1] or r[0] in plan or not yr_[r[0]].isdigit() or not (rec_ := recorded1404(r[0], by[r[0]].get('path'))) or int(yr_[r[0]]) <= rec_: continue
-            tw_ = _AUDIO_BY750[('__folder__', r[6])]; t_ = yr_.get(f"{tw_[0]}_{tw_[1]['id']}") or ''
+            tw_ = _AUDIO_BY750.get(('__folder__', r[6]))
+            if not tw_: continue  # F1842: the bound is a collection's, there is no audiobook of this volume
+            t_ = yr_.get(f"{tw_[0]}_{tw_[1]['id']}") or ''
             # 'not later than' is no year: the audiobook's is taken only when the e-book's own file, Hardcover, Wikidata or Open Library say the same ('Ascension': the file had 2021; "Ringwall's Doom" 2020 / 2018 stays as it is)
             if t_.isdigit() and int(t_) <= rec_ and not (e_ := ev960(r[0]))['own'] and t_ in {str(x) for x in (e_['file'](), *e_['hc'], e_['wd'], e_['ol'])}: plan[r[0]] = (t_, f'the recording is from {rec_}')
     except Exception as e: logging.warning(f"   📅 Years against the recordings not checked ({type(e).__name__}: {e})")
@@ -7523,6 +7605,25 @@ def co_pass889(ebooks, audio, hc, put, dry):
         if turn: break
         more_ = co_authors889([*rows, *alone_], page, proof1480); plan.update(more_)
         rows = [(k, t, more_.get(k, o), hc_, own, more_.get(k, au) if k in tw else au, s_, no) for k, t, o, hc_, own, au, s_, no in rows]
+    def pages1820():
+        """F1820: {key: authors} - the further author the book's own pages name (first_credits.more1820). A new e-book at once, of the stock MAX1820 a run and only at night; each file once, what it said is kept with its record."""
+        out = {}
+        if not MAX1820: return out
+        for k, t, ours, theirs, own, au, s_, no in rows:
+            if k in plan or not ours or len(ours) > 3 or len(theirs) > 4 or held(k) and (k not in tw or held(tw[k])) or str(by[k]['media'].get('ebookFormat') or 'epub').lower() != 'epub': continue
+            now = au if au and {P(a) for a in au} & {P(a) for a in ours} else ours; n = ' '.join(P(now[0])) + '|1820'; e = (_OPF871['d'] or {}).get(by[k]['id']) or {}
+            aud_ = [x for x in ((A.SOURCE_STATE.get(tw.get(k)) or {}).get('aud') or {}).get('authors_raw') or [] if ' - ' not in str(x)]
+            if n not in (e.get('tp') or {}):
+                if by[k]['id'] not in texts and not (fresh1190(by[k]) or night1190() and read.get(1820, 0) < MAX1820): continue
+                if not known_opf(k): file_opf871(by[k])
+                if not known_opf(k) or (p := text(k, e := _OPF871['d'][by[k]['id']], 1820)) is None: continue
+                e.setdefault('tp', {})[n] = v_ = FC.more1820(t, now, p, [*aud_, *(e.get('a') or [])], same_person889); _OPF871['changed'] = True
+                if c_ := [x for x in FC.more1820(t, now, p, None, same_person889) if x not in v_]: e['tp'][n + '|c'] = c_  # on the copyright line alone: Audible's answer may come later (a new audiobook, an outage), the file is not opened again
+            both = [b for b in (k, tw.get(k)) if b]
+            if (add := [x for x in [*(e['tp'][n] or []), *(c for c in e['tp'].get(n + '|c') or [] if any(same_person889(c, y) for y in aud_))] if P(x) not in {P(a) for a in now} and A.name_key(x) not in no and not barred(k, x, both, au)]) and not wrong_text(k) and not any(refused783(k, e, n + '|' + x, now, x) is not False for x in add): out[k] = [*now, *add][:4]
+        return out
+    if _OPF871['d'] is None: load_opf871()
+    own_ = pages1820(); plan.update(own_)
     if plan:  # what side_credit_pass868 would take off again in the next run is not written
         new_ = {**plan, **{tw[k]: v for k, v in plan.items() if k in tw}}
         off = side_credit_plan868([(k, lib(k), str(md(k).get('title') or ''), new_.get(k) or au_(k), series(k)) for k in by], A.SIDE_CREDIT868)
@@ -7542,7 +7643,7 @@ def co_pass889(ebooks, audio, hc, put, dry):
             by[k]['media']['metadata']['authorName'] = ', '.join(val); return val
         except Exception as x: logging.warning(f"   📚 '{md(k).get('title')}': co-author failed ({type(x).__name__}: {x})"); return None
     for k, new in plan.items():
-        src = "the e-book's file and the other volumes of its series" if k in why else 'Hardcover and the book / its series'
+        src = "the book's own pages" if k in own_ else "the e-book's file and the other volumes of its series" if k in why else 'Hardcover and the book / its series'
         if k in tw:
             if (a := write(tw[k], new, src)) is None: continue
             if {P(x) for x in a} == {P(x) for x in new}: new = a  # its order and spelling: twin_step would copy them in the next run

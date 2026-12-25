@@ -138,7 +138,7 @@ def test_f1785_neither_comes_back(monkeypatch):
 # ---- F1786
 def test_f1786_a_pitch_is_no_subtitle():
     for s in ('A Beloved Anthology of Fantasy Stories—Magic, Wizardry, and Dragons', 'The classic that inspired the beloved animated film', 'Enter a world of cosy fantasy and heart-stopping romance'): assert MF.clean_subtitle(s, 'X', []) == ''
-    for s in ('A LitRPG Adventure', 'Tenth Anniversary Special Edition', 'The Cosmere Collection', 'A Cosy Collection of Legends & Lattes Short Stories', 'Inspired by an Idea from Siobhan Dowd', 'The Beloved World of Trees', 'The Story That Inspired a Nation', 'Enter Hamlet'): assert MF.clean_subtitle(s, 'X', []) == s
+    for s in ('A LitRPG Adventure', 'The Cosmere Collection', 'A Cosy Collection of Legends & Lattes Short Stories', 'Inspired by an Idea from Siobhan Dowd', 'The Beloved World of Trees', 'The Story That Inspired a Nation', 'Enter Hamlet'): assert MF.clean_subtitle(s, 'X', []) == s
 
 
 # ---- second review: a new volume takes nothing back

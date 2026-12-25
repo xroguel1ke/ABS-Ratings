@@ -98,7 +98,7 @@ def names(A, aud):
     """The narrators of Audible's record as the book step would write them."""
     from abs_series import is_role_credit, narr_label651, narr_role650, role_base
     p = (aud.get('meta_raw') or {}).get('publisher'); p = p.get('name') if isinstance(p, dict) else p
-    ns = [A.narr_degree665(narr_role650(role_base(n) if is_role_credit(n) else n)) for n in aud.get('narrators_raw') or [] if isinstance(n, str)]
+    ns = [A.narr_degree665(narr_role650(role_base(n) if is_role_credit(n) else n)) for n in __import__('abs_series').heard1825(aud.get('narrators_raw'))]
     return list(dict.fromkeys(n for n in ns if n.strip() and A.name_key(n) not in A.NARR_NONPERSON647 and not (p and narr_label651(n, p))))
 
 

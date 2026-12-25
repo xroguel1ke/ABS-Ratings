@@ -58,6 +58,7 @@ def _stock(monkeypatch, tmp_path, eb, au, hc, page='', undone=(), tags=None, man
     def full(i): log.append(('full', i)); return {'media': {'tags': by[i]['media']['tags'], 'metadata': {'title': 'Rama Revealed', 'authors': [{'name': x} for x in E.author_list732(by[i]['media']['metadata']['authorName'])]}}}
     def text(i): log.append(('page', i)); return page
     monkeypatch.setattr(E, 'full', full); monkeypatch.setattr(E, 'epub_text889', text)
+    monkeypatch.setattr(E, 'night1190', lambda: False)  # F1820 opens a file of the stock at night
     def put(it, k, up, src, what): log.append(('put', it['id'])); return it['id'] not in refuse
     return lambda: (log.clear(), E.co_pass889([(L1, e)], [(L2, a)], {f'{L1}_1': list(hc)}, put, False), [x['media']['metadata']['authorName'] for x in (e, a)])[2], by, log
 

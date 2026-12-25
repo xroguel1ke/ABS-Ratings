@@ -67,7 +67,7 @@ def test_the_three_cases():
 
 def test_never_alone():
     c = {'c': [2016]}; assert D(c, [2015, 2015]) is None is D(c, [2015, 2017], ey=[2015, 2017]) and D(c, [2015, 2015], wd=[2015], ol=[2015], ey=[2015] * 9) is None   # no source names it
-    assert D({'f': [2021], 'c': [2021], 't': [2023]}, [0, 2023], hc=[2023], ey=[2023]) == 2021 and D({'f': [2021], 'c': [2021]}, [0, 2023], hc=[2023], ey=[2023]) is None    # F1270: Tezcatlipoca, a translation's page
+    assert D({'f': [2021], 'c': [2021], 't': [2023]}, [0, 2023], hc=[2023], ey=[2023]) == 2021 and D({'f': [2021], 'c': [2021]}, [0, 2022], hc=[2022], ey=[2022]) is None    # F1270: Tezcatlipoca, a translation's page; F1840: two years apart the page would decide alone
     assert D({}, [2011, 2012]) is None is D(None, [2011, 2012])
 
 

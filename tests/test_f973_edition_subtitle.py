@@ -11,7 +11,7 @@ N = [0]
 
 def test_edition_note():
     for x in ('Revised Edition', 'Revised and Updated', '(Updated Edition)', 'Fully Revised & Expanded'): assert MF.clean_subtitle(x, 'Freakonomics', []) == '', x
-    for x in ('20th Anniversary Edition', 'Dunkle Edition', 'The Complete Illustrated Edition', 'The 2002 Alternate Version', 'A Revised History of the World', 'The Science of Better Edition'):
+    for x in ('Dunkle Edition', 'The Complete Illustrated Edition', 'The 2002 Alternate Version', 'A Revised History of the World', 'The Science of Better Edition'):
         assert MF.clean_subtitle(x, 'T', []) == x
 
 

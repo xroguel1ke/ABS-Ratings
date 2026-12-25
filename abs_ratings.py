@@ -18453,7 +18453,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # Narrators / authors: only filled when empty
                     from abs_series import is_role_credit as _irc_n, role_base as _rb_n, narr_role650 as _nr650
                     # audit 2026-11-28: Audible credits 'Robert J. Sawyer - introduction' as narrator - the person, without the role
-                    aud_narr = list(dict.fromkeys(_nr650(_rb_n(n_) if _irc_n(n_) else n_) for n_ in (aud_data.get('narrators_raw') or [])))  # F650: '-Contributor', '(introduction)'
+                    aud_narr = list(dict.fromkeys(_nr650(_rb_n(n_) if _irc_n(n_) else n_) for n_ in __import__('abs_series').heard1825(aud_data.get('narrators_raw'))))  # F650: '-Contributor', '(introduction)'
                     aud_narr = [n_ for n_ in aud_narr if name_key(n_) not in NARR_NONPERSON647]  # F647: 'uncredited' / 'Old Time Radio' name nobody
                     from abs_series import narr_label651 as _nl651n
                     pub651_ = [p_ for p_ in ((md_raw.get('publisher') or {}).get('name') if isinstance(md_raw.get('publisher'), dict) else md_raw.get('publisher'),

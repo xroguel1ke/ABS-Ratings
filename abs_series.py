@@ -2391,6 +2391,16 @@ def narr_label651(name, publisher):
     return plain_key(publisher).startswith(plain_key(m.group(1)))
 
 
+_INTRO1825 = re.compile(r'(?i)[-–—(]\s*(?:introduction|intro|foreword|afterword|preface|introducer|vorwort|nachwort|einleitung)(?:\s*(?:,|/|&|\b(?:and|und)\b)\s*(?:introduction|foreword|afterword|preface|notes?|vorwort|nachwort|einleitung))*(?:\s+(?:by|von))?\s*\)?\s*$')
+
+
+def heard1825(raw):
+    """F1825 ('Dreadnaught': Audible's narrators are 'Christian Rummel' and 'Jack Campbell - introduction'; 'Childhood's End', 'The Man Who Mistook His Wife for a Hat'): who only speaks an introduction, a foreword or an afterword is not the
+    reader of the book, as long as Audible names one without such a role. A person listed twice, once without the role, stays. -> the list"""
+    L = [n for n in raw or [] if isinstance(n, str) and n.strip()]; plain = [n for n in L if not _INTRO1825.search(n)]
+    return plain if plain and any(not is_role_credit(n) for n in plain) else L
+
+
 def narr_role650(name):
     """F650: a narrator name without such a role (the name unchanged when it has none or nothing would be left)."""
     s = str(name or '')

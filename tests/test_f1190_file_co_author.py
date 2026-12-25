@@ -25,7 +25,7 @@ def files(lib, monkeypatch):  # noqa: F811
     monkeypatch.setattr(E, '_OPF871', {'d': None, 'new': 0, 'changed': False}); monkeypatch.setattr(E, '_CTX759', {}); monkeypatch.setattr(E, '_AUDIO_BY750', {})
     monkeypatch.setattr(E, 'read_opf731', lambda i: lib.read.append(('opf', i)) or texts.get(i, ('', ''))[0]); monkeypatch.setattr(E, 'epub_text889', lambda i: lib.read.append(('page', i)) or texts.get(i, ('', None))[1])
     monkeypatch.setattr(E, 'library_authors872', lambda x: set()); monkeypatch.setattr(E, 'hc_books871', lambda ids: ({i: lib.hc[i] for i in ids if i in lib.hc}, True))
-    monkeypatch.setattr(E, 'night1190', lambda: lib.night); lib.night = False; real = lib.add  # by day; every book of the small library is new
+    monkeypatch.setattr(E, 'night1190', lambda: lib.night); monkeypatch.setattr(E, 'MAX1820', 0); lib.night = False; real = lib.add  # by day; every book of the small library is new
     def add(l_, i_, *a, **k): key = real(l_, i_, *a, **k); lib.its[i_]['addedAt'] = int(time.time() * 1000); return key
     lib.add = add
     save = E.save_opf871

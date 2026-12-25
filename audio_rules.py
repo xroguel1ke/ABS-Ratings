@@ -94,6 +94,8 @@ def narrators(b):
         return ({'narrators': x}, 'the folder names the reader') if x else None
     role = lambda y: A.credit_names656(Q.narr_role650(Q.role_base(y) if Q.is_role_credit(y) else y))
     raw = [y for y in dict.fromkeys(z for y in b.aud.get('narrators_raw') or [] if y for z in role(y)) if A.name_key(y) not in A.NARR_NONPERSON647]
+    h_ = Q.heard1825(b.aud.get('narrators_raw')); intro = {A.name_key(z) for y in b.aud.get('narrators_raw') or [] if isinstance(y, str) and y not in h_ for z in role(y)} - {A.name_key(z) for y in h_ for z in role(y)}  # F1825
+    raw = [y for y in raw if A.name_key(y) not in intro]
     au, theirs = b.m['authors'], b.aud.get('authors_raw') or []
     if raw and (FR.author_reads1400(n, raw, [*au, *theirs] if A.match_author(au, ', '.join(theirs)) else au, b.dur, b.aud.get('runtime_sec'), A.name_key)
                 or FR.author_reads_too(n, raw, au, A) and FR.same_book_1pct(b.dur, b.m['title'], au, b.aud, A)): return {'narrators': raw}, "the author reads along in Audible's same recording"
@@ -102,6 +104,8 @@ def narrators(b):
         c = 'Full Cast' if A.name_key(y) in ('fullcast', 'afullcast') else A.narrator_canonical(y)
         if not any(A.narr_fold(c) == A.narr_fold(x) for x in new): new.append(c)
     new, why = A.narr_list_fix(new, raw, au, b.same, publisher=[p for p in [b.m['publisher']] if p.strip()])
+    near = b.same or b.dur and b.aud.get('runtime_sec') and abs(b.dur - b.aud['runtime_sec']) <= 0.02 * b.aud['runtime_sec'] and {A.name_key(y) for y in new} == {A.name_key(y) for y in raw} | intro  # 'Childhood's End': three minutes off, the same people
+    if near and intro and len(x := [y for y in new if A.name_key(y) not in intro]) < len(new) and {A.name_key(y) for y in x} & {A.name_key(y) for y in raw}: new = x; why.append('only speaks the introduction')
     return ({'narrators': new}, '; '.join(why) or 'one spelling per narrator') if new and new != n else None
 
 
