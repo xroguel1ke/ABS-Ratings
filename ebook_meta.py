@@ -1198,6 +1198,10 @@ def twin_up1092(lid, it, em, am, akey, journal, item=None, lang=None):
         if str(up['publishedYear']) != i_: notes.append(f"year {up.pop('publishedYear')} not taken (the imprint: {i_})")
     elif (y_ := str(up.get('publishedYear') or '')).isdigit() and str(em.get('publishedYear') or '') == str(int(y_) - 1) and (j_ := A.journal_last(key, 'publishedYear') or {}) \
             and str(j_.get('source') or '').startswith('year_hc') and str(j_.get('new')) == str(em['publishedYear']): up.pop('publishedYear'); notes.append(f"year {y_} not taken (Hardcover: one year earlier)")
+    elif y_.isdigit() and str(em.get('publishedYear') or '').isdigit() and (c_ := A.YS.cached(key)).get('wd') and A.YS.wd_year(c_['wd'])[0] == int(y_) \
+            and A.YS.veto840(int(y_), A.eds840(key, em.get('title'), em.get('genres'), em.get('language')), (c_.get('ol') or {}).get('y')) == int(em['publishedYear']):
+        # F1573 ('The Gingerbread Girl': the magazine's 2007 at Wikidata, all five editions 2008): the e-book's step writes 2008, the audiobook keeps the 2007 until its own turn - copied, the e-book went 2008 -> 2007 at every turn of its own
+        up.pop('publishedYear'); notes.append(f"year {y_} not taken (Wikidata's; most of Hardcover's editions say {em['publishedYear']})")
     if lang: up['language'] = lang
     if 'subtitle' not in up and (A.RESULTS.get(akey) or {}).get('status') == 'ok' and 'subtitle' not in (A.MANUAL_FIELDS.get(key) or {}) and twin_no_sub835(em.get('subtitle'), em.get('title'), am): up['subtitle'] = ''; notes.append(f"subtitle '{em['subtitle']}' removed (the audiobook has none)")
     # user 2026-12-21 ('120 Reihen mehr als bei den Hörbüchern'): the sure twin has NO series -> the e-book keeps none either ('Fight Club',
@@ -1456,6 +1460,7 @@ def hc_year767(hc, em):
     y_ = A.hc_fill_year(hc, None, True, ln, A.map_language(em.get('language')) or 'English')
     eys = hc.get('edition_years') or []
     if not y_ or int(y_) < 2005 or not eys or (not ln and min(eys) < int(y_)): return None  # an earlier edition: unclear, Wikidata decides
+    if not ln and int(y_) not in {int(e_) for e_ in eys} and str(em.get('publishedYear') or '').strip() in {str(e_) for e_ in eys}: return None  # F1573 ('Prophecy of the End' 2026 -> 2025): its only edition is of the year the book has, none is of Hardcover's own
     if ln:  # F827 review: the Japanese / Korean original counts - never later than the year it has (F131, as for the audiobooks), an empty one only from an original edition
         cur_ = str(em.get('publishedYear') or '').strip()
         if cur_.isdigit() and int(cur_) > 1400:
@@ -1541,6 +1546,7 @@ def year_step766(iid, key, em, tags, path, hc=None):
         if src_ == 'year_hc767' and cur_.isdigit() and int(y_) > int(cur_) and any(e_.get('source') == 'year_series847' and str(e_.get('new')) == cur_ for e_ in year_writes847(key)): return False
         if A.user_year666(key, cur_, False) or A.imprint_late1230(key, cur_, y_): return False
         if src_ == 'year_wikidata' and cur_.isdigit() and int(y_) == int(cur_) + 1 and (j_ := A.journal_last(key, 'publishedYear') or {}) and str(j_.get('source') or '').startswith('year_hc') and str(j_.get('new')) == cur_: return True  # F1106: also when the book is due
+        if A.year_later1573(key, cur_, y_, src_, em): return True  # F1573: abs_update writes nothing
         if not A.guard867(key, {'publishedYear': y_}, em, em.get('title'), src_): return True  # review of F1270 ('Challenger' 2024): refused there = nothing is written; it stood in the log as done and in the entry the run goes on with
         if not A.abs_update(iid, key, em.get('title'), {'publishedYear': y_}, em, src_): return A.BR.held(key, src_)  # F922: held = decided, no other source writes over it
         logging.info(f"   📕 '{em.get('title')}': year '{cur_}' -> '{y_}' (first publication: {why_})"); em['publishedYear'] = y_

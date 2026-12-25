@@ -5824,6 +5824,9 @@ def universe_own_label598(sub, series):
     return False
 
 
+RE_VSI_SUB659 = re.compile(r'(?i)\s*a\s+very\s+short\s+introduction\s*(?:\(\s*very\s+short\s+introductions\s*\))?\s*')
+
+
 def clean_series_label_subtitle(sub, series, lang=None):
     """A subtitle that only names the book's own series and number goes ('Defiance of the Fall, Book 6' -> ''), a trailing one in
     brackets too ('A LitRPG Adventure (Defiance of the Fall, Book 5)' -> 'A LitRPG Adventure'). user 2026-11-15: the series field holds
@@ -5833,6 +5836,7 @@ def clean_series_label_subtitle(sub, series, lang=None):
     edition labels ("Collector's Edition", '5x8 Edition', 'Graphic Novel', '[Paperback]'), a format label alone ('Light Novel'), and on
     an English book a subtitle in another language ('La révolte' on Mockingjay)."""
     if not sub: return sub
+    if RE_VSI_SUB659.fullmatch(sub): return sub  # F659 / F1571: the subtitle of every volume of the collection - only one of the callers knew it, 17 books lost it at their next turn
     series = edition_free_series599(series)  # F599: 'Harry Potter 1' on 'Harry Potter - Gesprochen von Rufus Beck' #1
     if (s818_ := RE_SHOP_NOTE818.sub('', sub).strip()) and s818_ != sub and clean_series_label_subtitle(s818_, series, lang) == '': return ''  # F818 review: 'A Jack Ryan Novel (chronological order), Book 16' on Jack Ryan
     if _subtitle_label(sub, series): return ''
@@ -6412,7 +6416,8 @@ def all_role_editors661(names):
 AUTHOR_NO_NAME = frozenset({'nn', 'div', 'unknown',  # F654: 'div.' (divers, German shops) like 'N.N.'
                             'unknownauthor', 'nomennescio', 'notspecified',  # F653: 'not specified' (Collins)
                             'originalradiobroadcast', 'oldtimeradio'})  # F647: Radio Spirits' credit lines ('Burns & Allen': the only author)
-AUTHOR_PLACEHOLDER = AUTHOR_NO_NAME | {'various', 'variousauthors', 'verschiedene', 'diverse', 'diverseautoren',
+AUTHOR_PLACEHOLDER = AUTHOR_NO_NAME | {'various', 'variousauthors', 'multipleauthors', 'severalauthors', 'mehrereautoren',  # F1571: 'Multiple Authors' beside Brian Cox and Jeff Forshaw
+                                       'verschiedene', 'diverse', 'diverseautoren',
                                        'translator', 'translators', 'editor', 'editors', 'illustrator',  # F652: a bare role word (Beowulf 'translator')
                                        'uncredited', 'notcredited'}  # F661B (review300_g17 B0BNNTKT4V 'uncredited; I. B. Horner'): only next to a real author
 _NAME_PARTICLE645 = frozenset({'von', 'van', 'der', 'den', 'de', 'del', 'della', 'di', 'da', 'du', 'des', 'la', 'le', 'al', 'el', 'bin', 'ibn', 'y',

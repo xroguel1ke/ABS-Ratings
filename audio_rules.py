@@ -1,0 +1,172 @@
+"""F1570 (2026-12-25): new rules reach the finished audiobooks by themselves, as F1565 does it for the e-books.
+'The Big Mysteries of Human Evolution' (authors 'Elen Feuerriegel, The Great Courses'): F1430 knew since the 24th that a lecture brand writes no book, but it sits inside the book step, and a finished book's next turn there is up to
+REFRESH_DAYS (90) away. After a program change (ebook_meta.program1291) the rules of the book step that ask nobody look at every finished audiobook once more, newest first, SECS1570 seconds per run, noted book by book.
+What is NOT here: the rules that see every book in every full run anyway (abs_series.run, main_fields.run, the passes at the end of ebook_meta.run_task), the rules for the first look at a raw file (new_book / recent_ in process_queue:
+they take the file's values for junk, a finished book has better ones), and what needs an answer of Hardcover, Audible or a shop.
+A new rule of the book step for title, subtitle, authors, narrators or series that needs no request: into the function a rule below calls, or as one more function in RULES."""
+import logging, os, time
+
+SECS1570 = 120            # a run over the library spends at most so long on it; the rest follows in the next ones
+STATE1570 = 'audio_rules1570.json'  # {library_item: fingerprint of the program that judged it last, [fingerprint, n] = it failed n times}
+SOURCE1570 = 'audio_rules1570'
+FIELDS = ('title', 'subtitle', 'authors', 'narrators', 'series')
+
+
+class Book:
+    """One audiobook as the rules see it: m = title, subtitle, authors, narrators (names), series [(name, number)]; aud = the stored facts of its own Audible product, {} unless the book step has confirmed it."""
+    def __init__(self, A, lib, it, md, tags=None):
+        Q, E = __import__('abs_series'), __import__('ebook_meta'); self.A, self.it, self.lib, self.key, self.md = A, it, lib, f"{lib}_{it['id']}", md
+        names = lambda f, joined: [str((x.get('name') if isinstance(x, dict) else x) or '').strip() for x in md[f]] if isinstance(md.get(f), list) else joined
+        self.m = {'title': str(md.get('title') or ''), 'subtitle': str(md.get('subtitle') or ''), 'authors': names('authors', E.author_list732(md.get('authorName'))),
+                  'narrators': names('narrators', [n for n in str(md.get('narratorName') or '').split(', ') if n]),
+                  'series': [(s.get('name'), str(s.get('sequence') or '')) for s in md['series'] if s.get('name')] if isinstance(md.get('series'), list) else [(n, str(q or '')) for n, q in A.split_series_name(md.get('seriesName') or '', E.lib_series_names732(lib)) if n]}
+        self.tags = Q.expand_locks({t.strip() for t in (tags if tags is not None else (it.get('media') or {}).get('tags')) or [] if isinstance(t, str)})
+        a, r = (A.SOURCE_STATE.get(self.key) or {}).get('aud') or {}, A.RESULTS.get(self.key) or {}; self.aud = a if r.get('status') == 'ok' and a.get('asin') and a.get('asin') == md.get('asin') else {}
+        self.dur = (it.get('media') or {}).get('duration'); self.lang = A.map_language(md.get('language')) if md.get('language') else None
+        self.same = bool(self.aud) and A.same_recording(self.dur, self.m['narrators'], self.aud)  # runtime to 2 minutes and a common narrator
+
+    def held(self, f):
+        """A lock, a value you gave."""
+        return self.A.held1430(self.key, f, self.tags, [{'name': n} for n in self.m[f]] if f == 'authors' else [{'name': n, 'sequence': q} for n, q in self.m[f]] if f == 'series' else self.m[f])
+
+    def ser(self): return [{'name': n, 'sequence': q} for n, q in self.m['series']]
+
+
+def title(b):
+    """F412 '08.5 - Amongst the Fallen', F800 'Conn Iggulden - Emperor - 4 The Gods Of War', F604 broken quotes: judged against the book's own folder."""
+    Q, A, t = __import__('abs_series'), b.A, b.m['title']
+    if (p := A.folder_prefix_title(t, b.it)) and '-' not in p[1]: return {'title': p[0]}, 'number prefix of the book folder'  # a range ('01-09 - ...') is a number of the series as well: the book step
+    if n := Q.folder_title800(t, b.it.get('path'), b.m['authors'], b.ser(), b.md.get('language')): return {'title': n}, "file junk around the folder's title"
+    if (n := Q.fix_quotes604(t)) != t: return {'title': n}, 'broken quotes'
+
+
+def subtitle(b):
+    """The cleaner of the book step (own series label, foreign text, kind of book): 'A GMA Book Club Pick (A Novel)'. 'An Apocalypse Parenting Standalone' stays: that the book stands outside the count is more than the series' name says. 'A Very Short Introduction' names its collection and
+    stays (F659). An empty one takes Audible's tagline / sub-series label when the other volumes carry theirs (F586, F594, F607: 'A LitRPG Adventure' on 'Dual Class 2'). What says nothing gives way to the subtitle of the stored Hardcover title, if it has one (F973)."""
+    Q, A, s = __import__('abs_series'), b.A, b.m['subtitle']
+    if b.held('title') or A.RE_VSI_SUB659.fullmatch(s) or A.RE_STANDALONE1571.fullmatch(s.strip()): return
+    if not s.strip():
+        t, sub, own, ser = b.aud.get('title_raw'), b.aud.get('subtitle_raw'), (b.aud.get('meta_raw') or {}).get('series'), b.ser()
+        n = b.aud and (b.same and A.genre_tagline586(b.lib, b.key, ser, b.m['title'], t, sub, b.lang) or A.subseries_label594(b.lib, b.key, ser, b.m['title'], t, sub, own) or A.subseries_label607(b.lib, b.key, ser, sub, own))
+        return ({'subtitle': n}, "Audible's, like the series' other volumes") if n and not A.sub_dropped672(b.key, n) else None
+    n = Q.clean_series_label_subtitle(s, b.ser(), b.lang) or ''
+    n = '' if A.RE_GENERIC_SUBTITLE.fullmatch(n.strip()) else Q.tagline_case609(Q.fix_quotes604(n))
+    if n == s: return
+    if not n: n = __import__('main_fields').stored_subtitle(A, b.key, b.it, {**b.md, 'authorName': ', '.join(b.m['authors'])}, b.m['title'], b.m['series'])
+    return {'subtitle': n}, 'series label / kind of book / spelling'
+
+
+def nobody(b):
+    """F1430 / F1432: a credit that names nobody ('The Great Courses', 'NLS BARD Program') goes, the folder's names stand in when nobody is left. Only while such a credit is there - all else of people1430 is for raw files."""
+    FR, A, a, n = __import__('first_run'), b.A, b.m['authors'], b.m['narrators']; p = [x for x in str(b.it.get('relPath') or '').replace('\\', '/').strip('/').split('/') if x.strip()]
+    if len(p) < 2 or not (any(map(FR.nobody1430, a)) or any(FR.nobody1430(x, True) for x in n)): return
+    ft = A.re.sub(r'\s*\{[^{}]*\}', '', A.re.sub(r'^\d+(?:[.-]\d+)*\s+-\s+', '', p[-1])).strip()
+    a_, n_, why = FR.people1430(a, n, p[0], A.folder_narrators(b.it), b.m['title'], [*(x for x, _ in b.m['series']), *p[1:-1]], (), ft)
+    if n_ and b.md.get('asin') and not a_ and not any(FR.nobody1430(x, True) for x in n): n_ = None  # 'read by the author' and an ASIN: its product says who reads (first_people1430)
+    return {**({'authors': a_} if a_ else {}), **({'narrators': n_} if n_ else {})}, '; '.join(why)
+
+
+def authors(b):
+    """F656 a contributor id / an HTML entity in the name; F167 'Cressida Cowell/David Tennant'; F621 'Nora Roberst' where Audible's product and the folder agree; F659 the publisher beside a real author."""
+    A, a = b.A, b.m['authors']; aud = b.aud.get('authors_raw') or []
+    if not a: return
+    n = [x for y in a for x in A.credit_names656(y) if x]
+    if (n := list(dict.fromkeys(n))) != a and n: return {'authors': n}, 'a contributor id / an HTML entity in the name'
+    if aud and (n := A.joined_authors_split(a, [x for x in aud if not __import__('abs_series').is_role_credit(x)], [*b.m['narrators'], *(b.aud.get('narrators_raw') or [])])): return {'authors': n}, 'names joined in one field'
+    if aud and (n := A.audible_author_spelling(a, aud, str(b.it.get('relPath') or '').replace('\\', '/').split('/')[0])): return {'authors': n}, "Audible's spelling, the author folder agrees"
+    if (n := [x for x in a if not A.publisher_credit(x, b.md.get('publisher'))]) and n != a: return {'authors': n}, 'the publisher is no author'
+
+
+def narrators(b):
+    """One spelling per narrator, nobody twice, no role text (F618, F650, F656); F1325 / F1400 the author who reads along in Audible's same recording; F1432 an empty field takes the folder's {names}."""
+    Q, FR, A, n = __import__('abs_series'), __import__('first_run'), b.A, b.m['narrators']
+    if not n:
+        x = [y for y in A.folder_narrators(b.it) if not FR.nobody1430(y)] if A.re.search(r'\}\s*$', str(b.it.get('relPath') or '')) else []
+        return ({'narrators': x}, 'the folder names the reader') if x else None
+    role = lambda y: A.credit_names656(Q.narr_role650(Q.role_base(y) if Q.is_role_credit(y) else y))
+    raw = [y for y in dict.fromkeys(z for y in b.aud.get('narrators_raw') or [] if y for z in role(y)) if A.name_key(y) not in A.NARR_NONPERSON647]
+    au, theirs = b.m['authors'], b.aud.get('authors_raw') or []
+    if raw and (FR.author_reads1400(n, raw, [*au, *theirs] if A.match_author(au, ', '.join(theirs)) else au, b.dur, b.aud.get('runtime_sec'), A.name_key)
+                or FR.author_reads_too(n, raw, au, A) and FR.same_book_1pct(b.dur, b.m['title'], au, b.aud, A)): return {'narrators': raw}, "the author reads along in Audible's same recording"
+    new = []
+    for y in (z for x in n for p in A.re.split(r'\s*;\s*', x) if p for z in role(p) if z):
+        c = 'Full Cast' if A.name_key(y) in ('fullcast', 'afullcast') else A.narrator_canonical(y)
+        if not any(A.narr_fold(c) == A.narr_fold(x) for x in new): new.append(c)
+    new, why = A.narr_list_fix(new, raw, au, b.same, publisher=[p for p in [b.md.get('publisher')] if isinstance(p, str) and p.strip()])
+    return ({'narrators': new}, '; '.join(why) or 'one spelling per narrator') if new and new != n else None
+
+
+def series(b):
+    """F659: the subtitle 'A Very Short Introduction' names the collection of a book without any series."""
+    if b.m['series'] or not b.A.RE_VSI_SUB659.fullmatch(b.m['subtitle']) or not b.A.without_user_dropped_series(b.key, [{'name': 'Very Short Introductions', 'sequence': None}], []): return  # F636: a series you took off this book does not come back
+    return {'series': [('Very Short Introductions', '')]}, 'the subtitle names the collection'
+
+
+RULES = (title, nobody, authors, narrators, series, subtitle)  # the order of the book step; each sees what the ones before it have made
+
+
+def judge(b):
+    """-> ({field: new value}, [reasons]) of all rules for one book; a field under a lock or with a value of yours is never touched."""
+    was = dict(b.m); up, why = {}, []
+    for rule in RULES:
+        n, w = rule(b) or ({}, '')
+        n = {f: v for f, v in n.items() if v != b.m[f] and not b.held(f)}
+        if n: b.m.update(n); up.update(n); why.append(f"{', '.join(n)}: {w}")
+    return {f: v for f, v in up.items() if v != was[f]}, why
+
+
+def plain(f, v):
+    """The other way round: what abs_update has really sent, in the form of the rules."""
+    return [x.get('name') if isinstance(x, dict) else x for x in v or []] if f in ('authors', 'narrators') else [(x.get('name'), str(x.get('sequence') or '')) for x in v or []] if f == 'series' else v
+
+
+def value(f, v): return [{'name': n} for n in v] if f == 'authors' else [{'name': n, 'sequence': q or None} for n, q in v] if f == 'series' else v
+
+
+def write(A, lib, it):
+    """The book as ABS has it now, judged again (the listing joins names: 'Robert Downey, Jr.'), and written through abs_update: brake, undone values and every guard are there. -> what was written ({} = refused or held back by the brake, whose release looks at the book by itself; None = ABS gave no answer)"""
+    E = __import__('ebook_meta'); f = E.full(it['id']); md = (f.get('media') or {}).get('metadata') or {}; b = Book(A, lib, {**it, **f}, md, (f.get('media') or {}).get('tags')); up, why = judge(b)
+    if 'subtitle' in up and not up['subtitle'] and (tag := A.file_tag_subtitle(f)) and E.fold(tag) == E.fold(md.get('subtitle')): up.pop('subtitle')  # ABS takes an empty subtitle from the file's tag at the next scan: nothing won
+    up = {k: v for k, v in up.items() if A.listing_value(k, value(k, v)) not in A._UNDONE_VAL.get((b.key, k), ())}; done = {}
+    if not up: return {}
+    A.scan_gate()
+    if not A.abs_update(it['id'], b.key, md.get('title'), {k: value(k, v) for k, v in up.items()}, md, SOURCE1570, written=done):
+        return {} if A.BR.held(b.key, SOURCE1570) or done.get('_undone') else None  # undone after a guard had changed its form: an answer as well, without it the book was asked for in every run
+    done = up if A.DRY_RUN else {k: plain(k, v) for k, v in done.items() if k in up}  # what was sent, a guard may have changed it. Nothing: refused by a guard, not tried again before the next program version
+    if 'narrators' in done and not A.DRY_RUN and any(w.startswith('narrators') and 'folder names' in w for w in why):
+        with A.IO_LOCK: A.FILLED_NARR.add(b.key); A.rw_json(A.FILLED_NARR_FILE, sorted(A.FILLED_NARR))  # the folder's name is no second witness for a recording (F203); main has saved the list before this pass
+    if done: logging.info(f"   📚 '{md.get('title')}': {', '.join(f'{k} -> {v!r}' for k, v in done.items())} ({'; '.join(why)}){' (DRY_RUN, not saved)' if A.DRY_RUN else ''}")
+    return done
+
+
+def due(A, rows, state, history):
+    """The finished audiobooks last judged by another program, the newest first. A book without a complete run of its own (not in the history, still 'new') is the book step's."""
+    fp = __import__('ebook_meta').program1291()
+    return sorted(((l, i) for l, i in rows if fp and state.get(k := f"{l}_{i['id']}") not in (fp, [fp, 3]) and k in history and k not in A.NEW_PENDING and not i.get('isMissing') and not (A.OVERRIDES.get(k) or {}).get('ignore')), key=lambda x: -float(x[1].get('addedAt') or 0))
+
+
+def run(A, history, seconds=None):
+    """The pass of a full run, behind the book step and before the library passes, which see its result. Judged from the listing; ABS is asked only for a book that would change. -> number of books changed"""
+    if not history or not __import__('ebook_meta').program1291(): return 0  # no finished book / program not readable: no listing asked for nothing
+    E = __import__('ebook_meta'); E.A = A; t0 = time.monotonic(); path = os.path.join(A.SCRIPT_DIR, STATE1570); limit = SECS1570 if seconds is None else seconds
+    A.journal_last('', 'title')  # loads what you undid
+    rows = [(l, i) for l in A.LIBRARY_IDS for i in E.items(l)]; old = A.rw_json(path, track=False); old = old if isinstance(old, dict) else {}; here = {f"{l}_{i['id']}" for l, i in rows}
+    state = {k: v for k, v in old.items() if k in here or k.split('_', 1)[0] not in A.LIBRARY_IDS}; todo, fp, n, hit, bad = due(A, rows, state, history), E.program1291(), 0, 0, 0
+    def save():
+        if state != old and not A.DRY_RUN: A.rw_json(path, state)
+    for l, i in todo:
+        if time.monotonic() - t0 > limit or n and n % 50 == 0 and E.audio_waiting799(): break  # a new audiobook waits: it goes first
+        n += 1; k = f"{l}_{i['id']}"
+        if n % 200 == 0: save()  # a stopped container does not begin again
+        try:
+            if (w := judge(Book(A, l, i, i['media']['metadata']))[0] and write(A, l, i)) is None: continue
+            hit += bool(w)
+        except Exception as e:
+            bad += 1; net = isinstance(e, A.requests.exceptions.RequestException); m = 0 if net else state[k][1] + 1 if isinstance(state.get(k), list) and state[k][0] == fp else 1
+            logging.warning(f"   📚 '{i['media']['metadata'].get('title')}': rules of this version failed ({type(e).__name__}: {e}) - {'again next run' if m < 3 else 'for the third time, left alone until the program changes'}")
+            if net and bad >= 5: break  # ABS does not answer: 60 s for each
+            if m: state[k] = [fp, m]  # as F1565: a book that fails every time would warn in every run
+            continue
+        state[k] = fp
+    if todo: logging.info(f"   📚 New program version: titles, subtitles, authors, narrators and series of {n} finished audiobooks judged once more, {hit} changed, {len(todo) - n} more wait ({time.monotonic() - t0:.0f} s)")
+    save(); return hit
