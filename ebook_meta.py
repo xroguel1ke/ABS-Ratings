@@ -22,6 +22,7 @@ import first_proofs as FP
 import first_kinds as FK
 import first_credits as FC  # F1640 - F1645
 import kept_answers as KA  # F1660
+import folder_covers  # F1741
 import settle as RL
 A = None  # the abs_ratings module (bound by run_task)
 
@@ -481,6 +482,8 @@ def text_task(mod, lib_ids, dry=False):
     global A
     A = mod; import ebook_content
     audio = {it['path']: (l_, it) for l_ in A.LIBRARY_IDS for it in items(l_)}; _AUDIO_BY750.clear(); _AUDIO_BY750.update(audio_index1092(audio))
+    try: folder_covers.night(A, sys.modules[__name__], [(l_, it) for l_ in lib_ids for it in items(l_)], dry)  # F1741: first, it takes a minute or two
+    except Exception as e: logging.warning(f"   🖼️ Covers in the book folders: failed ({type(e).__name__}: {e})")
     c = ebook_content.Check(A, sys.modules[__name__], [(l_, it) for l_ in lib_ids for it in items(l_)], list(audio.values()), dry); c.stock(); A.BR.finish(A); return c
 
 
@@ -3396,6 +3399,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         # F1310: last of all, every title is settled; the closing steps above are the ones that clean it
         try: apple_text.run(sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], state, faulty_, dry, st, only={i_['id'] for _, i_ in fresh_} if new_only else None)
         except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Texts from Apple Books: failed ({type(e).__name__}: {e})")
+        try: folder_covers.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_) if f"{l_}_{i_['id']}" not in faulty_], state, dry, st, only={i_['id'] for _, i_ in fresh_} if new_only else None)  # F1741
+        except Exception as e: logging.warning(f"   🖼️ Covers in the book folders: failed ({type(e).__name__}: {e})")
     if not new_only:
         if not dry and not A.DRY_RUN:
             try:  # F796: the full field check of what ABS holds now
@@ -5397,19 +5402,32 @@ def hc_lists1161(ids):
     return out
 
 
+# F1742 ('The White Wolf's Son' = 'The Dreamquest Trilogy' #3, its volumes 1 and 2 stand here with the main series only): a name that says how many volumes there are has the lower numbers, too, when ONE volume is here
+CLOSED1742 = {'duology': 2, 'dilogy': 2, 'trilogy': 3, 'trilogie': 3, 'quartet': 4, 'tetralogy': 4, 'tetralogie': 4, 'quintet': 5, 'pentalogy': 5}
+
+
+def closed1742(names, have):
+    """-> how many volumes the name says, 0 = it does not say or a volume here has a higher number"""
+    n = {CLOSED1742.get((fold(x).split() or [''])[-1], 0) for x in names}
+    return max(n) if len(n) == 1 and 0 < max(have, default=0) <= max(n) else 0
+
+
 def gaps1161(books, behind=False):
     """F1161: the whole numbers missing in a series here (from 1 to its last volume), both editions together. books [(key, title, authors, [(series, number)], language)]
     -> {(series key, surname): ({missing numbers}, {the names it has here}, {the languages of its books})}. A number somebody holds, also as part of a range or by another author of the same series ('X-Wing', 'Jack
     Ryan'), is no gap. Never a web version (Hardcover has no series of its own for it) or a franchise (fixed lists, F692 / F693)."""
-    held, all_, out, fr = {}, {}, {}, __import__('abs_series').franchise_series692  # behind (F1390): the number right behind the last volume, too
+    held, all_, out, fr, star = {}, {}, {}, __import__('abs_series').franchise_series692, set()  # star: a franchise book's series ('The Dark Lord Trilogy' beside 'Star Wars Legends': F692 names those). behind (F1390): the number right behind the last volume, too
     for _, t, au, ser, la in books:
         for n, q in ser:
             if not au or not q or RE_WEB861.search(n) or fr(n): continue
             r = re.fullmatch(r'(\d+)(?:\.\d+)?(?:\s*[-–]\s*(\d+))?', str(q).strip()); e = held.setdefault((series_key732(n), surname(au[0])), (set(), set(), {}, set()))
             if r and int(r[2] or r[1]) - int(r[1]) < 60: v = set(range(int(r[1]), int(r[2] or r[1]) + 1)); e[0].update(v); all_.setdefault(fold(n), set()).update(v); e[2].setdefault(num(q), set()).add(core_title(t))
             e[1].add(n); e[3].add(la)
+            if any(fr(x) for x, _ in ser): star.add((series_key732(n), surname(au[0])))
     for k, (have, names, by, las) in held.items():
-        if k[0] and len(by) >= 2 and (miss := set(range(1, max(have, default=0) + (2 if behind and have else 0))) - have - set().union(*(all_.get(fold(n), set()) for n in names))): out[k] = (miss, names, las)
+        end = max(have, default=0) + (1 if behind and have else 0)
+        if len(by) < 2: end = min(end, closed1742(names, have) if k not in star else 0)  # F1742; never a fourth volume of a trilogy
+        if k[0] and (miss := set(range(1, end + 1)) - have - set().union(*(all_.get(fold(n), set()) for n in names))): out[k] = (miss, names, las)
     return out
 
 
@@ -8287,12 +8305,38 @@ def hidden738(it):
     return not (_words(t) <= _words(ref[1]) or _words(ref[1]) <= _words(core_title(t)))
 
 
+_LABEL1740 = {'volume', 'vol', 'book', 'part', 'band', 'teil', 'buch'}
+
+
+def fits1740(t, *refs):
+    """Review of F1740: does the title of today say nothing that is not in refs (file's title, folder ...)? No strange word (one slip of the pen is none) and its volume numbers in the same order in ONE of them:
+    'Part 5, Volume 2' is not 'Part 2, Volume 5', 'The Tyrant Baru Cormorant' not 'The Traitor Baru Cormorant', the bare name of the series ('The Wandering Inn' in '19 - Couriers Outbound') no volume of it, a title in another
+    script nothing we can read. refs: the file's title, the book's folder, then the wider ones. -> (fits, its numbers)"""
+    k = lambda x: fold(re.sub(r"['’‘`]", '', str(x or ''))); no = dict(A._NUMW675)
+    nums = lambda x: [n for b, w in zip(['', *k(x).split()], k(x).split()) if (n := str(int(w)) if w.isdigit() else b in _LABEL1740 and no.get(w) or len(w) > 1 and str(A.roman_int(w.upper()) or ''))]
+    inside = lambda a, b: (lambda i: all(x in i for x in a))(iter(b))
+    word = lambda x: {w for a, w in zip(['', *k(x).split()], k(x).split()) if w in _words(w) and not nums(f'{a} {w}'.strip() if a in _LABEL1740 else w)}; ref = set().union(*map(word, refs)); mine = nums(t)
+    return all(w in _LABEL1740 or w in ref or difflib.get_close_matches(w, ref, 1, 0.85) for w in word(t)) and any(inside(mine, nums(r)) for r in refs) and bool(mine or word(t) & word(' '.join(map(str, refs[:2])))) and (bool(word(t)) or not re.search(r'[^\W\d_a-zA-Z\u00c0-\u024f]', str(t))), mine
+
+
+def own_title1740(key, t, ot, it=None):
+    """F1740 ('Ascendance of a Bookworm: Part 5, Volume 2', the file and the folder say 'Part 5 - Avatar of a Goddess Volume 2'): the title of today is our own work and the journal knows the file's title
+    as one it had before: no other book's metadata. The repair would have put the file's title back and emptied year, genres, subtitle and series ('The Faraway Paladin 1', 2026-12-22; 31 books in a dry run).
+    Review: the journal alone is no proof - ABS may show another volume whose title we once wrote here (a twin's, or a swap somebody else put right), so today's title must also fit the file or the folder (`fits1740`).
+    Without a line in the journal (a new id, a lost file): the same volume numbers and no word that file and folders do not have."""
+    A.journal_last(key, 'title'); e = A._TITLES1740.get(key)
+    p = str((it or {}).get('path') or '').rstrip('/').split('/')[-3:]; ser = ((it or {}).get('media') or {}).get('metadata', {}).get('seriesName') or ''
+    if it and (g := fits1740(t, ot, p[-1], *p[:-1]))[0] and g[1] and g[1] == fits1740(ot, ot)[1]: return True
+    return bool(e) and fold(e[0]) == fold(t) and any(fold(x) == fold(ot) or _words(x) and _words(x) == _words(ot) for x in e[1]) and (not it or fits1740(t, ot, p[-1], *p[:-1], re.sub(r'#\S+', '', ser))[0])
+
+
 def hidden_swap738(lid, it, dry, st):
     if not hidden738(it): return False
     t = it['media']['metadata'].get('title') or ''; ref = folder_ref733(it)
     o = parse_opf731(read_opf731(it['id'])); ot = o.get('title') or ''
     if not ot or fold(ot) == fold(t) or _words(ot) == _words(t) or core_title(ot) == core_title(t): return False
     if fold(t).startswith(fold(ot)) or fold(t).endswith(fold(ot)): return False  # 'Star Wars: Thrawn' = OPF 'Thrawn'
+    if own_title1740(f"{lid}_{it['id']}", t, ot, it): return False
     au_ = ((it['media']['metadata']).get('authorName') or '').split(', ')  # the same words by another author ('Awakening') = another book
     if same_title837(t, ot, [x['name'] for x in o.get('series') or []]) and (not o.get('authors') or not any(au_) or any(same_author761(x, y) for x in o['authors'] for y in au_)): return False
     if not (core_title(ot) == core_title(ref[1]) or _words(ref[1]) <= _words(ot) or _words(ot) <= _words(ref[1])): return False

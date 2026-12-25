@@ -277,7 +277,7 @@ def test_a_new_transcript_never_flips_a_written_name_and_asks_anew_for_an_open_o
     cat.say('l', *LUKE, ['Brian Khan'], duration=43841.1); assert cat.run() == {} and cat.run() == {} and len(cat.queries) == 1
     new = [x.replace('Khan', 'Cohn') for x in LUKE]; cat.records['nls'] = sru(R_LUKE); cat.say('l', *new, ['Brian Cohn'], duration=43841.1, model='small'); assert cat.run() == {k: ['Brian Conn']} and len(cat.queries) == 2
     for who in ('David Palmer', 'Brian Khan'): cat.say('l', *(x.replace('Khan', who.split()[1]).replace('Brian ' + who.split()[1], who) for x in LUKE), [who], duration=43841.1, model='small'); assert cat.run() == {} and SN.SET[k]['n'] == ['Brian Conn']
-    cat.say('l', 'Nothing to hear.', '', [], duration=43841.1, model='small'); assert cat.run() == {} and SN.SET[k]['n'] == ['Brian Conn'] and len(cat.queries) == 2
+    cat.say('l', 'Nothing to hear.', '', [], duration=43841.1, model='small'); assert cat.run() == {} and SN.SET[k]['n'] == ['Brian Conn'] and len(cat.queries) == 3  # F1723: the one of 'David Palmer' is asked about once, he is not the reader of the record
 
 
 def test_a_recording_for_the_blind_heard_by_the_better_model(cat):

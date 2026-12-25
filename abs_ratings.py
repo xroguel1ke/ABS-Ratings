@@ -3699,6 +3699,7 @@ def journal_change(iid, key, title, field, old, new, source, extra=None):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if not DRY_RUN: NB.wrote(key, field, entry['new'])  # F900
+        if field == 'title' and not DRY_RUN: title_note1740(entry)  # F1740
         if field == 'isbn': RUN_ISBN1646[key] = str(source)  # F1646: journal_last knows the journal as it was when the run first asked
         append_jsonl(path, entry, IO_LOCK)  # F542 (round 77) fresh line after a torn one; F543 (round 78): one helper for every appender
     except OSError as e: logging.error(f"Journal write failed: {e}")
@@ -14865,7 +14866,9 @@ def cover_undone(key):
                 try: e = json.loads(l)
                 except ValueError: continue
                 if not isinstance(e, dict): continue  # F543
-                if e.get('field') == 'cover' and not e.get('dry_run') and e.get('key'): last[e['key']] = f"{e['run']}|{e['item']}|{e['field']}|{e['ts']}"
+                if e.get('field') == 'cover' and not e.get('dry_run') and e.get('key'):
+                    id_ = f"{e.get('run')}|{e.get('item')}|{e['field']}|{e.get('ts')}"
+                    if not e.get('cover_move') or id_ in _undone_ids(): last[e['key']] = id_  # review of F1741: the same picture only moved - what you undid before stays undone
         except OSError: pass
         _UNDONE_VAL['_cover_last'] = last
     return _UNDONE_VAL['_cover_last'].get(key) in _undone_ids()
@@ -14979,6 +14982,13 @@ _AUTHORS_OFF917 = {}  # F917: key -> name keys of the authors our own runs ('aud
 _GENRES_EB1092 = set()  # F1092: keys of the audiobooks whose genres came from their e-book (F812) and from no source of their own since (filled with _JOURNAL_LAST, read once per run)
 _GENRES_SRC1092 = {}  # F1092: key -> genre_history1092 (filled with _JOURNAL_LAST, read once per run)
 _RE_LINE1440 = re.compile(r'(?i)\b(?:litrpg|gamelit|isekai|cultivation|progression|portal|xianxia|wuxia)\b')
+_TITLES1740 = {}  # F1740: key -> [the title our last write gave it, {every title it had before, since the last repair from the file (F731)}]
+
+def title_note1740(e):
+    k_ = e.get('key'); src_ = str(e.get('source') or '')
+    if src_ == 'ebook_opf731' or 'undo' in src_: _TITLES1740.pop(k_, None); return  # what stood there before was another book's
+    t_ = _TITLES1740.setdefault(k_, ['', set()]); t_[0] = str(e.get('new') or ''); t_[1].add(str(e.get('old') or ''))
+
 _LINE1440 = {}  # F1440: key -> the last title of the journal with a genre line that a rule of ours cut off (filled with _JOURNAL_LAST, read once per run)
 _SUB_DROPPED672 = {}  # F672: key -> normalised subtitles an earlier run of ours removed (filled with _JOURNAL_LAST, read once per run)
 
@@ -15049,6 +15059,7 @@ def journal_last(key, field):
                     if e.get('field') == 'subtitle' and str(e.get('old') or '').strip() and not str(e.get('new') or '').strip() \
                             and 'undo' not in str(e.get('source') or '') and not off1044_:
                         _SUB_DROPPED672.setdefault(e.get('key'), set()).add(normalize_title_text(str(e.get('old'))))  # F672
+                    if e.get('field') == 'title' and not off1044_: title_note1740(e)
                     if e.get('field') == 'title' and not off1044_ and _RE_LINE1440.search(str(e.get('old') or '')) and not _RE_LINE1440.search(str(e.get('new') or '')) and not str(e.get('source') or '').startswith(_TOOL_SRC_DENY689):
                         _LINE1440[e.get('key')] = str(e['old'])
                     if e.get('field') == 'authors' and isinstance(e.get('new'), list) and e['new'] and not off1044_:  # F917

@@ -1324,7 +1324,8 @@ def texts_poll(s):
     try: sig = (os.path.getmtime(p), os.path.getsize(p), day)
     except OSError: return  # no pass at all yet: the first whole-library run makes the file
     if _texts['open'][0] != sig: _texts['open'] = (sig, EC.open_work(_load_json(p, {})))
-    if not _texts['open'][1]: return
+    import folder_covers  # F1741: covers that lie in the book folders on the disks
+    if not _texts['open'][1] and not (s.get('COVERS_TO_METADATA', True) and folder_covers.open_work(_load_json(os.path.join(CONFIG_DIR, folder_covers.FILE), {}))): return
     end = min(now + TEXTS_SLICE, datetime.now().replace(hour=5, minute=0, second=0, microsecond=0).timestamp()); nxt = next_run_time(s)
     if nxt: end = min(end, nxt.timestamp() - 30)
     if end - now < 120: return

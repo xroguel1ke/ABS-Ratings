@@ -225,7 +225,10 @@ def tagline1410(t, ser):
     """F1410 ('Settlement Stone 2: A LitRPG Fantasy', 'Savannah: A LitRPG Adventure (System Universe Book 3)', '12 Miles Below IV: The Mite Forge: (A Progression Fantasy Epic)'): the publisher's genre line behind a title.
     The title loses it (clean_search_title, F736) and the library keeps it as subtitle - Audible gives the same line to 278 of 290 audiobooks of such files -, but it was thrown away. Only a line with a word of
     the shelf's own kind ('LitRPG', 'Progression' ...); an own series' name in it is a label, and so is a line about the series ('A Xanxia Cultivation Series'). ser [{'name', 'sequence'}] -> (title, line) or None"""
-    g = mod().title_tagline579(re.sub(r':\s*(?=\()', ' ', str(t or '')), ser)
+    # F1743 ('Arcane Kingdom Online: The Siege (A LitRPG Adventure, Book 5)'): the book's own number inside the bracket is no part of the line
+    t = str(t or '').strip()
+    if (m := re.fullmatch(r'(.*\S\s*\([^()]+?),?\s+(?:book|volume|vol\.?)\s+(\d+)\)', t, re.I)) and any(str(x.get('sequence') or '') == str(int(m[2])) for x in ser or []): t = m[1] + ')'
+    g = mod().title_tagline579(re.sub(r':\s*(?=\()', ' ', t), ser)
     if not g or not set(_w(g[1])) & (_STRONG | {'xianxia', 'wuxia'}) or _numbered(g[1]) or len(_w(g[1])) < 3 or _w(g[1])[-1] in ('series', 'saga') or any(set(_w(x['name'])) - _ART and set(_w(x['name'])) - _ART <= set(_w(g[1])) for x in ser or []): return None
     return g[0], g[1]
 
