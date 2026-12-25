@@ -246,7 +246,18 @@ def test_discworld_labels():
 
 def test_series_task_does_not_fill_the_00_of_an_ebook():
     import abs_series as Q
-    def run(root):
-        w = []; rec = lambda i, t, q, f: {'id': i, 'lib': 'L', 'title': t, 'tags': set(), 'path': f'/data/media/books/{root}/Anne McCaffrey/Pern/{f} - {t}', 'series': [{'name': 'Pern', 'sequence': q}]}
-        Q.fill_folder_numbers({'abs_update': lambda i, k, t, up, *a, **q: w.append((i, up['series'][0]['sequence'])) or True, 'dry_run': False}, [rec('r', 'Rescue Run', None, '00'), *(rec(f'o{n}', f'V{n}', str(n), f'0{n}') for n in range(1, 9)), rec('n', 'New One', None, '09')]); return w
-    assert run('ebooks') == [('n', '9')] and run('audiobooks') == [('r', '0'), ('n', '9')]
+    def run(root, **more):
+        w = []; rec = lambda i, t, q, f: {'id': i, 'lib': 'L', 'title': t, 'tags': set(), 'path': f'{root}Anne McCaffrey/Pern/{f} - {t}', 'series': [{'name': 'Pern', 'sequence': q}]}
+        Q.fill_folder_numbers({'abs_update': lambda i, k, t, up, *a, **q: w.append((i, up['series'][0]['sequence'])) or True, 'dry_run': False, **more}, [rec('r', 'Rescue Run', None, '00'), *(rec(f'o{n}', f'V{n}', str(n), f'0{n}') for n in range(1, 9)), rec('n', 'New One', None, '09')]); return w
+    assert run('/data/media/books/ebooks/') == [('n', '9')] and run('/data/media/books/audiobooks/') == [('r', '0'), ('n', '9')]
+    # F1550: the live records carry ABS's relPath: 'Rescue Run', 'Stories of Hope' and 'A Ghost Return' got #0 here and lost it in the e-book part, in each of 31 runs on 2026-12-25
+    assert run('', ebooks=True) == [('n', '9')] and run('') == [('r', '0'), ('n', '9')]
+
+
+def test_the_ebook_task_says_that_it_is_one(monkeypatch):
+    import abs_series as Q
+    got = {}
+    monkeypatch.setattr(Q, 'run', lambda ctx: got.update(ctx) or {}); monkeypatch.setattr(A, 'wait_for_abs_scan', lambda *a, **k: None); monkeypatch.setattr(A, 'author_seed769', lambda *a, **k: {})
+    try: A.ebook_series_task754(lambda *a, **k: True, None)
+    except Exception: pass  # only what it is called with counts here
+    assert got.get('ebooks') is True

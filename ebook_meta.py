@@ -1692,7 +1692,7 @@ def hc_step(lid, iid, st):
         # F972: another book's subtitle (nothing in this book speaks for it), or one that was taken off this book before
         if hs and (d_ := A.strip_rating_block(em.get('description'))) and not MF.sub_backed(hs, d_, *(em.get('genres') or []), *(s_.get('name') for s_ in em.get('series') or []), MF.folder_tail(sys.modules[__name__], f_.get('path'))): hs = ''
         if hs and A.sub_dropped672(key, hs): hs = ''
-        if hs and not RE_AUDIO_SUB.search(hs) and not A.sub_repeats667(hs, title): up['subtitle'] = hs
+        if hs and not RE_AUDIO_SUB.search(hs) and not A.sub_repeats667(hs, title, up.get('series') or em.get('series')): up['subtitle'] = hs
     if up:
         logging.info(f"   📕 '{title}': Hardcover '{hc.get('title')}': {', '.join(sorted(up))}")
         if A.abs_update(iid, key, title, up, em, HC_SOURCE2): st['written'] = st.get('written', 0) + 1
@@ -6780,7 +6780,7 @@ def number_plan880(rows):
        free. 3. a collected edition on a single volume's number ('The Lord of the Rings' #1 beside 'The Fellowship of the Ring', 'Collected Joe Abercrombie'): none. A volume
        that is called like its series ('Die Zwerge' beside 'The Dwarves') is one only when Hardcover counts it as '#1-3'.
     rows [(key, title, folder number, Hardcover's number, [(series, number)])]."""
-    grp, out = {}, {}
+    grp, out, ser_ = {}, {}, {x[0]: x[4] for x in rows}
     for k, t, fo, hc, ser in rows:
         for n, q in ser:
             if q := num(q): grp.setdefault(series_key732(n), []).append((k, core_title(t), num(fo), num(hc), n, q, t))
@@ -6793,7 +6793,8 @@ def number_plan880(rows):
                 if x[5] in parts and x[2]: out[x[0]] = (x[4], x[5][2:], f'volume {m_ + 1} follows')
         for k, c, fo, hc, n, q, t in g:
             if k in out or len(at[q]) < 2: continue
-            if fo and fo == hc != q and '-' not in fo and not at.get(fo, set()) - {c}: out[k] = (n, fo, f"another book is #{q}; folder and Hardcover say #{fo}")
+            # F1502: 34 (folder and Hardcover) is the number of 'Thud!' in its other series 'Discworld', not in 'Discworld: Ankh-Morpork City Watch'
+            if fo and fo == hc != q and '-' not in fo and not at.get(fo, set()) - {c} and not any(num(b) == fo and series_key732(a) != sk for a, b in ser_[k]): out[k] = (n, fo, f"another book is #{q}; folder and Hardcover say #{fo}")
             elif q == '1' and ('-' in hc if series_key732(t) == sk else re.match(r'(?i)collected\s', t) and (not hc or '-' in hc)) and len(at) >= 3 and any(re.fullmatch(r'\d+', z) and z != '1' for z in at) \
                     and any(series_key732(z) != sk for z in at[q] - {c}): out[k] = (n, None, "a collected edition on another book's number")
     # both editions of a book get the same
@@ -6860,7 +6861,57 @@ def omnibus1088(rows):
     return out
 
 
-def number_pass880(books, dry, st):
+def other_count1500(rows, said, same, held):
+    """F1500 (2026-12-25, 'The Lost Stories' came as Ranger's Apprentice #11, the number of 'The Royal Ranger: A New Beginning'; 12 and 13 stand here, too): two books of one series on ONE number because two sources count it differently.
+    Hardcover has The Lost Stories as 11, Audible's list has the thirteen novels as 1 - 13 and The Lost Stories without a number. The source decides that lists EVERY book on the number, gives it to exactly one of them and
+    counts at least three other volumes here like the library (one, when only new books would lose the number: a trilogy) and none otherwise; the others get the number it (or another such source) names, else none. Two such sources that give the number to different books: nothing.
+    F1501: no source decides and all but one are new books: a new one does not get the number the older book has, unless a source gives it to both or names the new one and does not give it to the older one. All came within NEW_BOOK_DAYS of
+    each other (one import run: the order of the files decides nothing, not even when the first of them stops being 'new'): only the one a source names keeps it. A book that lost the number before ('lost') has no claim on it.
+    A list that counts our other volumes otherwise (another series with the same title) is no claim of the older book; what it names for the new one still protects that one.
+    By author and language (Harry Potter in two languages, two 'Inheritance'). rows [{k, l: audio or e-book, t, la, au, ser: [(series, number)], new, at: added (ms), lost: {series keys}}]; said(row, series) -> {source: number, '' = listed without one};
+    same(a, b): one work; held(row, number, loses): not to be touched (yours, an omnibus, a part of a split volume). -> as number_plan880"""
+    Q, grp, out = __import__('abs_series'), {}, {}
+    for r in rows:
+        for n, q in r['ser'] if r['au'] else ():
+            if re.fullmatch(r'\d+(?:\.\d+)?', q := num(q)) and series_key732(n) and not Q.umbrella_series692(n) and not Q.franchise_series692(n): grp.setdefault((series_key732(n), r['la'], surname(r['au'][0])), {}).setdefault(q, []).append((r, n))
+    for at in grp.values():
+        for q, xs in at.items():
+            if len({fold(r['t']) for r, _ in xs}) < 2: continue
+            works = []
+            for x in xs:
+                w = [w for w in works if any(same(x[0], y[0]) for y in w)]; works = [w_ for w_ in works if w_ not in w] + [[x, *(y for w_ in w for y in w_)]]
+            if not any(sum(any(r['l'] == l for r, _ in w) for w in works) > 1 for l in {r['l'] for r, _ in xs}) or any(held(r, q, False) for r, _ in xs): continue
+            of = lambda w: {s: v.pop() for s in {s for r, n in w for s in said(r, n)} if len(v := {said(r, n)[s] for r, n in w if s in said(r, n)}) == 1}
+            v_, oth, win, z_ = [of(w) for w in works], [(p, said(r, n)) for p, ys in at.items() if p != q for r, n in ys], set(), [set() for _ in works]
+            for s in set.intersection(*map(set, v_)):
+                if [v[s] for v in v_].count(q) != 1 or any(a.get(s) and a[s] != p for p, a in oth): continue
+                i_ = next(i for i, v in enumerate(v_) if v[s] == q)
+                if len({p for p, a in oth if a.get(s) == p}) < (1 if all(r['new'] for i, w in enumerate(works) if i != i_ for r, _ in w) else 3): continue
+                win.add(i_); [z.add(v[s]) for z, v in zip(z_, v_) if v[s]]
+            if len(win) == 1:
+                i_ = win.pop(); ok_ = lambda w, z, h: len(z) == 1 and re.fullmatch(r'\d*[1-9]\d*(?:\.\d+)?|0\.\d+', y := next(iter(z))) and h in (None, q, y) and all(same(a, r) for a, _ in at.get(y, ()) for r, _ in w)
+                # its number at that source: never a 0 (= none known), one Hardcover contradicts or one another book here has ('Museum of Wonders': Audible 6.5, Hardcover 7)
+                lose = [(w, next(iter(z)) if ok_(w, z, v_[i].get('hardcover')) else None, f"'{works[i_][0][0]['t']}' is #{q} in the list that counts like the library") for i, (w, z) in enumerate(zip(works, z_)) if i != i_]
+            elif win: continue
+            else:
+                live = [w for w in works if not any(series_key732(n) in r.get('lost', ()) for r, n in w)]
+                if len(live) < 2: continue
+                other_ = {s for s in {s for v in v_ for s in v} if any(a.get(s) and a[s] != p for p, a in oth) and not any(a.get(s) == p for p, a in oth)}; works = live
+                v_ = [of(w) for w in works]; named = [i for i, v in enumerate(v_) if q in v.values()]
+                said_q, at_ = [i for i in named if any(x == q and s not in other_ for s, x in v_[i].items())], [min(r['at'] for r, _ in w) for w in works]; i_ = at_.index(min(at_))
+                if sum(not all(r['new'] for r, _ in w) for w in works) > 1: continue  # two books of the stock
+                if any(a - at_[i_] < A.NEW_BOOK_DAYS * 864e5 for i, a in enumerate(at_) if i != i_):
+                    if len(named) != 1 or named != said_q: continue  # they came together and no source names the number for exactly one of them
+                    i_ = said_q[0]
+                o_, has = v_[i_], i_ in said_q
+                lose = [(w, None, f"'{works[i_][0][0]['t']}' has #{q}") for i, (w, v) in enumerate(zip(works, v_)) if i != i_ and all(r['new'] for r, _ in w) and (has or q not in v.values()) and not any(v.get(s) == q for s in o_)]
+            for w, z, why in lose:
+                if not any(held(r, q, True) for r, _ in w): out.update({r['k']: (n, z, why) for r, n in w if r['k'] not in out})
+    return out
+
+
+def number_pass880(books, dry, st, only=None):
+    """only (F1500, new audiobooks at the end of their own run): the ids that may be written, for two countings alone."""
     A.journal_last('', 'series'); Q = __import__('abs_series'); path = os.path.join(A.SCRIPT_DIR, 'number880.json'); kept = A.rw_json(path, track=False) or {}; rows, by = [], {}
     def hc_(k, ser, own):
         c = str((((A.RESULTS.get(k) or {}).get('compare') or {}).get('Reihe') or ['', '', ''])[-1]); m = re.search(r'#(\d+(?:\.\d+)?(?:\s*[-–]\s*\d+)?)\s*$', c); sp = (A.HC_CACHE.get(k) or {}).get('sp') or []
@@ -6869,23 +6920,69 @@ def number_pass880(books, dry, st):
         if not own: return ''
         c = str(((answer_get855(key863(A.hc_facts(k).get('id'))) or {}).get('b') or ['', ''])[-1]); m = re.search(r'#(\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)?)\s*$', re.sub(r'\s*[-–]\s*(?=\d+(?:\.\d+)?\s*$)', '-', c))  # kept answer only, no request
         return m[1] if m and series_key732(c[:m.start()]) in ser else ''
+    # the listing glues a series without a number to the next one ('Elfhame, The Stolen Heir Duology #2'); the entry itself knows the name: without it (the library's names did not come) the entry went and the number came back every other run
+    names_ = lambda l_, e: (lib_series_names732(l_) or frozenset()) | {str(e['n']).lower()} if isinstance(e, dict) and e.get('n') else lib_series_names732(l_)
     for l_, it in books:
         m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it; e_ = kept.get(k) or {}
-        ser = [(n, (e_['bad'] if e_ and series_key732(n) == series_key732(e_['n']) and num(q) == num(e_['q']) else q)) for n, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(l_)) if n]  # as it was: the series is judged as a whole
+        ser = [(n, (e_['bad'] if e_ and series_key732(n) == series_key732(e_['n']) and num(q) == num(e_['q']) else q)) for n, q in A.split_series_name(m.get('seriesName') or '', names_(l_, e_)) if n]  # as it was: the series is judged as a whole
         fo = re.match(r'0*(\d+(?:\.\d+)?(?:-\d+)?)\s+-\s', str(it.get('path') or '').rstrip('/').split('/')[-1])
         rows.append((k, str(m.get('title') or ''), fo[1] if fo else '', hc_(k, {series_key732(n) for n, _ in ser}, any(num(q) == '1' and series_key732(n) == series_key732(m.get('title')) for n, q in ser)), ser))
     # a book that has the number keeps its entry: Hardcover's kept answer may be gone for a while, then every source would write the old number back
-    new = {k: e for k, e in kept.items() if k in by and isinstance(e, dict) and any(series_key732(n) == series_key732(e.get('n')) and num(q) == num(e.get('q')) for n, q in A.split_series_name(by[k]['media']['metadata'].get('seriesName') or '', lib_series_names732(k.split('_', 1)[0])))}
+    new = {k: e for k, e in kept.items() if k in by and isinstance(e, dict) and any(series_key732(n) == series_key732(e.get('n')) and num(q) == num(e.get('q')) for n, q in A.split_series_name(by[k]['media']['metadata'].get('seriesName') or '', names_(k.split('_', 1)[0], e)))}
+    if only is not None: new = {**{k: e for k, e in kept.items() if k not in by}, **new}  # a library that did not answer in the run of one book loses nothing
     o_ = [(k, t, by[k]['media']['metadata'].get('subtitle'), ser) for k, t, _, _, ser in rows]
     raw_ = lambda k: ' / '.join(str(a_.get(f) or '') for f in ('title_raw', 'subtitle_raw')) if (A.RESULTS.get(k) or {}).get('status') == 'ok' and (a_ := (A.SOURCE_STATE.get(k) or {}).get('aud') or {}) else ''
-    for k, (n, q, why) in {**number_plan880(rows), **omnibus992(o_), **omnibus935(o_), **omnibus1088([(k, t, raw_(k), ser) for k, t, _, _, ser in rows])}.items():
+    p880_ = {**number_plan880(rows), **omnibus992(o_), **omnibus935(o_), **omnibus1088([(k, t, raw_(k), ser) for k, t, _, _, ser in rows])}
+    def ser_(k, ser):
+        """F1500 sees the numbers the rules above give ('Elfenkönigin' #5, not its old #4 beside 'Elfenlied'); its own cases as they came."""
+        e = kept.get(k) or {}; ser = ser if e.get('f') == 1500 or not e else [(n, e.get('q') if series_key732(n) == series_key732(e['n']) and num(q) == num(e['bad']) else q) for n, q in ser]
+        return [(n, p880_[k][1] if k in p880_ and series_key732(n) == series_key732(p880_[k][0]) else q) for n, q in ser]
+    lists, tags_ = {}, lambda k: Q.expand_locks({x.strip() for x in by[k]['media'].get('tags') or [] if isinstance(x, str)})
+    @functools.cache
+    def said_(k, n):
+        """F1500: what the kept answers say about this book: Audible's own (verified edition), Audible's series lists (by ASIN and by title), Hardcover's number in this series. No request."""
+        if not lists:
+            lists.update(a={}, t={})
+            for c, e in A._members_file_cache().items():
+                for x in (e.get('members') or []) if isinstance(e, dict) and str(c).startswith('v2|') else ():
+                    for y, d in ((x.get('asin'), lists['a']), *((fold(z), lists['t']) for z in {str(x.get('title') or ''), str(x.get('title') or '').partition(': ')[2]})):
+                        if y: d.setdefault(y, {}).setdefault(c.rsplit('|', 1)[-1], set()).add(num(x.get('num')))
+        m = by[k]['media']['metadata']; t = str(m.get('title') or ''); a = (A.SOURCE_STATE.get(k) or {}).get('aud') or {}; a = a if (A.RESULTS.get(k) or {}).get('status') == 'ok' and a.get('asin') and a['asin'] == m.get('asin') else {}; v = {}
+        for x in (a.get('meta_raw') or {}).get('series') or []: v.setdefault(x.get('asin') or fold(x.get('name')), set()).add(num(x.get('part')))
+        for d in (lists['a'].get(m.get('asin')) or {}, *(lists['t'].get(fold(z)) or {} for z in {t, t.partition(': ')[2] if series_key732(t.partition(': ')[0]) == series_key732(n) else t})):
+            for s, z in d.items(): v.setdefault(s, set()).update(z)
+        h = hc_(k, {series_key732(n)}, True)
+        return {**{s: next(iter(z - {''}), '') for s, z in v.items() if len(z - {''}) < 2}, **({'hardcover': num(h)} if h else {})}
+    id_ = lambda k: A.hc_facts(k).get('id')
+    @functools.cache
+    def forms_(t):
+        """The whole title and what it may be called alone: 'Red Country' = 'Red Country: A First Law Novel', 'Das Geheimnis der Großen Schwerter 1: Der Drachenbeinthron', 'The Color of Magic' = 'Colour of Magic'."""
+        n_ = lambda x: re.sub(r'^(?:the|a|an|der|die|das) (?=.)', '', fold(x)); h, _, z = (b := re.sub(r'\s*[(\[][^)\]]*[)\]]', '', t)).partition(': '); return n_(b) or fold(t), {n_(h), n_(z)} - {''}
+    one_ = lambda a, b: a[0] == b[0] or a[0] in b[1] or b[0] in a[1]
+    dir_ = functools.cache(lambda k: folder_key739(by[k].get('path')))
+    same_ = lambda a, b: one_(forms_(a['t']), forms_(b['t'])) or a['l'] != b['l'] and bool(dir_(a['k'])) and dir_(a['k']) == dir_(b['k']) or bool(id_(a['k'])) and id_(a['k']) == id_(b['k']) or a['la'] == b['la'] and max(A.title_similarity(a['t'], b['t']), A.title_similarity(forms_(a['t'])[0], forms_(b['t'])[0])) >= 0.85
+    def held_(r, q, loses):
+        k, t = r['k'], r['t']; m = by[k]['media']['metadata']
+        if loses: return 'series' in (A.MANUAL_FIELDS.get(k) or {}) or bool((A.OVERRIDES.get(k) or {}).get('ignore') or A.user_series901(k) or left_alone915(k) or {'lock_all', 'lock_series', 'lock_metadata'} & tags_(k)) \
+            or q in {num(a or b) for a, b in RE_VOL915.findall(t)}  # 'Overlord, Vol. 1' beside 'Overlord: The Undead King': its own title says that it is the first
+        return ' / ' in t or A.is_boxset_title(t) or A.is_boxset_subtitle(m.get('subtitle')) or bool(RE_OMNI759.search(t) or {num(a or b) for a, b in RE_VOL915.findall(t)} - {q}) or edition1484(k, t, r['la']) == 'split'
+    r_ = [{'k': k, 'l': k.split('_', 1)[0] in A.LIBRARY_IDS, 't': t, 'la': lang_of(by[k]['media']['metadata'].get('language')), 'au': author_list732(by[k]['media']['metadata'].get('authorName')), 'ser': ser_(k, ser), 'new': FR.fresh1382(by[k].get('addedAt')), 'at': float(by[k].get('addedAt') or 0), 'lost': {series_key732(new[k]['n'])} if k in new and new[k].get('f') == 1500 else ()} for k, t, _, _, ser in rows]
+    count_ = other_count1500([r for r in r_ if not by[r['k']].get('isMissing')], lambda r, n: said_(r['k'], n), same_, held_)
+    # the number is free again (the other book is gone, has another one or is now the one to lose it): the entry goes, a source may give it back
+    for k in [k for k, e in new.items() if e.get('f') == 1500 and k in by and k not in count_]:
+        me = next(r for r in r_ if r['k'] == k)
+        if not any(series_key732(n) == series_key732(new[k]['n']) and num(q) == num(new[k]['bad']) and not same_(me, r) for r in r_ if r['k'] != k and r['k'] not in count_ for n, q in r['ser']): del new[k]
+    # a number a source named stays when that source is silent for a while
+    # one entry per book: the second series of the same book does not push the first one out (its number would come back, and so on)
+    count_ = {k: v for k, v in count_.items() if (v[1] or not (new.get(k) or {}).get('q')) and series_key732((new.get(k) or {'n': v[0]})['n']) == series_key732(v[0])}
+    for k, (n, q, why) in {k: v for k, v in count_.items() if k.split('_', 1)[1] in only and k not in p880_}.items() if only is not None else {**count_, **p880_}.items():
         try:
             f_ = full(by[k]['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
             if {'lock_all', 'lock_series', 'lock_metadata'} & tags or 'series' in (A.MANUAL_FIELDS.get(k) or {}): continue
             cur = [{'name': x['name'], 'sequence': x.get('sequence')} for x in em.get('series') or [] if x.get('name')]; hit = [x for x in cur if series_key732(x['name']) == series_key732(n)]
             if not hit: continue
             old = (kept.get(k) or {}).get('bad') if num(hit[0]['sequence']) == num(q) else hit[0]['sequence']
-            if old is not None: new[k] = {'n': hit[0]['name'], 'q': q, 'bad': old}
+            if old is not None: new[k] = {'n': hit[0]['name'], 'q': q, 'bad': old, **({'f': 1500} if count_.get(k) == (n, q, why) else {})}
             if num(hit[0]['sequence']) == num(q): continue
             want = [{**x, 'sequence': q} if x is hit[0] else x for x in cur]
             if A.listing_value('series', want) in A._UNDONE_VAL.get((k, 'series'), ()): new.pop(k, None); continue

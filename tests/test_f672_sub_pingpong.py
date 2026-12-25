@@ -40,7 +40,7 @@ def test_label_plus_tail_from_this_run(monkeypatch):
 
 def test_guard_in_fill_condition():
     src = open(A.__file__, encoding='utf-8').read()
-    i = src.index("and not sub_repeats667(hs_, meta.get('title') or title)")
+    i = src.index("and not sub_repeats667(hs_, meta.get('title') or title, meta.get('series'))")
     blk = src[i:i + 700]
     assert "and not sub_dropped672(key, hs_, locals().get('sub_start669_') or '')" in blk
     assert blk.index('sub_dropped672') < blk.index("'hardcover_subtitle'")

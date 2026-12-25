@@ -7,7 +7,7 @@ import abs_ratings as A
 
 def test_fill_skips_the_subtitle_dropped_this_run():
     src = open(A.__file__, encoding='utf-8').read()
-    i = src.index("and not sub_repeats667(hs_, meta.get('title') or title)")
+    i = src.index("and not sub_repeats667(hs_, meta.get('title') or title, meta.get('series'))")
     blk = src[i:i + 600]
     assert "normalize_title_text(hs_) != normalize_title_text(locals().get('sub_start669_') or '')" in blk
     assert "sub_start669_ = str(meta.get('subtitle') or '')" in src

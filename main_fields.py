@@ -364,7 +364,7 @@ def stored_subtitle(A, k, it, m, title, ser):
     d, g, lang = A.strip_rating_block(m.get('description')), m.get('genres') or [], m.get('language'); s = [{'name': n, 'sequence': q} for n, q in ser]
     hs = d and A.hc_title_tail(A.hc_facts(k).get('t'), title, s, lang)
     hs = hs and A.hc_sub_ok697(hs, {'series': s, 'genres': g, 'description': d}, {'summary': d}, lang, title, [x for x in str(m.get('authorName') or '').split(', ') if x], it.get('path'))
-    return hs if hs and not A.sub_repeats667(hs, title) and not A.sub_dropped672(k, hs) else ''
+    return hs if hs and not A.sub_repeats667(hs, title, [{'name': n, 'sequence': q} for n, q in ser]) and not A.sub_dropped672(k, hs) else ''
 
 
 def clean_title(title, sources, series, lang):
@@ -746,7 +746,7 @@ def run(A, E, ebooks, audio, dry, st, only=None):
                 if p.get('noau') and 'authors' not in up and len(au := [x for x in E.author_list732(m.get('authorName')) if P(x) not in p['noau']]) < len(E.author_list732(m.get('authorName'))) and au:
                     up['authors'] = [{'name': x} for x in au]; more['authors'] = {'noau': sorted(A.name_key(x) for x in E.author_list732(m.get('authorName')) if P(x) in p['noau'])}; why.append('who wrote the radio play is not the author')
                 if p.get('order') and 'authors' not in up: up['authors'] = [{'name': x} for x in p['order']]; more['authors'] = {'ord': [A.name_key(x) for x in p['order']]}; why.append('authors in the order the other volumes / Hardcover and the e-book file name them')
-            if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t)) or E.RE_NOVEL_OF1371.fullmatch(sub) and E.sub_series761(sub, [{'name': n} for n, _ in ser]) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
+            if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t), [{'name': n, 'sequence': q} for n, q in ser]) or E.RE_NOVEL_OF1371.fullmatch(sub) and E.sub_series761(sub, [{'name': n} for n, _ in ser]) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
                 if not x and (RE_ED_ONLY.match(sub) or blurb993(sub) or not no_credit1089(sub)): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
                 up['subtitle'] = x; why.append('subtitle without label / repeat')
             if w972 := bool(sub) and 'subtitle' not in up and wrong_sub972(A, E, k, it, m, aud, *p972): up['subtitle'] = ''; why.append("Hardcover's subtitle of another book")
@@ -854,6 +854,7 @@ def new_audio(A, keys):
     E.A = A; st = {}; ls = lambda libs: [(l_, i_) for l_ in libs for i_ in E.items(l_)]
     ids = {k.partition('_')[2] for k in keys if k.partition('_')[0] in A.LIBRARY_IDS}; run(A, E, ls(A.EBOOK_LIBRARY_IDS), ls(A.LIBRARY_IDS), A.DRY_RUN, st, only=ids)
     if ids: now = ls(A.LIBRARY_IDS); isbn_volumes1311(A, E, ls(A.EBOOK_LIBRARY_IDS), now, A.DRY_RUN, st, ids); nobody1017(A, E, now, A.DRY_RUN, st, ids); publishers(A, E, [], now, A.DRY_RUN, st, ids)  # F1010 / F1012 / F1017: the first result, before the embed
+    if ids: E.number_pass880(ls([*A.LIBRARY_IDS, *A.EBOOK_LIBRARY_IDS]), A.DRY_RUN, st, ids)  # F1500: the number of another book
     return st
 
 

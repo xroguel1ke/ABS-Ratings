@@ -1797,14 +1797,40 @@ def folder_style_same_title680(cur, new):
     return bool(m_) and normalize_title_text(m_.group(2)) == normalize_title_text(new or '') != ''
 
 
-def sub_repeats667(sub, title):
+RE_PART1503 = re.compile(r'\s*:\s*|\s+[-–—]\s+|\s*[()\[\]]\s*')
+RE_LABEL1503 = re.compile(r'(?i)[\s,]*(?:\b(?:series|saga|serie|reihe)\b)?[\s,]*(?:(?:\b(?:book|volume|vol|band|buch|teil|part)\b\.?\s*|#\s*)?(?<![\w.])(\d{1,3}(?:\.\d+)?))?\s*$')
+
+
+def says_nothing1503(sub, title, series):
+    """F1503 (live import 2026-12-25 'Yoda: Dark Rendezvous' got Hardcover's 'Dark Rendezvous: Star Wars Legends'): every part of the subtitle (split at ':', ' - ', brackets) is a piece of the own title or the name of one of
+    the book's series, bare or with 'Series' / 'Saga' / 'Book N'. Another number than the book's is no own label (F373), one part with a word of its own keeps the whole line ('A Cosy Collection of Legends & Lattes Short Stories').
+    series: [{'name', 'sequence'}]"""
+    t_, own_, sub = f" {normalize_title_text(title or '')} ", {}, str(sub or '')
+    n_ = lambda x: re.sub(r'^(?:the|a|an|der|die|das) ', '', normalize_title_text(x)); q_ = lambda x: re.sub(r'\.0$', '', str(x or '').strip())
+    for x in series or []:
+        w_ = str((x or {}).get('name') or '').strip() if isinstance(x, dict) else ''
+        if RE_PART1503.search(w_): sub = re.sub(re.escape(w_), lambda m: RE_PART1503.sub(' ', m[0]), sub, flags=re.I)  # 'Star Wars Legends: Thrawn' is one name
+        for y in {w_, re.sub(r'\s*\([^)]*\)', '', w_)} if w_ else (): own_.setdefault(n_(RE_LABEL1503.sub('', y) or y), set()).add(q_(x.get('sequence')))
+    ps_ = [p_ for p_ in (x.strip(' ,;.') for x in RE_PART1503.split(sub)) if p_]; own_.pop('', None); nums_ = set().union(*own_.values()) if own_ else set()
+    def part_(p):
+        if len(v_ := normalize_title_text(p)) >= 4 and f' {v_} ' in t_: return True
+        if re.fullmatch(r'(?i)\W*(?:part|teil)\W*\d+\W*', p): return False  # 'Teil 1' of a volume that came in two books: the only word that tells them apart
+        m_ = RE_LABEL1503.search(p); h_, no_ = n_(p[:m_.start()]), q_(m_[1])
+        return n_(p) in own_ or (h_ in own_ and (not no_ or bool(own_[h_] & {no_, ''})) if h_ else bool(no_) and no_ in nums_)
+    # 'Love: A History' on 'A History of Love': two pieces of the title in another order are a line of their own; one of them alone is not, nor beside the series
+    w_ = [normalize_title_text(p) for p in ps_]
+    if len(w_) > 1 and all(len(v) >= 4 and f' {v} ' in t_ and n_(p) not in own_ for v, p in zip(w_, ps_)) and [t_.index(f' {v} ') for v in w_] != sorted(t_.index(f' {v} ') for v in w_): return False
+    return bool(ps_ and own_) and all(map(part_, ps_))
+
+
+def sub_repeats667(sub, title, series=None):
     """F667 (live import 2026-12-13 'The Lost Heir' = Wings of Fire #2 got the subtitle 'The Lost Heir' from Hardcover): a subtitle equal
     to the title (normalised) or only a part of it repeats the title - never written."""
     # F702 (live import 2026-12-16 'The Time Paradox' got Hardcover's subtitle 'Time Paradox, The'): a library-sort form with the article
     # moved to the end is the title too
     if (m702_ := re.match(r"(?i)^\s*(.+?)\s*,\s*(the|an?|der|die|das|ein|eine)\s*$", str(sub or ''))): sub = f"{m702_.group(2)} {m702_.group(1)}"
     s_, t_ = normalize_title_text(sub or ''), normalize_title_text(title or '')
-    return bool(s_) and (s_ == t_ or (len(s_) >= 4 and f" {s_} " in f" {t_} "))
+    return bool(s_) and (s_ == t_ or (len(s_) >= 4 and f" {s_} " in f" {t_} ") or says_nothing1503(sub, title, series))
 
 
 def hc_subtitle_fill666(hc, title, series=None, lang=None):
@@ -3857,8 +3883,9 @@ def guard867(key, updates, old_meta, title=None, source=''):
             if [n_(x) for x in up['authors']] == old_: up.pop('authors')
     if (q_ := NUMBER880.get(key)) and isinstance(up.get('series'), list):
         n_ = lambda v: re.sub(r'\.0$', '', str(v or '')); se_ = lambda L: [(str(x.get('name') or ''), n_(x.get('sequence'))) for x in L or [] if isinstance(x, dict)]
-        if any(a.lower() == q_['n'].lower() and b == n_(q_['q']) for a, b in se_(old_meta.get('series'))):
-            up['series'] = [{**x, 'sequence': q_['q']} if isinstance(x, dict) and str(x.get('name') or '').lower() == q_['n'].lower() and n_(x.get('sequence')) == n_(q_['bad']) else x for x in up['series']]
+        nm_ = lambda v: re.sub('[’‘`´]', "'", str(v or '')).lower()  # 'Ranger’s Apprentice' #11 of a source is "Ranger's Apprentice" #11
+        if any(nm_(a) == nm_(q_['n']) and b == n_(q_['q']) for a, b in se_(old_meta.get('series'))):
+            up['series'] = [{**x, 'sequence': q_['q']} if isinstance(x, dict) and nm_(x.get('name')) == nm_(q_['n']) and n_(x.get('sequence')) == n_(q_['bad']) else x for x in up['series']]
             if se_(up['series']) == se_(old_meta.get('series')): up.pop('series')
     if (low_ := SIDE_CREDIT868.get(key)) and isinstance(up.get('authors'), list):
         nm_ = lambda a_: str((a_.get('name') if isinstance(a_, dict) else a_) or '')
@@ -3901,7 +3928,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if not updates and tags is None: return True
     if not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'title_spelling875', 'clean_title879', 'number880', 'year_pair877', 'year_imprint1107', 'co_author889', 'side_credit868', 'main_fields924')) and (key in CO_AUTHORS889 or key in SAME_TITLE867 or key in SIDE_CREDIT868 or key in YEAR_PAIR877 or key in CLEAN_TITLE879 or key in NUMBER880 or key in MF.STATE or MF.NO_NUMBER and updates.get('series')):
         updates = guard867(key, updates, old_meta or {}, title, source)
-        if not updates and tags is None: return True
+        if not updates and tags is None: return source != 'folder_number'  # F1500: the folder ('11 - The Lost Stories') names another book's number: not written, and no 'number set' in the log of every run
     if not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):
         if TYPO1403 and isinstance(updates.get('authors'), list) and source != 'author_typo1403':  # F1403: the folder's / Audible's misspelling does not come back over the right name
             n_ = lambda x: str((x.get('name') if isinstance(x, dict) else x) or ''); old_ = [n_(x) for x in (old_meta or {}).get('authors') or []]
@@ -4007,7 +4034,9 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if isinstance(updates.get('subtitle'), str) and updates['subtitle']:
             # F791 (full check 2026-12-21, 'Bobiverse, Book 1', 'Codex Alera, Book 6'): a subtitle that only names the series is none
             from ebook_meta import sub_series761 as _ss761
-            if _ss761(updates['subtitle'], [x_ for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)]):
+            t1503_, l1503_ = updates.get('title') or (old_meta or {}).get('title') or title, [x_ for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)]
+            # F1503: nor one that names a piece of the title and the series; a mere piece of the title as before (it may be cut off there next)
+            if _ss761(updates['subtitle'], l1503_) or says_nothing1503(updates['subtitle'], t1503_, l1503_) and not sub_repeats667(updates['subtitle'], t1503_):
                 updates = dict(updates, subtitle='') if (old_meta or {}).get('subtitle') else {k_: v_ for k_, v_ in updates.items() if k_ != 'subtitle'}
                 if not updates and tags is None: return True
         if isinstance(updates.get('subtitle'), str) and updates['subtitle'] and (s936_ := MF.clean_subtitle(updates['subtitle'], '', [x_.get('name') for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)])) != updates['subtitle']:
@@ -19225,7 +19254,7 @@ def process_queue(work_queue, history, failed, recheck):
                             and (hs_ := hc_sub_ok697(hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                                  or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang),  # F697
                                                meta, aud_data, meta.get('language') or lang, meta.get('title') or title, authors, item_data.get('path'))) \
-                            and not sub_repeats667(hs_, meta.get('title') or title) \
+                            and not sub_repeats667(hs_, meta.get('title') or title, meta.get('series')) \
                             and normalize_title_text(hs_) != normalize_title_text(locals().get('sub_start669_') or '') \
                             and not sub_dropped672(key, hs_, locals().get('sub_start669_') or '') \
                             and not (locals().get('fr692_') and __import__('abs_series').franchise_subtitle692(hs_, __import__('abs_series').franchise_sub_names692(list(SERIES_ASINS))) == '') \
@@ -19275,7 +19304,7 @@ def process_queue(work_queue, history, failed, recheck):
                     hs669_ = (hc_title_tail(hc_data.get('title'), meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)
                               or hc_subtitle_fill666(hc_data, meta.get('title') or title, meta.get('series') or [], meta.get('language') or lang)) if hc_data and not hc_data.get('rate1095') else None
                     # F703 (live 'The Time Paradox' kept Hardcover's 'Time Paradox, The'): a subtitle that only repeats the title is never kept
-                    if not sub_repeats667(sub666_pending_, meta.get('title') or title) and not RE_PART_HEAD704.match(sub666_pending_) and not hc_sub_bad705(sub666_pending_, authors) and (hc_has_subtitle666(sub666_pending_, hc_data)
+                    if not sub_repeats667(sub666_pending_, meta.get('title') or title, meta.get('series')) and not RE_PART_HEAD704.match(sub666_pending_) and not hc_sub_bad705(sub666_pending_, authors) and (hc_has_subtitle666(sub666_pending_, hc_data)
                                                                                             or (hs669_ and normalize_title_text(hs669_) == normalize_title_text(sub666_pending_))):
                         logging.info(f"        ℹ️ Subtitle '{sub666_pending_}' kept: not on Audible's verified edition, the cross-checked Hardcover entry has it")
                     elif (hs680_ := hc_sub_edition_tail680(sub666_pending_, hc_data)) and abs_update(iid, key, title, {'subtitle': hs680_}, meta, 'audible_meta'):
@@ -19283,7 +19312,7 @@ def process_queue(work_queue, history, failed, recheck):
                         # cross-checked Hardcover entry has the subtitle without the edition note -> only the note goes
                         logging.info(f"        🧹 Subtitle: '{sub666_pending_}' -> '{hs680_}' (edition note cut; Hardcover has the rest){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                         meta['subtitle'] = hs680_
-                    elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title) and not RE_PART_HEAD704.match(hs669_) and not hc_sub_bad705(hs669_, authors) and not tag_sub973(item_data, title) \
+                    elif hs669_ and nb_sub_ and not sub_repeats667(hs669_, meta.get('title') or title, meta.get('series')) and not RE_PART_HEAD704.match(hs669_) and not hc_sub_bad705(hs669_, authors) and not tag_sub973(item_data, title) \
                             and not hc_sub_unbacked972(hs669_, meta, aud_data, item_data.get('path')) and not sub_dropped672(key, hs669_) \
                             and abs_update(iid, key, title, {'subtitle': hs669_}, meta, 'hardcover_subtitle'):
                         # F669: the subtitle the fill would have written after the removal (one write instead of two)
@@ -20070,7 +20099,7 @@ def ebook_series_task754(update, kinds):
     import abs_series
     wait_for_abs_scan('the e-book series & author task')
     eb_res_ = abs_series.run({
-        'session': abs_session, 'abs_url': ABS_URL, 'library_ids': EBOOK_LIBRARY_IDS, 'dry_run': DRY_RUN,
+        'session': abs_session, 'abs_url': ABS_URL, 'library_ids': EBOOK_LIBRARY_IDS, 'ebooks': True, 'dry_run': DRY_RUN,
         'abs_update': update, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': False,
         'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
         'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': os.path.join(SCRIPT_DIR, 'ebook_series_index.json'),
