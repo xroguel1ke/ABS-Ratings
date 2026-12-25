@@ -141,7 +141,7 @@ def test_title_form_leaves_titles_of_their_own():
 
 
 def test_one_author_too_many():
-    k = E.person_key871; xw = [('rogue squadron', {k('Michael A. Stackpole')}), ('solo command', {k('Aaron Allston')})]; f = lambda n, hc, fo, t='solo command', m=xw: FR.one_too_many1419(n, hc, fo, t, m, k)
+    k = E.person_key871; xw = [('rogue squadron', {k('Michael A. Stackpole')}), ('solo command', {k('Aaron Allston')})]; f = lambda n, hc, fo, t='solo command', m=xw, r=3: FR.one_too_many1419(n, hc, fo, t, m, k, r)
     assert f(['Aaron Allston', 'Michael A. Stackpole'], ['Aaron Allston'], 'Aaron Allston') == ['Aaron Allston']
     assert f(['Ahmet Nergiz', 'Wolfe Locke', 'Mike Caliban'], ['Wolfe Locke', 'Mike Caliban'], 'Mike Caliban', 'casual farming 3', []) == ['Wolfe Locke', 'Mike Caliban']
     both = [('dragons of winter night', {k('Margaret Weis'), k('Tracy Hickman')})]

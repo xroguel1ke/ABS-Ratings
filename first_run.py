@@ -112,9 +112,10 @@ def english1401(t):
 
 
 def german1392(t):
-    """F1392: one German article or an umlaut and no English word. 'Die Trying' would only cost a question: author, runtime and language are checked."""
+    """F1392: one German article or an umlaut and no English word. 'Die Trying' would only cost a question: author, runtime and language are checked.
+    F1910 ('Am Abend des Mordes', 'Eine Familie in Berlin - Paulas Liebe': no language, the German store never asked): any German function word counts, 'in' and 'an' are German as well."""
     ws = re.findall(r"[a-zäöüß]+", str(t or '').lower())
-    return len(ws) >= 2 and not set(ws) & mod()._EN_TITLE_WORDS680 and bool(ws[0] in ('der', 'die', 'das', 'ein', 'eine') or re.search('[äöüß]', ' '.join(ws)))
+    return len(ws) >= 2 and not set(ws) & (mod()._EN_TITLE_WORDS680 - {'in', 'an'}) and bool(ws[0] in ('der', 'die', 'das', 'ein', 'eine') or re.search('[äöüß]', ' '.join(ws)) or set(ws) & (mod()._DE_TITLE_WORDS680 - {'die', 'den'}))
 
 
 def author_reads_too(have, aud, authors, mod=None):
@@ -394,12 +395,14 @@ def forms1382(rows):
     return out, same
 
 
-def one_too_many1419(names, hc_authors, folder_author, title, mates, key):
+def one_too_many1419(names, hc_authors, folder_author, title, mates, key, ratings):
     """F1419: the file names one author too many. Hardcover's book of this title names two or more of them and not this one ('Casual Farming 3': Ahmet Nergiz beside Wolfe Locke and Mike Caliban); or it names one, the folder's, and
     the other name wrote ANOTHER volume of the series alone ('Solo Command' by Allston: 'Michael A. Stackpole' of the X-Wing volumes 1-4; 'Dragonsblood': Anne McCaffrey). Not on Hardcover's word alone: it knows one author for 45 of
-    our 337 e-books with several ('Dragons of Autumn Twilight' without Hickman, 'The Long Cosmos' without Baxter) - none of them passes. mates: [(title, {author keys})] of the series, key: name -> key. -> new list or None"""
+    our 337 e-books with several ('Dragons of Autumn Twilight' without Hickman, 'The Long Cosmos' without Baxter) - none of them passes.
+    F1915 ('Fireproof': Eric Wilson, who wrote the novel, beside Alex and Stephen Kendrick, who wrote the film): a record nobody has rated is no proof that several are ALL of them. mates: [(title, {author keys})] of the series, key: name -> key. -> new list or None"""
     w = {key(a) for a in hc_authors or [] if a}; me = {key(a) for a in names}; more = me - w
     if not w or not more or not w < me: return None
+    if len(w) > 1 and not ratings: return None
     if len(w) < 2 and not (key(folder_author) in w and all(any(e in o and not w & o and t != title for t, o in mates) for e in more)): return None
     return [n for n in names if key(n) in w]
 

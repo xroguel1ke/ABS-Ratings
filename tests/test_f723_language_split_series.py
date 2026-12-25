@@ -66,8 +66,8 @@ def test_unknown_or_no_answer():
 
 
 def test_wiring():
-    i = SRC.index("nn_ = lang_split_name723(lib, x['name'], book_lang, book_authors)")
+    i = SRC.index("nn_ = lang_split_name723(lib, x['name'], book_lang, book_authors, ")
     assert SRC.index("user rule 2026-11-09: a series never mixes languages") < i < SRC.index("# big run 2026-11-28 ('The God Is Not Willing'")
-    assert "lang_split_name723(lib_id, x['name'], abs_updates.get('language') or lang, authors) == x['name']: continue" in SRC
+    assert "lang_split_name723(lib_id, x['name'], abs_updates.get('language') or lang, authors, key) == x['name']: continue" in SRC
     assert SRC.index("lang_split_name723(lib_id, x['name']") < SRC.index("core679_ = odd_series_core679(x['name'])")
     assert "the author's original language is unknown - which language keeps the name? (F723)" in SRC

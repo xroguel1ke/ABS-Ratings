@@ -7979,7 +7979,42 @@ RE_LOOSE852 = re.compile(r"(?i)^(?:(?:the|an?|der|die|das|eine?)\s+)?(?:"
 _KEEP852 = {'eragon'}  # user 2026-12-07: the German 'Eragon - Das Erbe der Macht' is the book's title and stays
 
 
-def own_title810(title, series, lang=None, aud_title=None):
+_KEEP2010 = {'dune'}  # 'Dune: House Atreides': the world's name belongs to the title
+
+
+def hc_prefix2010(title, series, proofs=()):
+    """F2010 ('World of Warcraft: Arthas - Rise of the Lich King' and 'Warcraft: The Last Guardian' in World of Warcraft, 2026-12-25): F574 leaves a rest with a dash alone ('Die Queen: Elizabeth II. - Als junge Frau ...') and knows only the
+    series' full name. Here Hardcover (proofs: the title of the book it was matched to, or the title that stands here already) calls the book by the rest alone: the words in front of the colon are the own series' name or its end, the rest
+    has two words or more and is a title of its own. Not a franchise with its own rules (Star Wars), not 'Dune', and not on Hardcover's word alone: 'Khan: Empire of Silver' in 'Conqueror' stays. -> the new title or None"""
+    t = re.sub(r'\s+', ' ', str(title or '')).strip(); h, sep, r = t.partition(': '); h, r = h.strip(), r.strip(); hk = _ser_key810(h); n = lambda x: re.findall(r"[^\W_]+", re.sub(r"['’`]", '', unicodedata.normalize('NFC', str(x or ''))).lower())
+    if not sep or not hk or hk in _KEEP852 | _KEEP2010 or franchise_series692(h) or len(n(r)) < 2 or not any(n(p) == n(r) for p in proofs): return None
+    if proofs and n(proofs[0]) == n(t): return None  # review: Hardcover itself has the long title - the short one of the file proves nothing ('Mission: Impossible to Resist')
+    ks = {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict) and not franchise_series692(s_.get('name') or '')} - {''}
+    # the end of a name behind a colon or dash is a sub-series of its own ("Ranger's Apprentice: The Royal Ranger": 'The Royal Ranger: The Red Fox Clan' stays)
+    end_ = {_ser_key810(x) for s_ in series or [] if isinstance(s_, dict) and not re.search(r':|\s[-–—]\s', x := str(s_.get('name') or ''))}
+    if not (hk in ks or len(hk) >= 5 and any(k.endswith(' ' + hk) for k in ks & end_)): return None
+    if not _real_title810(r) or RE_LOOSE852.match(r) or r[0].islower(): return None
+    # a label, a kind of book, a count: no name of a volume (F574's list, short)
+    if re.search(r"(?i)[\d\[\]]|\b(?:vol|volumes?|books?|parts?|band|bände|buch|teil|folgen?|episodes?|seasons?|staffel|sets?|bundle|collection|collected|complete|omnibus|anthology|series|edition|companion|guide|novel|novella|thriller|roman|krimi|romance|romantasy|litrpg|gamelit|isekai|xianxia|cultivation)\b", r): return None
+    ps = re.split(r'\s+[-–—]\s+|:\s+', r)
+    if len(ps) > 2 or len(ps) == 2 and (',' in ps[1] or len(ps[1].split()) > 8) or not all(_real_title810(p) and not RE_LOOSE852.match(p) for p in ps): return None
+    if hk in ks and len(ps) == 1: return None  # F574's own case, with all its exceptions
+    return ': '.join(ps)
+
+
+_LINE2011 = {'legends', 'classics', 'classic', 'library', 'books', 'book', 'collection', 'audio', 'audiobooks', 'originals', 'original', 'presents', 'press', 'publishing', 'edition', 'editions', 'novels', 'the', 'a', 'an', 'and'}
+
+
+def imprint_sub2011(sub, series, publisher):
+    """F2011 (both World of Warcraft books: 'World of Warcraft: Blizzard Legends', published by Blizzard Entertainment): a subtitle of the own series' name and a line of the publisher - a word of the publisher's name (four letters or more) and words
+    for a line of books, nothing else. 'The Horus Heresy: Siege of Terra', 'Sigma Force: A New Era' name something. -> bool"""
+    m = re.match(r'^(.{3,60}?)\s*(?::|\s[-–—])\s+(\S.*)$', re.sub(r'\s+', ' ', str(sub or '')).strip()); w = lambda x: re.findall(r"[^\W_]+", re.sub(r"['’`]", '', str(x or '')).lower())
+    if not m or _ser_key810(m[1]) not in {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict)} - {''}: return False
+    r = w(m[2]); own = {x for x in w(publisher) if len(x) >= 4} - _LINE2011 - {'entertainment', 'group', 'house', 'verlag', 'media', 'studios'}
+    return bool(own & set(r)) and bool(set(r) - own) and set(r) <= own | _LINE2011
+
+
+def own_title810(title, series, lang=None, aud_title=None, proofs=()):
     """F810 (new imports 2026-12-22, user: 'bad titles'): the own series name in front of or behind the title goes - 'Die Phileasson-Saga - Nordwärts'
     (series Phileasson), 'Invincible: The Lost Fleet', 'The Fourth Realm: The Ten Realms, Book 4'; a small article at the start is written
     large ('the Bacta War'). Not when the rest is no title: a continued sentence ('Die drei ??? - und der Super-Papagei'), a tagline ('Phantasm -
@@ -7996,6 +8031,7 @@ def own_title810(title, series, lang=None, aud_title=None):
         ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names and {str(s_.get('sequence') or '').strip() for s_ in series if isinstance(s_, dict) and _ser_key810(s_.get('name')) == _ser_key810(r_)} != {'1'}  # its OWN number: 'The Force Unleashed: Star Wars Legends'
         # ('Nova Terra: Titan' #1 of 'The Titan': the series has the first book's name)
         if ok_ and _real_title810(h_) and _ser_key810(h_) not in names | {_ser_key810(x) for x in _FRANCH810} and _ser_key810(re.sub(r'\s+(?:\d+|[IVXL]+)$', '', h_)) not in names: t = h_
+    if t == t0: t = hc_prefix2010(t, series, proofs) or t  # F2010
     if lang == 'English' and re.match(r'(?:the|a|an) [A-Z]', t): t = t[0].upper() + t[1:]
     return t if t != t0 else None
 

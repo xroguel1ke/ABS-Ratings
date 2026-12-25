@@ -11,6 +11,41 @@ _bare = lambda x: [w for w in _k(x) if w not in _LITTLE and w not in _KIND1474]
 
 
 # ------------------------------------------------------------------------------------------------ people
+def parent1912(hc_name, hc_no, series):
+    """F1912 ('Magic Tides & Magic Claims', 'Kate Daniels: Wilmington Years' #1-2, got the year of 'Magic Strikes', 'Kate Daniels' #3, which has our title among its alternative ones): the caller knows that only an alternative title
+    fits. Hardcover's series is the main series of ours or a part of it, and its number is none of ours: another book. The same series is hc_series_check's case, also when ours has no number there.
+    Review: a franchise (umbrella_series692) counts everything its own way: 'Allies' ('Star Wars Legends: Fate of the Jedi' #5) is 'Star Wars Legends' #0 there, 'The Rising Storm' ('Star Wars' #5) 'Star Wars: The High Republic' #7. -> bool"""
+    try: h = float(hc_no)
+    except (TypeError, ValueError): return False
+    a = _k(hc_name); seen = False; wide = __import__('abs_series').umbrella_series692
+    if not a or wide(str(hc_name)) or any(_k(n) == a and not re.search(r'\d', str(q or '')) for n, q in series or []): return False
+    for n, q in series or []:
+        b = _k(n); x, y = _k(str(n or '').split(': ')[0]), _k(str(hc_name or '').split(': ')[0]); r = [float(v) for v in re.findall(r'\d+(?:\.\d+)?', str(q or ''))]
+        if not b or not r or wide(str(n)): continue
+        if r[0] <= h <= r[-1]: return False
+        seen = seen or a != b and (x == a or y == b)
+    return seen
+
+
+def reader1911(authors, narrators, folder, wrote, read, title, hc, aud=(), text=''):
+    """F1911 ('Am Abend des Mordes' by 'Håkan Nesser, Dietmar Bär', read by Dietmar Bär; 23 raw imports of the journal, all right): one author too many in a new audiobook's file, and he is its reader. He goes when the author folder is
+    another one of the authors who does not read here, and in the library he has written nothing else but reads at least two other books. A co-author who reads himself has written elsewhere or reads nothing else ('Stephen J. Dubner').
+    Review: only somebody behind the folder's author goes, never the first name ('Gary Sinise, Marcus Brotherton', read by Sinise, in a folder of the co-writer), and nobody whom the book's text names in one breath with him ('by A and B').
+    Proof (owner's check of 'The Angel of Rome': Edoardo Ballerini wrote it with Jess Walter and reads it; Audible and Hardcover both name him): hc, Hardcover's record of this very title (not 'The Angel of Rome: And Other Stories'), rated,
+    names the folder's author and not him in any part of an author, and Audible's list (aud), when there is one, does not name him either. No record, no answer: he stays.
+    wrote / read: name -> number of the library's books, this one is in both; text: the description. -> the authors or None"""
+    if not hc or not hc.get('count') or _k(hc.get('title')) != _k(title): return None
+    said = {tuple(_k(x)) for x in [*(hc.get('authors') or []), *(((c or {}).get('author') or {}).get('name') for c in hc.get('contributions') or [] if str((c or {}).get('contribution') or 'Author').lower() != 'narrator')] if x}; told = {tuple(_k(x)) for x in aud or [] if x}
+    if tuple(_k(folder)) not in said: return None
+    said |= told
+    a = [str(x).strip() for x in authors or [] if str(x or '').strip()]; rk = {tuple(_k(x)) for x in narrators or [] if x}; f = tuple(_k(folder))
+    if len(a) < 2 or not f or f in rk or f != tuple(_k(a[0])): return None
+    w = ' '.join(_k(re.sub(r'<[^>]+>', ' ', str(text or '').replace('&amp;', '&')).replace('&', ' and '))); one = ' '.join(f)
+    pair = lambda x: any(f' {p} {c} {q} ' in f' {w} ' for p, q in ((one, ' '.join(_k(x))), (' '.join(_k(x)), one)) for c in ('and', 'und', 'with', 'mit'))
+    left = [x for x in a if not (tuple(_k(x)) in rk and wrote(x) <= 1 and read(x) >= 3 and tuple(_k(x)) not in said and not pair(x))]
+    return left if len(left) < len(a) else None
+
+
 def swapped1471(authors, narrators, folder, writes=lambda n: 0, reads=lambda n: 0):
     """F1471 ('The Saga of Tanya the Evil, Vol. 10' in 'Carlo Zen/': the file says author 'Erin Rieman', narrator 'Carlo Zen'): the two fields are swapped. The folder's author stands as the narrator and not as an author, whoever
     stands as the author has written nothing here, and the library knows one of the two in his real part: the folder's as an author or the other one as a reader. Journal: 13 of 13 such files were swapped.

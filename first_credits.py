@@ -186,7 +186,7 @@ def more1820(title, ours, text, named, same):
         if deed1640(rest, n) or re.search(rf"(?i)\b{_ART1820}\s+by\s+{re.escape(n)}\b", j) or re.search(rf"(?i)(?:{'|'.join(map(re.escape, [n, *ours]))})\W{{1,4}}(?:writing|published|also known)\s+as\b|\ba\.?\s?k\.?\s?a\b\.?|\bpseudonym|\bpen name", j): continue
         f = n if named is None else next((x for x in named if same(x, n)), None)
         told = re.search(rf"\b(?i:as\s+told\s+to)\s+({_NAME1820})", j); told = told and same(told[1], n) and told[1]
-        ed = next((x for m in re.finditer(rf"(?i:\b(?:edited|compiled)\s+by)\W*({_LIST1820})", j) if any(map(mine, L := names(m[1]))) for x in L if same(x, n)), None)
+        ed = next((x for s in (j, *b) for m in re.finditer(rf"(?i:\b(?:edited|compiled)\s+by)\W*({_LIST1820})", s) if any(map(mine, L := names(m[1]))) for x in L if same(x, n)), None)  # F1918: also line by line, what follows may read like one more name ('... Hughes Copyright')
         if (w := told or ed or f): out.append(w if len(w) >= len(n) and not w.isupper() else n)
     line_ = lambda x: _flat(re.sub(r'(?i)^by ', '', x)); own_ = {_flat(o) for o in ours}; shelf = next((i for i, l in enumerate(b[:120]) if _SHELF1820.match(l)), 999)
     for i, l in enumerate(b[:120]):  # the title page (behind contents and praise): the deed, the title and our author close by

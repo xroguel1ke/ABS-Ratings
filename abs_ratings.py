@@ -2399,7 +2399,7 @@ LANG_TAG723 = {'German': 'Deutsch', 'English': 'English'}
 RE_LANG_TAG723 = re.compile(r'\s*\((?:Deutsch|English)\)\s*$')
 
 
-def lang_split_name723(lib, name, book_lang, book_authors):
+def lang_split_name723(lib, name, book_lang, book_authors, own=None):
     """F723 (user 2026-12-19, 'Perfect Shadow' (English) in 'Night Angel' next to 3 German volumes - Audible names the series the same in
     both languages, so the 2026-11-09 language rule had no other name): a series whose library books are in English AND German keeps its
     name for the ORIGINAL language (the author's writing language, Wikidata); the other language's books get '<name> (Deutsch)' /
@@ -2414,7 +2414,8 @@ def lang_split_name723(lib, name, book_lang, book_authors):
         langs |= {b_.get('lang') for b_ in SERIES_BOOKS.get((lib, n_.lower())) or [] if b_.get('lang') in LANG_TAG723}
     if len(langs) < 2:
         # the other language's books left: a book of a series already split keeps / joins its tagged name
-        return tagged[bl] if SERIES_BOOKS.get((lib, tagged[bl].lower())) and not SERIES_BOOKS.get((lib, base.lower())) else None
+        # F1914 ('Colonyside' came as 'Planetside (English)' #3): own, the key of a new book - its own tag is no proof of a split
+        return tagged[bl] if any(b_.get('key') != own or not own for b_ in SERIES_BOOKS.get((lib, tagged[bl].lower())) or []) and not SERIES_BOOKS.get((lib, base.lower())) else None
     au_ = next((str(a_).strip() for a_ in book_authors or [] if str(a_).strip()), None)
     if not au_: return '?'
     ol_ = __import__('year_source').author_lang723(au_)
@@ -2621,7 +2622,7 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
     # keeps the name, the other language's books get '<name> (Deutsch)' / '<name> (English)' (lang_split_name723)
     for x in list(out):
         if x not in out: continue
-        nn_ = lang_split_name723(lib, x['name'], book_lang, book_authors)
+        nn_ = lang_split_name723(lib, x['name'], book_lang, book_authors, f"{lib}_{item_data.get('id')}")
         if nn_ == '?':
             notes.append(f"'{x['name']}' left as it is: it holds English and German books, the author's original language is unknown (F723)")
         elif nn_ and nn_ != x['name']:
@@ -4094,7 +4095,8 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             from ebook_meta import sub_series761 as _ss761
             t1503_, l1503_ = updates.get('title') or (old_meta or {}).get('title') or title, [x_ for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)]
             # F1503: nor one that names a piece of the title and the series; a mere piece of the title as before (it may be cut off there next)
-            if _ss761(updates['subtitle'], l1503_) or says_nothing1503(updates['subtitle'], t1503_, l1503_) and not sub_repeats667(updates['subtitle'], t1503_):
+            if _ss761(updates['subtitle'], l1503_) or says_nothing1503(updates['subtitle'], t1503_, l1503_) and not sub_repeats667(updates['subtitle'], t1503_) \
+                    or __import__('abs_series').imprint_sub2011(updates['subtitle'], l1503_, updates.get('publisher') or (old_meta or {}).get('publisher')):
                 updates = dict(updates, subtitle='') if (old_meta or {}).get('subtitle') else {k_: v_ for k_, v_ in updates.items() if k_ != 'subtitle'}
                 if not updates and tags is None: return True
         if isinstance(updates.get('subtitle'), str) and updates['subtitle'] and (s936_ := MF.clean_subtitle(updates['subtitle'], '', [x_.get('name') for x_ in updates.get('series') or (old_meta or {}).get('series') or [] if isinstance(x_, dict)])) != updates['subtitle']:
@@ -11512,6 +11514,9 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
     if series_ok is False and score < 0.95:
         return False, score, f"series number #{fs.get('position')} vs ABS {[q for _, q in abs_series if q]}, title score {score:.2f}"
 
+    if (HC_CTX.get('lang') == 'English' or not HC_CTX.get('lang') and not any(FR.german1392(t) for t in targets)) and not series_ok and (book.get('alternative_titles') or extra_names) and FP.parent1912((fs.get('series') or {}).get('name'), fs.get('position'), abs_series) \
+            and hc_title_score(targets, {**book, 'alternative_titles': []}, () if pure else extra_names, pure) < min_score: return False, score, f"only an alternative title fits, and #{fs.get('position')} of the main series is another book (F1912)"
+
     # Same series and same number confirm the book even if ABS only has a series name as title.
     # For search hits, our title words must also appear in the Hardcover title.
     series_confirms = bool(series_ok) and (not pure or hc_words_contained(targets, book))
@@ -18232,7 +18237,7 @@ def process_queue(work_queue, history, failed, recheck):
                                 for i679_, x in enumerate(list(new_list)):
                                     if any(x['name'].strip().lower() == a_['name'].strip().lower() for a_ in aud_l862_): continue
                                     # F723: a '(Deutsch)' / '(English)' tag the language split gave is no odd tail
-                                    if RE_LANG_TAG723.search(x['name']) and lang_split_name723(lib_id, x['name'], abs_updates.get('language') or lang, authors) == x['name']: continue
+                                    if RE_LANG_TAG723.search(x['name']) and lang_split_name723(lib_id, x['name'], abs_updates.get('language') or lang, authors, key) == x['name']: continue
                                     core679_ = odd_series_core679(x['name'])
                                     a_ = next((a_ for a_ in aud_l862_ if core679_ and same(core679_, a_['name'])
                                                and (not x.get('sequence') or not a_.get('sequence') or strip_lead0(str(x['sequence'])) == strip_lead0(str(a_['sequence'])))), None)
@@ -19120,7 +19125,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # F810 review: the same form as the step after this one (own_title810) - Audible's 'Die Phileasson-Saga - Nordwärts' (F466: the other volumes
                     # carry the prefix too) was written for a new book and cut again right after, in every run
                     if 'title' in abs_updates and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := __import__('abs_series').own_title810(
-                            abs_updates['title'], abs_updates.get('series') or meta.get('series'), map_language(abs_updates.get('language') or meta.get('language') or ''), aud_data.get('title_raw'))):
+                            abs_updates['title'], abs_updates.get('series') or meta.get('series'), map_language(abs_updates.get('language') or meta.get('language') or ''), aud_data.get('title_raw'), ((HC_CACHE.get(key) or {}).get('t'), title))):
                         log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]
                         if ot810_ == title: abs_updates.pop('title')
                         else: abs_updates['title'] = ot810_; log_updates.append(f"Title: '{title}' -> '{ot810_}' (Audible's title without the own series name)")
@@ -19809,6 +19814,13 @@ def process_queue(work_queue, history, failed, recheck):
                         if abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new674_]}, {'authors': [{'name': n_} for n_ in base674_]}, 'audible_meta'):
                             auth_wr_ = True
                             logging.info(f"        👥 Authors: {base674_} -> {new674_} (the narrator; not credited as author on Audible / Hardcover){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                if new_book and not auth_wr_ and hc_data and hc_data.get('_cc_ok') and not item.get('_manual_trigger') and not held1430(key, 'authors', tags, meta.get('authors')):
+                    # F1911: the reader as a further author, and no verified Audible edition to say so (F666 A, F674): Hardcover's record of this very book does
+                    base1911_ = [x.get('name') if isinstance(x, dict) else x for x in (meta.get('authors') or [])]; dir1911_ = str((item_data or {}).get('relPath') or '').replace('\\', '/').strip('/').split('/')[0]
+                    if (new1911_ := FP.reader1911(base1911_, meta.get('narrators') or [], dir1911_, lambda n: WROTE1471.get(name_key(n), 0), lambda n: READ1471.get(name_key(n), 0), title, hc_data, (aud_data or {}).get('authors_raw'), meta.get('description'))) \
+                            and abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new1911_]}, {'authors': [{'name': n_} for n_ in base1911_]}, 'first_people1430'):
+                        auth_wr_ = True
+                        logging.info(f"        👥 Authors: {base1911_} -> {new1911_} (the reader; Hardcover's record names the others only){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                 if not auth_wr_ and hc_data and hc_data.get('_cc_ok') and 'lock_authors' not in tags and (new_book and not item.get('_manual_trigger') or authors_off917(key)):
                     # F688: a narrator / producer our earlier run added as co-author goes again (stale_coauthor688; F665 refuses it now)
                     base688_ = [x.get('name') if isinstance(x, dict) else x for x in (meta.get('authors') or [])]
@@ -20207,11 +20219,11 @@ def process_queue(work_queue, history, failed, recheck):
                         and abs_update(iid, key, title, {'title': fn810_[0], **({'subtitle': fn810_[1]} if fn810_[1] else {})}, meta, 'folder_name810'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{fn810_[0]}'{' + subtitle ' + repr(fn810_[1]) if fn810_[1] else ''} (no Audible number: the folder's title){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['title'] = fn810_[0]; meta['subtitle'] = fn810_[1] or meta.get('subtitle')
-                if cln810_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := fr810_.own_title810(meta.get('title'), meta.get('series'), map_language(meta.get('language')) if meta.get('language') else None, (aud_data or {}).get('title_raw'))) \
+                if cln810_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := fr810_.own_title810(meta.get('title'), meta.get('series'), map_language(meta.get('language')) if meta.get('language') else None, (aud_data or {}).get('title_raw'), ((HC_CACHE.get(key) or {}).get('t'),))) \
                         and abs_update(iid, key, title, {'title': ot810_}, meta, 'own_title810'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{ot810_}' (own series name){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['title'] = ot810_
-                if cln810_ and recent_ and 'subtitle' not in (MANUAL_FIELDS.get(key) or {}) and fr810_.label_sub810(meta.get('subtitle'), meta.get('series')) \
+                if cln810_ and recent_ and 'subtitle' not in (MANUAL_FIELDS.get(key) or {}) and (fr810_.label_sub810(meta.get('subtitle'), meta.get('series')) or fr810_.imprint_sub2011(meta.get('subtitle'), meta.get('series'), meta.get('publisher'))) \
                         and (not file_tag_subtitle(item_data) or embed_clears_subtitle(key, item_data, asin)) and abs_update(iid, key, title, {'subtitle': ''}, meta, 'label_sub810'):
                     logging.info(f"        🛠️ Subtitle '{meta.get('subtitle')}' removed (only the own series label){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['subtitle'] = ''
