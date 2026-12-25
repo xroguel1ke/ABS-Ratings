@@ -264,6 +264,7 @@ RATING_SOURCES = ['Audible', 'Goodreads', 'Hardcover']
 RATING_ORDER = [s for s in (x.strip().capitalize() for x in os.getenv('RATING_ORDER', 'audible,goodreads,hardcover').split(',')) if s in RATING_SOURCES]
 RATING_ORDER = RATING_ORDER or list(RATING_SOURCES)  # only the listed sources are SHOWN in the block (all enabled ones are still asked)
 RATING_ICONS = os.getenv('RATING_ICONS', 'moons').lower()        # moons | stars | circles | squares | diamonds (all with half steps)
+MOVE_RATINGS = os.getenv('MOVE_RATINGS', 'false').lower() == 'true'  # F1621, task: every rating block to RATING_POSITION
 REWRITE_RATING_SYMBOLS = os.getenv('REWRITE_RATING_SYMBOLS', 'false').lower() == 'true'  # task: rewrite the symbols of every rating block
 # (full, half, empty) per symbol set; the order of the keys is the order in the web UI
 RATING_SYMBOL_SETS = {'moons': ('🌕', '🌗', '🌑'), 'stars': ('★', '⯪', '☆'), 'circles': ('●', '◐', '○'), 'squares': ('■', '◧', '□'), 'diamonds': ('◆', '⬖', '◇'),
@@ -692,9 +693,10 @@ RE_URL_ASIN = re.compile(r'(?:creativeASIN|asin)=([A-Z0-9]{10})')
 RE_BLOCK_HEAD = re.compile(r'^(Audible|Goodreads|Hardcover) \(')  # first line of one source inside the rating block
 # Block frame: '─── Ratings & Infos ───' ... '───────────' (user 2026-11-09: the old '⭐' frame looked like a rating with the yellow-star set).
 # The old frame is still recognised; its end is a LINE of its own ('<br>⭐'), so a yellow-star rating line never ends the block early.
-BLOCK_RULE = '─' * 3
-BLOCK_END = '─' * 15
-RE_RATING_BLOCK = re.compile(r'(?s)(?:<br\s*/?>\s*)*(?:⭐|─{3,})\s*(?:Ratings|Bewertungen)\b.*?<br\s*/?>\s*(?:⭐|─{3,})(?=\s*(?:<|$))(?:\s|<br\s*/?>)*')  # top or bottom, EN or DE head
+import rating_block as RB  # F1620: where the block stands
+BLOCK_RULE = RB.RULE
+BLOCK_END = RB.END
+RE_RATING_BLOCK = RB.RE_BLOCK  # top or bottom, EN or DE head, with or without the closing line (F1620)
 # F637 (user 2026-12-09): the line icons (🏆 🎙️ 📖) of a source may be a link to its book page - '<a href="URL" target="_blank">🏆</a>'
 # (ABS's sanitizer keeps href / target of an 'a'). Every reader of the block accepts the plain and the linked icon.
 RATING_ICON_PAT = r'(?:<a\b[^>]*>\s*)?(?:🏆|🎙️|🎙|📖)(?:\s*</a>)?'
@@ -12921,7 +12923,7 @@ def build_description(current_desc, fresh, old, links=None, tidy=True):
         elif old.get(src):
             stats['recycled'] += 1; lines.append(_refresh_line(old[src], (links or {}).get(src)))  # F281: current labels and symbols
 
-    clean_d = RE_RATING_BLOCK.sub('', current_desc)
+    clean_d = RB.without(current_desc)
     clean_d = re.sub(r'(?s)^\s*\*\*Audible\*\*.*?---\s*\n*', '', clean_d)  # F282: only the old block at the start, never the user's text
     clean_d = re.sub(r'^(?:\s|<br\s*/?>|<p>\s*</p>)+', '', clean_d, flags=re.I).strip()  # F333: Audible's leading empty <p></p> (26 books)
     clean_d = re.sub(r'^[\]\)}]+(?=\s|<)\s*', '', clean_d)  # F407: a stray closing bracket in front of Audible's text (The Lost Plot)
@@ -12947,9 +12949,9 @@ def build_description(current_desc, fresh, old, links=None, tidy=True):
     clean_d = re.sub(r'(?:<br\s*/?>\s*){3,}', '<br><br>', clean_d, flags=re.I)  # 2026-11-16: Audible's '<br /><br /><br />' = an empty line too many
     if len(lines) == 1: return clean_d  # No ratings at all: don't write an empty rating block
     lines.append(BLOCK_END)
-    if RATING_POSITION == 'bottom':
-        clean_d = re.sub(r'(?:\s|<br\s*/?>)+$', '', clean_d, flags=re.I).strip()
-        return (clean_d + "<br><br>" if clean_d else "") + "<br>".join(lines)
+    if RATING_POSITION == 'bottom':  # F1620: one empty line behind every kind of ending
+        new_ = RB.join(clean_d, "<br>".join(lines), 'bottom'); c_ = RB.cut(current_desc)
+        return current_desc if c_ and RB.RE_CLOSED.search(c_[1]) and RB.same(new_, current_desc) else new_
     return "<br>".join(lines) + "<br>" + clean_d
 
 RESULTS, OVERRIDES = {}, {}  # loaded in main()
@@ -14646,6 +14648,124 @@ def rewrite_symbols_pass():
         n_changed = sum(ex.map(write, todo))
     logging.info(f"Rating symbols changed in {n_changed} book(s){' (planned, DRY RUN)' if DRY_RUN else ''}; {n_locked} locked book(s) kept")
 
+def move_ratings_pass():
+    """F1621 'Change now' beside 'Rating block position' (user 2026-12-25): the rating block of every audiobook and e-book moves to RATING_POSITION - only the block: its values, links and symbols and the
+    text stay letter for letter (RB.move: line breaks at the seam; a closing line taken off by hand comes back). ABS only, no other source. The listing says what is due, the book is read again right before its write
+    (100 per request); a book already right costs nothing, so a stopped run is simply started again. lock_description respected, ONLY_ITEMS too."""
+    from abs_series import expand_locks
+    from concurrent.futures import ThreadPoolExecutor
+    from collections import Counter
+    pos = 'bottom' if RATING_POSITION == 'bottom' else 'top'
+    if not DRY_RUN: wait_for_abs_scan('the ratings are moved')
+    lists_forget951(); items, todo, n, bad, t0 = [], [], Counter(), [], time.monotonic()
+    for lib in [*LIBRARY_IDS, *EBOOK_LIBRARY_IDS]:
+        try: items += [(f"{lib}_{it['id']}", it) for it in abs_session.get(f"{ABS_URL}/api/libraries/{lib}/items", timeout=120).json().get('results') or [] if not ONLY_ITEMS or f"{lib}_{it['id']}" in ONLY_ITEMS]
+        except Exception as e: logging.error(f"Library {lib}: {e}"); TASK_FAILED.add('a library could not be read')
+    def plan(it):
+        """-> (metadata, new description or None, why not)"""
+        meta = (it.get('media') or {}).get('metadata') or {}; cur = meta.get('description') or ''; new, why = RB.move(cur, pos)
+        if new is None: return meta, None, why
+        return (meta, None, 'locked') if 'lock_description' in expand_locks(item_tags(it)) else (meta, new, '')
+    for key, it in items:
+        meta, new, why = plan(it)
+        if new is not None: todo.append((key, it)); continue
+        n[why] += 1
+        if why in ('two', 'damaged'): bad.append(f"'{meta.get('title')}' ({'two blocks' if why == 'two' else 'the block is damaged'})")
+    logging.info(f"Move the ratings to the {'end' if pos == 'bottom' else 'start'} of the description: {len(todo)} of {len(items)} book(s){' - DRY RUN' if DRY_RUN else ''}; already there {n['right']}, without ratings {n['none']}, locked {n['locked']}")
+    for x in bad[:50]: logging.warning(f"  ⚠️ Left alone: {x}")
+    written, st, est_f = {}, {'t': 0.0, 'row': 0, 'stop': '', 'busy': False}, os.path.join(SCRIPT_DIR, 'ebook_state.json')
+    def write(x):
+        key, it = x
+        if st['stop']: return 'open'
+        try:
+            if not DRY_RUN and time.monotonic() - st['t'] > 20:  # F1627: ABS is slow - the text may have been changed since the hundred was read
+                r = abs_session.get(f"{ABS_URL}/api/items/{it['id']}")
+                if r.status_code == 404: return 'gone'
+                it = r.json()
+            meta, new, why = plan(it)
+            if new is None: return why  # changed since the listing
+            ok = abs_update(it['id'], key, meta.get('title'), {'description': new}, meta, 'rating_position')
+        except (requests.exceptions.RequestException, ValueError) as e: logging.warning(f"  ⚠️ {(((x[1].get('media') or {}).get('metadata')) or {}).get('title')}: not written ({type(e).__name__}) - start it again later"); ok = False
+        if ok:
+            st['row'] = 0
+            if not DRY_RUN: written[it['id']] = (it.get('updatedAt') or 0, int(time.time() * 1000) + 1000)
+            return 'moved'
+        st['row'] += 1
+        if st['row'] >= 12 and not st['stop']: st['stop'] = 'ABS took 12 changes in a row not'
+        return 'failed'
+    def read(part):
+        """The books as they are now; ABS restarting is waited for (about a minute). None: it does not answer."""
+        for w_ in (*RESTART_WAIT1049, None):
+            try: out = {x['id']: x for x in abs_session.post(f"{ABS_URL}/api/items/batch/get", json={'libraryItemIds': [it['id'] for _, it in part]}, timeout=120).json()['libraryItems']}; st['t'] = time.monotonic(); return out
+            except Exception as e:
+                logging.warning(f"  ⚠️ {len(part)} book(s) not read ({type(e).__name__})" + (f", asked again in {w_} s" if w_ else ''))
+                if w_: time.sleep(w_)
+    def on_stop(*a):
+        """F1627 'Stop': the writes under way end, then the notes are saved (else every e-book moved so far is due again); while the job only waits it ends at once."""
+        st['stop'] = 'stopped'
+        if not st['busy']: raise SystemExit(143)
+    import signal
+    old_sig = signal.signal(signal.SIGTERM, on_stop) if threading.current_thread() is threading.main_thread() else None
+    done, est = Counter(), rw_json(est_f) if EBOOK_LIBRARY_IDS and todo and not DRY_RUN else {}
+    try:
+        with ThreadPoolExecutor(max_workers=4) as ex:  # as for the symbols: ABS stays usable
+            for i in range(0, len(todo), 100):
+                part = todo[i:i + 100]; scan_gate(); fresh, t1 = part, time.monotonic()
+                if not DRY_RUN:
+                    if (now_ := read(part)) is None: st['stop'] = st['stop'] or 'ABS does not answer'; break
+                    done['gone'] += sum(it['id'] not in now_ for _, it in part); fresh = [(key, now_[it['id']]) for key, it in part if it['id'] in now_]
+                st['busy'] = True; done.update(ex.map(write, fresh))
+                for _, it in fresh: _ebook_done1626(est, it['id'], written.get(it['id']))
+                k = min(i + 100, len(todo)); left = (time.monotonic() - t0) / k * (len(todo) - k)
+                if est and (i // 100 % 10 == 9 or k == len(todo)): rw_json(est_f, est)
+                st['busy'] = False
+                if st['stop']: break
+                logging.info(f"({k}/{len(todo)}) [ETA: {format_time(left)}] {'would move' if DRY_RUN else 'moved'}: {(((part[-1][1].get('media') or {}).get('metadata')) or {}).get('title')} [ASIN: -]")
+                if not DRY_RUN and (took := time.monotonic() - t1) > 50: time.sleep(min(30, took / 2))  # over half a second a book: ABS is busy, its users come first
+    except SystemExit: pass  # on_stop while the job only waited
+    finally:
+        st['busy'] = True
+        if est and written: rw_json(est_f, est)
+        if written: _stamps1626(written)
+        if old_sig is not None: signal.signal(signal.SIGTERM, old_sig)
+        if st['stop']:
+            logging.warning(f"  ⚠️ Not finished ({st['stop']}): {done['moved']} of {len(todo)} book(s) moved - start it again, it goes on with the rest")
+            if st['stop'] != 'stopped': TASK_FAILED.add('the ratings were not moved everywhere')
+    logging.info(f"Ratings moved in {done['moved']} book(s){' (planned, DRY RUN)' if DRY_RUN else ''}; not written {done['failed']}, left alone {len(bad)}, {n['locked'] + done['locked']} locked book(s) kept")
+    stats['failed'] += done['failed']
+    if st['stop'] == 'stopped': return 'stopped'
+
+def _ebook_done1626(est, iid, w):
+    """F803: our own write makes no e-book due (Hardcover requests for all of them). w: (its stamp before the write, the time after it)."""
+    s = est.get(iid) if w else None
+    if isinstance(s, dict) and s.get('t') and s['t'] >= w[0]: s['t'] = w[1]; return True
+
+def moved_notes1626(written):
+    """The same after 'Apply test run' (abs_apply.py)."""
+    p = os.path.join(SCRIPT_DIR, 'ebook_state.json'); est = rw_json(p) or {}
+    if [i for i, w in written.items() if _ebook_done1626(est, i, w)]: rw_json(p, est)
+    _stamps1626(written)
+
+def _stamps1626(written):
+    """F1626: ABS stamps every written book (updatedAt); the cover checks and the quick mode's look at the audio files take a new stamp for a change - 10,000 covers and files for a moved block.
+    written: {item id: (stamp before our write, time after it)}. A book changed again after our write keeps its old note."""
+    try:
+        lists_forget951(); now_ = {it['id']: (it['updatedAt'], f"{lib}_{it['id']}") for lib in [*LIBRARY_IDS, *EBOOK_LIBRARY_IDS] for it in abs_session.get(f"{ABS_URL}/api/libraries/{lib}/items", timeout=120).json().get('results') or []
+                                   if it['id'] in written and isinstance(it.get('updatedAt'), int) and it['updatedAt'] <= written[it['id']][1]}
+        for name in ('audio_cover_state.json', 'cover_text.json'):
+            p = os.path.join(SCRIPT_DIR, name); d = rw_json(p); n = 0
+            for i, e in ((d.get('i') if name[:5] == 'cover' else d) or {}).items():
+                k = 0 if isinstance(e, list) else 'sig'
+                try: s_ = e[k]
+                except (KeyError, IndexError, TypeError): continue
+                if i in now_ and str(s_).startswith(f"{written[i][0]}|"): e[k] = f"{now_[i][0]}|" + s_.partition('|')[2]; n += 1
+            if n: rw_json(p, d)
+        p = os.path.join(SCRIPT_DIR, 'cache', 'chapter_files_seen.json'); d = rw_json(p); n = 0  # F1140 (webui/core.look1140): 1000 books a look, a file swapped by the chain waited behind them
+        for i, (at, key) in now_.items():
+            if d.get(key) in (written[i][0], [written[i][0]]): d[key] = [at] if isinstance(d[key], list) else at; n += 1
+        if n: rw_json(p, d)
+    except Exception as e: logging.warning(f"  Cover notes not updated ({type(e).__name__}: {e}) - the covers are looked at once more")
+
 def remove_ratings_pass():
     """Remove the rating lines of REMOVE_RATINGS from the rating block of every book (ONLY_ITEMS or all libraries).
     Journaled like every write (undo restores the old description); lock_description respected. The source is paused for the
@@ -14672,10 +14792,8 @@ def remove_ratings_pass():
         if 'lock_description' in expand_locks(item_tags(it)):
             n_locked += 1; logging.info(f"  🔒 {meta.get('title')}: description locked, ratings kept"); continue
         nb_ = build_description('', {}, {k: v for k, v in old.items() if k not in REMOVE_RATINGS}, cached_rating_urls(key, meta.get('asin')))  # F637
-        m_ = RE_RATING_BLOCK.search(cur)  # F284 (parallel review round 5): only the block is replaced - the text around it stays byte for byte
-        # F306 (parallel review round 6): the block regex takes the <br>s BEFORE a bottom block - they come back; at the top no extra <br>
-        todo.append((key, meta, gone, ((cur[:m_.start()] + nb_ + cur[m_.end():]) if m_.start() == 0 else
-                                       (cur[:m_.start()] + ('<br><br>' + nb_ if nb_ else '') + cur[m_.end():])) if m_ else cur))
+        # F284 (parallel review round 5): only the block is replaced - the text around it stays byte for byte; F306 / F1625: it stays where it stands (the setting may name the other place)
+        todo.append((key, meta, gone, RB.join(RB.without(cur), (RB.cut(nb_) or ('', ''))[1], RB.side(cur) or RATING_POSITION)))
     def write(t):
         key, meta, gone, new = t
         try: ok_ = abs_update(key.partition('_')[2], key, meta.get('title'), {'description': new}, meta, 'ratings_removed')
@@ -14707,8 +14825,10 @@ def _undone_ids():
         try:
             # F543 (round 78): errors='replace' - a line cut inside a multi-byte char raised UnicodeDecodeError for the whole file
             for l in open(os.path.join(SCRIPT_DIR, 'undone.jsonl'), encoding='utf-8', errors='replace'):
-                try: ids.add(json.loads(l)['id'])
-                except (ValueError, KeyError, TypeError): pass
+                try:
+                    j_ = json.loads(l); ids.add(j_['id'])
+                    if j_.get('key') and str(j_.get('ts')) > _OWN_TS.get(j_['key'], ''): _OWN_TS[j_['key']] = str(j_['ts'])  # F1626: an undone move of the ratings is no change of yours
+                except (ValueError, KeyError, TypeError, AttributeError): pass
         except OSError: pass
         _UNDONE_VAL['_ids'] = ids
     return _UNDONE_VAL['_ids']
@@ -14890,7 +15010,7 @@ def journal_last(key, field):
                     if e.get('ts') and e.get('key') and e['ts'] > _OWN_TS.get(e['key'], ''): _OWN_TS[e['key']] = e['ts']
                     if e.get('field') not in ('description', 'cover', 'tags') and off1044_:
                         _UNDONE_VAL.setdefault((e.get('key'), e['field']), set()).add(listing_value(e['field'], e.get('new')))
-                    if e.get('field') in ('description', 'chapters') and off1044_:
+                    if e.get('field') in ('description', 'chapters') and off1044_ and not (e['field'] == 'description' and _undo_sig('description', e.get('old')) == _undo_sig('description', e.get('new'))):  # F1620: only the block changed - no text was undone
                         # F236 (parallel review round 3): an undone description text / chapter list was written again by the next run
                         _UNDONE_VAL.setdefault((e.get('key'), e['field'] + '_v'), set()).add(_undo_sig(e['field'], e.get('new')))
                     if e.get('field') == 'tags' and off1044_:
@@ -20347,6 +20467,11 @@ def main():
         return fail_early(log_file, start_time, "ABS backup failed - nothing was written. Check ABS: Settings -> Backups (maximum backup size - the library grew -, backup path, disk space) or set ABS_BACKUP=false to run without a backup.")
     if REWRITE_RATING_SYMBOLS:
         rewrite_symbols_pass()
+        log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
+        return
+    if MOVE_RATINGS:
+        if keep_own_writes(move_ratings_pass) == 'stopped':  # their fingerprints: no 'manual updates' in the next run
+            import signal; signal.signal(signal.SIGTERM, signal.SIG_DFL); os.kill(os.getpid(), signal.SIGTERM)  # F1627: the web UI shows 'stopped'
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
     if REMOVE_RATINGS:

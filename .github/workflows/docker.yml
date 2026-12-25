@@ -23,17 +23,22 @@ jobs:
       - name: Install
         run: pip install -r requirements.txt pytest
       - name: Syntax
-        run: python -m compileall -q abs_ratings.py abs_series.py abs_undo.py abs_apply.py recorder.py source_state.py source_health.py missing_series.py embed_new.py new_books.py brake.py main_fields.py spoken_narrators.py proven_editions.py year_source.py year_origin.py year_imprint.py year_order.py ebook_content.py anthologies.py empty_entries.py ebook_replaced.py text_chapters.py cover_text.py spoken_check.py apple_text.py first_run.py first_proofs.py audio_rules.py webui tools
+        run: python -m compileall -q abs_ratings.py rating_block.py abs_series.py abs_undo.py abs_apply.py recorder.py source_state.py source_health.py missing_series.py embed_new.py new_books.py brake.py main_fields.py spoken_narrators.py proven_editions.py year_source.py year_origin.py year_imprint.py year_order.py ebook_content.py anthologies.py empty_entries.py ebook_replaced.py text_chapters.py cover_text.py spoken_check.py apple_text.py first_run.py first_proofs.py audio_rules.py webui tools
       - name: Tests (one process per file - the web UI tests set their own config folder at import time)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
-          fail=0
+          # four files at a time (one after the other took 28 minutes); a file that fails next to others is run once more alone, only that counts
+          mkdir -p /tmp/r; n=$(ls tests/test_*.py | wc -l); fail=0
+          ls tests/test_*.py | xargs -P 4 -I{} sh -c 'python -m pytest -p no:cacheprovider {} >/tmp/r/$(basename {}).out 2>&1; echo $? >/tmp/r/$(basename {}).rc'
+          [ "$(ls /tmp/r/*.rc | wc -l)" = "$n" ] || { echo "::error::only $(ls /tmp/r/*.rc | wc -l) of $n test files ran"; exit 1; }
           for f in tests/test_*.py; do
+            [ "$(cat /tmp/r/$(basename $f).rc)" = 0 ] && continue
             echo "::group::$f"
-            python -m pytest "$f" || { fail=1; echo "::error file=$f::tests failed"; }
+            python -m pytest -p no:cacheprovider "$f" || { fail=1; echo "::error file=$f::tests failed"; }
             echo "::endgroup::"
           done
+          echo "$n test files, failed: $fail"
           exit $fail
 
   build:

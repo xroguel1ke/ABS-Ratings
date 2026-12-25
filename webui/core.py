@@ -18,6 +18,7 @@ RUNS_FILE = os.path.join(CONFIG_DIR, 'webui_runs.json')
 if APP_DIR not in sys.path: sys.path.insert(0, APP_DIR)
 import embed_new as EN  # noqa: E402  (dependency-free helper of abs_ratings.py: the same embed checks in quick mode)
 import new_books as NB  # noqa: E402  (F900: the self-check of new books, only read here)
+import rating_block as RB  # noqa: E402  (F1620: pure text)
 
 # ---------------------------------------------------------------- settings
 # (key, label, type, default, help, group). 'secret' fields are never sent back to the browser.
@@ -71,7 +72,7 @@ FIELDS = [
     ('RATING_ORDER', 'Sources in the rating block', 'order:audible|goodreads|hardcover', 'audible,goodreads,hardcover', 'Ticked sources are shown, top to bottom (all enabled sources are still asked)', 'Metadata'),
     ('RATING_ICONS', 'Rating symbols', 'choice:moons|stars|circles|squares|diamonds|yellow_stars|hearts|traffic|green_squares|orange_circles', 'moons', 'For new ratings; "Change all rating symbols" updates existing ones', 'Metadata'),
     ('RATING_LABELS', 'Rating block language', 'choice:en|de', 'en', '', 'Metadata'),
-    ('RATING_POSITION', 'Rating block position', 'choice:top|bottom', 'top', '', 'Metadata'),
+    ('RATING_POSITION', 'Rating block position', 'choice:top|bottom', 'top', 'For new and newly checked books; "Change now" moves the ratings of all existing ones', 'Metadata'),
     ('RATING_LINKS', 'Rating icons link to the book page', 'bool', True, 'Click 🏆 / 🎙️ / 📖 to open the book on Audible, Goodreads or Hardcover. Existing blocks follow on their next update', 'Metadata'),  # F637
     ('RATING_MIN_COUNT', 'Minimum number of ratings', 'int', 0, 'A source with fewer ratings is not shown (0 = all)', 'Metadata'),
     ('FILL_COVERS', 'Set missing covers', 'bool', True, 'When ABS has no cover: for every ASIN the match accepted (as for ratings)', 'Metadata'),
@@ -459,15 +460,13 @@ LANG_NAMES = {'english': 'English', 'german': 'German', 'french': 'French', 'spa
 DETAIL_FIELDS = ['title', 'subtitle', 'authors', 'narrators', 'series', 'language', 'publisher', 'publishedYear', 'genres', 'isbn', 'asin', 'description']
 
 
-RE_RATING_BLOCK_W = re.compile(r'(?s)(?:<br\s*/?>\s*)*(?:⭐|─{3,})\s*(?:Ratings|Bewertungen)\b.*?<br\s*/?>\s*(?:⭐|─{3,})(?=\s*(?:<|$))(?:\s|<br\s*/?>)*')  # = abs_ratings.RE_RATING_BLOCK
+RE_RATING_BLOCK_W = RB.RE_BLOCK  # = abs_ratings.RE_RATING_BLOCK
 
 
 def keep_rating_block(old, new_text):
     """F245: Audible's text with the book's rating block where it was (top / bottom)."""
-    m = RE_RATING_BLOCK_W.search(old or '')
-    if not m: return new_text
-    block = re.sub(r'(?:\s*<br\s*/?>)+\s*$', '', m.group(0).strip())  # F352: the block's own trailing <br> made an empty line
-    return (block + '<br>' + (new_text or '')) if m.start() < len(old or '') / 2 else ((new_text or '') + '<br><br>' + block)
+    c = RB.cut(old)
+    return RB.join(new_text, c[1], RB.side(old) or load_settings().get('RATING_POSITION')) if c else new_text  # F1624: by the text beside it, not by the middle (a short text under 5 rating lines)
 
 
 def book_detail(key, domain=None):
@@ -750,7 +749,7 @@ def parse_env_summary():
     return out
 
 
-RUN_OVERRIDABLE = {'BATCH_SIZE', 'REFRESH_DAYS', 'HARDCOVER_ENABLED', 'SERIES_MERGE', 'AUTHOR_NORMALIZE', 'UPDATE_COVERS', 'REMOVE_ROLE_CREDITS', 'REMOVE_EMPTY_AUTHORS', 'ABS_BACKUP', 'REMOVE_RATINGS', 'BRAKE'}  # start dialog
+RUN_OVERRIDABLE = {'BATCH_SIZE', 'REFRESH_DAYS', 'HARDCOVER_ENABLED', 'SERIES_MERGE', 'AUTHOR_NORMALIZE', 'UPDATE_COVERS', 'REMOVE_ROLE_CREDITS', 'REMOVE_EMPTY_AUTHORS', 'ABS_BACKUP', 'REMOVE_RATINGS', 'BRAKE', 'RATING_POSITION'}  # start dialog
 KIND_LABELS = {'full': 'Scan', 'series': 'Series & report only', 'chapters': 'Chapter check', 'item': 'Single book', 'texts': 'E-book files (night)', 'undo': 'Undo', 'apply': 'Apply test run'}
 
 
@@ -842,6 +841,7 @@ class RunManager:
             if kind == 'texts': extra.update(EBOOK_TEXT_ONLY='true', **_texts['env'])  # F1290
             env = script_env(s, extra)
             if (run_settings or {}).get('REMOVE_RATINGS'): env['REMOVE_RATINGS'] = run_settings['REMOVE_RATINGS']  # remove-ratings task
+            if (run_settings or {}).get('MOVE_RATINGS'): env['MOVE_RATINGS'] = 'true'  # F1621: every rating block to RATING_POSITION
             if (run_settings or {}).get('REWRITE_RATING_SYMBOLS'): env['REWRITE_RATING_SYMBOLS'] = 'true'  # rewrite all rating symbols
             os.makedirs(LOG_DIR, exist_ok=True)
             if kind == 'undo':

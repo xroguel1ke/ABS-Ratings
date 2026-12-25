@@ -10053,11 +10053,10 @@ def ebook_description752(desc):
     """The description without sentences about the recording (the rating block untouched) -> new text or None."""
     d = str(desc or '')
     if not RE_AUDIO_TEXT.search(A.strip_rating_block(d)): return None
-    block = A.RE_RATING_BLOCK.search(d)
-    head, text = (d[:block.end()], d[block.end():]) if block else ('', d)
+    text = A.RB.without(d)  # F1623: the text may stand in front of the block
     t2 = re.sub(r'\s{2,}', ' ', RE_REC_SENTENCE752.sub('', text)).strip()
     if len(re.sub(r'<[^>]+>', '', t2)) < 60: return None  # nothing real left: keep it
-    return head + t2 if t2 != text else None
+    return A.RB.join(t2, (A.RB.cut(d) or ('', ''))[1], A.RB.side(d)) if t2 != text else None
 
 
 # F752 tags (user 2026-12-21 'das gleiche gilt für Tags'): the e-books had no tags at all. Like the audiobooks: theme tags ('Dragons',
@@ -10893,8 +10892,8 @@ def texts_pass940(all_, state, dry=False, st=None, only=None, limit=400, memo=No
                 finally: _NARR755['rx'] = None
                 return (new, w_) if new else (lost_chars943(A.desc_tidy940(cur), src_, vocab), '')
             def full_(t, d):  # the rating block stays letter for letter where it stands
-                t = A.build_description(t, {}, {}); b_ = A.RE_RATING_BLOCK.search(d or '')
-                return t if not b_ else b_.group(0) + t if not d[:b_.start()].strip() else t + b_.group(0)
+                t = A.build_description(t, {}, {}); b_ = A.RB.cut(d)
+                return A.RB.join(t, b_[1], A.RB.side(d) or A.RATING_POSITION) if b_ else t
             letters_ = lambda t: (A.normalize_desc(t), A.open_tags940(t or '') == (t or ''))  # F1372: '&lt;i&gt;' and '<i>' are one for normalize_desc - 'The Martyr' showed its tags for good
             new, why = plan(cur)
             if not (new or '').strip() or letters_(new) == letters_(cur) or letters_(full_(new, m.get('description'))) == letters_(m.get('description')):

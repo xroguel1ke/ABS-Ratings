@@ -90,7 +90,7 @@ def main():
         for it in items_:
             x = ((it.get('media') or {}).get('metadata') or {}).get('asin')
             if x: owners.setdefault(x, set()).add(f"{lib}_{it['id']}")
-    by_item, res = {}, Counter()
+    by_item, res, moved = {}, Counter(), {}
     for e in plan: by_item.setdefault(e['item'], []).append(e)
     failed_keys = set()  # F337
     applied_asin_ = {}  # F535 (round 73): key -> ASIN this apply really wrote: books with a failed write (the web UI reopens only their review entries)
@@ -176,6 +176,7 @@ def main():
                 if a.apply:
                     if A.abs_update(iid, key, title, updates, old_meta, 'applied:' + a.run):
                         res['applied'] += len(updates); logging.info(f"  💾 {title}: {', '.join(updates)}")
+                        if all(e.get('source') == 'rating_position' for e in changes): moved[iid] = (item.get('updatedAt') or 0, int(A.time.time() * 1000) + 1000)  # F1627
                         if 'asin' in updates: applied_asin_[key] = updates['asin']  # F535: only a written ASIN is promoted
                     else: res['failed'] += len(updates)
                 else:
@@ -187,6 +188,7 @@ def main():
             res['failed'] += len(changes); logging.exception(f"  ⚠️ {changes[0].get('title')}: not applied ({type(e).__name__}) - apply again later")
         if res['failed'] > f0_: failed_keys.add(changes[0].get('key'))  # F337
     if a.apply and res['applied']: A.rw_json(A.LAST_WRITTEN_FILE, A.LAST_WRITTEN)
+    if moved: A.moved_notes1626(moved)  # F1627: a moved rating block makes no e-book due (Hardcover requests) and no cover new
     if a.apply:  # F526 (round 65): an applied test-run ASIN ('Test run first' on the book page) becomes the book's real override -
         # else the next real run wrote the old override ASIN back
         promo_ = {e['key']: e['new'] for e in plan if e.get('field') == 'asin' and e.get('source') == 'manual' and e.get('new')

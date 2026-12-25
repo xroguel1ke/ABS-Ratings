@@ -69,6 +69,19 @@ def forget_written(undone):
     os.replace(tmp, LAST_WRITTEN_FILE)
 
 
+def ebooks_done1626(moved):
+    """F1626: the rating block put back is no change of an e-book: it stays as checked as it was (else thousands were due again, with Hardcover requests). moved: {item id: ABS's stamp before the undo}."""
+    p = os.path.join(os.path.dirname(LAST_WRITTEN_FILE), 'ebook_state.json'); n = 0
+    try: d = json.load(open(p, encoding='utf-8'))
+    except (OSError, ValueError): return
+    for i, at in moved.items():
+        s = d.get(i)
+        if at and isinstance(s, dict) and s.get('t') and s['t'] >= at: s['t'] = int(time.time() * 1000) + 1000; n += 1
+    if not n: return
+    with open(p + '.tmp', 'w', encoding='utf-8') as f: json.dump(d, f, ensure_ascii=False, indent=4)
+    os.replace(p + '.tmp', p)
+
+
 def norm(field, v):
     """Comparable form of an ABS value / journal value (ABS stores '<br />' and '&amp;', sorts lists, adds ids)."""
     import html
@@ -163,7 +176,7 @@ def main():
     sess.headers.update({"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
 
     print(f"{'UNDO' if a.apply else 'Would undo (add --apply to execute)'}: {len(sel)} changes")
-    ok = fail = skipped = 0; undone_fields = []
+    ok = fail = skipped = 0; undone_fields = []; moved = {}
     current = {}  # (item, field) -> value in ABS now (read once per book, then follows our own undo steps)
     def now_value(iid, field):
         if (iid, field) not in current:
@@ -174,7 +187,7 @@ def main():
             except (requests.RequestException, ValueError): media = None
             if media is None: return '__gone__' if r_status == 404 else '__unknown__'  # F335: a deleted book is no 'ABS busy'
             for f_, v_ in (media.get('metadata') or {}).items(): current.setdefault((iid, f_), v_)
-            current.setdefault((iid, 'tags'), media.get('tags') or [])
+            current.setdefault((iid, 'tags'), media.get('tags') or []); current.setdefault((iid, 'updatedAt'), r.json().get('updatedAt'))
             current.setdefault((iid, 'chapters'), media.get('chapters') or [])
             current.setdefault((iid, field), None)
         return current[(iid, field)]
@@ -264,12 +277,16 @@ def main():
                 ok += 1; undone_fields.append((e.get('key'), e.get('field'))); current[(e['item'], e['field'])] = e.get('old')
                 forget_written([(e.get('key'), e.get('field'))])  # F225: at once (a stopped undo left the fields 'ours' - re-applied every run)
                 if e.get('field') == 'asin' and str(e.get('source') or '').startswith(('manual', 'review', 'applied:')): drop_override(e.get('key'))  # F239
-                append_jsonl(UNDONE_FILE, {'id': entry_id(e)})  # F543
+                move_ = {'key': e.get('key'), 'ts': time.strftime('%Y-%m-%dT%H:%M:%S+00:00', time.gmtime(time.time() + 1))} if e.get('source') == 'rating_position' else {}  # F1626
+                append_jsonl(UNDONE_FILE, {'id': entry_id(e), **move_})  # F543
+                if move_: moved[e['item']] = current.get((e['item'], 'updatedAt'))
+                if len(moved) >= 500: ebooks_done1626(moved); moved = {}  # F1627: a stopped undo keeps what it has done
             else:
                 fail += 1; print(f"     ❌ HTTP {r.status_code}: {r.text[:150]}")
         except requests.RequestException as ex:
             fail += 1; print(f"     ❌ {ex}")
     if a.apply and undone_fields: forget_written(undone_fields)
+    if moved: ebooks_done1626(moved)
     if a.apply: print(f"Done: {ok} undone, {fail} failed{f', {skipped} skipped (changed again since)' if skipped else ''}.")
     return 1 if fail else (2 if skipped else 0)  # F241 (parallel review round 3): an undo that wrote nothing showed a green 'ok'
 

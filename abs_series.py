@@ -16,6 +16,7 @@ All writes go through ctx['abs_update'], so they are journaled and respect DRY_R
 """
 import re, time, json, html, logging, difflib, os, unicodedata, functools, itertools
 import settle as RL
+import rating_block as RB
 from collections import defaultdict
 from datetime import datetime
 
@@ -4999,7 +5000,7 @@ def shared_descriptions(ctx, records):
     """Keys whose description text (without the rating block) another library book of another ASIN has too - the per-book step then
     takes this recording's Audible summary (description loop 2026-11-15: Dragon Heart 1 = 4, Pendulum of Fate 1 = 2)."""
     def body(d):
-        d = re.sub(r'(?s)─── .*? ───.*?─{6,}(?:<br\s*/?>)?', '', d or '')
+        d = RB.RE_BLOCK.sub('', d or '')
         return re.sub(r'\W+', '', re.sub(r'<[^>]+>', ' ', d).lower())[:400]
     groups = defaultdict(list)
     for r in records:
@@ -5011,7 +5012,7 @@ def shared_descriptions(ctx, records):
     sn = lambda t: re.sub(r'[^a-z0-9]+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', t or '')).lower()).strip()
     def own_(r):
         a = (idx.get(r.get('asin') or '') or [None, ''])[1]
-        t = sn(re.sub(r'(?s)─── .*? ───.*?─{6,}(?:<br\s*/?>)?', '', r.get('description') or ''))
+        t = sn(RB.RE_BLOCK.sub('', r.get('description') or ''))
         return bool(a) and len(t) >= 60 and t[:300] == a[:300]
     keys = sorted(f"{r['lib']}_{r['id']}" for lst in groups.values() if len({r.get('asin') for r in lst}) > 1 for r in lst if not own_(r))
     if ctx.get('shared_desc_file') and not ctx['dry_run']: _save(ctx['shared_desc_file'], keys)
@@ -6706,7 +6707,6 @@ def build_report(ctx, records, merges, rejected, extra):
     author_var = [sorted(v) for v in variants.values() if len(v) > 1]
 
     def missing(pred): return sorted(r['title'] for r in records if pred(r) and 'lock_all' not in r['tags'])
-    no_desc_re = re.compile(r'(?s)(?:⭐|─{3,})\s*(?:Ratings|Bewertungen)\b.*?<br\s*/?>\s*(?:⭐|─{3,})(?=\s*(?:<|$))')
     rep.update({
         'merges': [{'target': m['target'].name, 'target_books': fmt_seqs(m['target'].seqs),
                     'merged': [{'name': s.name, 'books': fmt_seqs(s.seqs), 'count': len(s.entries), 'match': s.relation} for s in m['members']]} for m in merges],
@@ -6717,7 +6717,7 @@ def build_report(ctx, records, merges, rejected, extra):
         'health': library_health(records, os.path.join(os.path.dirname(ctx['report_dir']), 'results.json')),
         'missing': {
             'asin': missing(lambda r: not r['asin']), 'cover': missing(lambda r: not r['cover']),
-            'description': missing(lambda r: not re.sub(r'<[^>]+>|\s', '', no_desc_re.sub('', r['description']))),
+            'description': missing(lambda r: not re.sub(r'<[^>]+>|\s', '', RB.RE_BLOCK.sub('', r['description']))),
             'narrators': missing(lambda r: not r['narrators']), 'language': missing(lambda r: not r['language']),
             'genres': missing(lambda r: not r['genres']), 'authors': missing(lambda r: not r['authors']),
             'publisher': missing(lambda r: not r.get('publisher')), 'year': missing(lambda r: not r.get('year')), 'isbn': missing(lambda r: not r.get('isbn')),

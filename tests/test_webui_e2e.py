@@ -1,7 +1,7 @@
 """Web UI write actions end to end against the fake ABS (tools/fake_abs.py, synthetic books - no private data, no Audible):
 series rename -> undo from the history, field lock, 'change all rating symbols', a second start while a run is busy.
 Run: python -m pytest tests/test_webui_e2e.py"""
-import json, os, socket, subprocess, sys, tempfile, time
+import json, os, re, socket, subprocess, sys, tempfile, time
 import requests
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -194,3 +194,19 @@ def test_8_apply_run_does_not_inherit_an_old_scan_alert():
     from webui import core
     run = core.RUNNER.runs()[0]
     assert run['kind'] == 'apply' and run['status'] == 'ok' and 'old' not in (run.get('summary') or '') + (run.get('subject') or ''), run
+
+
+def test_9_move_the_ratings_to_the_end_and_undo():
+    """F1621 / F1622: the button beside 'Rating block position' - the whole way through main(), and 'Undo this run'."""
+    from webui import core
+    c = client(); before = {i: item(i)['metadata']['description'] for i in ('it1', 'it2', 'it3')}; n = len(patches())
+    h = c.get('/settings').get_data(as_text=True); assert 'action="/ratings/move"' in h and 'form="moverat"' in h
+    c.post('/ratings/move', data={'position': 'bottom'}); run = wait_run()
+    after = {i: item(i)['metadata']['description'] for i in before}; assert core.load_settings()['RATING_POSITION'] == 'bottom'
+    for i in ('it1', 'it2'):
+        b_ = re.split(r'<br\s*/?>(?=Story)', before[i]); assert len(b_) == 2 and after[i].replace('<br />', '<br>') == b_[1] + '<br><br>' + b_[0].replace('<br />', '<br>') and after[i].count('Ratings') == 1, after[i]
+    assert after['it3'] == before['it3'] and all(set(p['body']) == {'metadata'} and set(p['body']['metadata']) == {'description'} for p in patches()[n:]) and len(patches()) == n + 2
+    log = open(os.path.join(core.LOG_DIR, run['log']), encoding='utf-8').read(); assert 'Ratings moved in 2 book(s)' in log and '(2/2) [ETA:' in log
+    c.post('/ratings/move', data={'position': 'bottom'}); wait_run(); assert len(patches()) == n + 2  # a second start writes nothing
+    c.post(f"/history/{run['id']}/undo", data={}); wait_run()
+    assert {i: item(i)['metadata']['description'] for i in before} == before

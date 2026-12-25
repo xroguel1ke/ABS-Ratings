@@ -1052,6 +1052,19 @@ def rewrite_symbols():
     return redirect(url_for('run_view', run_id=run_id))
 
 
+@app.route('/ratings/move', methods=['POST'])
+@login_required
+def move_ratings():
+    """F1622: settings, 'Change now' beside 'Rating block position': the position chosen in the form (saved first, a test run saves nothing) for the rating block of EVERY book, once."""
+    s, pos, dry = core.load_settings(), request.form.get('position'), request.form.get('dry') == 'on'
+    if pos not in ('top', 'bottom'): pos = s.get('RATING_POSITION') or 'top'
+    if not dry and pos != s.get('RATING_POSITION') and not core.RUNNER.running(): s['RATING_POSITION'] = pos; core.save_settings(s, force=True)
+    run_id, err = core.RUNNER.start('full', dry_run=dry, label=f"Ratings {'below' if pos == 'bottom' else 'above'} the description (all books)",
+                                    run_settings={'MOVE_RATINGS': True, 'RATING_POSITION': pos, 'ABS_BACKUP': request.form.get('backup') == 'on'})
+    if err: flash(T(err), 'error'); return redirect(url_for('settings') + '#metadata')
+    return redirect(url_for('run_view', run_id=run_id))
+
+
 @app.route('/api/search')
 @login_required
 def api_search():
@@ -1299,8 +1312,10 @@ def settings():
             s['apprise_url'] = (request.form.get('apprise_url') or '').strip()
             s['notify_events'] = [e for e in core.NOTIFY_EVENTS if request.form.get('ev_' + e) == 'on']
         if not groups_in: flash(T('Unknown section.'), 'error'); return redirect(url_for('settings'))
+        moved_ = s.get('RATING_POSITION') != core.load_settings().get('RATING_POSITION')
         core.save_settings(s, force=True)
         flash(T('%(s)s: saved.', s=T(sec)), 'ok')
+        if moved_: flash(T('The ratings of the existing books stay where they are until you press "Change now" beside the position.'), 'ok')  # F1622
         return redirect(url_for('settings') + '#' + core.section_slug(sec))
     libs = core.abs_libraries(s) if s.get('ABS_URL') and s.get('API_TOKEN') else []
     groups = {}

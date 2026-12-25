@@ -21,7 +21,7 @@ WINDOW_H, NEW_H, RELEASE_DAYS, REJECT_DAYS, HOLD_DAYS = 24, 48, 7, 30, 7
 LIMITS = {f: (40, 0.005) for f in ('title', 'series', 'narrators', 'asin', '*')}  # books: (at least, share of the listed library)
 OTHER = (100, 0.01)
 YOURS = ('applied:', 'manual', 'review', 'series_page', 'book_page', 'user_alias870', 'ratings_removed')  # your own decisions and tasks
-WHOLE = ('series_spelling788', 'rating_symbols')  # spelling only; 788 renames the series object first - half of it would leave the books under the name in between
+WHOLE = ('series_spelling788', 'rating_symbols', 'rating_position')  # spelling / place only; 788 renames the series object first - half of it would leave the books under the name in between
 # they write back what ABS lost: free - except over the tool's own last value (F837, 2026-12-22 12:02: an old kept state over 66 new e-books), there all fields and new books count
 RESTORE = ('ebook_moved803', 'ebook_fix837', 'reapply:')
 # these passes look at every book in every run: after a release they write by themselves, a second look at the book would only cost Hardcover requests
