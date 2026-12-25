@@ -2051,7 +2051,10 @@ def apply_merges(ctx, merges):
             mid = next((mid_of[x['name']] for x in r['series'] if x['name'] in mid_of), None)
             if abs_update(r['id'], key, r['title'], updates, {'series': r['series']}, 'series_merge',
                           tags=new_tags, old_tags=r['media_tags'] if new_tags is not None else None,
-                          extra={'merge_id': mid} if mid else None):
+                          extra={'merge_id': mid} if mid else None, **({'written': (w1900_ := {})} if ctx.get('written') else {})):
+                if ctx.get('written'):  # F1900: held back by a rule = not merged
+                    if not w1900_ and new_tags is None: continue
+                    new_series = w1900_.get('series', r['series'])
                 changed += 1
                 # F177 (parallel review 2026-12-02): later steps (tidy, duplicates, folder numbers, review lists) built on the OLD names and
                 # wrote the merge back - the book flipped in every run
@@ -4999,10 +5002,10 @@ def tidy_series_entries(ctx, records):
             k_ = x['name'].lower()
             if k_ not in ded_ or (not ded_[k_].get('sequence') and x.get('sequence')): ded_[k_] = x
         new = [x for x in new if ded_.get(x['name'].lower()) is x]
-        if new != r['series'] and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'series_spelling'):
+        if new != r['series'] and (got_ := put_series1900(ctx, r, new, 'series_spelling')) is not None:
             changed += 1
             logging.info(f"   📚 SERIES{' (DRY_RUN)' if dry else ''}: '{r['title']}': spelling {[(x['name'], x.get('sequence')) for x in r['series']]} -> {[(x['name'], x.get('sequence')) for x in new]}")
-            r['series'] = new
+            r['series'] = got_
     return changed
 
 
@@ -6065,6 +6068,14 @@ def harmonize_series_titles(ctx, records):
     return changed
 
 
+def put_series1900(ctx, r, new, source):
+    """F1900: writes the series of a book -> the list ABS has now (a test run: would have), None = nothing written. abs_update answers True, too, when a rule (series_proofs.guard, number880 ...) held the
+    whole value back: a step that then changed its own list counted the change in every run and the steps after it worked with a series that is not there."""
+    kw = {'written': (w := {})} if ctx.get('written') else {}  # abs_ratings' own function fills it
+    if not ctx['abs_update'](r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, source, **kw): return None
+    return w.get('series') if kw else new
+
+
 def fill_folder_numbers(ctx, records):
     """A book sits in series S without a number, and its folder is 'Author/S/N - Title' (the series folder IS the series): the folder
     number N becomes the series number - only in a series that is otherwise numbered (>= 75 %), only when N is unique in that folder (Elfhame/1 holds The Cruel Prince AND The Stolen Heir:
@@ -6098,8 +6109,8 @@ def fill_folder_numbers(ctx, records):
                     and numbered >= 2 and numbered >= 0.75 * tot:
                 s = dict(s, sequence=num); did = s['name']
             new.append(s)
-        if did and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'folder_number'):
-            changed += 1; held.setdefault((r['lib'], series_key(did)), set()).add(num); r['series'] = new
+        if did and (got_ := put_series1900(ctx, r, new, 'folder_number')) is not None:
+            changed += 1; held.setdefault((r['lib'], series_key(did)), set()).add(num); r['series'] = got_
             logging.info(f"   🔢 NUMBER{' (DRY_RUN)' if dry else ''}: '{r['title']}': '{did}' #{num} (book folder '{parts[-1][:40]}')")
     return changed
 
@@ -6137,10 +6148,10 @@ def drop_duplicate_series(ctx, records):
                 if rank(x['name']) > rank(new[pos[k_]]['name']): new[pos[k_]] = dict(x)
                 continue
             pos[k_] = len(new); new.append(dict(x))
-        if len(new) < len(r['series']) and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'duplicate_series'):
+        if len(new) < len(r['series']) and (got_ := put_series1900(ctx, r, new, 'duplicate_series')) is not None:
             changed += 1
             logging.info(f"   📚 SERIES{' (DRY_RUN)' if dry else ''}: '{r['title']}': one series name twice (punctuation) -> {', '.join(x['name'] for x in new)}")
-            r['series'] = new
+            r['series'] = got_
     books_of = {}
     for r in records:
         for x in r['series']: books_of.setdefault((r['lib'], words(x['name'])), []).append((r, num(x.get('sequence'))))
@@ -6172,10 +6183,10 @@ def drop_duplicate_series(ctx, records):
         for r in books:
             gone = [x['name'] for x in r['series'] if words(x['name']) == kd]
             new = [dict(x) for x in r['series'] if words(x['name']) != kd]
-            if gone and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'duplicate_series'):
+            if gone and (got_ := put_series1900(ctx, r, new, 'duplicate_series')) is not None:
                 changed += 1
                 logging.info(f"   📚 SERIES{' (DRY_RUN)' if dry else ''}: '{r['title']}': removed '{gone[0]}' (same series as '{next((x['name'] for x in new if words(x['name']) == kk), kk)}', same number)")  # F393: no StopIteration when kk itself was dropped (nested names, round 30)
-                r['series'] = new
+                r['series'] = got_
     return changed
 
 
@@ -6206,10 +6217,10 @@ def drop_folder_only_series(ctx, records):
                 and not franchise_series692(x['name'])]
         keep = [x for x in r['series'] if x not in gone]
         if not gone or not any(series_key(x['name']) in aud and not umbrella_series692(x['name']) for x in keep): continue
-        if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': [dict(x) for x in keep]}, {'series': r['series']}, 'folder_only_series'):
+        if (got_ := put_series1900(ctx, r, [dict(x) for x in keep], 'folder_only_series')) is not None:
             changed += 1
             logging.info(f"   📚 SERIES{' (DRY_RUN)' if dry else ''}: '{r['title']}': removed '{gone[0]['name']}' (only from the folder name, Audible does not list it)")
-            r['series'] = keep
+            r['series'] = got_
     return changed
 
 
@@ -6226,8 +6237,8 @@ def first_series1323(ctx, records):
         if r['id'] not in plan: continue
         new, why = plan[r['id']]; new = [{'name': n, 'sequence': q or None} for n, q in new]
         if not ok_(f"{r['lib']}_{r['id']}", new, r['series']): continue
-        if ctx['abs_update'](r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'first_series1323'):
-            changed += 1; r['series'] = new; logging.info(f"   📚 SERIES{' (DRY_RUN)' if ctx['dry_run'] else ''}: '{r['title']}': {why}")
+        if (got_ := put_series1900(ctx, r, new, 'first_series1323')) is not None:
+            changed += 1; r['series'] = got_; logging.info(f"   📚 SERIES{' (DRY_RUN)' if ctx['dry_run'] else ''}: '{r['title']}': {why}")
     return changed
 
 
@@ -6259,8 +6270,8 @@ def fill_folder_series(ctx, records):
             longer_ = [x['name'] for x in r['series'] if w_(x['name']).startswith(w_(name) + ' ')]
             if longer_ and not any(any(series_key(y['name']) == series_key(l_) for y in o['series']) for o in others for l_ in longer_): continue
             new = [dict(x) for x in r['series']] + [{'name': name, 'sequence': None}]
-            if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'folder_series'):
-                changed += 1; r['series'] = new
+            if (got_ := put_series1900(ctx, r, new, 'folder_series')) is not None:
+                changed += 1; r['series'] = got_
                 logging.info(f"   📚 SERIES{' (DRY_RUN)' if dry else ''}: '{r['title']}': + '{name}' (every other book of its folder has it)")
     return changed
 
@@ -6323,8 +6334,8 @@ def fill_from_subseries(ctx, records):
             if q != int(q) or q < 1 or q in held.get((r['lib'], ku), set()): continue
             x['sequence'] = str(int(q)); did.append(f"{x['name']} #{int(q)}")
             held.setdefault((r['lib'], ku), set()).add(q)
-        if did and abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'subseries_number'):
-            changed += 1; r['series'] = new
+        if did and (got_ := put_series1900(ctx, r, new, 'subseries_number')) is not None:
+            changed += 1; r['series'] = got_
             logging.info(f"   🔢 NUMBER{' (DRY_RUN)' if dry else ''}: '{r['title']}': {', '.join(did)} (from its sub-series)")
     # A whole sub-series without umbrella numbers that came out AFTER every numbered book of the umbrella continues it (user 2026-11-10:
     # Kyralia Universe 1-3 = Black Magician Trilogy, then Traitor Spy 1-3 -> 4-6 even when book 1 is missing): umbrella max + sub number.
@@ -6360,8 +6371,8 @@ def fill_from_subseries(ctx, records):
         for r, q in members:
             newq = ints[-1] + int(q)
             new = [dict(x, sequence=str(newq)) if series_key(x['name']) == ku and not x.get('sequence') else dict(x) for x in r['series']]
-            if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], {'series': new}, {'series': r['series']}, 'subseries_number'):
-                changed += 1; r['series'] = new
+            if (got_ := put_series1900(ctx, r, new, 'subseries_number')) is not None:
+                changed += 1; r['series'] = got_
                 logging.info(f"   🔢 NUMBER{' (DRY_RUN)' if dry else ''}: '{r['title']}': umbrella #{newq} (its sub-series follows #1-{ints[-1]})")
     return changed
 
@@ -7494,7 +7505,8 @@ def franchise_books692(ctx, records):
         if 'series' in old_ and r['id'] in orig_ and sorted((x['name'], str(x.get('sequence') or '')) for x in ser) \
                 != sorted((x['name'], str(x.get('sequence') or '')) for x in orig_[r['id']]):  # F842 review: the same entries = 'no change', the unlinked series would stay off
             old_['series'] = orig_[r['id']]  # F695: journaled from the series before the case step (as F341)
-        if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], upd, old_, 'franchise692'):
+        if abs_update(r['id'], f"{r['lib']}_{r['id']}", r['title'], upd, old_, 'franchise692', **({'written': (w1900_ := {})} if ctx.get('written') else {})):
+            if ctx.get('written') and not (upd := w1900_): continue  # F1900: a rule held it back
             changed += 1
             logging.info(f"   🎬 FRANCHISE{' (DRY_RUN)' if dry else ''}: '{r['title']}': " + '; '.join(
                 [n for n in notes if (n.split(' ', 1)[0] in upd if n.startswith(('title', 'subtitle')) else 'series' in upd or n.startswith('kind:'))]))

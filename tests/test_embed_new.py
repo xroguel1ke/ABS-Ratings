@@ -37,6 +37,8 @@ class FakeABS:
             t = [{'action': 'embed-metadata', 'data': {'libraryItemId': IID}, 'isFinished': not self.task_hangs, 'isFailed': self.task_failed,
                   'error': 'ffmpeg failed' if self.task_failed else None}] if self.embedded else []
             return R(js={'tasks': t, 'queuedTaskData': {}})
+        if url.endswith('/api/sessions/open'): return R(js={'sessions': [], 'shareSessions': []})  # F1851: nobody listens
+        if '/api/users' in url: return R(js={'users': [{'id': 'u1'}], 'mediaProgress': []})
         if f'/api/items/{IID}' in url:
             if self.embedded and not self.task_failed:  # the rewritten file (F528: a failed task leaves the files unchanged)
                 self.it['media']['size'] = 1100
@@ -237,6 +239,7 @@ def _poll(monkeypatch, it, s_extra=None, queue=None, tasks=None):
     json.dump(queue or [], open(os.path.join(cfg, 'review_queue.json'), 'w'))
     monkeypatch.setattr(core, 'RUNNER', Run())
     monkeypatch.setattr(core, 'abs_get', get)
+    monkeypatch.setattr(EN, 'listening1795', lambda *a, **k: set())  # F1851: nobody listens
     monkeypatch.setattr(EN, 'LOCK_FILE', os.path.join(cfg, 'lock'))
     monkeypatch.setitem(core._quick, 'embed', {})
     s = {'QUICK_MODE_MINUTES': 5, 'LIBRARY_IDS': 'lib', 'DRY_RUN': False, 'EMBED_NEW_BOOKS': True, 'MATCH_CHAPTERS': False, **(s_extra or {})}

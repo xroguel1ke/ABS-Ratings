@@ -464,6 +464,7 @@ def passes_due1291():
     """F1291 (2026-12-24, 'Camelot' kept its advertising subtitle after the deploy: no e-book was due, so none of the passes over the whole library ran): why a run over the library makes them although no e-book
     is due: the program has changed since they last ran to their end, or that was too long ago (once every night; by day after 24 h: the stored answers of the audiobooks change, too). '' = not now."""
     if getattr(A, 'ONLY_ITEMS', None): return ''
+    if pages_now1901(): return 'the first pages are to be read now (CREDIT_PAGES_NOW)'  # F1901: also two hours after the last time
     d = A.rw_json(os.path.join(A.SCRIPT_DIR, PASSES1291), track=False); d = d if isinstance(d, dict) else {}; fp = program1291()
     try: age = time.time() - float(d.get('t') or 0)
     except (TypeError, ValueError): age = 1e9
@@ -1001,9 +1002,8 @@ def read_opf731(iid):
     """The e-book file through ABS (no library mount needed) -> its OPF text, or '' (no EPUB / unreadable)."""
     import io, zipfile
     try:
-        r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/ebook", timeout=180)
-        if r.status_code != 200 or not r.content[:2] == b'PK': return ''
-        z = zipfile.ZipFile(io.BytesIO(r.content))
+        if not (b_ := epub_file1901(iid)): return ''
+        z = zipfile.ZipFile(io.BytesIO(b_))
         opf = next((n for n in z.namelist() if n.lower().endswith('.opf')), None)
         return z.read(opf).decode('utf-8', 'replace') if opf else ''
     except Exception: return ''
@@ -4973,7 +4973,7 @@ def fixed_series_pass860(books, dry, st):
             new = Q.franchise_fixed_series693(m.get('title'), em['authors'], em.get('publishedYear'), cur, [])
             if none_ and (cur or not any(x['name'].startswith('Star Wars') for x in new)): continue
             if none_ and A.without_user_dropped_series(key, new := new + [{'name': 'Star Wars', 'sequence': None}], cur) != new: continue
-            if ent(new) == ent(cur): continue  # another order alone is no change (F842)
+            if ent(new) == ent(cur) or left1900(key, new, em, 'series_fixed860') is None: continue  # another order alone is no change (F842)
             if dry and not A.DRY_RUN or A.abs_update(it['id'], key, em.get('title'), {'series': new}, em, 'series_fixed860'):
                 st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series -> {fx[0]} #{fx[1]} (fixed list)")
         except Exception as e: logging.warning(f"   📚 '{m.get('title')}': fixed series list failed ({type(e).__name__}: {e})")  # one book, not all
@@ -5023,7 +5023,7 @@ def web_pass861(ebooks, audio, dry, st):
         try:
             key = f"{by[i_]}_{i_}"; f_ = full(i_); em = f_['media']['metadata']; tags = __import__('abs_series').expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
             cur = [(x.get('name'), num(x.get('sequence'))) for x in em.get('series') or []]
-            if {'lock_all', 'lock_series', 'lock_metadata'} & tags or 'series' in (A.MANUAL_FIELDS.get(key) or {}) or sorted(cur) == sorted(new): continue
+            if {'lock_all', 'lock_series', 'lock_metadata'} & tags or 'series' in (A.MANUAL_FIELDS.get(key) or {}) or sorted(cur) == sorted(new) or left1900(key, [{'name': n, 'sequence': q or None} for n, q in new], em, 'series_web861') is None: continue
             if dry and not A.DRY_RUN or A.abs_update(i_, key, em.get('title'), {'series': [{'name': n, 'sequence': q or None} for n, q in new]}, em, 'series_web861'):
                 st['series'] = st.get('series', 0) + 1; logging.info(f"   📕 '{em.get('title')}': series -> {new[0][0]} #{new[0][1]} (web version, not the book series)")
         except Exception as e: logging.warning(f"   📕 Web version '{i_}': failed ({type(e).__name__}: {e})")  # one book, not all
@@ -5384,6 +5384,11 @@ def twins883(ebooks, audio):
     return out
 
 
+def left1900(k, new, em, source):
+    """F1900: what series_proofs.guard leaves of this series list, None = nothing of it would be written (abs_update answers True then, too: counted, logged and taken for written in every run)."""
+    return SP.guard(A, k, {'series': new}, em, source).get('series')
+
+
 def give_series883(k, it, ser, source, dry, st, why, glued=''):
     """Writes ser [(name, number or None)] to a book WITHOUT any series; not over a lock, a value you set, a series you removed or an ignored book. -> True when written."""
     Q = __import__('abs_series'); m = it['media']['metadata']
@@ -5392,8 +5397,8 @@ def give_series883(k, it, ser, source, dry, st, why, glued=''):
     if 'series' in (A.MANUAL_FIELDS.get(k) or {}) or (A.OVERRIDES.get(k) or {}).get('ignore') or A.without_user_dropped_series(k, new, []) != new or locked_(it['media'].get('tags')): return False
     f_ = full(it['id']); em = f_['media']['metadata']
     if locked_(f_['media'].get('tags')) or em.get('series') and not (glued and any(str(s.get('name')).lower() == glued for s in em['series'])): return False
-    if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': new}, em, source)): return False
-    m['seriesName'] = ', '.join(f'{n} #{q}' if q else n for n, q in ser)  # number_pass859 right after this sees the number as taken
+    if (new := left1900(k, new, em, source)) is None or not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': new}, em, source)): return False
+    m['seriesName'] = ', '.join(f"{x['name']} #{x['sequence']}" if x.get('sequence') else x['name'] for x in new)  # number_pass859 right after this sees the number as taken
     st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {m['seriesName']} ({why})")
     return True
 
@@ -5563,7 +5568,9 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
                 if series_key732(name) != g[0] or 'series' in (A.MANUAL_FIELDS.get(k) or {}) or (A.OVERRIDES.get(k) or {}).get('ignore') or A.without_user_dropped_series(k, one, []) != one or taken_off1161(k, g[0]) or locked_(it['media'].get('tags')): break
                 f_ = full(it['id'])
                 if locked_(f_['media'].get('tags')) or len(cur_(f_)) > 2 or any(series_key732(s['name']) == g[0] for s in cur_(f_)): break
-                todo.append((k, it, f_['media']['metadata'], [*cur_(f_), *one], name))
+                left_ = left1900(k, [*cur_(f_), *one], f_['media']['metadata'], 'series_gap1161')
+                if not any(series_key732(s['name']) == g[0] for s in left_ or []): break  # held back; another series a rule changes on the way is no reason
+                todo.append((k, it, f_['media']['metadata'], left_, name))
             else:
                 for k, it, em, new, name in todo:  # the audiobook first: the e-book also gets it from there
                     if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': new}, em, 'series_gap1161')): break
@@ -5610,9 +5617,9 @@ def missing_series865(hc, ebooks, audio, dry, st):
         if k in pairs: continue  # the audiobook's, by the twin step
         try:
             f_ = full(by[k]['id']); em = f_['media']['metadata']; cur = [(x.get('name'), num(x.get('sequence'))) for x in em.get('series') or []]; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
-            if {'lock_all', 'lock_series', 'lock_metadata'} & tags or 'series' in (A.MANUAL_FIELDS.get(k) or {}) or cur != [(v[0], '')]: continue
+            if {'lock_all', 'lock_series', 'lock_metadata'} & tags or 'series' in (A.MANUAL_FIELDS.get(k) or {}) or cur != [(v[0], '')] or (left_ := left1900(k, [{'name': v[0], 'sequence': v[1]}], em, 'series_number859')) is None: continue
             if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'series': [{'name': v[0], 'sequence': v[1]}]}, em, 'series_number859'):
-                done.add(k); by[k]['media']['metadata']['seriesName'] = f'{v[0]} #{v[1]}'; st['numbers859'] = st.get('numbers859', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series number {v[0]} #{v[1]} (a source names it now)")
+                done.add(k); by[k]['media']['metadata']['seriesName'] = ', '.join(f"{x['name']} #{x['sequence']}" if x.get('sequence') else x['name'] for x in left_); st['numbers859'] = st.get('numbers859', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series number {v[0]} #{v[1]} (a source names it now)")
         except Exception as e: logging.warning(f"   📚 '{by[k]['media']['metadata'].get('title')}': series number failed ({type(e).__name__}: {e})")
     for e, a in pairs.items():  # F883: the e-book in its audiobook's folder has no comparison of its own - it goes with the audiobook
         if a in plan and e in by: plan[e] = plan[a]
@@ -5805,7 +5812,7 @@ def audible_series905(books, others, dry, st):
             cur = [(x.get('name'), num(x.get('sequence'))) for x in em.get('series') or [] if x.get('name')]
             if {'lock_all', 'lock_series', 'lock_metadata'} & tags or cur != [(n, num(q)) for n, q in ser]: continue
             up = [{'name': n, 'sequence': q or None} for n, q in new]
-            if A.listing_value('series', ', '.join(f"{n} #{q}" if q else n for n, q in new)) in A._UNDONE_VAL.get((k, 'series'), ()): continue
+            if A.listing_value('series', ', '.join(f"{n} #{q}" if q else n for n, q in new)) in A._UNDONE_VAL.get((k, 'series'), ()) or left1900(k, up, em, 'audible_series905') is None: continue
             if dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': up}, em, 'audible_series905'):
                 st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {cur} -> {new} (Audible: {aud}; {why})")
         except Exception as e: logging.warning(f"   📚 '{m.get('title')}': series against Audible failed ({type(e).__name__}: {e})")
@@ -5850,7 +5857,7 @@ def user_alias_pass870(books, dry, st):
                 t = A.USER_ALIAS870.get(A.alias_key870(n)) or (n if n in A.USER_ALIAS870.values() else None)  # the twin step brought the new name without the number
                 if t and not q and series_key732(_web_folder861(it.get('path'))) == series_key732(t): q = folder_number858(it) or ''
                 t = t or strag.get((l_, n.lower())); new[t or n] = new.get(t or n) or q
-            if list(new.items()) == cur: continue
+            if list(new.items()) == cur or left1900(k, [{'name': n, 'sequence': q or None} for n, q in new.items()], em, 'user_alias870') is None: continue
             if dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': [{'name': n, 'sequence': q or None} for n, q in new.items()]}, em, 'user_alias870'):
                 st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {cur} -> {list(new.items())} (joined by the user)")
         except Exception as e: logging.warning(f"   📚 '{m.get('title')}': joined series failed ({type(e).__name__}: {e})")
@@ -5955,9 +5962,7 @@ def epub_text889(iid):
     """The first pages of the e-book through ABS, or None (unreadable)."""
     import io, zipfile
     try:
-        r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/ebook", timeout=180)
-        if r.status_code != 200 or not r.content[:2] == b'PK': return None
-        return epub_pages889(zipfile.ZipFile(io.BytesIO(r.content)))
+        return epub_pages889(zipfile.ZipFile(io.BytesIO(b_))) if (b_ := epub_file1901(iid)) else None
     except Exception: return None
 
 
@@ -6091,9 +6096,52 @@ def fresh1190(it):
     return (it.get('addedAt') or 0) > (time.time() - ebook_content.NEW_H * 3600) * 1000  # not the file's time: the mover and the metadata put into the files change it on the whole stock
 
 
+def pages_now1901():
+    """F1901: how many files of the stock may be opened for their first pages at any hour - CREDIT_PAGES_NOW, a setting of ONE full run started on purpose;
+    0 = the usual limits (at night, a few dozen a run). It ends PAGES_SEC1901 after co_pass889 has begun (the steps before it do not use the time up), when ABS has got a new book, or when BAD1901 files in a row did not come (ABS is away: the
+    rest of the stock would be noted as unreadable)."""
+    n = int(getattr(A, 'CREDIT_PAGES_NOW', 0) or 0)
+    if not n or _PAGES1901['bad'] >= BAD1901 or _PAGES1901['t'] and time.time() - _PAGES1901['t'] >= PAGES_SEC1901: return 0
+    return 0 if _book_waits1901() else n
+
+
+_PAGES1901, PAGES_SEC1901, BAD1901 = {'t': 0, 'bad': 0, 'n': 0, 'last': (None, b''), 'dry': True, 'kept': 0}, 1800, 10
+
+
+def epub_file1901(iid):
+    """The e-book's file through ABS, b'' = none / no EPUB. With CREDIT_PAGES_NOW the last one is held: its own record and its first pages are asked for one after the other, the file is fetched once."""
+    if _PAGES1901['last'][0] == iid: return _PAGES1901['last'][1]
+    on = bool(getattr(A, 'CREDIT_PAGES_NOW', 0)); _PAGES1901['last'] = (None, b'')
+    try: r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/ebook", timeout=180); b = r.content if r.status_code == 200 and r.content[:2] == b'PK' else b''
+    except Exception: b = b''
+    if on:
+        _PAGES1901['bad'] = 0 if b else _PAGES1901['bad'] + 1; _PAGES1901['n'] += 1
+        if b: _PAGES1901['last'] = (iid, b)
+        if _PAGES1901['bad'] == BAD1901: logging.warning(f"   📕 First pages: {BAD1901} files in a row did not come - no more of the stock in this run")
+    return b
+
+
+def keep_pages1901():
+    """What the files said is written every minute while CREDIT_PAGES_NOW reads: a run stopped in the middle loses a minute, not half an hour."""
+    if not getattr(A, 'CREDIT_PAGES_NOW', 0) or not _PAGES1901['t'] or _OPF871['d'] is None or time.time() - _PAGES1901['kept'] < 60: return
+    _PAGES1901['kept'] = time.time(); logging.info(f"   📕 First pages: {_PAGES1901['n']} files read in {(time.time() - _PAGES1901['t']) / 60:.0f} min")
+    if not _PAGES1901['dry'] and not A.DRY_RUN: A.rw_json(os.path.join(A.SCRIPT_DIR, OPF_FILE871), dict(_OPF871['d']))
+
+
+def _book_waits1901(at=[0, False]):
+    """ABS has got a book since this run began (asked every 30 s): the reading by day makes room for it (as author_sources._import_waits)."""
+    if at[1] or time.time() - at[0] < 30: return at[1]
+    at[0] = time.time()
+    for l in dict.fromkeys([*A.LIBRARY_IDS, *A.EBOOK_LIBRARY_IDS]):
+        try: new = (A.abs_session.get(f'{A.ABS_URL}/api/libraries/{l}/items', params={'sort': 'addedAt', 'desc': 1, 'limit': 3, 'minified': 1}, timeout=20).json() or {}).get('results') or []
+        except Exception: continue
+        if any(float(i.get('addedAt') or 0) / 1000 > A.PROC_START for i in new if isinstance(i, dict)): at[1] = True
+    return at[1]
+
+
 def night1190():
     import ebook_content
-    return ebook_content.night()
+    return ebook_content.night() or pages_now1901() > 0
 
 
 OPF_FILE871, OPF_MAX871 = 'ebook_opf871.json', 100  # what the e-books' own files say; at most so many files are opened per run
@@ -6111,8 +6159,8 @@ def file_opf871(it, more=0):
     if e.get('s') != sig: e = {}
     if 'a' in e: return e
     none_ = {'t': '', 'a': []} if e.get('f', 0) >= 3 else None
-    if e and time.time() - e['w'] < (30 if none_ else 1) * 86400 or _OPF871['new'] >= OPF_MAX871 + more or out1105(it['id']): return none_
-    _OPF871['new'] += 1; _OPF871['changed'] = True; x = read_opf731(it['id'])
+    if e and time.time() - e['w'] < (30 if none_ else 1) * 86400 or _OPF871['new'] >= max(OPF_MAX871, _PAGES1901['t'] and pages_now1901()) + more or out1105(it['id']): return none_
+    _OPF871['new'] += 1; _OPF871['changed'] = True; keep_pages1901(); x = read_opf731(it['id'])
     if not x:
         _OPF871['d'][it['id']] = {'s': sig, 'f': e.get('f', 0) + 1, 'w': int(time.time())}
         return {'t': '', 'a': []} if e.get('f', 0) >= 2 else None
@@ -7322,6 +7370,7 @@ def number_pass880(books, dry, st, only=None):
             if num(hit[0]['sequence']) == num(q): continue
             want = [{**x, 'sequence': q} if x is hit[0] else x for x in cur]
             if A.listing_value('series', want) in A._UNDONE_VAL.get((k, 'series'), ()): new.pop(k, None); continue
+            if left1900(k, want, em, 'number880') is None: continue
             if dry and not A.DRY_RUN or A.abs_update(by[k]['id'], k, em.get('title'), {'series': want}, em, 'number880'):
                 st['series'] = st.get('series', 0) + 1; logging.info(f"   🔢 '{em.get('title')}': {n} #{old} -> {'#' + q if q else 'no number'} ({why})")
         except Exception as e: logging.warning(f"   🔢 '{k}': number failed ({type(e).__name__}: {e})")
@@ -7475,6 +7524,7 @@ def removed889(k, name):
 def co_pass889(ebooks, audio, hc, put, dry):
     """F889 on the stock: the e-books, then the audiobook of the same book. Title pages read are kept with the file's record (ebook_opf871.json). The audiobook
     decides (twin_step copies its list): what it does not take - a lock, your own list, an error - the e-book does not get either."""
+    if getattr(A, 'CREDIT_PAGES_NOW', 0): _PAGES1901.update(t=_PAGES1901['t'] or time.time(), dry=dry)  # F1901
     Q = __import__('abs_series'); ebooks, audio = ([x for x in L if not x[1].get('isMissing')] for L in (ebooks, audio)); A.journal_last('', 'authors')
     ebooks.sort(key=lambda x: -(x[1].get('addedAt') or 0))  # F1190: the title pages of the newest first
     by, rows, tw, read, texts, why = {f"{l_}_{it['id']}": it for l_, it in [*ebooks, *audio]}, [], {}, {}, {}, set(); side, role_, spell = {}, {}, {}
@@ -7508,7 +7558,7 @@ def co_pass889(ebooks, audio, hc, put, dry):
     stock = [0]; wrong = {}
     def may1190(k):
         """The owner's disk rule: may F1190 open this file now?"""
-        return str(by[k]['media'].get('ebookFormat') or 'epub').lower() == 'epub' and (fresh1190(by[k]) or stock[0] < STOCK1190 and night1190())
+        return str(by[k]['media'].get('ebookFormat') or 'epub').lower() == 'epub' and (fresh1190(by[k]) or stock[0] < max(STOCK1190, pages_now1901()) and night1190())
     def opened(k, n): stock[0] += n if not fresh1190(by[k]) else 0
     def known_opf(k): load_opf871(); e = _OPF871['d'].get(by[k]['id']) or {}; return 'a' in e and e.get('s') == [by[k].get('size'), by[k].get('mtimeMs')]
     def wrong_text(k):  # F1000: the file holds another book, its record proves nothing
@@ -7528,13 +7578,21 @@ def co_pass889(ebooks, audio, hc, put, dry):
     def text(k, e, who):
         """The first pages, once per run and book; at most TP_MAX889 books for each of the two rules. None = not now."""
         it = by[k]
-        if it['id'] in texts: return texts[it['id']]
+        if it['id'] in texts: return None if texts[it['id']] is None else zlib.decompress(texts[it['id']]).decode('utf-8', 'surrogatepass')
         if str(it['media'].get('ebookFormat') or 'epub').lower() != 'epub': return None
-        if out1105(k) or read.get(who, 0) >= TP_MAX889 or time.time() - e.get('tpf', 0) < (30 if e.get('tpn', 0) >= 3 else 1) * 86400: return None
-        read[who] = read.get(who, 0) + 1; x = texts[it['id']] = epub_text889(it['id']); _OPF871['changed'] = True
+        if out1105(k) or read.get(who, 0) >= max(TP_MAX889, pages_now1901()) or time.time() - e.get('tpf', 0) < (30 if e.get('tpn', 0) >= 3 else 1) * 86400: return None
+        keep_pages1901(); read[who] = read.get(who, 0) + 1; x = epub_text889(it['id']); _OPF871['changed'] = True
+        texts[it['id']] = None if x is None else zlib.compress(x.encode('utf-8', 'surrogatepass'), 1)  # up to 170,000 characters a book, thousands of books with F1901
         if x is None: e['tpf'] = int(time.time()); e['tpn'] = e.get('tpn', 0) + 1
         return x
+    def odd1901(k, x):
+        """One file with odd contents does not end the step for all others; again after a day, as a file that did not come."""
+        logging.warning(f"   📚 '{md(k).get('title')}': first pages failed ({type(x).__name__}: {x})"); e = (_OPF871['d'] or {}).get(by[k]['id'])
+        if e is not None and by[k]['id'] in texts: e['tpf'] = int(time.time()); e['tpn'] = e.get('tpn', 0) + 1; _OPF871['changed'] = True
     def page(k, ours, name):
+        try: return page_(k, ours, name)
+        except Exception as x: odd1901(k, x); return 0
+    def page_(k, ours, name):
         if lib(k) in A.LIBRARY_IDS: return 0  # F1480: an audiobook has no title page
         it = by[k]; file_opf871(it); e = (_OPF871['d'] or {}).get(it['id'])
         if e is None or 'a' not in e: return 0
@@ -7610,17 +7668,19 @@ def co_pass889(ebooks, audio, hc, put, dry):
         out = {}
         if not MAX1820: return out
         for k, t, ours, theirs, own, au, s_, no in rows:
-            if k in plan or not ours or len(ours) > 3 or len(theirs) > 4 or held(k) and (k not in tw or held(tw[k])) or str(by[k]['media'].get('ebookFormat') or 'epub').lower() != 'epub': continue
-            now = au if au and {P(a) for a in au} & {P(a) for a in ours} else ours; n = ' '.join(P(now[0])) + '|1820'; e = (_OPF871['d'] or {}).get(by[k]['id']) or {}
-            aud_ = [x for x in ((A.SOURCE_STATE.get(tw.get(k)) or {}).get('aud') or {}).get('authors_raw') or [] if ' - ' not in str(x)]
-            if n not in (e.get('tp') or {}):
-                if by[k]['id'] not in texts and not (fresh1190(by[k]) or night1190() and read.get(1820, 0) < MAX1820): continue
-                if not known_opf(k): file_opf871(by[k])
-                if not known_opf(k) or (p := text(k, e := _OPF871['d'][by[k]['id']], 1820)) is None: continue
-                e.setdefault('tp', {})[n] = v_ = FC.more1820(t, now, p, [*aud_, *(e.get('a') or [])], same_person889); _OPF871['changed'] = True
-                if c_ := [x for x in FC.more1820(t, now, p, None, same_person889) if x not in v_]: e['tp'][n + '|c'] = c_  # on the copyright line alone: Audible's answer may come later (a new audiobook, an outage), the file is not opened again
-            both = [b for b in (k, tw.get(k)) if b]
-            if (add := [x for x in [*(e['tp'][n] or []), *(c for c in e['tp'].get(n + '|c') or [] if any(same_person889(c, y) for y in aud_))] if P(x) not in {P(a) for a in now} and A.name_key(x) not in no and not barred(k, x, both, au)]) and not wrong_text(k) and not any(refused783(k, e, n + '|' + x, now, x) is not False for x in add): out[k] = [*now, *add][:4]
+            try:
+                if k in plan or not ours or len(ours) > 3 or len(theirs) > 4 or held(k) and (k not in tw or held(tw[k])) or str(by[k]['media'].get('ebookFormat') or 'epub').lower() != 'epub': continue
+                now = au if au and {P(a) for a in au} & {P(a) for a in ours} else ours; n = ' '.join(P(now[0])) + '|1820'; e = (_OPF871['d'] or {}).get(by[k]['id']) or {}
+                aud_ = [x for x in ((A.SOURCE_STATE.get(tw.get(k)) or {}).get('aud') or {}).get('authors_raw') or [] if ' - ' not in str(x)]
+                if n not in (e.get('tp') or {}):
+                    if by[k]['id'] not in texts and not (fresh1190(by[k]) or night1190() and read.get(1820, 0) < max(MAX1820, pages_now1901())): continue
+                    if not known_opf(k): file_opf871(by[k])
+                    if not known_opf(k) or (p := text(k, e := _OPF871['d'][by[k]['id']], 1820)) is None: continue
+                    e.setdefault('tp', {})[n] = v_ = FC.more1820(t, now, p, [*aud_, *(e.get('a') or [])], same_person889); _OPF871['changed'] = True
+                    if c_ := [x for x in FC.more1820(t, now, p, None, same_person889) if x not in v_]: e['tp'][n + '|c'] = c_  # on the copyright line alone: Audible's answer may come later (a new audiobook, an outage), the file is not opened again
+                both = [b for b in (k, tw.get(k)) if b]
+                if (add := [x for x in [*(e['tp'][n] or []), *(c for c in e['tp'].get(n + '|c') or [] if any(same_person889(c, y) for y in aud_))] if P(x) not in {P(a) for a in now} and A.name_key(x) not in no and not barred(k, x, both, au)]) and not wrong_text(k) and not any(refused783(k, e, n + '|' + x, now, x) is not False for x in add): out[k] = [*now, *add][:4]
+            except Exception as x: odd1901(k, x)
         return out
     if _OPF871['d'] is None: load_opf871()
     own_ = pages1820(); plan.update(own_)
@@ -7686,7 +7746,7 @@ def number_pass859(lib, books, dry, st, hc=None, others=()):
             cur = [(x.get('name'), num(x.get('sequence'))) for x in em.get('series') or []]
             if {'lock_all', 'lock_series', 'lock_metadata'} & tags or sorted(n for n, _ in cur) != sorted(want): continue
             up = [(n, q or want[n]) for n, q in cur]
-            if up == cur: continue
+            if up == cur or left1900(key, [{'name': n, 'sequence': q or None} for n, q in up], em, 'series_number859') is None: continue
             if dry and not A.DRY_RUN or A.abs_update(i_, key, em.get('title'), {'series': [{'name': n, 'sequence': q or None} for n, q in up]}, em, 'series_number859'):
                 done.add(i_); st['numbers859'] = st.get('numbers859', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series number {[n + ' #' + q for (n, q), o in zip(up, cur) if q != o[1]]} (Audible / Hardcover, no other book has it)")
         except Exception as e: logging.warning(f"   📚 '{by[i_]['media']['metadata'].get('title')}': series number failed ({type(e).__name__}: {e})")  # one book, not all
@@ -7715,6 +7775,7 @@ def first_series_pass1323(books, dry, st, raw=(), new=()):
             if sorted(cur) != sorted(r['ser']) or lock_(f_['media'].get('tags')) or A.without_user_dropped_series(k, up, em.get('series') or []) != up or any(taken_off1161(k, series_key732(n)) for n in added): continue
             # the library's series names did not come (outage): two names of the other volumes stay glued ('Riyria Universe, The Rise and Fall') - in the next run
             if any(', ' in n for n in added) and not lib_series_names732(l_): continue
+            if left1900(k, up, em, 'first_series1323') is None: continue
             if dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': up}, em, 'first_series1323'):
                 st['series'] = st.get('series', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series {why}")
         except Exception as e: logging.warning(f"   📚 '{k}': series like the other volumes failed ({type(e).__name__}: {e})")

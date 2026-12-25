@@ -55,6 +55,35 @@ def save(path, data):
     os.replace(path + '.tmp', path)
 
 
+def waits_file(data_dir): return os.path.join(data_dir, 'cache', 'embed_waits1851.json')  # F1851: {key: iso time since when the FIRST embed waits for a listener}
+
+
+def waits_copy(data_dir): return os.path.join(data_dir, 'embed_waits1851.json')  # the same once more, outside cache/: a lost or damaged note would cost the book its embed for good
+def load_waits1851(data_dir): return {**load(waits_copy(data_dir)), **load(waits_file(data_dir))}
+
+
+def _save_waits1851(data_dir, w):
+    import logging
+    for p in (waits_copy(data_dir), waits_file(data_dir)):
+        try: save(p, w)
+        except OSError as e: logging.warning(f"   ⚠️ {p} not saved: {e}")  # never in the way of the other books
+
+
+def note_wait1851(data_dir, key):
+    """F1851: this book's first embed waits because somebody listens to it (or ABS does not tell): the 24 h limit no longer ends it (why_not). No try is counted."""
+    w = load_waits1851(data_dir)
+    if key not in load(waits_file(data_dir)) or key not in load(waits_copy(data_dir)): _save_waits1851(data_dir, {**w, key: w.get(key) or datetime.now(timezone.utc).isoformat(timespec='seconds')})
+
+
+def late_why_not1851(data_dir=None):
+    """A first embed after the 24 h: the mover has carried the file to the hard disks by then, or is about to: not while it may be at work. None = go on.
+    data_dir: also not within 12 h after the pool was seen nearly full (pool_busy1795's note: that mover may still be at work while the share is falling)."""
+    if mover_time1795(): return 'the mover may be running (01:00 - 06:00)', False
+    if not (s := pool_share1795()): return None  # not readable: the file is on the hard disks by then as a rule
+    if data_dir is None: return ('the cache pool is nearly full (the mover may start)', False) if s[0] >= POOL_FULL1795 else None
+    return (w, False) if (w := pool_busy1795(data_dir)) and 'GB free' not in w else None
+
+
 def values_file(data_dir): return os.path.join(data_dir, 'embedded_values.json')  # F1795: {key: {'at': time in embedded.json, 'n': repeats, 'values': what was written}}
 
 
@@ -155,6 +184,7 @@ def mover_time1795(now=None):
 POOL_FULL1795 = 78            # %: at 80 % the mover starts at every full hour of the day
 POOL_REST1795 = 12 * 3600     # s after the pool was last seen that full: that mover may still be at work while the share is falling
 LISTEN_SEC1795 = 6 * 3600     # s: progress younger than this = somebody is in the middle of the book
+SESSION_DEAD1851 = 48 * 3600  # s: an open session without a sign of life for so long is a leftover (ABS closes one after 36 h): nobody listens
 RE_MP4_1795 = re.compile(r'(?i)\.(?:m4b|m4a|mp4)$')
 
 
@@ -215,6 +245,7 @@ def listening1795(get, now=None):
     try:
         d = get('/api/sessions/open'); out = set()
         for s in [*d['sessions'], *(d.get('shareSessions') or [])]:
+            if 0 < float(s.get('updatedAt') or 0) / 1000 < (now or time.time()) - SESSION_DEAD1851: continue  # F1851: else a leftover would hold back this book's embed for good
             if not s.get('libraryItemId'): return None  # a shared book that is not named
             out.add(s['libraryItemId'])
         us = get('/api/users')['users']
@@ -399,15 +430,18 @@ def busy_tasks(tasks):
     return [t for t in (tasks or []) if isinstance(t, dict) and not t.get('isFinished')]
 
 
-def why_not(key, item, embedded, tries, queue, now=None, decisions=None, journal=None, merge_review=None, merge_decisions=None, again=False):
+def why_not(key, item, embedded, tries, queue, now=None, decisions=None, journal=None, merge_review=None, merge_decisions=None, again=False, waits=None, data_dir=None):
     """None = this book may be embedded now (static checks); else (reason, final): final = never again (too old, done, given up);
     not final = wait and try at a later poll (no ASIN yet - the chain writes it 1-3 min after the import -, open review entry).
-    again (F1795): an embedded book whose values changed - the same conditions, its age and place are again_why_not1795's."""
+    again (F1795): an embedded book whose values changed - the same conditions, its age and place are again_why_not1795's.
+    waits (F1851): load_waits1851: a book in it was listened to when it was ready within the 24 h - it is embedded whenever that ends."""
     if key in (embedded or {}) and not again: return 'already embedded', True
     if int(((tries or {}).get(key) or {}).get('n') or 0) >= MAX_TRIES: return f'given up after {MAX_TRIES} failed tries', True
     a = age_sec(item, now)
     if a is None: return 'time the book was added is unknown', True
-    if a > MAX_AGE_SEC and not again: return f'added {a / 3600:.0f} h ago (more than 24 h: the files may be on the array already)', True
+    if a > MAX_AGE_SEC and not again and key in (waits or {}):
+        if (w := late_why_not1851(data_dir)): return w
+    elif a > MAX_AGE_SEC and not again: return f'added {a / 3600:.0f} h ago (more than 24 h: the files may be on the array already)', True
     if not item_asin(item): return 'no ASIN in ABS yet', False
     if (b := open_blocks(queue, key, decisions, item, journal)): return f"open review entry ({', '.join(b)})", False
     if (b := merge_blocks(merge_review, key, item, merge_decisions)): return f"open series-task review entry ({', '.join(b)})", False  # F549
@@ -427,6 +461,7 @@ def mark_embedded(data_dir, key, item=None, n=0):
     p = embedded_file(data_dir); e = load(p)
     e[key] = at = datetime.now(timezone.utc).isoformat(timespec='seconds')
     save(p, e)
+    if key in (w := load_waits1851(data_dir)): del w[key]; _save_waits1851(data_dir, w)  # F1851
     if item is None: return
     p = values_file(data_dir); old = time.time() - AGAIN_SEC - 24 * 3600
     v = {k: x for k, x in load(p).items() if isinstance(x, dict) and (_epoch(x.get('at')) or 0) > old}

@@ -185,6 +185,7 @@ REMOVE_EMPTY_AUTHORS = os.getenv('REMOVE_EMPTY_AUTHORS', 'true').lower() == 'tru
 AUTHOR_META = os.getenv('AUTHOR_META', 'true').lower() == 'true'  # F773: photo + biography for authors without one (authors_meta.py)
 AUTHORS_NOW = os.getenv('AUTHORS_NOW', 'false').lower() == 'true'  # F1672, task: every author who lacks something at once, not only the due ones
 AUTHOR_EBOOKS_NOW, AUTHOR_EBOOKS_UNTIL = int(os.getenv('AUTHOR_EBOOKS_NOW') or 0) if AUTHORS_NOW else 0, os.getenv('AUTHOR_EBOOKS_UNTIL', '')  # F1682: with it, so many e-books of the stock are opened by day ('YYYY-MM-DD HH:MM': not after that)
+CREDIT_PAGES_NOW = int(os.getenv('CREDIT_PAGES_NOW') or 0)  # F1901: a run started on purpose: the first pages of so many e-books of the stock are read at any hour (co-authors, title pages)
 ROLE_NAMES_FILE = os.path.join(SCRIPT_DIR, 'role_credits.json')  # names seen with a role suffix on Audible ('Kurone Mishima - illustrator')
 ROLE_NAMES = set()
 SERIES_ALIASES_FILE = os.path.join(SCRIPT_DIR, "series_aliases.json")  # {library: {"alias name": "series name"}} (editable)
@@ -4276,7 +4277,7 @@ def embed_why_not(key, item, asin=None, again=False):
     if EN.past_end(item): return ('the chapters run past the end of the file: chapter check first', False)  # F1140: they would be written into the file
     if fp_old_ and EN.file_print(item) and not EN.same_audio(fp_old_, item): return ('the audio file changed: chapter check first', False)
     return EN.why_not(key, item, EN.load(EN.embedded_file(SCRIPT_DIR)), EN.load(EN.tries_file(SCRIPT_DIR)), queue_, decisions=dec_, journal=CHANGES_FILE,
-                     merge_review=mrv_, merge_decisions=mdec_, again=again)
+                     merge_review=mrv_, merge_decisions=mdec_, again=again, waits=EN.load_waits1851(SCRIPT_DIR), data_dir=SCRIPT_DIR)
 
 def embed_again1795(key, item):
     """F1795: an embedded book whose title, subtitle, authors, narrators, series, genres or chapters are other ones than its file has. -> None (nothing changed, or no new import),
@@ -4367,6 +4368,11 @@ def embed_new_books():
                 logging.info(f"   🏷️ '{title}': not embedded again - {now_why_} (tried again later)"); continue
             n_again_ += 1
             logging.info(f"   🏷️ '{title}': {', '.join(again_[0])} changed after embedding - written into the file once more ({again_[2] + 1} of {EN.MAX_AGAIN})")
+        elif (EN.age_sec(item) or 0) > EN.MAX_AGE_SEC and (late_ := EN.late_why_not1851(SCRIPT_DIR)):  # F1851: once more right before the write: the wait for a scan can take 15 minutes
+            logging.info(f"   🏷️ '{title}': metadata not embedded yet - {late_[0]} (tried again later)"); continue
+        elif EN.heard1795(full_ or item, ids_ := EN.listening1795(lambda p_: abs_session.get(f"{ABS_URL}{p_}", timeout=30).json())):  # F1851: the first embed waits, too; no try is counted
+            EN.note_wait1851(SCRIPT_DIR, key)
+            logging.info(f"   🏷️ '{title}': metadata not embedded yet - {'ABS does not tell whether somebody is listening' if ids_ is None else 'somebody is listening to it'} (tried again later, also after the 24 hours)"); continue
         try: done_, err = EN.embed_book(abs_session, ABS_URL, iid)
         except Exception as e: done_, err = False, f"{type(e).__name__}: {e}"
         if done_ and err: logging.warning(f"   ⚠️ '{title}': {err}")
@@ -4590,6 +4596,8 @@ def core_runtime(asin, aud):
         return core_ or float(aud.get('runtime_sec') or 0)
     except Exception: return float(aud.get('runtime_sec') or 0)
 
+AUD_COUNT1852 = {}  # asin -> number of chapters of the lists asked in this run (a new import's list is not in chapter_check's cache yet)
+
 def audible_chapters(asin, domain):
     """Audible's chapter list (Audnexus, the source ABS itself uses for 'Find chapters'): ([(start_s, length_s, title)], intro_s, outro_s)."""
     reg = CHAPTER_REGION.get(domain or 'www.audible.com', 'us')
@@ -4603,6 +4611,7 @@ def audible_chapters(asin, domain):
         chs = [(float(c['startOffsetMs']) / 1000, float(c['lengthMs']) / 1000, str(c.get('title') or '').strip()) for c in j['chapters']
                if isinstance(c, dict) and c.get('lengthMs') is not None]
         if not chs: return None  # code loop 2026-12-01 (F148): no usable entry left - '([], ...)' made match_chapters fail on chs[-1]
+        AUD_COUNT1852[asin] = len(chs)
         return chs, float(j.get('brandIntroDurationMs') or 0) / 1000, float(j.get('brandOutroDurationMs') or 0) / 1000
     except (KeyError, TypeError, ValueError): return None
 
@@ -5120,7 +5129,7 @@ def chapter_book1251(key, item_data, aud=None):
     if aud and (aud.get('related_edition') or str(aud.get('asin') or '').upper() != str(md.get('asin') or '').upper()): aud = None
     nm = lambda v: [x.get('name') if isinstance(x, dict) else x for x in v or []]
     CH_BOOK1251[key] = (chapter_lang1251(key, item_data.get('id'), md, m.get('duration'), aud, item_data.get('path')), md.get('title'),
-                        chapter_words1252(md.get('title'), md.get('subtitle'), *nm(md.get('series')), *nm(md.get('authors')), *[x.get('sequence') for x in md.get('series') or [] if isinstance(x, dict)]))
+                        chapter_words1252(md.get('title'), md.get('subtitle'), *nm(md.get('series')), *nm(md.get('authors')), *[x.get('sequence') for x in md.get('series') or [] if isinstance(x, dict)]), md.get('asin'))
 
 
 def other_words1251(ts, lang):
@@ -5162,12 +5171,39 @@ def file_marks1252(ts, lang, title, own):
     return [f"{_CHW1251[(w or [''])[0].lower()][i]} {x}" for x in range(1, n + 1)]
 
 
+def aud_count1852(asin):
+    """How many chapters Audible's list of this ASIN has (asked in this run, else chapter_check's cache; no request); None = not known."""
+    if asin in AUD_COUNT1852: return AUD_COUNT1852[asin]
+    _aud_lengths698(None, asin)  # fills _AUDCH698
+    e = _AUDCH698[0].get(asin) if asin and _AUDCH698 else None; a = e.get('aud') if isinstance(e, dict) else None
+    return len(a[0]) or None if isinstance(a, (list, tuple)) and a and isinstance(a[0], list) else None
+
+
+def cut_names1852(chs, asin):
+    """F1852 ('The Plains of Passage': 28 pieces of 70 minutes, the book has 45 chapters): at least 8 marks 'Chapter 1' ... 'Chapter N' of nearly the same length (all but the last within 10 %, the last not
+    longer) are the pieces a file was cut into when Audible's list has clearly another number of chapters: 'Part N' ('Kapitel' -> 'Teil'). Equal lengths alone prove nothing: Audible's own 'Kill the Dead' has 40 of 20 minutes."""
+    m = [re.fullmatch(r'\s*(Chapter|Kapitel)\s+(\d{1,4})\s*', str(c.get('title') or ''), re.I) for c in chs or []]; n = len(m)
+    if n < 8 or not all(m) or [int(x[2]) for x in m] != list(range(1, n + 1)) or len({x[1].lower() for x in m}) > 1: return chs
+    try: l = [float(c['end']) - float(c['start']) for c in chs]
+    except (KeyError, TypeError, ValueError): return chs
+    mid = sorted(l[:-1])[(n - 1) // 2]
+    if min(l[:-1]) <= 0 or max(l[:-1]) - min(l[:-1]) > 0.1 * mid or l[-1] > 1.1 * mid or not (a := aud_count1852(asin)) or abs(a - n) <= max(2, 0.1 * max(a, n)): return chs
+    return [dict(c, title=f"{'Part' if m[0][1].lower() == 'chapter' else 'Teil'} {i}") for i, c in enumerate(chs, 1)]
+
+
+def real_again1852(key, chs):
+    """F1852 back: the marks we called 'Part N' were 'Chapter 1' ... 'Chapter N' and Audible's list has as many chapters by now (another ASIN, a corrected list) -> their own names, else None."""
+    raw = chapter_raw1252(key, chs); n = len(raw or [])
+    if raw is chs or not n or not all(re.fullmatch(rf'(?i)\s*(?:chapter|kapitel)\s+0*{i}\s*', str(c.get('title') or '')) for i, c in enumerate(raw, 1)) or not all(re.fullmatch(rf'(?:Part|Teil) {i}', str(c.get('title') or '')) for i, c in enumerate(chs, 1)): return None
+    return chapter_names1251(key, raw) if (a := aud_count1852((CH_BOOK1251.get(key) or (None,) * 4)[3])) and abs(a - n) <= max(2, 0.1 * max(a, n)) else None
+
+
 def chapter_names1251(key, chs):
     """F1251 / F1252: the list with clean names (the same times) or the list itself."""
-    lang, title, own = CH_BOOK1251.get(key) or (None, None, None)
+    lang, title, own, asin = CH_BOOK1251.get(key) or (None, None, None, None); chs = cut_names1852(chs, asin)
     if not lang or not chs: return chs
     ts = [re.sub(r'\s+', ' ', str(c.get('title') or '')).strip() for c in chs]; new = other_words1251(file_marks1252(ts, lang, title, own), lang)
-    return chs if new == ts else [dict(c, title=t) for c, t in zip(chs, new)]
+    return chs if new == ts else [dict(c, title=t) for c, t in zip(chs, new)]  # (F1852: chs is already the renamed list, or the caller's own object)
 
 
 def chapter_raw1252(key, chs):
@@ -5180,6 +5216,7 @@ def chapter_raw1252(key, chs):
 def clean_chapters1251(iid, key, title, chs):
     """The names of a book whose chapters stay as they are. -> its list now"""
     new = chapter_names1251(key, chs)
+    if new is chs: new = real_again1852(key, chs) or chs
     if new is chs or not abs_set_chapters(iid, key, title, new, chs, CH_NAMES1251): return chs
     logging.info(f"        🏷️ Chapter names{' (test run)' if DRY_RUN else ''}: '{chs[0].get('title')}' ... '{chs[-1].get('title')}' -> '{new[0]['title']}' ... '{new[-1]['title']}' ({len(new)} marks, no time moved)")
     return new
@@ -20476,7 +20513,7 @@ def ebook_series_task754(update, kinds):
     wait_for_abs_scan('the e-book series & author task')
     eb_res_ = abs_series.run({
         'session': abs_session, 'abs_url': ABS_URL, 'library_ids': EBOOK_LIBRARY_IDS, 'ebooks': True, 'dry_run': DRY_RUN,
-        'abs_update': update, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': False,
+        'abs_update': update, 'written': True, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': False,
         'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
         'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': os.path.join(SCRIPT_DIR, 'ebook_series_index.json'),
         'decisions_file': os.path.join(SCRIPT_DIR, 'ebook_merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'ebook_merges.json'),
@@ -20726,7 +20763,7 @@ def main():
             wait_for_abs_scan('the series & library task')
             series_result = abs_series.run({
                 'session': abs_session, 'abs_url': ABS_URL, 'library_ids': LIBRARY_IDS, 'dry_run': DRY_RUN,
-                'abs_update': lib_update, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': LIBRARY_REPORT,
+                'abs_update': lib_update, 'written': True, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': LIBRARY_REPORT,
                 'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
                 'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': SERIES_INDEX_FILE,
                 'decisions_file': os.path.join(SCRIPT_DIR, 'merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'merges.json'),

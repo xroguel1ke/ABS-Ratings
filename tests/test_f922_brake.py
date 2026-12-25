@@ -269,7 +269,8 @@ def test_every_library_pass_is_known():
     """The sources of abs_series.py (and of the passes at the end of the e-book task) are in EVERY_RUN - a new one belongs there too."""
     import re
     src = open(os.path.join(os.path.dirname(B.__file__), 'abs_series.py'), encoding='utf-8').read()
-    used = {m for m in re.findall(r"\}, '([a-z_]+\d*)'(?:\)|,)", src)} | set(re.findall(r"'([a-z_]+\d*)', (?:tags|extra)=", src))
+    used = {m for m in re.findall(r"\}, '([a-z_]+\d*)'(?:\)|,)", src)} | set(re.findall(r"'([a-z_]+\d*)', (?:tags|extra)=", src)) | set(put_ := re.findall(r"put_series1900\(ctx, r, .*, '([a-z_]+\d*)'\)", src))  # F1900
+    assert len(put_) == len(re.findall(r"put_series1900\(", src)) - 1  # each call names its source in this form (one is the function itself)
     assert {'tag_cleanup', 'genre_series', 'folder_number'} <= used and not used - B.EVERY_RUN
 
 

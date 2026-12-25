@@ -169,12 +169,12 @@ def test_the_record_the_file_itself_names():
 
 
 def test_run_a_doubt_is_noted_and_nothing_else(w):
-    """No order, no review entry: 'kind' in the state, one line in the log; an old one is read once more for the new marks, a right one is not."""
+    """No order, no review entry: 'kind' in the state, one line in the log; an old one is read once more for the new marks, a right one only for the number of its words (F1850)."""
     w.abs.files['new'] = epub('x', 'Ada Quill', ['Ilvane'], front=['Contents'], html_title='').getvalue(); w.go(); e = w.json(C.FILE)['books']['L_new']
     if e['v'] == 'unclear': assert e['kind'] in C.KINDS and e['why'] and e['nw'] > 5000 and 'L_new' not in w.json('faults.json') and not [k for k in w.json('ebook_review.json') if k.startswith('L_new|')]
     c = C.Check.__new__(C.Check); c.items = {'L_new': ('L', w.its['new'])}; s = C.Check.sig(w.its['new'])
     due = lambda v, ver: (setattr(c, 'books', {'L_new': {'s': s, 'v': v, 'ver': ver, 'o': 1, 'yv': C.YI.VERSION, 'mv': C.SEVERAL}}), c.due('L_new'))[1]
-    assert due('unclear', C.VERSION - 1) == 'again' and due('right', C.VERSION - 1) == '' and due('unclear', C.VERSION) == ''
+    assert due('unclear', C.VERSION - 1) == 'again' and due('right', C.VERSION - 1) == 'words' and due('unclear', C.VERSION) == ''
 
 
 def test_hostile_lines_stay_quick():

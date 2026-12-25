@@ -26,6 +26,7 @@ MODE = os.getenv('EBOOK_TEXT_CHECK', 'auto').strip().lower()  # auto = new files
 PER_NIGHT = int(os.getenv('EBOOK_TEXT_PER_NIGHT', '1500') or 0)
 SEVERAL = 1            # F1290 / F1154: version of the rules that need the file itself: a book judged before them is read once more at night, newest books first, and judged anew by all rules
 SEVERAL_NIGHT = 8000   # so many of these a night, beside PER_NIGHT (the window ends it: about 1.1 s a file)
+WORDS = 1              # F1850: the pass that counts the words ('nw', F1632) of the books that were 'right' before: last of all, within PER_NIGHT, never an order
 RUN_SEC, MAX_FAILS = 1800, 5       # a run over the library reads at most 30 minutes; so many files in a row that ABS did not deliver end the pass
 STOCK_ORDERS, RULE = 8, 'ebook_text_check|file'   # F1290: more wrong files than that among the old books in 24 hours: brake.order() - the others are only noted
 FINDINGS, FINDINGS_DAYS = 'ebook_text_findings.txt', 14   # in the reports folder: what the pass over the old books found
@@ -1245,7 +1246,7 @@ def book_of(A, E, lid, it, twin=None):
 def meta_sig(b): return hashlib.md5('|'.join(str(b[k]) for k in ('t', 'sub', 'ser', 'au', 'd', 'tw', 'lang', 'isbn', 'folder')).encode()).hexdigest()[:10] + f':{VERSION}.{JUDGE}'
 
 
-def work_sig(): return f'{VERSION}.{SEVERAL}.{YI.VERSION}.{JUDGE}'   # F1494: a repaired rule: the night job looks once for what has no digest (due())
+def work_sig(): return f'{VERSION}.{SEVERAL}.{YI.VERSION}.{JUDGE}.{WORDS}'   # F1494: a repaired rule: the night job looks once for what has no digest (due())
 
 
 def open_work(st):
@@ -1453,7 +1454,8 @@ class Check:
     def look(self, k):
         """Reads one file. A file ABS did not deliver is asked again after a day, three times."""
         l_, it = self.items[k]; old = self.books.get(k) or {}; p = self.file(it)
-        if p and old.get('p') == p and 'v' in old and (old.get('ver') == VERSION and old.get('o') or old['v'] in ('right', 'unreadable')) and self.due(k) not in ('years', 'several'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
+        if p and old.get('p') == p and 'v' in old and (old.get('ver') == VERSION and old.get('o') or old['v'] in ('right', 'unreadable')) and self.due(k) not in ('years', 'several', 'words'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
+        if self.due(k) == 'words': return self.words(k, it, old, p)
         if self.due(k) in ('years', 'several'): return self.look_again(k, it, old, p, self.due(k) == 'years')
         e = self.books[k] = {'s': self.sig(it), 'p': p, 'ver': VERSION}; self.changed = True; self.count['read'] += 1
         try:
@@ -1477,15 +1479,41 @@ class Check:
             if d: self.imprint(e, d, self.book(k)); f, w = 'mf', 'mw'   # read, only the verdict failed
             e.update({f: e.get(f, 0) + 1, w: int(time.time())}); logging.info(f"   📕 '{((it.get('media') or {}).get('metadata') or {}).get('title')}': file not read once more ({type(x).__name__}: {x})")
 
+    def words(self, k, it, e, p):
+        """F1850: a book that was 'right' before F1632 counted words: its number of words ('nw') and, as a note only ('size', reports/FINDINGS), an odd length against its audiobook or what the rules of today would
+        say otherwise. The verdict stays 'right': no order, no review entry, no brake. A book with a digest is not read. Not delivered, damaged or cut off: three tries, a day between them, then never again.
+        The one exception: the file itself, read now, is proven to be ANOTHER book by the rules of a new import ('wrong', not a collection that holds ours, too): the way of every find of the night (verdict, finding: eight orders a day, then only noted)."""
+        self.changed = True; fresh = False
+        def ask(d):
+            try: return judge(d, b, self.library())
+            except Exception as x: logging.info(f"   📕 '{b['t']}': words counted, not compared ({type(x).__name__}: {x})")
+        try:
+            b = self.book(k); d = unpack(e['dg']) if e.get('dg') else None; r = ask(d) if d else None
+            if not r or r['v'] != 'right':   # only the file itself is evidence
+                self.count['read'] += 1; d = read(fetch(self.A, it['id'], (p or [it.get('size') or 0])[0])); self.fails = 0
+                if d['cut']: raise Unreadable('its text is cut off')
+                r = ask(d); fresh = True
+        except Exception as x:
+            self.fails += not isinstance(x, Unreadable); e.update(wf=e.get('wf', 0) + 1, ww=int(time.time())); logging.info(f"   📕 '{((it.get('media') or {}).get('metadata') or {}).get('title')}': words not counted ({type(x).__name__}: {x})"); return
+        e['nw'] = d['n']
+        for x in ('wf', 'ww', 'size'): e.pop(x, None)
+        if fresh and r and r['v'] == 'wrong' and not r['ev'].get('several'):
+            keep = dict(e)
+            try: e.update(ver=VERSION, **({'p': p} if p else {})); self.verdict(k, d); return
+            except Exception as x: e.clear(); e.update(keep); logging.warning(f"   📕 '{b['t']}': another book in the file, but the verdict failed ({type(x).__name__}: {x}): noted")
+        note = (r.get('size') if r['v'] == 'right' else r['why'] if d['n'] >= 1500 else '') if r else ''   # below that a picture book, whose cover was not looked at here
+        if note: e['size'] = note[:200]; logging.info(f"   📕 '{b['t']}': stays right, but {note} (noted, no download)")
+
     def due(self, k):
-        """'new' (never read), 'changed', 'again' (ABS did not deliver it), 'years' (read before F1107) and 'several' (before F1290 / F1154): the night's work, last; '' ."""
+        """'new' (never read), 'changed', 'again' (ABS did not deliver it), 'years' (read before F1107) and 'several' (before F1290 / F1154): the night's work, last; behind them 'words' (F1850); '' ."""
         e = self.books.get(k)
         if e is None: return 'new'
         if e.get('s') != self.sig(self.items[k][1]): return 'changed'
         if 'v' not in e: return 'again' if e.get('f', 0) < 3 and time.time() - e.get('w', 0) > 86400 else ''
         if (e.get('ver') != VERSION or not e.get('o')) and e['v'] not in ('right', 'unreadable'): return 'again'   # 'o': judged without the file's own record (before F1133), read once more
         if e['v'] in ('right', 'unclear') and e.get('yv') != YI.VERSION: return 'years' if e.get('yf', 0) < 3 and time.time() - e.get('yw', 0) > 86400 else ''   # F1107: only its imprint was never read (that pass looks for F1290, too)
-        return 'several' if e['v'] in ('right', 'unclear') and (e.get('mv') != SEVERAL or e.get('many') and e.get('mj') != JUDGE and 'dg' not in e) and e.get('mf', 0) < 3 and time.time() - e.get('mw', 0) > 86400 else ''
+        if e['v'] in ('right', 'unclear') and (e.get('mv') != SEVERAL or e.get('many') and e.get('mj') != JUDGE and 'dg' not in e): return 'several' if e.get('mf', 0) < 3 and time.time() - e.get('mw', 0) > 86400 else ''
+        return 'words' if e['v'] == 'right' and 'nw' not in e and e.get('wf', 0) < 3 and time.time() - e.get('ww', 0) > 86400 else ''
 
     def loop(self, keys, limit, until, tick=None):
         n = 0
@@ -1502,7 +1530,7 @@ class Check:
         if MODE not in ('auto', 'all', 'new'): return
         for k in [k for k in self.books if k not in self.items]:
             if k.split('_', 1)[0] in self.A.EBOOK_LIBRARY_IDS: del self.books[k]; self.changed = True
-        keys = [k for k, (_, it) in self.items.items() if self.due(k) not in ('', 'years', 'several') and (self.recent(it) or (self.books.get(k) or {}).get('v') in ('wrong', 'unreadable'))]
+        keys = [k for k, (_, it) in self.items.items() if self.due(k) not in ('', 'years', 'several', 'words') and (self.recent(it) or (self.books.get(k) or {}).get('v') in ('wrong', 'unreadable'))]
         swapped = {k for k in keys if (self.books.get(k) or {}).get('v') in ('right', 'unclear') and self.due(k) == 'changed'}   # a new VERSION touched no file
         if len(swapped) > 10: keys = [k for k in keys if k not in swapped]   # not swapped but written to, all of them (metadata put into the files): the night's work
         if len(keys) > 2: logging.info(f"   📕 Reading the text of {min(len(keys), NEW_MAX)} of {len(keys)} new or changed e-book files, each file once (up to {NEW_SEC} s)")  # F1048
@@ -1510,7 +1538,9 @@ class Check:
         end = time.time() + NEW_SEC
         for k, e in sorted(self.books.items(), key=lambda x: x[1].get('v') != 'wrong'):   # an order that may be false first
             if e.get('dg') and k in self.items:
-                if e['v'] != 'wrong' and not e.get('many') and not self.recent(self.items[k][1], 14 * 24) and e.get('m'): del e['dg']; self.changed = True; continue
+                if e['v'] != 'wrong' and not e.get('many') and not self.recent(self.items[k][1], 14 * 24) and e.get('m'):
+                    if MODE == 'new' or not PER_NIGHT or self.due(k) != 'words': del e['dg']; self.changed = True   # F1850: else its words are counted from it first
+                    continue
                 try:
                     if e.get('m') == meta_sig(self.book(k)) or time.time() > end or time.time() - e.get('w', 0) < 86400: continue
                     if not e.get('m') and not self.recent(self.items[k][1]) and not night(): continue   # F1154, Hardcover did not answer: an old book's file is opened again at night only
@@ -1557,17 +1587,23 @@ class Check:
             if any(float(i_.get('addedAt') or 0) / 1000 > (since or A.PROC_START) for i_ in new_ if isinstance(i_, dict)): self.asked_[1] = True
         return self.asked_[1]
 
+    def heard_first(self, k):
+        """F1850: the order of the word counts: books whose audiobook is here (what F1632 compares with), then the others, the newest first."""
+        try: return not self.library().hours(self.book(k)), -(self.items[k][1].get('addedAt') or 0)
+        except Exception: return True, 0
+
     def _stock(self):
         """F1006: the books that were there before - only in a run over the whole library or the night job (EBOOK_TEXT_ONLY, started by the web UI while nothing else is to do), 02:00-05:00 (or EBOOK_TEXT_CHECK=all):
         PER_NIGHT new or changed files and SEVERAL_NIGHT that are read once more. A run over the library stops after 30 minutes, the job at the time it was given; both when an import waits or ABS delivers nothing."""
         if self.dry or getattr(self.A, 'ONLY_ITEMS', None) or not (MODE == 'all' or MODE == 'auto' and night()): return
-        day = time.strftime('%Y-%m-%d'); t = self.st.get('night') or {}; t = t if t.get('d') == day else {}; done, gone = t.get('n', 0), t.get('m', 0); t0 = time.time(); job = getattr(self.A, 'EBOOK_TEXT_ONLY', False)
+        day = time.strftime('%Y-%m-%d'); t = self.st.get('night') or {}; t = t if t.get('d') == day else {}; done, gone, counted = t.get('n', 0), t.get('m', 0), t.get('w', 0); t0 = time.time(); job = getattr(self.A, 'EBOOK_TEXT_ONLY', False)
         end = float(os.getenv('EBOOK_TEXT_UNTIL') or t0 + 600) if job else t0 + RUN_SEC
-        due = {k: q for k in self.items if (q := self.due(k))}; once = {k for k in due if due[k] in ('years', 'several')}
-        first = sorted(due.keys() - once, key=lambda k: str(self.items[k][1].get('path')))[:max(0, PER_NIGHT - (done if MODE == 'all' else done - gone))]   # folder by folder
+        due = {k: q for k in self.items if (q := self.due(k))}; once = {k for k in due if due[k] in ('years', 'several')}; words = {k for k in due if due[k] == 'words'}
+        first = sorted(due.keys() - once - words, key=lambda k: str(self.items[k][1].get('path')))[:max(0, PER_NIGHT - (done if MODE == 'all' else done - gone - counted))]   # folder by folder
         more = sorted(once, key=lambda k: -(self.items[k][1].get('addedAt') or 0))[:max(0, min(SEVERAL_NIGHT - gone, PER_NIGHT - done - len(first)) if MODE == 'all' else (SEVERAL_NIGHT - gone) * bool(PER_NIGHT))]   # behind them, the newest books first
-        keys = first + more; x = 0; y = len(keys); said = [0, t0]; self.old = True
-        count = lambda: {'d': day, 'n': done + x, **({'m': gone + max(0, x - len(first))} if gone or once else {})}
+        if words := sorted(words, key=self.heard_first)[:n] if (n := max(0, PER_NIGHT - len(first) - (done + len(more) if MODE == 'all' else done - gone))) else []: logging.info(f"   📕 F1850: the words of {len(words)} e-books are counted, last of all")
+        keys = first + more + words; x = 0; y = len(keys); said = [0, t0]; self.old = True
+        count = lambda: {'d': day, 'n': done + x, **({'m': gone + min(max(0, x - len(first)), len(more))} if gone or once else {}), **({'w': w_} if (w_ := counted + max(0, x - len(first) - len(more))) else {})}
 
         def tick():
             """F1132: after each file. Every 100 files the state is kept, the night's count with it (a deploy in between lost up to 30 minutes of reading); every 100 files or 60 s one line."""

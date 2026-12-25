@@ -166,6 +166,7 @@ def _embed(monkeypatch, stored, dur_after=3600.0):
     monkeypatch.setattr(A, 'journal_change', lambda *a, **k: None)
     monkeypatch.setattr(A, 'embed_why_not', lambda *a, **k: None)
     monkeypatch.setattr(A, 'wait_for_abs_scan', lambda *a, **k: None)
+    monkeypatch.setattr(EN, 'listening1795', lambda *a, **k: set())  # F1851: nobody listens
     monkeypatch.setattr(EN, 'lock_state', lambda *a, **k: 'absent')
     monkeypatch.setattr(EN, 'TASK_POLL_SEC', 0)
     A.embed_new_books()

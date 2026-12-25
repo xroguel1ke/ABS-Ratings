@@ -875,6 +875,8 @@ class RunManager:
             # F1109: EBOOK_TEXT_NOW = files (run setting of ONE full run started on purpose): the text check of the e-book stock at any hour, up to so many files that day
             # review: never a selection, a scheduled / quick start. A waiting job may (the way it is started from outside): after a restart it goes on, each file is read once
             if kind == 'full' and trigger == 'manual' and not only_items and str(n_ := (run_settings or {}).get('EBOOK_TEXT_NOW') or '').isdigit() and int(n_): env.update(EBOOK_TEXT_CHECK='all', EBOOK_TEXT_PER_NIGHT=str(int(n_)))
+            env.pop('CREDIT_PAGES_NOW', None)  # F1901: the same for the first pages (co-authors, title pages) of the stock
+            if kind == 'full' and trigger == 'manual' and not only_items and re.fullmatch(r'[1-9]\d{0,4}', str((run_settings or {}).get('CREDIT_PAGES_NOW') or '')): env['CREDIT_PAGES_NOW'] = str(int(run_settings['CREDIT_PAGES_NOW']))
             # F1682: AUTHOR_EBOOKS_NOW = files, AUTHOR_EBOOKS_UNTIL = 'YYYY-MM-DD HH:MM' (both only with AUTHORS_NOW, one full run started on purpose or waiting in pending_items.json): 'About the author' in the e-books of the stock by day
             env.pop('AUTHOR_EBOOKS_NOW', None); env.pop('AUTHOR_EBOOKS_UNTIL', None); rs_ = run_settings or {}
             if kind == 'full' and trigger == 'manual' and not only_items and rs_.get('AUTHORS_NOW') and re.fullmatch(r'[1-9]\d{0,4}', str(rs_.get('AUTHOR_EBOOKS_NOW') or '')):
@@ -1255,6 +1257,7 @@ def quick_poll(s):
     emb_queue = _load_json(os.path.join(CONFIG_DIR, 'review_queue.json'), []) if emb_on else []
     emb_dec = queue_decisions() if emb_on else {}  # F546 (round 84): a decided entry (still 'open' in the queue file) blocks only an unwritten accept
     emb_pend = EN.pending_keys(CONFIG_DIR) if emb_on else set()  # F548
+    emb_waits = EN.load_waits1851(CONFIG_DIR) if emb_on else {}  # F1851
     emb_mrv, emb_mdec = (review(), decisions()) if emb_on else ({}, {})  # F549 (round 86): undecided series-task review entries block too
     embed_due = []
     for lib in [l.strip() for l in (s.get('LIBRARY_IDS') or '').replace(';', ',').split(',') if l.strip()]:
@@ -1267,7 +1270,7 @@ def quick_poll(s):
                 if emb_on and (k in hist or k in failed) and k not in emb_done:
                     why_ = ('a change you saved waits for its run', False) if k in emb_pend else \
                         EN.why_not(k, it, emb_done, emb_tries, emb_queue, decisions=emb_dec, journal=EN.journal_file(CONFIG_DIR),
-                                   merge_review=emb_mrv, merge_decisions=emb_mdec)  # F548, F549
+                                   merge_review=emb_mrv, merge_decisions=emb_mdec, waits=emb_waits, data_dir=CONFIG_DIR)  # F548, F549, F1851
                     if why_ is None and _quick['embed'].get(k, 0) < EN.MAX_TRIES: embed_due.append(k)
                     elif why_ is not None and not why_[1]: _quick['embed_wait'].add(k)
                     elif why_ is not None and k in _quick['embed_wait'] and why_[0].startswith('added '):
@@ -1296,6 +1299,9 @@ def quick_poll(s):
             old_p = (ipaths.get(k) or [None])[0]
             if k in {c[0] for c in changed} or k not in hist or EN.same_print(_quick['tried'].get(k), fp) or old_p and listed[k].get('path') and old_p != listed[k].get('path'): continue  # F318
             changed.append((k, fp))
+    if embed_due:  # F1851: somebody listens to a new book (or ABS does not tell): its first embed waits, no run is started and none is counted
+        ids_ = EN.listening1795(lambda p: abs_get(s, p, timeout=30).json())
+        for k in [k for k in embed_due if EN.heard1795({'id': k.partition('_')[2], **(listed.get(k) or {})}, ids_)]: EN.note_wait1851(CONFIG_DIR, k); embed_due.remove(k); _quick['embed'].pop(k, None)
     again_ = {}
     if emb_on:  # F1795: corrected after the embed - never in the way of the poll
         try: again_ = embed_again_due1795(s, listed, emb_done, emb_tries, emb_queue, emb_dec, emb_pend, emb_mrv, emb_mdec)

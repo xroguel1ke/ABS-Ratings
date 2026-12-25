@@ -48,6 +48,7 @@ def poll(monkeypatch, it=None):
     started = []
     monkeypatch.setattr(core.RUNNER, 'running', lambda: False)
     monkeypatch.setattr(core.RUNNER, 'start', lambda kind, **kw: (started.append((kind, kw.get('only_items'))), ('id', None))[1])
+    monkeypatch.setattr(core.EN, 'listening1795', lambda *a, **k: set())  # F1851: nobody listens
     monkeypatch.setattr(core, 'abs_get', lambda s, path, timeout=10: R({'tasks': [], 'queuedTaskData': {}} if path == '/api/tasks' else {'results': [it or item()]}))
     monkeypatch.setattr(EN, 'LOCK_FILE', os.path.join(cfg, 'lock'))
     monkeypatch.setitem(core._quick, 'embed', {})
