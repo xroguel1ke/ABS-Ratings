@@ -114,6 +114,49 @@ def pages(A, E, it, k, eds):
     return d.get('v') == 'yes'
 
 
+RE_INLINE1652 = re.compile(r'(?i)</?(?:\w+:)?(?:span|b|i|em|strong|font|small|big|a|sup|sub|u)\b[^>]*>')  # small capitals: '<span>E</span>llen'
+RE_HOLDER1652 = re.compile(r"(?i:©|\(c\)|copyright)[\s©,]*(?:\([cC]\)\s*)?(?:(?:19|20)\d\d(?:\s*(?:,|and|&)\s*)?)+\s*,?\s*(?:by\s+)?((?:[^\W\d_a-z](?:\. ?|[\w'’-]* )){1,3}[^\W\d_a-z][\w'’-]+)")
+RE_MAKER1652 = re.compile(r"(?i)\b(?:cover|jacket|illustrat\w*|art(?:work)?|design\w*|maps?|photo\w*|introduction|foreword|afterword|preface|translat\w*|edition|compilation|selection|editorial)\b[^.\n\"”]{0,40}$")  # © of the book's makers, no story
+RE_HOUSE1652 = re.compile(r"(?i)\b(?:books?|press|publish\w*|inc|llc|ltd|group|house|estate|trust|company|productions?|media|entertainment)\b")
+RE_NAME1652 = re.compile(r"(?:[^\W\d_a-z][\w.'’-]*\s+){1,3}[^\W\d_a-z][\w'’-]+")
+STORIES1652 = 6  # so many other writers with a story of their own
+
+
+def titled1652(title, ours, raw, same):
+    """F1652 ('Tails of Wonder and Imagination', Stephen King; Hardcover knows the book and names nobody, Ellen Datlow is the editor): the book itself as the only witness, so everything has to be there:
+    - its title page is the title and right below it 'edited by <names>', our author neither above nor below them ('J.R.R. Tolkien / The Silmarillion / edited by Christopher Tolkien');
+    - its copyright page gives every story to its own writer: ours is one of them, and STORIES1652 others beside him; the editors, the publisher and who made cover, maps or foreword do not count. One author's collected stories belong to him or his heirs.
+    raw = the first pages with their tags. -> the editors or []"""
+    t = html.unescape(re.sub(r'<[^>]+>', '\n', RE_INLINE1652.sub('', re.sub(r'\s+', ' ', str(raw or ''))))); t = re.sub(r'\s*\n\s*', '\n', t); w = re.findall(r'\w+', str(title or ''))  # one line end between two lines: nested <div>s pushed our author out of the 300 characters
+    if len(w) < 2: return []  # 'Legends' is a line of anything
+    m = re.search(r'(?i)(?:^|\n)\W*' + r'\W+'.join(map(re.escape, w)) + r"\W*\n(?:\s*an anthology\W*\n)?\s*(?:an anthology\s+)?edited\s+by:?\s+([^\n]+(?:(?:(?<=,)|(?<=\band)|(?<=&))\n[^\n]+|\n(?:and|&)\s+[^\n]+)*)", t[:6000]) \
+        or re.search(r'(?i)(?:^|\n)\W*' + r'\W+'.join(map(re.escape, w)) + r"[\s:,–—-]+edited\s+by:?\s+([^\n]+)", t[:6000])
+    if not m: return []
+    eds = [re.sub(r'\s+', ' ', x).strip(' .,;') for x in re.split(r'(?i)\s*(?:,\s*(?:and\b|&)?|\band\b|&)\s*', m[1].strip()) if x.strip()]; last = lambda n: n.split()[-1].lower()
+    # one more name on the next line without an 'and': an editor or something else? ('edited by / George R. R. Martin / Gardner Dozois')
+    if (n_ := re.match(r'\n([^\n]+)', t[m.end():])) and RE_NAME1652.fullmatch(n_[1].strip(' .,;')) and not RE_HOUSE1652.search(n_[1]): return []
+    # a name in capitals ('Ellen DATLOW', too) is written as the book writes it elsewhere, never guessed ('McGuire')
+    loud = lambda n: n.isupper() or bool(re.search(r'(?<!\w)[^\W\d_a-z]{4,}(?!\w)', n)); eds = [e if not loud(e) else next((x for x in re.findall(r'(?i)(?<!\w)' + r' '.join(map(re.escape, e.split())) + r'(?!\w)', t) if not loud(x)), '') for e in eds]
+    if not all(eds) or not 0 < len(eds) <= 3 or not all(RE_NAME1652.fullmatch(e) for e in eds) or any(last(e) == last(ours) for e in eds): return []
+    near = t[max(0, m.start() - 300):m.start()] + '\n' + '\n'.join(t[m.end():m.end() + 200].split('©')[0].splitlines())
+    if re.search(rf'(?i)(?<!\w){re.escape(ours.split()[-1])}(?!\w)', near + ' ' + m[0]): return []
+    holders = []
+    for h in RE_HOLDER1652.finditer(t):
+        if not RE_MAKER1652.search(t[max(0, h.start() - 60):h.start()]) and not RE_HOUSE1652.search(h[1]) and not any(same(h[1], x) for x in holders): holders.append(h[1])
+    return eds if any(same(x, ours) for x in holders) and sum(not same(x, ours) and not any(same(x, e) for e in eds) for x in holders) >= STORIES1652 else []
+
+
+def editors1652(A, E, it, k, ours, title):
+    """The editors its own pages name, for a book of which Hardcover names nobody. Read like pages(): one file, at night or fresh, the answer kept."""
+    key = f"ant1652:{k}:{it.get('size')}:{hashlib.sha1(f'{title}|{ours}'.encode()).hexdigest()[:8]}"; d = E.answer_get855(key)
+    if d is None:
+        if str(it['media'].get('ebookFormat') or 'epub').lower() != 'epub' or not (E.fresh1190(it) or E.night1190()): return []
+        t = E.epub_text889(it['id'])
+        if t is None: return []  # ABS gave no file: no answer, asked again
+        d = {'v': 'yes', 'e': e} if (e := titled1652(title, ours, t.partition(E.DESC889)[0], E.same_person889)) else {'v': 'no'}; E.answer_put855(key, d)
+    return d.get('e') or []
+
+
 def ask(A, E, ids):
     """{Hardcover id: record} from the kept answers; what is missing is asked, PER_RUN books at most."""
     key = lambda i: 'ant1351:' + hashlib.sha1(QUERY.encode()).hexdigest()[:8] + f':{i}'; out, open_ = {}, []
@@ -162,7 +205,8 @@ def run(A, E, ebooks, dry, st, audio=()):
         try:
             own = nums(l_, m); sis = [au for s, q in own.items() for q2, au in vols.get(s, ()) if q2 != q]
             new = decide(ours, t, m.get('subtitle'), m.get('genres'), A.strip_rating_block(m.get('description') or ''), rec, E.same_person889,
-                         any(len(lead.get((s, E.person_key871(ours[0])), set()) - {E.fold(t)}) >= 2 for s in ser(l_, m)), lambda eds: pages(A, E, it, k, eds), sis)
+                         main := any(len(lead.get((s, E.person_key871(ours[0])), set()) - {E.fold(t)}) >= 2 for s in ser(l_, m)), lambda eds: pages(A, E, it, k, eds), sis)
+            if not new and rec.get('t') and not rec.get('c') and not main and len(ours) == 1 and not collected(ours[0], f"{t} {m.get('subtitle') or ''}", plain(A.strip_rating_block(m.get('description') or ''))): new = editors1652(A, E, it, k, ours[0], t)  # F1652
             if not new or not all(E.RE_PERSON871.fullmatch(n) for n in new) or any(E.removed889(k, n) for n in new): continue
             if re.findall(r'\d+', t) and re.findall(r'\d+', rec['t']) and set(re.findall(r'\d+', t)) != set(re.findall(r'\d+', rec['t'])): continue  # another year's volume ('... Best SF 12' / '13')
             if E.core_title(rec['t']) != E.core_title(t) and A.title_similarity(t, rec['t']) < 0.8 and not re.fullmatch(re.escape(E.fold(t)) + r' (?:volume|vol|book|part|band|teil) \w+', E.fold(rec['t'])): continue  # another book is matched

@@ -5077,14 +5077,15 @@ def hc_series863(ids):
     out, ask, all_ = {}, [], True; key_ = key863
     for i in sorted({int(x) for x in ids if x}):
         d_ = answer_get855(key_(i))
-        if d_ is None: ask.append(i)
-        elif d_.get('b'): out[i] = tuple(d_['b'])
+        # F1651 ('Regia Occulta' = Eisenhorn #0): a position 0 kept before F1414 asked for the librarian's own '0' is asked once more ('z' = read since); until Hardcover answers the old one counts
+        if d_ is None or d_.get('b') and not d_.get('z') and re.search(r'#0(?:\.0+)?$', str(d_['b'][-1])): ask.append(i)
+        if d_ and d_.get('b'): out[i] = tuple(d_['b'])
     for n in range(0, len(ask), 100):
         part = ask[n:n + 100]; d_ = _hc_live855(HC_SERIES863, {'i': part})
-        if not isinstance(d_, dict) or not isinstance(d_.get('books'), list): all_ = False; continue  # no answer: nothing kept, asked again next run
+        if not isinstance(d_, dict) or not isinstance(d_.get('books'), list): all_ = all_ and all(i in out for i in part); continue  # no answer: nothing kept, asked again next run
         got = {b['id']: [str(b.get('title') or ''), featured863(b)] for b in d_['books'] if isinstance(b, dict) and b.get('id')}
         for i in part:
-            answer_put855(key_(i), {'b': got.get(i) or []}, spread=f'ser863:{i % 12}')
+            answer_put855(key_(i), {'b': got[i], 'z': 1} if i in got else {'b': []}, spread=f'ser863:{i % 12}'); out.pop(i, None)
             if i in got: out[i] = tuple(got[i])
     return out, all_
 
@@ -9785,11 +9786,32 @@ def side_bars896(im):
     return round((a + 1) * w / 300), 0, round(b * w / 300), h
 
 
+def light_bands1653(im):
+    """F1653 (user: 'rather dark than white bars'; 'Life 3.0' and 'Revenge of the Sith' as Audible serves them): a cover a little wider than high, filled up to a square with an empty white or cream strip above AND below it
+    -> (left, top, right, bottom) of the picture, else None. Strips of one light colour, as high as each other, nothing printed in them, and an edge as straight as a ruler from side to side: a light design has lettering or a drawing
+    at that place ('The Remains of the Day', 'Humble Pi'), a frame has sides, too ('The Curious Incident of the Dog in the Night-Time': the frame belongs to the design). 4,927 audiobook covers: 4 hits, all real; the next has 0.47 at its better edge."""
+    w, h = im.size
+    if h > w * 1.1 or w > h * 1.1: return None
+    p = im.convert('RGB').resize((300, 300), 4).load(); bg = p[150, 1]; off = lambda x, y: max(abs(i - j) for i, j in zip(p[x, y], bg))
+    if min(bg) < 200: return None
+    even = lambda y: all(off(x, y) <= 16 for x in range(300))
+    a = next((y for y in range(76) if not even(y)), 76); b = next((y for y in range(76) if not even(299 - y)), 76)
+    if not 4 <= min(a, b) or max(a, b) > 75 or abs(a - b) > 2: return None
+    # the row behind the edge itself (a scaled picture mixes it with the strip): everywhere another colour, at one edge at least clearly so
+    share = lambda y, lim: sum(off(x, y) > lim for x in range(300)) / 300; e = (a + 1, 298 - b)
+    top, bot = round((a + 1) * h / 300), round((299 - b) * h / 300)
+    if bot - top > w: return None  # higher than wide without its strips: no square could take it whole
+    return (0, top, w, bot) if min(share(y, 9) for y in e) >= 0.97 and max(share(y, 40) for y in e) >= 0.95 else None
+
+
 def dark_bars896(data):
-    """The same picture with dark, blurred bars instead of the white ones -> JPEG bytes or None."""
-    im = _img750(data); box = im is not None and side_bars896(im)
-    if not box: return None
+    """The same picture with dark, blurred bars instead of the white ones (F1653: also above and below) -> JPEG bytes or None."""
+    im = _img750(data); box = im is not None and side_bars896(im); band = None if im is None or box else light_bands1653(im)
+    if not box and not band: return None
     from PIL import Image, ImageEnhance, ImageFilter
+    if band:
+        c = im.convert('RGB').crop(band); S = c.width; g = ImageEnhance.Brightness(c.resize((S, S)).filter(ImageFilter.GaussianBlur(S / 28))).enhance(0.55); g.paste(c, (0, (S - c.height) // 2))
+        out = __import__('io').BytesIO(); g.save(out, 'JPEG', quality=93); return out.getvalue()
     c = im.convert('RGB').crop(box); S = c.height; g = c.resize((S, round(S * S / c.width))); y = (g.height - S) // 2
     g = ImageEnhance.Brightness(g.crop((0, y, S, y + S)).filter(ImageFilter.GaussianBlur(S / 28))).enhance(0.55); g.paste(c, ((S - c.width) // 2, 0))
     out = __import__('io').BytesIO(); g.save(out, 'JPEG', quality=93); return out.getvalue()
@@ -9820,7 +9842,7 @@ def cover_verdict896(data):
     if sz and sz[0] * sz[1] > 60e6: return ''  # a huge scan is not unpacked (see cover_verdict853)
     im = _img750(data); v = cover_verdict853(data, im)  # unpacked once: 600 covers a run
     if v and v != 'white borders': return v
-    return 'white bars' if side_bars896(im) else v or ('portrait' if im.size[1] > im.size[0] * 1.15 else 'side bars' if side_strips913(im) else '')
+    return 'white bars' if side_bars896(im) or light_bands1653(im) else v or ('portrait' if im.size[1] > im.size[0] * 1.15 else 'side bars' if side_strips913(im) else '')
 
 
 def square_cover896(b, cur, no=(), bad=lambda d: False):
@@ -9911,7 +9933,9 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         for i_ in lost_covers1174([x for x in rows if (state.get(x[1]['id']) or {}).get('v') not in ('missing', 'broken')], state): state[i_] = {k_: v_ for k_, v_ in state[i_].items() if k_ in ('no', 'cf', 'cg')}
     # new books first, then the portraits a new rule wants to see (F1170: LOOK853 per run, 'Scarlett' stood last), then by the time of the last look: the stock comes in portions
     again_1170 = lambda i: (state.get(i) or {}).get('v') == 'portrait' and state[i].get('cp') != 2
-    rows.sort(key=lambda x: (x[1]['id'] in state, not again_1170(x[1]['id']), (state.get(x[1]['id']) or {}).get('ts', 0), -float(x[1].get('addedAt') or 0)))
+    # F1653: Audible's covers that only the new rule wants to see stand last, a new picture never waits behind them
+    again_1653 = lambda i: (s_ := state.get(i) or {}).get('w') == 2 and s_.get('tb') != 1 and bool(s_.get('a')) and s_['a'] == str(A.COVER_STATE.get(i) or '')
+    rows.sort(key=lambda x: (x[1]['id'] in state, not again_1170(x[1]['id']), again_1653(x[1]['id']), (state.get(x[1]['id']) or {}).get('ts', 0), -float(x[1].get('addedAt') or 0)))
     for lid, it in rows:
         iid, key, md = it['id'], f"{lid}_{it['id']}", it.get('media') or {}; m = md.get('metadata') or {}; s = dict(state.get(iid) or {})
         if {'lock_all', 'lock_cover'} & lock_(A.item_tags(it)): continue
@@ -9919,33 +9943,34 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
         tok = str(A.COVER_STATE.get(iid) or ''); aud = bool(m.get('asin') and tok.split('@')[0] == m['asin'])
         if not shown_cover857(md): s.update(v='missing', h='', ts=int(now)); s.pop('m', None)
         elif aud and key not in listed:
-            if s.get('a') != tok or s.get('w') != 2:
+            if s.get('v') and s.get('a') == tok and s.get('w') == 2: s['tb'] = 1  # its fault is known ('side bars', 'another reader'), so are its searches: not opened, nothing forgotten
+            if s.get('a') != tok or s.get('w') != 2 or s.get('tb') != 1:  # F1653: every one of Audible's covers is opened once more, BROKEN853 a run
                 if opened >= BROKEN853 or time.monotonic() - t0 > 90: continue
                 opened += 1
                 try: r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
                 except Exception: continue
                 if r.status_code != 200 and not gone1174(r): continue  # 404: ABS names a file that is gone
                 v_ = cover_verdict896(r.content) if r.status_code == 200 else 'broken'
-                if v_ not in ('broken', 'white bars', 'side bars', 'default picture'): state[iid] = {'a': tok, 'w': 2, 'ts': int(now), **no_}; continue
+                if v_ not in ('broken', 'white bars', 'side bars', 'default picture'): state[iid] = {'a': tok, 'w': 2, 'tb': 1, 'ts': int(now), **no_}; continue
                 h = __import__('hashlib').md5(r.content).hexdigest()[:16]; same_ = v_ == 'broken' or s.get('h') == h
                 s = {'v': v_, 'ts': int(now), **{k_: s[k_] for k_ in ('t', 'n', 'q', 'q0', 'm', 'cr') if same_ and k_ in s}}
                 # white bars: remembered with the picture (set by hand, undone, waiting for its next search) - else opened again in every run
-                if v_ in ('white bars', 'side bars', 'default picture'): s.update(a=tok, w=2, h=h, lm=r.headers.get('Last-Modified'))
+                if v_ in ('white bars', 'side bars', 'default picture'): s.update(a=tok, w=2, tb=1, h=h, lm=r.headers.get('Last-Modified'))
             elif not s.get('v'): continue
-        elif s.get('sig') != sig_(it) or 'v' not in s or s.get('w') != 2 or s['v'] == 'portrait' and s.get('cp') != 2:  # F1030 / F1170: looked at once more
+        elif s.get('sig') != sig_(it) or 'v' not in s or s.get('w') != 2 or s['v'] == 'portrait' and s.get('cp') != 2 or s['v'] == '' and s.get('tb') != 1:  # F1030 / F1170 / F1653 ('The Boy in the Striped Pajamas', no ASIN): looked at once more
             if look >= LOOK853: continue
             look += 1
             try: r = A.abs_session.get(f"{A.ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
             except Exception: continue
             if r.status_code != 200 and not gone1174(r): continue
             h = __import__('hashlib').md5(r.content).hexdigest()[:16] if r.status_code == 200 else 'none'
-            if s.get('h') != h or s.get('w') != 2 or s.get('v') == 'portrait' and s.get('cp') != 2:
+            if s.get('h') != h or s.get('w') != 2 or s.get('v') == 'portrait' and s.get('cp') != 2 or s.get('v') == '' and s.get('tb') != 1:
                 o_, v_ = s, cover_verdict896(r.content) if h != 'none' else 'broken'
                 s = {'was': o_.get('h') if o_.get('h') != h else o_.get('was'), 'h': h, 'v': v_, 'lm': r.headers.get('Last-Modified'), **({'lh': o_['lh']} if o_.get('lh') else {})}
                 if o_.get('h') == h: s.update({k_: o_[k_] for k_ in ('m', 'cr', *(('t', 'n', 'q', 'q0') if o_.get('v') == v_ else ())) if k_ in o_})
                 if v_ == 'portrait' and s.get('n') and o_.get('h') == h and o_.get('cp') != 2 and (image_size742(r.content) or (0, 0))[0] < SMALL1171 and twin1171(lid, it, r.content):
                     s.pop('t', None); s.pop('n')  # F1171: searched before the e-book's cover counted: once more at once
-            s.update(sig=sig_(it), ts=int(now), w=2, cp=2)
+            s.update(sig=sig_(it), ts=int(now), w=2, cp=2, tb=1)
         s.pop('a', None) if not aud else None; s.update(no_)
         if key in listed and s.get('h'):  # the entry is about the picture of the first look: another one (yours, Audible's) is not judged by it
             if 'lh' not in s: s.pop('t', None); s.pop('n', None); s.pop('q', None); s.pop('q0', None)  # F1032: a new entry is searched at once, not after the wait of the last search (q: nor as a repeat, F1047)
@@ -10025,7 +10050,7 @@ def audio_covers853(mod, lib_ids, ebook_lib_ids=(), dry=False, only=()):
             # a portrait (Apple Books, Open Library) or tiny picture is only the second best: the square one is looked for again after 7, 30, 90 days
             v_ = cover_verdict896(data); v_ = 'another reader' if src == OTHER1032 else v_ if v_ in ('portrait', 'tiny', 'side bars') else ''  # F1032: that one too
             no = [x for x in dict.fromkeys([*no, *([md5_1032(cur)] if ent and cur else [])]) if x != md5_1032(data)][-6:]
-            state[iid] = {'h': __import__('hashlib').md5(data).hexdigest()[:16], 'v': v_, 'w': 2, 'cp': 2, 'ts': int(now), **({'no': no} if no else {}), **({'t': int(now), 'n': 1} if v_ else {}), **({'a': tok} if (s.get('v') in ('white bars', 'side bars', 'default picture') or v_ == 'another reader') and tok else {})}
+            state[iid] = {'h': __import__('hashlib').md5(data).hexdigest()[:16], 'v': v_, 'w': 2, 'tb': 1, 'cp': 2, 'ts': int(now), **({'no': no} if no else {}), **({'t': int(now), 'n': 1} if v_ else {}), **({'a': tok} if (s.get('v') in ('white bars', 'side bars', 'default picture') or v_ == 'another reader') and tok else {})}
         elif not ok:  # again in the next run; q0: since when Audible has been silent for this book (F1070)
             s['q'] = int(now); st['no answer'] = st.get('no answer', 0) + 1
             if b.get('mute'): s.setdefault('q0', int(now))

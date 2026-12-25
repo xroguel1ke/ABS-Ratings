@@ -427,6 +427,30 @@ def recorded(A, records, names, minutes):
     return ({A.name_key(h): n for h, n in zip(names, next(iter(out)))}, next(iter(out.values()))) if len(out) == 1 else ({}, '')
 
 
+def candidates1650(A, key):
+    """The ASINs the search found for this book and did not take ('weak evidence': no narrator to compare), open on the review list, the length among the evidence."""
+    q = A.rw_json(A.REVIEW_FILE, track=False)
+    return list(dict.fromkeys(str(x.get('candidate')) for x in (q if isinstance(q, list) else ()) if isinstance(x, dict) and x.get('key') == key and x.get('kind') == 'asin' and x.get('status', 'open') == 'open'
+                              and 'runtime' in (x.get('evidence') or ()) and re.fullmatch(r'[A-Z0-9]{10}', str(x.get('candidate') or ''))))[-2:]
+
+
+def audible1650(A, asins, title, authors, series, lang, minutes):
+    """F1650 ('Die Verwandlung', 'Gelesen von Martin Schliederer': neither the library nor Audible's narrator search nor the German National Library has the name as it was heard, but the search had found an edition of the same
+    author and length, B0B1QKF5ZX, and left it open for want of a narrator): Audible's record of that edition is one more record of this very book, as in catalogue(). Title, author, language and length (2 min) have to fit;
+    whether its reader is the one who was heard decides recorded(). -> [{'n', 'm', 'w'}]; None = Audible gave no answer (nothing, or too many questions), and no other edition fits, either"""
+    import proven_editions as PE
+    out, silent = [], False; w = lambda x: ''.join(words(A, arabic(x)))
+    for a in asins:
+        try: d = A.get_audible_data(a, lang)
+        except A.RateLimitException: silent = True; break
+        if not isinstance(d, dict) or not d.get('title_raw') or str(d.get('asin') or a).upper() != a: silent = True; continue  # a product that is gone must not hide the other one
+        rt, l_ = d.get('runtime_sec') or 0, (d.get('meta_raw') or {}).get('language'); have = w(d['title_raw'])
+        if not any(len(f) and ''.join(f) in have for f in title_forms(A, title, series)) or not A.match_author(authors, ', '.join(d.get('authors_raw') or [])) or A.volume_conflict(title, d['title_raw'], d.get('subtitle_raw')): continue
+        if not l_ or lang and A.map_language(l_) != A.map_language(lang) or not rt or not minutes or abs(rt / 60 - minutes) > 2: continue
+        if len(ns := PE.names(A, d)) == len([n for n in d.get('narrators_raw') or [] if str(n or '').strip()]) and ns: out.append({'n': ns, 'm': round(rt / 60), 'w': a})
+    return out or (None if silent else out)
+
+
 def narrators(A, lists, authors, book, pool, proven=None, strict=False):
     """The narrators behind the lists of one transcript -> (names or None, [heard names Audible has to be asked about])."""
     beside = lambda L, h: [p for x in L if x and x != h for p in (ASKED.get(A.name_key(x)) or {}).get('p') or ()]
@@ -568,14 +592,14 @@ def run(A, only=()):
             if not lists: continue
             book = {'s': {E.series_key732(n) for n in series if not Q.umbrella_series692(n)} - {''}, 'a': {A.name_key(a) for a in authors}, 'p': {E.fold(m.get('publisher'))} - {''}}
             if not all(h is None or person(A, h, m.get('publisher')) for L in lists for h in L): continue
-            proven, where = {}, ''; first = max(lists, key=len); mins = ((it.get('media') or {}).get('duration') or 0) / 60
+            lang_ = A.map_language(str(e.get('language') or m.get('language') or '')); proven, where = {}, ''; first = max(lists, key=len); mins = ((it.get('media') or {}).get('duration') or 0) / 60
             def look(src):  # -> the recordings of this book in the catalogue; None = no answer yet
                 nonlocal looked, changed
-                q = '|'.join([src, t, authors[0] if authors else '', *(h or '' for h in first)]); c = CAT.get(q)
+                q = '|'.join([src if src != 'audible' else 'audible ' + ' '.join(cands), t, authors[0] if authors else '', *(h or '' for h in first)]); c = CAT.get(q)
                 if c and (recorded(A, c['r'], first, mins)[0] or 0 <= time.time() - c['t'] < CAT_AGAIN): return c['r']
                 if src in mute or looked >= MAX_CAT or 0 <= time.time() - BAD.get(q, 0) < BAD_AGAIN: return None
-                looked += 1; got = catalogue(A, src, t, authors, series, first)
-                if got is None: mute.add(src); BAD[q] = int(time.time()); changed = True; logging.info(f"   🎙️ '{t}': the library catalogue ({src}) gave no readable answer - asked again in some days"); return None
+                looked += 1; got = catalogue(A, src, t, authors, series, first) if src != 'audible' else audible1650(A, cands, t, authors, series, lang_, mins)
+                if got is None: mute.add(src); BAD[q] = int(time.time()); changed = True; logging.info(f"   🎙️ '{t}': the {'library catalogue' if src != 'audible' else 'record of the edition found'} ({src}) gave no readable answer - asked again in some days"); return None
                 CAT[q] = {'t': int(time.time()), 'r': got}; BAD.pop(q, None); changed = True; return got
             if None not in first and authors and RE_LOC.search(e['intro'] + ' ' + e['credits']):  # F1200: first of all, Audible may know another 'Patrick Hogan'
                 if (got := look('nls')) is None: continue
@@ -586,6 +610,8 @@ def run(A, only=()):
                 h = open_[0]; asked += 1; ASKS[0] += 1; a = ask(A, h, e.get('language') or m.get('language'), [x for L in lists if h in L for x in L if x and x != h])
                 if a is None: stop = True; logging.info(f"   🎙️ '{t}': Audible gave no answer about the narrator '{h}' - next run"); break
                 ASKED[A.name_key(h)] = a; changed = True; names, open_ = narrators(A, lists, authors, book, pool, proven, strict)
+            if not names and not open_ and not proven and authors and None not in first and not stop and (cands := candidates1650(A, k)):  # F1650; no answer: the next source all the same
+                if (got := look('audible')): proven, where = recorded(A, got, first, mins); names = narrators(A, lists, authors, book, pool, proven, strict)[0] if proven else None
             if not names and not open_ and not proven and authors and None not in first and A.map_language(str(e.get('language') or m.get('language') or '')) == 'German':
                 if (got := look('dnb')) is None: logging.info(f"   🎙️ '{t}': the recording names {', '.join(first)}, the German National Library is asked in a later run"); continue
                 proven, where = recorded(A, got, first, mins); names = narrators(A, lists, authors, book, pool, proven, strict)[0] if proven else None
@@ -597,7 +623,7 @@ def run(A, only=()):
             wr = {}
             GONE.discard(k)
             if A.abs_update(it['id'], k, t, {'narrators': names}, em, SOURCE, written=wr):
-                done += 1; logging.info(f"   🎙️ '{t}': narrator {', '.join(names)} (named in the recording{f', spelled as in the catalogue: {where}' if where else ''})")
+                done += 1; logging.info(f"   🎙️ '{t}': narrator {', '.join(names)} (named in the recording{f', spelled as in the record {where}' if where else ''})")
                 if not A.DRY_RUN: SET[k] = {'t': t, 'n': wr.get('narrators') or names, 'm': round(((it.get('media') or {}).get('duration') or 0) / 60)}; A.FILLED_NARR.add(k); changed = True
         except Exception as x: logging.warning(f"   🎙️ '{t}': narrator from the recording failed ({type(x).__name__}: {x})")
     if changed: save(A)

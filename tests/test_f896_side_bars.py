@@ -172,7 +172,7 @@ def test_three_runs_mixed_world(world):
     W['add']('a', 'Stalingrad', jpg(bars())); aud(W, 'a'); W['add']('s', 'Kursk', jpg(art(800, 800, 7))); aud(W, 's', 'B2')
     W['add']('p', 'Berlin', jpg(art(600, 900, 4))); W['add']('n', 'Crete', None); W['shop']('ebook', 'Crete', art(700, 1050, 5))
     assert W['run']() == {'set': 2, 'not found': 1}; quiet(W)
-    st = W['state'](); assert st['n']['v'] == 'portrait' and st['n']['n'] == 1 and st['p']['v'] == 'portrait' and st['a']['v'] in ('', 'side bars') and st['s'] == {'a': 'B2', 'w': 2, 'ts': st['s']['ts']}
+    st = W['state'](); assert st['n']['v'] == 'portrait' and st['n']['n'] == 1 and st['p']['v'] == 'portrait' and st['a']['v'] in ('', 'side bars') and st['s'] == {'a': 'B2', 'w': 2, 'tb': 1, 'ts': st['s']['ts']}
 
 
 def test_portrait_searched_again_after_7_30_90_days(world):
