@@ -213,7 +213,7 @@ def test_the_right_cover_with_a_flaw_stays_before_a_smaller_one(cov, monkeypatch
 
 
 def test_a_plain_design_only_in_place_of_a_wrong_picture(cov, monkeypatch):
-    now = jpg(picture(1, (1000, 1500))); cov['now'] = now; w = []; monkeypatch.setattr(CT, 'able', lambda: True); monkeypatch.setattr(E, 'more_covers1697', lambda *a, worse=False: w.append(worse) or (None, ''))
+    now = jpg(picture(1, (1000, 1500))); cov['now'] = now; w = []; monkeypatch.setattr(CT, 'able', lambda: True); monkeypatch.setattr(E, 'more_covers1697', lambda *a, worse=False, **k: w.append(worse) or (None, ''))
     for c in ('LANGUAGE', 'TECH', 'REPRINT', 'SQUARE', 'READER'): E._COVERLIST763['d'] = {'l_i': {'code': c, 'why': CT.LISTED, 'by': 'F1180', 'h': CT.md5(now), 'ts': '2026-12-20T00:00:00+00:00'}}; E.cover_check763('l', IT(), False, {})
     assert w == [True, False, True, False, False]
 

@@ -234,7 +234,7 @@ def drawn(im):
 
 
 # ---- F1690, F1694, F1695: what the shape of a picture tells. Looked at once per picture ('g' = SHAPES in cover_text.json), also when its lettering is kept from before
-SHAPES = 1  # raise it with a new or changed shape: every kept picture is looked at once more (its lettering is not read again)
+SHAPES = 2  # 2: F1930. raise it with a new or changed shape: every kept picture is looked at once more (its lettering is not read again)
 # F1690 (2026-12-25, 'Third Girl', 'Ahsoka', 'Something Rotten'): Amazon's 'look inside' prints 'Copyrighted Material' (German: 'Urheberrechtlich geschütztes Material') in small type in the middle of the upper and lower edge, always
 # in the same letters and at the same width: 1/5 of the picture's. (left edge from, to; sureness; rows, columns; the letters in steps of 1/7) in a picture 333 wide
 IMPRINT = ((133, 137, 0.33, 11, 66, 'c-oax(Qbq=46~EM{{M3aG(HEW=`?mHUCKk#*p5jHfW({7xs3X!_MZ7k@H0)l6yP1oJ41KgGE${Fzut)S77I&>J}Qk+tf6&u5^-S>FgS)Kk7Hi_$YW+gvIxU128)<tVAn`4VIGqOO5yp+7;c!~n^@t_CNbi$x=G<;P9i(g)_}x;47%<Hby&t3HfgtoGQ)~tyH?0D#O~5O%}aqXOmvG@Q2E@L*6I@4r`>7Vb}Jw(?h&-l=s)i+=Lj3saG~rE?R3}AgqI;MtDQM={R&+H{oOnzCsWUN^Lsxp--Ygv0T0i3xds'),
@@ -307,9 +307,32 @@ def frame1695(im):
     return box if 1.38 <= shape <= 1.75 and (max(edge) <= 0.05 or sides) else None
 
 
+def slant1930(im):
+    """F1930 ('Ilse Witch' came as the scan of a worn library copy, 2026-12-25): at one side of a portrait cover the ground of the scanner or the block of pages shows, and its border is a straight line that does NOT run along the edge of the
+    picture: 3 px and more of 500 from one end to the other. A drawn frame runs with the edge, a torn or painted one is not straight ('The Hallmarked Man', 'Dumb Witness': they stray 1 px and more from any line, these 0.8 at most), a worn
+    scan cut along its edge looks like any cover. 5,076 e-book covers: 5 hits, all real ('The Drawing of the Three', "The Serpent's Tale", 'Moreta', 'The Fall', 'Clear and Present Danger'), the next one 2.9. Of the 34 photos and scans of printed copies known that day it finds 5: the others only F1182 knows (brightness, colour, a library's bar code tell nothing sure)."""
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2: return False
+    at = {'l': lambda p, W, H, i, d: p[d, i], 'r': lambda p, W, H, i, d: p[W - 1 - d, i], 't': lambda p, W, H, i, d: p[i, d], 'b': lambda p, W, H, i, d: p[i, H - 1 - d]}; sides = 'lrtb'; im = im.convert('RGB'); med = lambda v: sorted(v)[len(v) // 2]
+    for H in (500, 600, 700):  # review: whole pixels are counted, one size alone is a throw of the dice: the painted frame of 'The Dutch House' had 1.7 to 3.2 and was a scan in 20 of 56 sizes. The same side has to say it in all three
+        W, D, found = round(w * H / h), round(16 * H / 500), ''; p = im.resize((W, H), 4).load()
+        for side in sides:
+            n = H if side in 'lr' else W; q = lambda i, d: at[side](p, W, H, i, d); bg = tuple(med([q(i, 0)[c] for i in range(n)]) for c in range(3)); off = lambda x: max(abs(a - b) for a, b in zip(x, bg)); at_edge, line = 0, []
+            for i in range(n):
+                d = next((d for d in range(D) if off(q(i, d)) > 28), D)
+                if not d: at_edge += 1
+                elif d < D and off(q(i, min(d + 2, D))) >= 45: line.append((i, d))
+            if len(line) < 0.7 * n or len(line) + at_edge < 0.85 * n: continue
+            m = len(line) // 3; (x0, y0), (x1, y1) = ((med([i for i, _ in v]), med([d for _, d in v])) for v in (line[:m], line[-m:])); k = (y1 - y0) / max(x1 - x0, 1)
+            if abs(k * n) >= 3 * H / 500 and sorted(abs(d - y0 - k * (i - x0)) for i, d in line)[int(len(line) * 0.8)] <= 0.8 * H / 500: found += side
+        sides = found
+        if not sides: return False
+    return True
+
+
 def bars1699(im):
     """F1699 (review): a portrait book cover between two bars on a square picture (Audible does it, too): plain, blurred or mirrored ones without fine detail; a straight step at the same distance on both sides that reaches the upper and
-    the lower edge and does not go back behind it (the drawn line of 'Foundryside' does); between them a book's shape. 4,880 square audiobook covers: 67 have it (57 of them noted by the readers, 10 overlooked), all looked at, none wrong. Not seen: bars with a pattern or in the ground's own colour."""
+    the lower edge and does not go back behind it (the drawn line of 'Foundryside' does); between them a book's shape. 4,880 square audiobook covers: 67 have it (57 of them noted by the readers, 10 overlooked), all looked at, none wrong. Not seen: bars with a pattern or in the ground's own colour. -> the width of a bar in 300ths of the picture (F1931) or False"""
     try: import numpy as np
     except ImportError: return False  # an image without the reader's packages: as before the rule
     w, h = im.size
@@ -323,7 +346,7 @@ def bars1699(im):
             hf = np.abs(a[1:-1, 2:] - 2 * a[1:-1, 1:-1] + a[1:-1, :-2]).mean(2) + np.abs(a[2:, 1:-1] - 2 * a[1:-1, 1:-1] + a[:-2, 1:-1]).mean(2); col, mean = np.percentile(hf, 95, axis=0), hf.mean(0)
         out = max(col[2:b - 4].max(), col[301 - b:295].max()); inn = (mean[b + 3:b + 30].mean() + mean[268 - b:295 - b].mean()) / 2
         stays = min((np.abs(np.median(a[:, o:o + 8], 1) - np.median(a[:, i:i + 10], 1)).max(1) > 9).mean() for o, i in ((b - 12, b + 3), (304 - b, 287 - b)))
-        if out <= 16 and inn > max(3, out / 3) and stays >= 0.5: return True
+        if out <= 16 and inn > max(3, out / 3) and stays >= 0.5: return b
     return False
 
 
@@ -335,7 +358,7 @@ def barred1699(iid):
 def shapes1690(im):
     r = {'g': SHAPES}
     try:
-        for k, f in (('k', imprint1690), ('b', box1694), ('w', frame1695), ('r', bars1699)):
+        for k, f in (('k', imprint1690), ('b', box1694), ('w', frame1695), ('r', bars1699), ('s', slant1930)):
             if f(im): r[k] = 1
     except Exception as e: logging.warning(f"   🖼️ The shapes of a cover could not be looked at ({type(e).__name__}: {e})")
     return r
@@ -754,8 +777,8 @@ def refused(data, books):
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 7  # 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
-RULES_AUDIO = -3  # -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
+RULES = 8  # 8: F1930. 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
+RULES_AUDIO = -4  # -4 since F1930 (e-books only). -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
@@ -845,8 +868,8 @@ def lettering(data, im=None):
     if h in s and not (s[h].get('c') and day - s[h]['c'] >= 30):
         e = s[h]; e['t'] = day
         if e.get('g') != SHAPES and not e.get('c') and (g := examine(data, im, True)):  # F1690: kept from before the shapes
-            for k in 'kbwr': e.pop(k, None)
-            e.update({k: v for k, v in g.items() if k in ('g', 'k', 'b', 'w', 'r')}); _S['new'] += 1
+            for k in 'kbwrs': e.pop(k, None)
+            e.update({k: v for k, v in g.items() if k in ('g', 'k', 'b', 'w', 'r', 's')}); _S['new'] += 1
         return e
     if im is None and E._img750(data) is None: return None
     r = examine(data, im)
@@ -886,6 +909,7 @@ def verdict(data, b, im=None):
     if r.get('m') and not b['audio']: return 'MARK', "a pirate site's mark"
     if r.get('k'): return 'TECH', "Amazon's 'Copyrighted Material' on it"  # F1690
     if r.get('b'): return 'PHOTO', 'a printed book at an angle'  # F1694
+    if r.get('s') and not b['audio']: return 'PHOTO', 'the scan of a printed copy (its edge stands at an angle)'  # F1930
     return ('FRAME', 'white all round it') if r.get('w') and not b['audio'] else None  # F1695: cut off, nothing is searched
 
 

@@ -9005,8 +9005,77 @@ def _candidate_ok750(url):
     return (url, r.content) if r is not None else None
 
 
+def front1931(data):
+    """F1931 ('Ilse Witch': the audiobook has the very print cover, clean, 1400 px, between two bars): the cover of the printed book cut out of an audiobook's picture that shows it between two bars (F896 white ones, F1699 plain, blurred or
+    mirrored ones; none other) -> JPEG bytes or None. The bars are known to 1/300; the edge is the strongest step within 1.2 % of it, what is left of the bar behind it goes (rest1931). 4,931 audiobook covers: 66 have one,
+    each looked at; 10 of them name the reader: that is CT.gate()'s part."""
+    im = _img750(data)
+    if im is None or min(im.size) < 500: return None
+    try: import numpy as np
+    except ImportError: return None
+    w, h = im.size; box = side_bars896(im); b = 0 if box else CT.bars1699(im)
+    if not box and not b: return None
+    l, r = (box[0], box[2]) if box else (b * w / 300, w - b * w / 300); k = max(3, round(w * 0.012))
+    def edge(x):
+        lo = max(0, round(x) - k); g = np.asarray(im.crop((lo, 0, min(w, round(x) + k), h)), np.int16)
+        return lo + int(np.argmax(np.minimum(np.abs(g[:, 1:] - g[:, :-1]).max(2), 60).mean(0))) + 1  # 60: a letter that touches the edge is no edge
+    im = im.crop((edge(l) + 2, 0, edge(r) - 2, h)); a, b = rest1931(im), rest1931(im.transpose(0))  # 0: left and right changed
+    if a is None or b is None: return None
+    out = __import__('io').BytesIO(); im.crop((a, 0, im.width - b, h)).save(out, 'JPEG', quality=95, subsampling=0); d = out.getvalue()
+    return d if cover_format765(d) in ('', 'tiny') else None
+
+
+def rest1931(im):
+    """Review of F1931, every cut looked at in full size: at the left side of a cut a piece of the bar was left ('Ruin', 'Valour': the shadow the book throws on it, 35 - 45 px; "Queen's Shadow", 'Tanequil': a white line). It has one colour
+    in each column, and behind it is a border as straight as a ruler over the whole height -> px to cut off (0: nothing). None: such a border over a third of the height and more, or one that does not
+    reach the upper and lower edge (a frame of the design, 'Faithful'): not sure to be a bar, the picture is not used. The five ('Sharp Ends': 5 px of grey) have 0.85 and more, the 60 others under 0.35. Not seen: the white line round 'Children of God', 8 px, broken by white in the design."""
+    import numpy as np
+    w, h = im.size; k, s, e, t = round(w * 0.045), max(2, w // 400), max(8, h // 33), max(10, h // 100); a = np.asarray(im.crop((0, 0, k + s + 1, h)), np.int16); m = a[e:-e]; med = np.median(m, 0); flat = (np.abs(m - med).max(2) <= 14).mean(0); best = 0, 0
+    for x in range(1, k):
+        if flat[:x].mean() < 0.88: break
+        st = np.abs(a[:, x + s] - a[:, x - 1]).max(1) > 18; v = st[e:-e].mean()
+        if v > best[0] + 0.02: best = v, x + s + 1, min(st[4:t].mean(), st[-t:-4].mean())
+    return 0 if best[0] < 0.35 else best[1] if best[0] >= 0.85 and best[2] >= 0.5 else None
+
+
+def real1931(im, h=None):
+    """Review of F1931 ('Catching Fire': the audiobook's 2400 px show no more than the 500 px of the present cover, they are blown up): down to which height the picture can be made smaller and larger again without a visible loss. h: the
+    picture is brought to this height first - only pictures of one height can be compared (500 px blown up to 2400 measure 675, not 500)."""
+    import numpy as np
+    if h and h != im.height: im = im.resize((max(1, round(im.width * h / im.height)), h), 1)
+    g = im.convert('L'); w, h = g.size; a = np.asarray(g, np.float32); lost = lambda n: ((a - np.asarray(g.resize((max(1, round(w * n / h)), n), 1).resize((w, h), 3), np.float32)) ** 2).mean(); lim = 0.04 * lost(max(50, h // 8))
+    if lim < 0.04: return h
+    lo, hi = 50, h
+    while hi - lo > 0.02 * h:
+        n = (lo + hi) // 2
+        if lost(n) < lim: hi = n
+        else: lo = n
+    return hi
+
+
+def sharper1931(d, cur, by=1.25):
+    """Does the picture d really show more than the present one? 22 pairs of the stock: 'Catching Fire' 1.0, "The Violinist's Thumb" 0.9; 'Hawaii', 'Physics of the Impossible', 'Empress Dowager Cixi', 'The Battle for Skandia' 1.6 and more."""
+    a, b = _img750(d), _img750(cur)
+    if a is None or b is None: return a is not None
+    try: import numpy  # noqa: F401 - not in every image: nothing measured, nothing proven, the present cover stays
+    except ImportError: return False
+    h = max(a.height, b.height); return real1931(a, h) >= by * real1931(b, h)
+
+
+def twin_front1931(it, key, em, hid, bad=lambda d_: False):
+    """front1931 of this e-book's audiobook (same folder, else the same Hardcover book), judged like every picture offered (nothing of the recording on it, our title readable) -> bytes or None. Without the reader of the lettering: none."""
+    tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path')))) or hc_twin834(key, (it.get('media') or {}).get('metadata') or {})
+    if not tw or not CT.able(): return None
+    la = lang_of(((tw[1].get('media') or {}).get('metadata') or {}).get('language'))
+    if la and lang_of(em.get('language')) and la != lang_of(em.get('language')): return None  # review: the same folder, another language
+    try: d = front1931(_abs_cover763(tw[1]['id']))
+    except Exception: return None
+    return d if d and cover_good765(d) and not CT.gate(em, hid, bad)(d) and CT.shows(d, em) else None
+
+
 def portrait_from_square750(data):
-    """The audiobook artwork as a 2:3 portrait: the picture in the middle, a blurred, darkened copy of it filling the backdrop -> jpg bytes."""
+    """The audiobook artwork as a 2:3 portrait: the picture in the middle, a blurred, darkened copy of it filling the backdrop -> jpg bytes. F1931: a book's cover between two bars is cut out instead."""
+    if (d_ := front1931(data)) and cover_good765(d_): return d_
     im = _img750(data)
     if im is None or cover_verdict853(data, im) in WRONG853: return None  # F1030: a drawing or a page is no artwork
     if im.height > im.width * 1.15: return None  # F1171: a book cover on an audiobook (often this e-book's own) is no artwork: its middle would be cut out of it
@@ -9354,12 +9423,13 @@ WORSE1696 = ('WRONG', 'LANG', 'LANGUAGE', 'DEFAULT', 'PLAIN', 'REPRINT')  # what
 PRINTS1697 = 4  # print editions whose picture is asked for at Amazon, per search
 
 
-def more_covers1697(em, hid, bad, worse=False):
+def more_covers1697(em, hid, bad, worse=False, front=None):
     """F1697 (2026-12-25: 71 covers stood on the list of bad ones, most of them searched in vain: 'Homo Deus' showed the Slovene edition although Hardcover knows eleven English print editions by number; its own pictures of them are 500 px
     high or missing): further sources, only for a cover on that list and only after Kindle, Apple Books and Hardcover had nothing or a small picture (better1697), in the waits of F954 (1, 7, 30, 90 days) and the portions of F1563. At most 13 requests a book, none at Hardcover (its editions are here already):
      1. Apple Books in the British shop (English books): 1 search, its first 2 pictures;
      2. Amazon's picture of the print editions of the sure Hardcover book in our language, by ISBN-10: the 4 with the most readers (1 - 2 requests each), until one is 1200 px high; the highest one that is good;
-     3. Open Library: 1 search, 1 picture (the edition with exactly this title in our language).
+     3. front() (F1931): the print cover cut out of the audiobook's picture, no request outside;
+     4. Open Library: 1 search, 1 picture (the edition with exactly this title in our language). The last one: 11 of the 66 covers from there were photos or scans of worn copies (Hardcover 3 of 55, Apple and Kindle 0 of 45, 2026-12-25).
     worse (F1696, 'Apollo 13': the Polish cover stayed because Apple's own picture, 1852 x 2758, is plain): another edition's, another book's or a made page stands there now: then the publisher's plain design is better, if its
     ground is no light one (text on white is what must go) and title and author can be read. Every picture goes through the gate (F1181), and the title must be readable on it. -> (bytes, source) or (None, '')"""
     lang = lang_of(em.get('language')); authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
@@ -9377,6 +9447,7 @@ def more_covers1697(em, hid, bad, worse=False):
             if good(c := _amazon_picture1697(i), 'Amazon (print)'): pics.append(c)
             if pics and image_size742(pics[-1])[1] >= 1200: break
         if pics: return max(pics, key=lambda c: min(image_size742(c)[1], 1600)), 'print edition (Amazon)'
+        if front and (c := front()): return c, FRONT1931
         try: c = open_library853({'title': em['title'], 'sub': em.get('subtitle'), 'authors': authors, 'lang': lang, 'series': [(s.get('name') or '', s.get('sequence')) for s in em.get('series') or [] if isinstance(s, dict)]})[1]
         except Exception: c = None
         if good(c, 'Open Library'): return c, 'Open Library'
@@ -9387,7 +9458,10 @@ def more_covers1697(em, hid, bad, worse=False):
     finally: dropped1564(em)
 
 
-def better1697(em, hid, bad, c, src, worse=False):
+FRONT1931 = "the print cover out of the audiobook's picture"
+
+
+def better1697(em, hid, bad, c, src, worse=False, front=None):
     """Review of F1697: what _best_cover765 found is kept only when nothing clearly better can be had. A small picture ('Ahsoka': 326 x 500 of a Hardcover edition was taken although Amazon has the print edition with 2100 px): the further
     sources are asked, too. A reprinter's picture from Apple beside other entries of the title ('Lord Hornblower'): the British shop's is taken when a publisher's ISBN is its name (Penguin)."""
     size = lambda d: min((image_size742(d) or (0, 0))[1], 1600); lang = lang_of(em.get('language')); authors = [a.get('name') for a in em.get('authors') or [] if a.get('name')]
@@ -9397,7 +9471,7 @@ def better1697(em, hid, bad, c, src, worse=False):
         except Exception: ap = None
         if ap: return ap[1], 'Apple Books (gb)'
     if c and size(c) >= LOWRES766: return c, src
-    d, s_ = more_covers1697(em, hid, bad, worse=worse and not c)
+    d, s_ = more_covers1697(em, hid, bad, worse=worse and not c, **({'front': (lambda: f if (f := front()) and (not c or size(f) > 1.3 * size(c) and sharper1931(f, c)) else None)} if front else {}))  # review: a front that is no better does not keep Open Library from being asked
     return (d, s_) if d and (not c or size(d) > 1.3 * size(c)) else (c, src)
 
 
@@ -9468,7 +9542,7 @@ def shown_cover857(media):
     return bool(p_ and x_) and (x_.group(1).lower() in ('jpg', 'jpeg', 'png', 'webp'))
 
 
-LOOKS1564 = 2  # 2: F1696 / F1697 (more sources, the publisher's plain design). F1564: raise it when a filter of the offers learns something: every listed cover searched in vain is due once more (31 on 2026-12-25; 1,408 of the 1,416 other waiting ones, 'cv', were due by the 31st anyway)
+LOOKS1564 = 3  # 3: F1931 (the audiobook's print cover). 2: F1696 / F1697 (more sources, the publisher's plain design). F1564: raise it when a filter of the offers learns something: every listed cover searched in vain is due once more (31 on 2026-12-25; 1,408 of the 1,416 other waiting ones, 'cv', were due by the 31st anyway)
 
 
 def cover_list_sig954(key, it):
@@ -9589,7 +9663,10 @@ def cover_check763(lid, it, dry, st, new=False):
     ours_ = lambda d_: ent['code'] in ('LANG', 'LANGUAGE') and CT.ours1697(d_, cur, em)
     bad_ = lambda d_: worse_(d_) or bool(cur and (d_ == cur or not kin_ and (same_picture763(d_, cur) or look_alike776(d_, cur)) and not ours_(d_)))
     c_, src_ = best_cover765(em, hid_, bad=bad_, like=cur if kin_ else None)
-    if c_ or not fine(own) or cover_format765(own): c_, src_ = better1697(em, hid_, bad_, c_, src_, worse=ent['code'] in WORSE1696)  # F1697
+    # F1931: in place of a photo or a scan the clean print cover may be as small ('Freedom (TM)': the book on a table, 500 px, and its front from the audiobook, 500 px)
+    # review: the right cover with another flaw only gives way to one that really shows more (blown up to 2400 px it passes every size)
+    front_ = lambda d_: (bad_(d_) or bool(kin_ and cur) and not sharper1931(d_, cur, 1)) if ent['code'] != 'PHOTO' else d_ == cur or (image_size742(d_) or (0, 0))[1] < min(0.8 * cs_[1], 1000)
+    if c_ or not fine(own) or cover_format765(own): c_, src_ = better1697(em, hid_, bad_, c_, src_, worse=ent['code'] in WORSE1696, front=lambda: twin_front1931(it, key, em, hid_, front_))  # F1697
     if c_: return put(c_, src_)
     if fine(own) or (own and ent['code'] in ('WRONG', 'AUDIO', 'SQUARE') and cover_format765(own) in ('', 'tiny') and (image_size742(own) or (0, 0))[1] >= 350 and not (cur and same_picture763(own, cur))):
         return put(own, "the e-book file's own cover")
@@ -9656,12 +9733,19 @@ def cover_step742(lid, it, dry, st):
     if {'lock_all', 'lock_cover'} & locks: return False
     if ((cover_list1121() or {}).get(key) or {}).get('was'): return False  # F1121: cover_check763 searches it and knows the picture that must not come back
     if has_ and A.BR.waits(A, key, COVER_SOURCE742, 'cover'): return False  # F922: no search for a cover that waits ('cv' stays due: else asked in every run)
+    if has_ and (soft_ or why_ == 'tiny') and (A.cover_undone(key) or str((A.journal_last(key, 'cover') or {}).get('source') or '').startswith(('applied:', 'manual', 'review', 'book_page'))):  # review of F1931: a real cover you chose, or took back by undoing ours, stays (as in F1180 and F853): else the next run set the same one again
+        if not dry: _CVSTATE765.setdefault(iid, {})['cv'] = [int(time.time()), cv_[1] + 1] + cv_[2:]
+        return False
     got, src = None, ''
     c_, src_ = best_cover765(em, (A.HC_CACHE.get(key) or {}).get('id'), bad=lambda d_: bool(has_ and (why_ in ('text-like', *PLACEHOLDER1170) and same_picture763(d_, rb.content)
                               or why_ in ('low resolution', 'tiny') and (image_size742(d_) or (0, 0))[1] < 1.3 * sz_[1]
                               # a slightly squat cover only gives way to one in the full book format that is about as large
                               or why_ == 'slightly cut off' and (cover_ratio774(d_) < SQUAT774 or (image_size742(d_) or (0, 0))[1] < 0.85 * sz_[1]))),
                               like=rb.content if has_ and soft_ and why_ != 'audiobook artwork' else None)
+    if not c_:  # F1931: the same cover, clearly larger and really sharper, not squatter, or any instead of none, a placeholder, a photo or the blurred artwork; another edition is no reason to change a right cover
+        hid_ = (A.HC_CACHE.get(key) or {}).get('id'); h_ = lambda d_: (image_size742(d_) or (0, 0))[1]
+        if (d_ := twin_front1931(it, key, em, hid_, lambda d_: bool(has_) and d_ == rb.content)) and (not has_ or not soft_ and why_ != 'tiny' or why_ in ('photo of a book', 'audiobook artwork')
+                or h_(d_) >= 1.3 * sz_[1] and (same_picture763(d_, rb.content) or look_alike776(d_, rb.content)) and cover_ratio774(d_) >= min(SQUAT774, cover_ratio774(rb.content)) and sharper1931(d_, rb.content)): c_, src_ = d_, FRONT1931
     if c_:
         logging.info(f"   📕 '{em.get('title')}': {why_} cover -> {src_} cover"); st['cover'] = st.get('cover', 0) + 1; st[f'cover {src_}'] = st.get(f'cover {src_}', 0) + 1
         ok_ = set_cover_bytes750(iid, key, em.get('title'), c_, COVER_SOURCE742, has_) and not dry
