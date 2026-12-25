@@ -3333,6 +3333,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Fixed series list: failed ({type(e).__name__}: {e})")
         try: MF.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F924-F937
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Main fields: failed ({type(e).__name__}: {e})")
+        try:  # F1701: the range Hardcover has for a new book ('Legion' #1-3) is asked further down (ebook_numbers863) and kept: the same question a few steps earlier, once for all new ones
+            if fresh_ and A.HARDCOVER_ENABLED and not A.HC_STATE.get('disabled') and (h1701_ := [int(h_) for l_, i_ in fresh_ if str(h_ := A.hc_facts(f"{l_}_{i_['id']}").get('id') or '').isdigit()]): hc_series863(h1701_)
+        except Exception as e: logging.warning(f"   📕 Series of the new e-books at Hardcover: failed ({type(e).__name__}: {e})")
         try: SP.run(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F1610-F1616
         except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Series proofs: failed ({type(e).__name__}: {e})")
         try: MF.isbn_volumes1311(A, sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=ids1105_)  # F1311
@@ -5363,8 +5366,12 @@ def umbrella_pass884(ebooks, audio, dry, st):
     Q, by, books, done = __import__('abs_series'), {}, [], set()
     for l_, it in [*audio, *ebooks]:
         m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; by[k] = it; g_ = [Q.genre_key(g) for g in m.get('genres') or [] if isinstance(g, str)]
-        if it.get('isMissing') or m.get('seriesName') or '/non_fiction' in str(it.get('path')) or g_ and not Q._FICTION692 & set(g_) or not re.search('(?i)star wars', f"{m.get('title')} {m.get('description')} {(hc_ := str(A.hc_facts(k).get('t') or ''))}"): continue
+        # F1705 ('Dark Disciple'): the only word for it is the series Hardcover has for this very book, a label of the whole world ('Star Wars Disney Canon Novel', 'Star Wars Legends') and no series of its own ('Star Wars: Kanan')
+        h_ = A.hc_facts(k).get('id'); w_ = fold(re.sub(r'\s*#[\d.\s–-]+$', '', str(((answer_get855(key863(h_)) or {}).get('b') or ['', ''])[-1]))) if str(h_ or '').isdigit() else ''
+        m_ = re.fullmatch(r'star wars (?:disney )?(canon|legends)(?: (?:novels?|universe))?', w_)
+        if it.get('isMissing') or m.get('seriesName') or '/non_fiction' in str(it.get('path')) or g_ and not Q._FICTION692 & set(g_) or not m_ and not re.search('(?i)star wars', f"{m.get('title')} {m.get('description')} {(hc_ := str(A.hc_facts(k).get('t') or ''))}"): continue
         # F1380 took the banner off the file's title ('Star Wars: Shadow of the Sith'): Hardcover's title of the book still has it
+        if m_: books.append((k, f"Star Wars{' Legends' if m_[1] == 'legends' else ''}: {m.get('title')}", '', m.get('publishedYear'), m.get('description'))); continue
         books.append((k, hc_ if re.match('(?i)star wars: ', hc_) and fold(hc_.partition(': ')[2]) == fold(m.get('title')) else m.get('title'), m.get('seriesName'), m.get('publishedYear'), m.get('description')))
     plan = umbrella_plan884(books); pairs = twins883(ebooks, audio) if plan else {}; has_ = lambda k: (by[k]['media']['metadata']).get('seriesName')
     for e, a in pairs.items():  # what proves one edition proves the other; an audiobook with a series of its own decides (twin_step)
@@ -7363,7 +7370,7 @@ def credits_pass1640(ebooks, audio, hc, asked, put):
             new, why = FC.off1640(au, f_[0], text, lambda rest, n: title_page1190(text, rest, n, m.get('title') or ''), hc.get(k) or (), kept, gen, P), 'the first pages know the others as translator / illustrator'
             if (n_ := FC.handle1641(new or au, f_[0], list(mates.values()), text, lambda n: any(P(a) == P(n) for x, _, v, _ in all_ if x != k for a in v))): new, why = n_, 'a name from the web that the other volumes stand without' + (f', {why}' if new else '')
             if not new and A.HARDCOVER_ENABLED and not A.HC_STATE.get('disabled') and len(mates) >= 2 and any(P(a) == fold_ for a in hc.get(k) or ()) and not any(FC.RE_PICTURES1640.search(str(g)) for g in gen) and FC.silent1642(text, f_[0], more):
-                no = [n for n in more if not any(P(a) == P(n) for x, _, v, _ in all_ if x != k for a in v) and not any(P(a) == P(n) for a in hc[k]) and len(n.split()) > 1 and all(any(P(a) == fold_ for a in v) for v in mates.values()) and FC.shelf_role1642(n, [b.get('contributions') for b in shelf762('a', [n])], P)]
+                no = [n for n in more if not any(P(a) == P(n) for x, _, v, _ in all_ if x != k for a in v) and not any(P(a) == P(n) for a in hc[k]) and len(n.split()) > 1 and sum(any(P(a) == fold_ for a in v) for v in mates.values()) >= 2 and FC.shelf_role1642(n, [b.get('contributions') for b in shelf762('a', [n])], P)]
                 if no: new, why = [a for a in au if a not in no], 'an illustrator / translator on Hardcover, neither the book nor its record there names him'
             if new and put(it, k, {'authors': [{'name': a} for a in new]}, 'first_credits1640', f"authors {', '.join(au)} -> {', '.join(new)} ({why})"): m['authorName'] = ', '.join(new)
         except Exception as x: logging.warning(f"   📚 '{m.get('title')}': credits failed ({type(x).__name__}: {x})")
@@ -7462,7 +7469,16 @@ def co_pass889(ebooks, audio, hc, put, dry):
                 try: own = file_authors871(by[k], MORE1190)
                 except Exception: own = None
                 opened(k, _OPF871['new'] - n0); e = (_OPF871['d'] or {}).get(by[k]['id']) or {}; oth = set().union(*(others[s] for s in s_)) - {core_title(t)}
-                if not own or not file_names1190(e, own, now, x, t, oth): continue
+                if not own or not file_names1190(e, own, now, x, t, oth):
+                    # F1704 ('Battlemaster' by Plum Parrot): the file's record names the pen name alone, its copyright line the other one, and ALL other volumes stand here by the two. New e-books only; what the page said is kept
+                    f_ = folder_ref733(by[k]); vols = {core_title(md(b).get('title')): au_(b) for b in by if s_.keys() & ser(b).keys()}; vols.pop(core_title(t), None); vols = list(vols.values())
+                    if e.get('a') is None or len(now) != 1 or not f_ or not fresh1190(by[k]) or len({frozenset(map(P, v)) for v in vols}) != 1: continue
+                    n = ' '.join(P(x)) + '|1704'
+                    if n not in e.get('tp', {}):
+                        if (p := text(k, e, 1190)) is None: continue
+                        e.setdefault('tp', {})[n] = int(bool(FC.holder1704(now, f_[0], vols, p))); _OPF871['changed'] = True
+                    if e['tp'][n] and not wrong_text(k) and refused783(k, e, n, now, x) is False: new[k] = [x, *now] if front else [*now, x]; why.add(k)
+                    continue
                 n = ' '.join(P(x)) + '|1190'
                 if n not in e.get('tp', {}):
                     if by[k]['id'] not in texts and not may1190(k): continue
@@ -10472,6 +10488,11 @@ def own_titles852(pairs, st, dry):
         # Audible's title as in the per-book step: what it calls the book is not cut there, so not here
         aud_ = (((A.RESULTS.get(f"{l_}_{it['id']}") or {}).get('compare') or {}).get('Titel') or [])[1:2] if l_ in A.LIBRARY_IDS else []
         new = Q.own_title810(t_, ser, None, aud_[0] if aud_ else None) or lt_
+        if l_ in A.LIBRARY_IDS and not new and aud_:  # F1790: 'The Dragon's Blade, Vol. 1' + 'The Reborn King' - the title is the series' name
+            hc_ = (((A.RESULTS.get(f"{l_}_{it['id']}") or {}).get('compare') or {}).get('Titel') or [])[2:3]
+            # Audible's own subtitle is kept with its facts ('Veiled Intentions, Volume 2': the book has none, Hardcover was not found) - of this very product only
+            f1790_ = (A.SOURCE_STATE.get(f"{l_}_{it['id']}") or {}).get('aud') or {}; f1790_ = f1790_ if f1790_.get('asin') and f1790_['asin'] == m.get('asin') else {}
+            new = next((x_ for s_ in (f1790_.get('subtitle_raw'), m.get('subtitle')) if (x_ := Q.bare_title1790(t_, ser, f1790_.get('title_raw') or aud_[0], folder_title854(it), s_, hc_[0] if hc_ else None))), None)
         # 'The Romanovs: The Final Chapter' beside 'Peter the Great', 'Nicholas and Alexandra': in non-fiction the words in front of the colon are the title itself, only two volumes that carry them make them a label
         return c_[1] if not new and c_ and len((pre_ if A.library_nonfiction1103(l_) else n_).get((l_, c_[0])) or ()) >= 2 else new
     n_, pre_, au_ = {}, {}, None
@@ -10500,7 +10521,7 @@ def own_titles852(pairs, st, dry):
         f_ = full(it['id']); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
         if em.get('title') != t or {'lock_all', 'lock_title', 'lock_metadata'} & tags: continue
         up = {'title': new} if new != t else {}; A.CARRY1398[key] = len((pre_.get((l_, c_[0])) or set()) - {fold(c_[1])}) if l_ not in A.LIBRARY_IDS and (c_ := colon_(m, ser)) else 0
-        if (RE_SUB_AD854.fullmatch(str(em.get('subtitle') or '').strip()) or fold(em.get('subtitle') or '') in ('roman', 'thriller', 'novel', 'a novel', 'kriminalroman', 'psychothriller')) and 'lock_subtitle' not in tags and 'subtitle' not in man_: up['subtitle'] = ''
+        if (new != t and fold(Q.vol_cut1790(em.get('subtitle'))) == fold(new) or RE_SUB_AD854.fullmatch(str(em.get('subtitle') or '').strip()) or fold(em.get('subtitle') or '') in ('roman', 'thriller', 'novel', 'a novel', 'kriminalroman', 'psychothriller')) and 'lock_subtitle' not in tags and 'subtitle' not in man_: up['subtitle'] = ''
         if not up: continue
         if dry and not A.DRY_RUN or A.abs_update(it['id'], key, t, up, em, 'own_title852'):
             m['title'] = new; m['subtitle'] = up.get('subtitle', m.get('subtitle')); st['own_title'] = st.get('own_title', 0) + 1; logging.info(f"   📚 '{t}': title -> '{new}' (series / author / label is no part of it)" if new != t else f"   📚 '{t}': subtitle '{em.get('subtitle') if A.DRY_RUN else ''}' removed (advertising)")

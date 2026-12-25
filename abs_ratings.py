@@ -1850,7 +1850,14 @@ def hc_subtitle_fill666(hc, title, series=None, lang=None):
     if foreign_title_case689(hs_):
         logging.info(f"        ⏭️ Hardcover's subtitle '{hs_}' not taken: written like another book's title (capitalised 'And' / 'The' ...)")
         return None
+    if RE_KINDS1706.fullmatch(hs_):
+        logging.info(f"        ⏭️ Hardcover's subtitle '{hs_}' not taken: only the names of genres")
+        return None
     return hc_title_tail(f"{title}: {hs_}", title, series, lang)
+
+
+# F1706 ('The Last Colony': 'Military Science Fiction Adventure'): two or more genre words without an article are a shelf label of Hardcover's edition; 'A LitRPG Adventure' is printed on the book
+RE_KINDS1706 = re.compile(r"(?i)(?:(?:military|space|epic|dark|high|urban|cozy|historical|contemporary|paranormal|post-?apocalyptic|apocalyptic|dystopian|science|speculative|crime|young adult|fantasy|fiction|sci-?fi|litrpg|gamelit|progression|opera|adventure|thriller|mystery|romance|horror|suspense|action|novel|series)(?:[\s,/&-]+|$)){2,}")
 
 
 RE_FUNC_CAP689 = re.compile(r"(?<![:(\[`'\"‘“\-–—.!?])\s(?:And|The|Of|In|On|At|To|For|By|With|From|An|A|Or|Nor)\s")
@@ -4772,6 +4779,18 @@ def anthology_editors(aud_authors_raw):
     first credit is no editor). An editor after another credit still is a role credit (Unfinished Tales)."""
     from abs_series import leading_editors, all_role_editors661
     return leading_editors(aud_authors_raw) or all_role_editors661(aud_authors_raw)  # F661B: every credit a role -> its editors
+
+def folder_editor1700(aud_authors_raw, authors, item_data):
+    """F1700 ('Unfettered': Audible credits 'Terry Brooks, ... Naomi Novik, Shawn Speakman - editor, Peter V. Brett', the editor in the middle of his seven writers): an editor behind another credit counted as a helper and went, although the
+    book stands in his folder. He is the main author of the anthology when all of it holds: Audible calls him editor and nothing else, the folder and our first author are he, and at least four others are credited as plain writers
+    ('Unfinished Tales': 'J.R.R. Tolkien, Christopher Tolkien - editor' stays Tolkien's). -> [his name] or []"""
+    raw = [a for a in aud_authors_raw or [] if isinstance(a, str) and a.strip()]
+    if not folder_lead659(item_data, authors): return []
+    from abs_series import editor_credit661, is_role_credit, role_base
+    mine = [a for a in raw if name_key(role_base(a)) == name_key(authors[0])]
+    if len(mine) != 1 or not editor_credit661(mine[0]) or len({name_key(a) for a in raw if not is_role_credit(a)}) < 4: return []
+    return [role_base(mine[0])]
+
 
 def dedup_names654(names, key):
     """F654: the list without a later repeat of a name (same key; an empty key / a non-string is never a repeat). Order kept."""
@@ -16676,6 +16695,20 @@ def process_queue(work_queue, history, failed, recheck):
                                 abs_updates['subtitle'] = ''
                                 log_updates.append(f"Subtitle: '{meta['subtitle']}' -> '' (it is the title now)")
                             aud_sub = None
+                        # F1790 ('The Dragon's Blade' + 'Veiled Intentions, Volume 2' in the folder '02 - Veiled Intentions'): Audible's title is only the
+                        # series' name; its subtitle and the folder agree on the book's own title
+                        if aud_sub and 'lock_title' not in tags and (bt1790_ := __import__('abs_series').bare_title1790(
+                                abs_updates.get('title', title), aud_ser_, aud_title, folder_book_title(item_data), aud_sub)):
+                            old1790_ = abs_updates.pop('title', title); new_t = bt1790_
+                            log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]
+                            if bt1790_ != title:
+                                abs_updates['title'] = bt1790_
+                                log_updates.append(f"Title: '{title}' -> '{bt1790_}' (Audible's title '{aud_title}' is the series' name, its subtitle and the folder give the book's title)")
+                            else: logging.info(f"        ⏭️ Title kept: Audible's '{old1790_}' is only the series' name, its subtitle is '{title}'")
+                            if 'lock_subtitle' not in tags and meta.get('subtitle') and normalize_title_text(meta['subtitle']) in (normalize_title_text(bt1790_), normalize_title_text(aud_sub)):
+                                abs_updates['subtitle'] = ''
+                                log_updates.append(f"Subtitle: '{meta['subtitle']}' -> '' (it is the title now)")
+                            aud_sub = None
                         np647_ = (md_raw.get('publisher') or {}).get('name') if isinstance(md_raw.get('publisher'), dict) else md_raw.get('publisher')
                         nb_s_ = new_book_subtitle(aud_sub, meta.get('series') or [], md_raw.get('series'), lang679_, new_t or title,
                                                   authors=list(authors or []) + list(aud_data.get('authors_raw') or []), publisher=np647_)
@@ -18514,13 +18547,15 @@ def process_queue(work_queue, history, failed, recheck):
                     _roles = {_ak(n) for n in tuple(ROLE_NAMES)}  # tuple(): atomic copy, another worker may add role names meanwhile
                     from abs_series import role_base as _rb
                     eds0_ = anthology_editors(aud_auth) if lib_ok_ else []  # an anthology's editor(s) named first: its main author(s) (Unfettered; F645 co-editors)
+                    ed1700_ = folder_editor1700(aud_auth, authors, item_data) if lib_ok_ and not eds0_ else []  # F1700: named in the middle
+                    eds0_ = eds0_ or ed1700_
                     roles_here = {_ak(_rb(n)) for n in aud_auth if is_role_credit(n)} - {_ak(e_) for e_ in eds0_}  # 'Ken Liu - translator' on THIS product
                     _rt = lambda n: frozenset(re.findall(r'[a-z0-9]+', fold_accents(_rb(n or '')).lower()))
                     roles_tok_ = {_rt(n) for n in aud_auth if is_role_credit(n)} - {_rt(e_) for e_ in eds0_}  # F370: 'Mitz Mitz Vah' = 'Mitz Vah - illustrator'
                     # F74: the same list WITH role names elsewhere (Stephen King's forewords) - they can only become a co-author through this
                     # book's Hardcover entry (co_late[2]), never through the direct path below
                     aud_auth_r_ = list(dict.fromkeys(eds0_ + [n for n in aud_auth if not is_role_credit(n)]))
-                    aud_auth = list(dict.fromkeys(eds0_ + [n for i, n in enumerate(aud_auth) if not is_role_credit(n) and not (i > 0 and _ak(n) in _roles)]))  # only real authors
+                    aud_auth = list(dict.fromkeys(eds0_ + [n for i, n in enumerate(aud_auth) if not is_role_credit(n) and not (i > 0 and _ak(n) in _roles and not ed1700_)]))  # only real authors (F1700: Patrick Rothfuss, foreword elsewhere, is a writer of 'Unfettered')
                     np_keys_ = set()  # F645: Audible credits dropped as no person (exempt from the series co-author guard below)
                     na651_ = []  # F651: Audible's credits without an author page
                     if lib_ok_:  # F645: no publisher / series name / 'N.N.' as author (only when a real author remains; 'N.N.' never)

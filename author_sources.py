@@ -14,6 +14,7 @@ API = 'https://%s/w/api.php'
 NOW_MAX, NOW_SEC = 3000, 7200         # the one-time reading by day: files a day, seconds a run
 STOCK, RETRY = 60, 180               # e-books of the stock opened in a night run; a file that could not be read: again after so many days
 EBV = 1                              # version of about(): a new one reads the files once more
+PV = 1760                            # F1760: version of what is kept about a person and the picture: older answers are asked once more
 WIDTH = 500                          # one of the sizes Wikimedia keeps ready
 
 
@@ -60,16 +61,35 @@ def load(people, cache):
         if d is None: return False
         for q in ids:
             if q in d or len(ids) == 1: W[q] = {'t': now(), 'a': [v['id'] for v in _claims(d.get(q) or {}, 'P50') if isinstance(v, dict) and v.get('id')][:12]}
-    ask = sorted({a for p in people for q in works_of(p['books'])[:12] for a in (W.get(q) or {}).get('a') or [] if not M._fresh(P.get(a))}); got = {}
+    ask = sorted({a for p in people for q in works_of(p['books'])[:12] for a in (W.get(q) or {}).get('a') or [] if not (M._fresh(P.get(a)) and P[a].get('v') == PV)})
+    wants = lambda e: any(M.same_name(n, x) for p in people for n in p['names'] for x in e['n'])   # a co-author we do not look for costs nothing more
+    return _people(ask, wants, P, now) and ok
+
+
+def again(cache, urls):
+    """F1760: the people whose picture we wrote (its addresses) are asked once more when more is kept about a picture now. -> False without a complete answer."""
+    if not YS.ENABLED or YS.SIMULATED: return False
+    P, files = cache.setdefault('wdp', {}), {file_of(u) for u in urls}
+    ask = sorted(q for q, e in P.items() if e.get('v') != PV and e.get('url') and file_of(e['url']) in files)
+    return _people(ask, lambda e: True, P, lambda: int(time.time()))
+
+
+def file_of(u):
+    """Which file at Commons an address shows ('a/ab/Jane.jpg'), whatever its host, size and 'utm_...' are."""
+    m = re.search(r'/commons/(?:thumb/)?(\w/\w\w/[^/?#]+)', str(u or '')); return m[1] if m else str(u or '')
+
+
+def _people(ask, wants, P, now):
+    ok, got = True, {}
     for ids in _batches(ask, 50):
         d = _entities(ids, 'labels|aliases|claims|sitelinks')
         if d is None: ok = False; break
         for q in ids:
             x = d.get(q) or {}
             nm = [v.get('value') for v in (x.get('labels') or {}).values()] + [a.get('value') for l in (x.get('aliases') or {}).values() for a in l]
-            got[q] = {'lab': list(dict.fromkeys(v.get('value') for v in (x.get('labels') or {}).values() if v.get('value'))), 'n': list(dict.fromkeys(n for n in nm if n))[:60], 'q5': 'Q5' in {v.get('id') for v in _claims(x, 'P31') if isinstance(v, dict)}, 'pic': next((v for v in _claims(x, 'P18') if isinstance(v, str)), ''),
+            got[q] = {'lab': list(dict.fromkeys(v.get('value') for v in (x.get('labels') or {}).values() if v.get('value'))), 'n': list(dict.fromkeys(n for n in nm if n))[:60], 'q5': 'Q5' in {v.get('id') for v in _claims(x, 'P31') if isinstance(v, dict)}, 'pic': next((v for v in _claims(x, 'P18') if isinstance(v, str)), ''), 'born': _year(x, 'P569'), 'died': _year(x, 'P570'),
                       'en': ((x.get('sitelinks') or {}).get('enwiki') or {}).get('title') or '', 'de': ((x.get('sitelinks') or {}).get('dewiki') or {}).get('title') or ''}
-    wanted = {q for q, e in got.items() if e['q5'] and any(M.same_name(n, x) for p in people for n in p['names'] for x in e['n'])}   # a co-author we do not look for costs nothing more
+    wanted = {q for q, e in got.items() if e['q5'] and wants(e)}
     pics = {('File:' + got[q]['pic']).replace('_', ' '): q for q in wanted if got[q]['pic']}
     for names in _batches(sorted(pics), 50):
         d = YS._get(API % 'commons.wikimedia.org', {'action': 'query', 'titles': '|'.join(names), 'prop': 'imageinfo', 'iiprop': 'url|mime|size|extmetadata', 'iiurlwidth': WIDTH, 'format': 'json'}, 'application/json', free=True)
@@ -78,7 +98,8 @@ def load(people, cache):
         for pg in d['query']['pages'].values():
             q = pics.get(back.get(pg.get('title')) or pg.get('title')) or pics.get(pg.get('title'))
             if q: got[q].update(picture(pg, got[q]['pic']))
-        for n in names: got[pics[n]].setdefault('why', 'no picture at Wikimedia Commons')
+        for n in names:
+            if 'url' not in got[pics[n]]: got[pics[n]].setdefault('why', 'no picture at Wikimedia Commons')
     for l in ('en', 'de'):
         of = {got[q][l]: q for q in wanted if got[q][l]}
         for ts in _batches(sorted(of), 20):
@@ -89,7 +110,7 @@ def load(people, cache):
                 if q in wanted and 'disambiguation' not in pg['pageprops']: got[q]['t' + l] = intro(pg.get('extract'))
             for t in ts: got[of[t]].setdefault('t' + l, '')
     for q, e in got.items():
-        if q not in wanted or (not e['pic'] or 'url' in e or 'why' in e) and all(not e[l] or 't' + l in e for l in ('en', 'de')): P[q] = {'t': now(), **e}   # complete answers only
+        if q not in wanted or (not e['pic'] or 'url' in e or 'why' in e) and all(not e[l] or 't' + l in e for l in ('en', 'de')): P[q] = {'t': now(), 'v': PV, **e}   # complete answers only
     return ok
 
 
@@ -107,16 +128,95 @@ def picture(pg, name):
     if RE_NO_FACE.search(re.sub(r'[_\W]+', ' ', re.sub(r'&|\+', ' and ', name.rsplit('.', 1)[0]))): return {'why': 'the picture shows no single person (name of the file)'}
     if not RE_FREE.match(g('LicenseShortName')): return {'why': f"no free licence ({g('LicenseShortName')[:30] or 'not stated'})"}
     u = i['thumburl'] if i.get('thumburl') and (i.get('width') or 0) > WIDTH else i['url']
-    return {'url': u, 'lic': f"{name[:80]}, {g('LicenseShortName')[:30]}" + (f", {g('Artist')[:50]}" if g('Artist') else '')}
+    return {'url': u, 'date': g('DateTimeOriginal')[:80], 'up': g('DateTime')[:10], 'said': ' | '.join(x for x in (g('ImageDescription')[:600], g('ObjectName')[:100], g('Categories')[:600]) if x), 'lic': f"{name[:80]}, {g('LicenseShortName')[:30]}" + (f", {g('Artist')[:50]}" if g('Artist') else '')}
+
+
+def _year(x, p):
+    v = next((v for v in _claims(x, p) if isinstance(v, dict) and (v.get('precision') or 0) >= 9), {})
+    m = re.match(r'\+(\d{4})-', str(v.get('time') or '')); return int(m[1]) if m else 0
+
+
+_years = lambda t: [int(y) for y in re.findall(r'(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d)', str(t or ''))]
+RE_COPY = re.compile(r'(?i)\b(?:scan\w*|reprodu\w*|photograph of|copy|repro|postcard|postkarte|painting|painted|gemälde|drawing|zeichnung|engraving|stich|lithograph\w*|oil on|restored|restoration|archives?|archiv|collection|sammlung|museum|library|before \d|vor \d)\b')
+GROWN = 15
+RE_TAKEN = re.compile(r'(?i)\b(?:published|taken|photo\w*|picture|portrait|yearbook|aufgenommen|aufnahme|foto\w*|circa|ca?\.)[^|.;]{0,25}?(?<!\d)(1[5-9]\d\d|20\d\d)(?!\d|s\b)')
+RE_MAKER = re.compile(r'(?i)\b(?:photo\w*|foto\w*|by|von|creator|artist|collection|sammlung|paint\w*|founded|gegründet)\b')
+
+
+def _latest(date):
+    """The last year the date of a picture allows ('1970s' = 1979, 'after 1935' = open, 'circa 1932' = 1937); 0 = none, or only the start value of a camera's clock."""
+    d = str(date or ''); ys = _years(d)
+    if not ys or re.match(r'\s*(?:1970|1980|2000)-01-01\b', d): return 0
+    if re.search(r'(?i)\b(?:after|since|nach|seit)\b', d): return 9999
+    return max(ys + [int(y) + 9 for y in re.findall(r'(?<!\d)(\d{3}0)(?:s\b|er\b)', d)]) + 5 * bool(re.search(r'(?i)\b(?:circa|ca?\.|um|about)', d))
+
+
+def _by_upload(e):
+    """The date is the day the file was scanned / uploaded (at most a month before the upload), not surely the day of the picture."""
+    try: a, b = (time.mktime(time.strptime(re.search(r'\d{4}-\d\d-\d\d', str(e.get(k) or ''))[0], '%Y-%m-%d')) for k in ('date', 'up'))
+    except (TypeError, ValueError, OverflowError): return False
+    return -2 <= (b - a) / 86400 <= 31
+
+
+def portrait_fault(e):
+    """F1760 ('John Williams' of 'Stoner', born 1922: Wikidata's picture 'John Edward Williams.png' is a man out of the 'History of Virginia, Volume VI', published in 1924): what Commons says about the picture contradicts the person's dates.
+    Dates nobody can read, or none, are no contradiction. Seen: picture older than the grown person; a photo taken years after the death (a grave, a namesake); other dates of life in the description or a category 'YYYY births'.
+    Not seen: another person without any date - nothing but the wrong entry itself tells it."""
+    born, died = e.get('born') or 0, e.get('died') or 0
+    if not born:   # the article's own first bracket: '(August 29, 1922 – March 3, 1994)', '(* 1959 in ...'
+        m = next((m for t in (e.get('ten'), e.get('tde')) if (m := re.search(r'\(([^()]{0,160}\d{4}[^()]*)\)', str(t or '')[:400])) and re.search(r'(?i)\bborn\b|\bgeb\.|\bgeboren|\*|\d{4}[^()\d]*[–—-][^()]*\d{4}|†', m[1])), None); y = _years(m[1]) if m else []   # '(2005)' is the year of a book
+        born = y[0] if y else 0
+    if not born: return ''
+    name, said, date = (str(e.get('lic') or '')).rsplit(',', 2)[0], str(e.get('said') or ''), _years(e.get('date'))
+    own = {M._toks(n)[-1] for n in e.get('n') or [] if M._toks(n)}
+    for m in re.finditer(r'(?<!\d)(1[5-9]\d\d|20\d\d)\s*(?:[-–—]|bis|to)\s*(1[5-9]\d\d|20\d\d)(?!\d)', t := f'{name} {said}'):
+        a, b, lead = m[1], m[2], re.split(r'[|;]', t[max(0, m.start() - 40):m.start()])[-1]
+        if RE_MAKER.search(lead) or re.match(r'(?i)[)\], ]*(?:photogra|fotogra)', t[m.end():]) or own and not own & set(M._toks(re.sub(r'[^\w\s.\'’-]', ' ', lead))): continue   # 'Carl Van Vechten (1880-1964), photographer', 'publishing house 1920-1980': not said of the person shown
+        if 25 <= int(b) - int(a) <= 105 and abs(int(a) - born) > 2 and abs(int(b) - (died or int(b) + 9)) > 2: return f'the picture is of somebody who lived {a} - {b}'
+    births = [int(y) for y in re.findall(r'(?i)(?<!\d)(\d{4}) births\b|\bborn (?:in )?(\d{4})', said) for y in y if y]
+    if births and all(abs(y - born) > 2 for y in births): return f'the picture is of somebody born in {births[0]}'
+    text = [y for y in _years(f'{name} {said}') if abs(y - born) > 1]
+    grown = born + (min(GROWN, max(3, (died - born) // 2)) if died else GROWN)   # Anne Frank (1929 - 1945): every photo of her shows a child
+    last = _latest(e.get('date'))
+    if last and last < grown and max(text, default=0) < grown: return f'the picture is older ({max(date)}) than the grown author (born {born})'
+    shot = [int(y) for y in RE_TAKEN.findall(said)]   # a bare year is anything: '1984' (a novel), 'founded in 1636', the number of a catalogue
+    if shot and max(text + shot) < grown and (not date or max(date) > (died or 9999)): return f'the picture is older ({max(shot)}) than the grown author (born {born})'   # the date is only the day of the upload
+    free = re.search(r'(?i)public domain|\bpd\b|cc0', str(e.get('lic') or ''))
+    if date and died > 1850 and min(date) > died + 1 and not free and not _by_upload(e) and not RE_COPY.search(f'{name} {said}') and not any(born < y <= died + 1 for y in text): return f'the picture was taken after the death ({min(date)}, died {died})'
+    return ''
+
+
+IPA = '[ˈˌəɪʊɛɔæʃʒŋɡɑɒʌːɜθðɹʁɐœøɻʔɾɲʲ]'
+LANGS = r'(?:US|UK|British|American|English|French|German|Austrian|Swiss|Spanish|Italian|Polish|Dutch|Danish|Swedish|Norwegian|Czech|Hungarian|Russian|Hebrew|Portuguese|Mandarin|Welsh|Irish|Scottish(?: Gaelic)?)'
+WHEN = r'(?:born|née|né|geb\.|geboren|\*|†|c\.|circa|\d{1,2}[ .]|\d{4}|January|February|March|April|May|June|July|August|September|October|November|December)'
+
+
+def brackets(t):
+    """F1762: the pronunciation out of the brackets behind the name, the dates stay: '(DOYTCH; born 18 May 1953)', '(French pronunciation: December 6, 1904 - ...)', '(BAY-dər GHINZ-burg; née Bader; ...)', 'Cham (Spanish) (born 1976)', 'de Waal, (born'.
+    '(pronounced Owen)' and names in another script can be read and stay."""
+    t = str(t or '')
+    def one(m):
+        x = m[2]
+        if not re.search(rf'{IPA}|(?i:pronunciation|\blisten)|^\s*[;,:]|^{LANGS}:?\s+(?={WHEN})|^[^;()\d]*[A-Z]{{2,}}[^;()\d]*;|^\s*$', x): return m[0]
+        y = re.sub(rf'(?i:listeni?)?\s*(?:/[^/()]*{IPA}[^/()]*/|\[[^\]()]*{IPA}[^\]()]*\])', '', x)
+        y = re.sub(rf'(?:\b{LANGS}\s+)?(?i:pronunciation|pronounced|IPA)\s*:?\s*(?=$|[;,]|{WHEN})|\b(?i:listeni?)\b', '', y); y = re.sub(rf'(?:^|(?<=;))\s*(?:{LANGS}(?:,?\s*(?:and |also )?{LANGS})*)\s*:?\s*(?=$|[;,]|{WHEN})', '', y)
+        ps = [p.strip(' ,:') for p in y.split(';')]
+        keep = [p for i, p in enumerate(ps) if p and not (len(ps) > 1 and not re.search(r'\d', p) and (re.search(IPA, p) or re.fullmatch(r"(?=.*(?:[A-Z]{3,}-|-[A-Z]{3,}|^[A-Z]{5,}$))[A-Za-z' -]+", p)))]
+        return f"{m[1]}({'; '.join(keep)})" if keep else ''
+    h, r = t[:600], t[600:]
+    if h.count('(') > h.count(')'): i = h.rfind('('); h, r = h[:i], h[i:] + r
+    h = re.sub(r'(\s*)\(([^()]*)\)', one, h)
+    h = re.sub(rf'\s*\({LANGS}\)(?=\s*\((?:born|\*|\d))', '', h); h = re.sub(rf',\s*(?=\({WHEN})', ' ', h)
+    return re.sub(r'(?<=\S) {2,}(?=\()| +(?=[,;.](?:\s|$))', lambda m: ' ' if m[0] and m.end() < len(h) and h[m.end()] == '(' else '', h) + r
 
 
 def intro(t):
     """Wikipedia's introduction without what the plain text leaves behind: pronunciation, empty brackets, other scripts."""
-    t = re.sub(r'\s+', ' ', str(t or ''))
+    t = brackets(re.sub(r'\s+', ' ', str(t or '')))
     t = re.sub(r'/[^/()\n]{2,60}/\s*[;,]?\s*|\[[^\]\n]{2,60}\]\s*[;,]?\s*', '', t)
     t = re.sub(r'\b(?:pronounced|IPA|listen|pronunciation)\b:?\s*[;,]?\s*(?=[);])', '', t)
     t = re.sub(r'\(\s*[;,:]\s*', '(', re.sub(r'\s*[;,:]\s*\)', ')', t)); t = re.sub(r'\s*\(\s*\)', '', t)
-    return re.sub(r'\s+([,.;])', r'\1', t).strip()[:6000]
+    return re.sub(r'\s+([,.;])', r'\1', brackets(t)).strip()[:6000]
 
 
 RE_SHARED = re.compile(r'(?i)\b(?:shared|joint(?:ly)?|collective(?:ly)?|house name|collaborat\w*|co-?(?:writ|author)\w*|together|one of (?:the |several |many )?(?:authors|writers)|wife|husband|brothers?|sisters?|both|duo|couple|team|gemeinsam\w*|zusammen|mehrere\w*|sammelpseudonym)\b')
@@ -137,11 +237,14 @@ def person(p, cache):
     for q in works:
         if q not in W: return None
         for a in W[q]['a']:
-            if a not in P: return None
+            if a not in P or P[a].get('v') != PV and P[a].get('url') and any(M.same_name(n, x) for n in p['names'] for x in P[a].get('n') or []): return None   # review: a picture nobody could judge yet (Commons gave no answer) waits
             if P[a].get('q5') and any(M.same_name(n, x) for n in p['names'] for x in P[a].get('n') or []):
                 if any(M.same_name(n, x) for n in p['names'] for x in P[a].get('lab') or P[a]['n']) or len(W[q]['a']) == 1 and pen_name(P[a], p['names']): found[a] = P[a]
                 else: return {}   # a pen name that is not proven to be this one person's
-    return {'q': next(iter(found)), **next(iter(found.values()))} if len(found) == 1 else {}
+    if len(found) != 1: return {}
+    e = dict(next(iter(found.values()))); f = portrait_fault(e) if e.get('url') else ''   # judged here, from what is kept: a stricter rule needs no new request
+    if f: e.pop('url'); e['why'] = f
+    return {'q': next(iter(found)), **e}
 
 
 # ------------------------------------------------------------------------------------------------------- the e-book's own page

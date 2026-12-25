@@ -98,6 +98,8 @@ def test_pass_illustrator_without_a_word(go):
     fresh = lambda: [_it('1', 'All the Weyrs of Pern', a, 'Pern #11', 'Anne McCaffrey/Pern'), *v]
     assert go(fresh(), t, shelf=role('Illustrator'), **hc) == {'1': ['Anne McCaffrey']}
     assert go(fresh(), t, shelf=role('Author'), **hc) == {} and go(fresh(), t, **hc) == {} and go(fresh(), t, shelf=role('Illustrator')) == {} and go(fresh()[:2], t, shelf=role('Illustrator'), **hc) == {}
+    todd = [_it('8', 'Dragonsblood', ['Todd McCaffrey'], 'Pern #18', 'Anne McCaffrey/Pern', old=True)]; assert go([*fresh(), *todd], t, shelf=role('Illustrator'), **hc) == {'1': ['Anne McCaffrey']}   # a volume by somebody else alone
+    assert go([*fresh()[:2], *todd], t, shelf=role('Illustrator'), **hc) == {}
     assert go([*fresh(), _it('9', 'The Art', a[:1], '', 'Michael Whelan', old=True)], t, shelf=role('Illustrator'), **hc) == {}   # he has a book of his own here
 
 

@@ -38,7 +38,7 @@ def test_weak_page_waits_for_the_witness(wiki):
                                         ('Ann Roe and her husband write as Jane Doe.', [], False), ('Ann Roe is a British novelist.', [], False), ('', [], False), ('Ann Roe is a British novelist. She writes thrillers as Jane Doe.', ['Q8'], False)])
 def test_pen_names(text, co, ok):
     """'Robert Galbraith' is Joanne Rowling; 'Erin Hunter', 'James S. A. Corey', 'Ilona Andrews' are several people, each with the name as an alias."""
-    M.A, M.E = A, E; old = dict(S.YS.CACHE); c = {'wdw': {'Q1': {'a': ['Q9', *co]}}, 'wdp': {'Q9': {'q5': 1, 'n': ['Ann Roe', 'Jane Doe'], 'lab': ['Ann Roe'], 'ten': text, 'url': 'u'}, 'Q8': {'q5': 1, 'n': ['X Y'], 'lab': ['X Y']}}}
+    M.A, M.E = A, E; old = dict(S.YS.CACHE); c = {'wdw': {'Q1': {'a': ['Q9', *co]}}, 'wdp': {'Q9': {'q5': 1, 'n': ['Ann Roe', 'Jane Doe'], 'lab': ['Ann Roe'], 'ten': text, 'url': 'u', 'v': S.PV}, 'Q8': {'q5': 1, 'n': ['X Y'], 'lab': ['X Y']}}}
     try: S.YS.CACHE['k1'] = {'wd': [{'q': 'Q1', 'l': 1}]}; assert bool(S.person({'names': ['Jane Doe'], 'books': [{'key': 'k1'}]}, c)) is ok
     finally: S.YS.CACHE.clear(); S.YS.CACHE.update(old)
 

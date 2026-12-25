@@ -7978,6 +7978,39 @@ def own_title810(title, series, lang=None, aud_title=None):
     return t if t != t0 else None
 
 
+def vol_cut1790(x):
+    """'Veiled Intentions, Volume 2' -> 'Veiled Intentions'."""
+    return re.sub(r'(?i)\s*[,:–-]\s*(?:(?:book|band|buch|teil|volume|vol\.?|part)\s*)#?\d+(?:\.\d+)?$', '', re.sub(r'\s+', ' ', unicodedata.normalize('NFC', str(x or ''))).strip()).strip()
+
+
+def bare_title1790(title, series, aud_title, folder, sub=None, hc_title=None):
+    """F1790 (new audiobooks 2026-12-25, 'The Dragon's Blade' #1-#3): Audible's title is only the name of the series, the book's own title stands in
+    its subtitle ('The Reborn King', 'Veiled Intentions, Volume 2'). The right title of the import was overwritten, the volumes became 'The Dragon's
+    Blade, Vol. 1', and the e-books followed. Two witnesses: the folder's title (import chain) and Audible's subtitle or Hardcover's title. Only when
+    `title` (what is to be written / stands there) is the bare name, with or without its own number. -> the book's title or None. Not 'Sapiens'
+    (folder = series), not 'The Faraway Paladin: Volume 2' (Audible's title has the number: the light novels' form)."""
+    sp_ = lambda x: re.sub(r'\s+', ' ', unicodedata.normalize('NFC', str(x or ''))).strip()
+    n_ = lambda x: re.sub(r'[\W_]+', '', re.sub(r'^(?:the|a|an|der|die|das)\s+', '', re.sub(r'\s*&\s*', ' and ', ''.join(c for c in unicodedata.normalize('NFKD', sp_(x)) if not unicodedata.combining(c)).lower())))
+    cut_ = vol_cut1790
+    f = sp_(folder); h_, sep_, r_ = f.partition(' - ')
+    if sep_ and n_(h_) == n_(aud_title) and any(isinstance(x, dict) and n_(x.get('name')) == n_(h_) for x in series or []): f = r_.strip()  # 'Mark of the Crijik - Koshima Academy'
+    if not f or not n_(f) or n_(cut_(f)) != n_(f) or not _real_title810(f) or ' - ' in f: return None
+    # 'Benjamin Ashwood Series' (folder and Audible's 'Benjamin Ashwood Series, Book 1'): the series with a word for its kind is no title of the book
+    w_ = lambda x: set(re.findall(r"[^\W_]+", re.sub(r"['’]", '', sp_(x)).lower())) - {'the', 'a', 'an', 'of', 'der', 'die', 'das', 'by'}
+    kind_ = {'series', 'saga', 'trilogy', 'cycle', 'chronicles', 'chronicle', 'novel', 'novels', 'book', 'books', 'audiobook', 'reihe', 'serie', 'trilogie', 'zyklus', 'chroniken', 'roman', 'romane', 'buch', 'litrpg', 'adventure', 'fantasy'}
+    for s_ in series or []:
+        if isinstance(s_, dict) and w_(f) & kind_ and not w_(f) - kind_ - w_(s_.get('name')): return None
+    for s_ in series or []:
+        k = n_((s_ or {}).get('name')) if isinstance(s_, dict) else ''; q = str((s_ or {}).get('sequence') or '').strip() if k else ''
+        if not k or not re.fullmatch(r'\d+(?:\.\d+)?', q) or n_(aud_title) != k or n_(f) == k: continue
+        t = sp_(title); m = re.fullmatch(r'(?i)(.+?),?\s+(?:book|band|volume|vol\.?)\s*#?(\d+(?:\.\d+)?)', t)
+        if n_(t) != k and not (m and n_(m.group(1)) == k and float(m.group(2)) == float(q)): continue
+        h = sp_(hc_title); h = h.partition(':')[2].strip() if n_(h.partition(':')[0]) == k else h
+        for w in (cut_(sub), cut_(h)):
+            if w and n_(w) == n_(f): return w
+    return None
+
+
 def folder_name810(title, subtitle, path, series=()):
     """F810 (rule of the import chain): a recording without an Audible number has the folder's title - the file tag names the subtitle ('The First
     and Last Days of the War on Drugs' for 'Chasing the Scream') or a shelf mark ('X-Wing 09: Starfighters Of Adumar'). -> (title, subtitle

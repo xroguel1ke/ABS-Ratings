@@ -37,6 +37,8 @@ _LAST = {}
 PHOTO_WAIT, FAILED = 3, set()  # author objects with a write ABS refused in this run: tried again the next day
 REFUSED, NO_ABS = set(), (0.8, 30, 180)   # review: addresses ABS could not load in this run; offered again after so many days (the next day once, then a month, then half a year)
 WIKIMEDIA, WM_STOP = 'https://upload.wikimedia.org/', set()   # one refusal there (limit, block) ends its pictures for this run
+WM_HOSTS = (WIKIMEDIA, 'https://thumb.wikimedia.org/')   # F1760: the second one is what Commons really names for a picture in 500 px
+TAKE_MAX = 25              # F1761: values of ours a stricter rule takes away in one run; more than that is a faulty rule, not so many faulty values
 TIDY = 150                 # F1683: so many texts a run
 
 RE_NOT_PERSON = re.compile(
@@ -166,10 +168,10 @@ def hc_slim(b):
 # --------------------------------------------------------------------------------------------------------------------- text
 RE_LINK = re.compile(r"(?i)https?:|\bwww\.|\S+@\S+\.\w|(?<!\w)@\w{3,}|\b[\w-]+\.(?:com|net|org|de|co\.uk|io|blog|info|me|ca|us|at|ch|eu|tv|gg)\b")
 RE_PROMO = re.compile(
-    r"(?i)\b(?:facebook|instagram|twitter|tiktok|patreon|discord|bluesky|goodreads(?! choice)|(?<!from the )newsletter|mailing list|book ?bub|follow (?:him|her|them|me|us)|sign up|subscribe|"
+    r"(?i)\b(?:facebook|instagram|twitter|tiktok|patreon|discord|bluesky|(?<!by )goodreads(?! (?:choice|best|award))|(?<!from the )newsletter|mailing list|book ?bub|follow (?:him|her|them|me|us)|sign up|subscribe|"
     r"join (?:him|her|them|me|us|my|his|the)\b[^.]{0,40}\b(?:list|group|club|community|page)|click (?:here|on|the)|free (?:e-?book|short story|novella|copy)|order (?:now|your|today)|available now|\bemailed at\b|"
     r"pre-?order|buy (?:now|it|the book)|look (?:out )?for\b[^.]{0,60}\b(?:next|new) |connect with|(?:visit|find|check out|check|contact|stalk|reach|learn more|more information|for more)\b[^.]{0,60}"
-    r"\b(?:web ?site|online|blog|web ?page|home ?page|social media|page|author)|audiobooks? (?:by|narrated)|photo(?:graph)?(?: credit| by| ©|:)|follow the author|author photo|thanks? (?:you )?for (?:checking|visiting|stopping|looking)|click follow|\btext \w+ to \d+|exclusive content|sale alerts|now available(?! (?:as an?|in) )|via wikimedia commons|turn the page|if you (?:enjoyed|liked|loved)\b|read on for|keep reading|want a free|new to my work|\bfor faqs|my (?:amazon )?(?:author )?page|author (?:page|profile)|good places to start|out now|new release|besuchen sie|webseite|"
+    r"\b(?:web ?site|online|blog|web ?page|home ?page|social media|page|author)|audiobooks? (?:by|narrated)|photo(?:graph)?(?: credit| by| ©|:)|follow the author|author photo|thanks? (?:you )?for (?:checking|visiting|stopping|looking)|click follow|\btext \w+ to \d+|exclusive content|sale alerts|now available(?! (?:as an?|in) )|via wikimedia commons|turn the page|if you (?:enjoyed|liked|loved)\b|read on for|(?<!people )(?<!readers )keep reading|\bhit follow\b|stay in the loop\b|\bwant (?:early|advance|advanced) access\b|^(?:interested in following|searching for more)\b|want a free|new to my work|\bfor faqs|my (?:amazon )?(?:author )?page|author (?:page|profile)|good places to start|out now|new release|besuchen sie|webseite|"
     r"folgen sie|mehr (?:informationen|über den autor)|weitere informationen)\b|©|\[source\]")
 RE_PERSON = re.compile(
     r"(?i)\b(?:author|writer|novelist|storyteller|poet|playwright|journalist|professor|scientist|physicist|historian|biologist|philosopher|psychologist|economist|illustrator|"
@@ -190,6 +192,37 @@ def sentences(t):
     return out
 
 
+RE_ITEM = re.compile(r'(?:^|\s)(?:[-–•]\s?\d{1,2}\.\s*(?=[»„"“A-ZÄÖÜ]|$)|(?:(?<=[:;,.!?»«"“”)\]–-]\s)|^)\d{1,2}\.\s+(?=[»„“]))')
+RE_WORKS = re.compile(r"(?:Here (?:are|is) (?:the |a list of )?[^.:]{3,70}\border\s*:|(?:Ongoing|Completed?|Upcoming|Current|Finished) Series\s*:|(?:Also|(?:Other|More) (?:books|titles|novels|works)) by [^.:]{3,40}:|(?:Weitere (?:Bücher|Titel|Romane|Werke)|Bisher erschienen)\b[^.:]{0,60}:)\s*(?=[A-ZÄÖÜ»„\"“'(-])")
+
+
+def cut_lists(t):
+    """F1763 ('Andreas Gruber': '... verfilmt. Alle Kurzgeschichten in einer 7-bändigen Werkausgabe im Luzifer-Verlag: - 1. »Northern Gothic« - 2. ... ermittelt in: - 1.'; 'Stephen Baxter': 'Here are the Destiny's Children novels in series order: ...'):
+    a list of works is no life. The heading and its items go; what follows the last numbered item stays when it is a sentence about the person. 'His novels include A, B and C.' is a sentence and stays."""
+    out, tail = [], ''
+    for para in t.split('\n'):
+        tail = ''; ms = list(RE_ITEM.finditer(para)); a = b = None
+        if len(ms) >= 2 or ms and re.search(r':\s*$', para[:ms[0].start()]):
+            a = ms[0].start(); b = ms[-1].end(); q = re.match(r'[»„"“][^«“”"]*[«“”"](?:\s*\([^)]*\))?\s*', para[b:]); b = b + q.end() if q else len(para)
+            if re.search(r':\s*$', para[:a]): a = max((m.end() for m in re.finditer(r'(?:(?<!\d)[.!?]["”»«“]?|\d{4}\.)\s+(?=\S)', para[:a])), default=0)
+        elif m := RE_WORKS.search(para):
+            a, b = m.start(), len(para); q = re.search(r'\b(?:He|She|Er|Sie) (?:lives|is|was|has|lebt|ist|war|hat|wohnt)\b[^:]{8,}[.!?]["”]?\s*$', para[m.end():]); tail = ' ' + q[0].strip() if q else ''   # review: what is said about the person behind the list
+        if a is not None:
+            rest = para[b:].strip(); para = para[:a].rstrip() + (' ' + rest if re.match(r'[A-ZÄÖÜ][^:]{20,}[.!?]', rest) and RE_PERSON.search(rest) else tail)
+        out.append(para)
+    return '\n'.join(out)
+
+
+RE_AWARD = re.compile(r'(?i)\b(?:winner|winning|award|prize|shortlisted|longlisted|finalist|best-?sell\w*|gewinner\w*|preis\w*)\b')
+
+
+def award_line(t, name):
+    """F1764 ('WINNER OF 2021 PEN HESSELL-TILTMAN PRIZE REBECCA WRAGG SYKES has been ...'): a line of praise in capitals in front of the name goes, the name gets its small letters back."""
+    m = re.match(rf'([^a-zäöüß]{{8,160}}?)\b(?i:{re.escape(name)})(?=\W)', t)
+    if not m or not RE_AWARD.search(m[1]) or re.search(r'[a-zäöüß]', m[1]): return t
+    return name + t[m.end():]
+
+
 def clean_bio(text, most=MAX_BIO):
     """Plain text: no html, markdown, links, source notes, shop phrases or social-media lines; whole sentences, at most MAX_BIO letters."""
     t = str(text or '')
@@ -202,8 +235,11 @@ def clean_bio(text, most=MAX_BIO):
     t = re.sub(r'(?i)[\(\[]*\s*\[?\**\s*(?:source|quelle|photo(?:graph)?(?: credit| by)?)\**\s*[:\]][^\n]{0,200}$', ' ', t, flags=re.M)  # ([source][1]) / (Source: ...)
     t = re.sub(r'(?i)[-–—(]*\s*(?:from )?(?:the )?wikipedia[^\n.]{0,40}\)?\s*$', ' ', t.strip())
     t = re.sub(r'!?\[([^\]]*)\]\((?:[^)]*)\)', r'\1', t); t = re.sub(r'\[([^\]]*)\]\[\d+\]', r'\1', t); t = re.sub(r'\[\d+\]', '', t)
-    t = re.sub(r'\*+|__+|(?m:^#+ )', '', t)
+    t = re.sub(r'([(;,]\s*)\*\s*(?=(?:(?:um|ca\.|zwischen|vor|nach) )?(?:\d{1,2}\. ?(?:\w+|\d{1,2}\.) ?)?\d{4}\b)', '\\1\x01 ', t)   # F1762: the German sign for 'born', no markdown: 'Mariana Leky (* 12. Februar 1973 in Köln)'
+    t = re.sub(r'\*+|__+|(?m:^#+ )', '', t).replace('\x01', '*'); t = S.brackets(cut_lists(t))
+    t = re.sub(r'\b(wurde|was born) (?:am|on) (?=in [A-Z])', r'\1 ', t)   # F1764 ('James A. Sullivan wurde am in West Point geboren'): the source lost the day
     t = re.sub(r'(?i)^\s*(?:(?:official |author )?bio(?:graphy)?\s*:|about the author:?(?=\s+[A-Z]))\s*', '', t)
+    t = re.sub(r'(?:, and the|(?<=[a-z]),)[ \t]{2,}(?=(?:Visit|Find|Follow|Learn|To (?:find out|learn))\b)', '. ', t)   # review ('He lives in Canada, in Victoria,  To find out more visit'): only the lost word and the advert go
     t = re.sub(r'(?i)\b(at|on|via|visit|see|check out|site|website|blog|here|is)(:?)[ \t]{2,}(?=[A-Z])', r'\1\2 http: . ', t)  # Audnexus cuts addresses out: 'visit him at  John lives'
     t = re.sub(r'(?i)\b(visit|at)[ \t]{2,}(?=[a-z])', r'\1 http: ', t); t = re.sub(r'\(\s+(?=[^()]*\))', '(', t); t = re.sub(r'\(\s+(?=\w)', '', t)
     t = re.sub(r'\((?:[^()]*(?:https?:|www\.|\.com\b)[^()]*)\)', ' ', t)
@@ -233,13 +269,13 @@ def shorter(t, n):
 
 def rough(raw, names):
     """The text lost its beginning (an advert, or the initials Audnexus drops: 'Rowling is the author'): another source's text goes first."""
-    c = clean_bio(raw); head = _phrase(raw)[:25]
+    c = clean_bio(raw); head = _phrase(S.brackets(raw))[:25]   # review: a pronunciation is no lost beginning
     return not _phrase(c).startswith(head) or any(len(_toks(n)) > 1 and _phrase(c).startswith(_toks(n)[-1] + ' ') for n in names)
 
 
 def named_start(t, name):
     """'Rowling is the author' -> 'J.K. Rowling is the author'; 'He was born' (the first sentence was an advert) -> 'Jane Doe was born'."""
-    last = name.split()[-1]
+    t = award_line(t, name); last = name.split()[-1]
     if len(name.split()) > 1 and re.match(re.escape(last) + r"(?:\s+(?:is|was|has|had|lives|grew|became|writes|started)\b|’s|'s)", t): return name + t[len(last):]
     if re.match(r'(?:has|is|was|lives|writes)\s', t): return f'{name} {t}'
     return re.sub(r'^(?:He|She)\s+(?=[a-z])', lambda m: name + ' ', re.sub(r'^(?:His|Her)\s+(?=[a-z])', lambda m: name + ("’" if name.endswith('s') else "’s") + ' ', t))
@@ -373,7 +409,7 @@ def fetch_image(url, cache, covers=(), side=MIN_SIDE):
     e = cache['img'].get(k)
     if e and (_fresh(e) or not e['why']): return e
     import requests
-    wm = url.startswith(WIKIMEDIA)
+    wm = url.startswith(WM_HOSTS)
     if wm and WM_STOP: return {'why': 'picture not loaded (Wikimedia refused another one in this run)', 'again': 1}
     _gap('wikimedia' if wm else 'img', 2 if wm else 0.35)
     try:
@@ -599,7 +635,7 @@ def write_author(lib, a, field, new, source, old=None):
     """The ONLY way this step writes to ABS: one field of one author object, journaled (item 'author:<id>'; abs_undo puts 'old' back: the old
     text / ID, or the picture removed / loaded again from 'old'). DRY_RUN: only the planned-changes file. -> True when ABS has the value."""
     if undone(a['id'], field): return False
-    wm = field == 'author_image' and str(new or '').startswith(WIKIMEDIA)
+    wm = field == 'author_image' and str(new or '').startswith(WM_HOSTS)
     if wm and WM_STOP and not A.DRY_RUN: FAILED.add(a['id']); return False
     if not A.DRY_RUN:
         A.scan_gate()
@@ -634,10 +670,15 @@ def shop_text(a, cache):
     nobody wrote it - and has remains of the page in it. -> the same text without them, '' = nothing to do. It keeps its beginning and more than half of its letters, else it stays as it is; a text of yours never equals the page."""
     d, names = a.get('description') or '', [a['name']]
     if not d or not a.get('asin') or not any(_norm(d) == _norm((cache['aud'].get(f"{a['asin']}|{r}") or {}).get('description')) for r in ('us', 'uk', 'de')): return ''
+    return shop_clean(d, a['name'])
+
+
+def shop_clean(d, name):
+    names, a = [name], {'name': name}
     who = '|'.join(re.escape(w) for w in dict.fromkeys([a['name'], a['name'].split()[0], a['name'].split()[-1]]) if len(w) > 2)
     t = re.sub(rf'(:|\bat)\s+(?=(?:{who})\b[^.:]{{0,60}}\b(?:is|was|has|lives|grew|writes|works)\b)', r'\1 http: . ', d) if who else d  # review: 'Donate to my patreon ...: Lewis, also known as MelasDelta, is a full-time ...' - only the advert goes
     if (m := re.search(r'(?:^|[.!?]\s+)([A-Z][^.!?:]*[a-z])\s*$', t)) and len(m[1].split()) >= 5 and m[1].split()[-1].lower() not in ('a', 'an', 'the', 'and', 'or', 'of', 'in', 'at', 'on', 'is', 'was', 'for', 'to', 'with', 'by', 'from', 'here', 'visit'): t = t.rstrip() + '.'  # 'Mark lives in Memphis, Tennessee' only lost its full stop
-    c = clean_bio(t, 10 ** 6)
+    c = award_line(clean_bio(t, 10 ** 6), a['name'])
     return '' if _norm(c) == re.sub(r'\s+', ' ', d).strip() or re.search(r'\s\d{1,2}\.$', c) or len(c) < 0.5 * len(d) or bio_fault(c[:MAX_BIO], names) or rough(d, names) else c
 
 
@@ -648,6 +689,79 @@ def tidy(libs, cache, st, busy=()):
             if a['id'] not in busy and (c := shop_text(a, cache)) and write_author(l, a, 'author_description', c, 'authors773: advertising and remains of the page removed', a['description']):
                 st['tidied'] += 1
                 if not A.DRY_RUN: a['description'] = c
+
+
+def own_writes():
+    """F1761: {(author id, 'description' / 'image'): (value, source, value before)} - the last thing this step wrote there, from the journal (F1040: 0.1 s)."""
+    from abs_series import journal_lines
+    out = {}
+    try:
+        for x in journal_lines(A.CHANGES_FILE, '"source": "authors773'):
+            try: j = json.loads(x)
+            except ValueError: continue
+            f = FIELDS.get(j.get('field'))
+            if f in ('description', 'image') and not j.get('dry_run'): out[str(j.get('item'))[7:], f] = (j.get('new') or '', str(j.get('source') or '')[12:], j.get('old') or '')
+    except OSError: pass
+    return out
+
+
+def mend(d, name):
+    """A text of ours as today's rules write it."""
+    note = d.rstrip().endswith(S.WIKI); t = d.replace(S.WIKI, '').strip()
+    if note: t = re.sub(r'^([^()]{0,120})\((?=\d{1,2}\. (?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember) \d{4}\b)', r'\1(* ', t, count=1)   # F1762: written without its star on 2026-12-25
+    c = named_start(clean_bio(t, 10 ** 6), name)
+    return f'{c} {S.WIKI}' if note and c else c
+
+
+def still_ours(a, url, cache):
+    """ABS shows the very picture we gave it - not one you put there: the same file, or (the source has packed it anew) hardly a point of difference."""
+    try:
+        r = A.abs_session.get(f"{A.ABS_URL}/api/authors/{a['id']}/image", params={'raw': 1}, timeout=30)
+        if r.status_code != 200 or not r.content: return False
+        if hashlib.sha1(r.content).hexdigest() == (cache['img'].get(url) or {}).get('sha'): return True
+        import requests
+        if url.startswith(WM_HOSTS) and WM_STOP: return False
+        _gap('wikimedia' if url.startswith(WM_HOSTS) else 'img', 2)
+        w = requests.get(url, headers={'User-Agent': 'abs-ratings/1.0 (audiobook metadata tool)'}, timeout=60)
+        if url.startswith(WM_HOSTS) and w.status_code in (403, 429): WM_STOP.add(1)
+        x, y = E.dhash763(r.content), E.dhash763(w.content) if w.status_code == 200 else None
+        return x is not None and y is not None and bin(x ^ y).count('1') <= 8
+    except Exception as e: logging.debug(f"   👤 '{a['name']}': own photo not compared ({type(e).__name__})"); return False
+
+
+def revise(libs, cache, block, st, busy):
+    """F1761 ('John Williams' of 'Stoner' had got the picture of a man of 1924): what WE wrote follows today's rules. Only a value that is still the one in our journal, never a text or photo of yours; what you undid stays undone.
+    A text the rules write differently now is mended in place; a text or photo they refuse is asked for anew (write_person replaces it, or takes it away). No request, but for pictures of Wikimedia whose dates were not kept yet,
+    and one look at the photo in ABS before it goes. -> the author ids to plan."""
+    own, bad = own_writes(), {}
+    if not own: return set()
+    photos = {own[k][0] for k in own if k[1] == 'image' and own[k][0].startswith(WM_HOSTS)}
+    if photos: S.again(cache, photos)
+    at = defaultdict(list)
+    for e in (cache.get('wdp') or {}).values():
+        if e.get('url'): at[S.file_of(e['url'])].append(e)
+    fault = lambda a, u: next((S.portrait_fault(e) for e in at.get(S.file_of(u), ()) if not e.get('n') or any(same_name(a['name'], x) for x in e['n'])), '')
+    for l, as_ in libs.items():
+        for a in as_:
+            d, (t, src, was) = a.get('description') or '', own.get((a['id'], 'description'), ('', '', ''))
+            if d and t and _norm(d) == _norm(t) and a['id'] not in busy and not undone(a['id'], 'author_description'):
+                raw = shop_clean(was, a['name']) if was and src.startswith('advertising') else ''   # review: from the shop's own text, so that a sentence an older rule cut too much comes back ('Kristin Hannah')
+                c = mend(raw or d, a['name']); why = bio_fault(c[:MAX_BIO], [a['name']]) or blocked(block, [a['name']], 'bio', c)
+                if why: bad.setdefault(a['id'], [a, {}])[1]['description'] = why
+                elif _norm(c) != _norm(d) and st['mended'] < TIDY and write_author(l, a, 'author_description', c, 'authors773: own text, cleaned by newer rules', d):
+                    st['mended'] += 1
+                    if not A.DRY_RUN: a['description'] = c
+            u = own.get((a['id'], 'image'), ('',))[0]
+            if a.get('imagePath') and u and not undone(a['id'], 'author_image') and (why := blocked(block, [a['name']], 'image', u) or fault(a, u)):
+                bad.setdefault(a['id'], [a, {}])[1]['imagePath'] = (u, why)
+    n = sum(len(x) for _, x in bad.values())
+    if n > TAKE_MAX: logging.warning(f'   👤 The rules refuse {n} texts / photos this step wrote itself - more than {TAKE_MAX}: nothing is taken away, the rule has to be looked at'); return set()
+    out = set()
+    for i, (a, x) in bad.items():
+        if 'description' in x: a['_bad_text'], a['_why_text'], a['description'] = a['description'], x['description'], None; out.add(i)
+        if 'imagePath' in x and still_ours(a, x['imagePath'][0], cache): a['_bad_image'], a['_why_image'], a['imagePath'] = *x['imagePath'], None; out.add(i)
+        if i in out: logging.info(f"   👤 '{a['name']}': {'; '.join(v if isinstance(v, str) else v[1] for v in x.values())} - written by this step, asked for anew"); st['refused'] += 1
+    return out
 
 
 def night():
@@ -732,7 +846,7 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False
             if why := ' | '.join(x for x in str(v.get('why') or '').split(' | ') if x.split(':')[0] not in ('photo', 'biography') or x.split(':')[0] in missing(ids_[k])): out[k] = {**v, 'why': why}
         return out
     def count(open_): keep and libs and not (len(libs) < len(lib_ids)) and A.rw_json(_file(TOTALS), totals(libs, state, open_, now))  # half a listing would show half the authors
-    if only is None: tidy(libs, cache, st, todo)
+    if only is None: tidy(libs, cache, st, todo); todo |= revise(libs, cache, block, st, todo)
     if not todo: count(still_open()); return dict(st)
     keys = {key_of(a['name']) for as_ in libs.values() for a in as_ if a['id'] in todo}
     objs, books = [], defaultdict(list)
@@ -749,6 +863,7 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False
         for a in as_:
             if key_of(a['name']) in keys and a.get('numBooks'): objs.append({'lib': l, 'a': a, 'books': books[l, key_of(a['name'])]})
     pick = lambda o: spread([b['hc'] for b in o['books'] if b['hc']], 4)
+    st['due'] = len(todo)
     logging.info(f"👤 Authors: {len(todo)} new / without photo or biography due ({len(keys)} people)")
     save = lambda: keep and (A.rw_json(_file(CACHE), cache), not dry and A.rw_json(_file(STATE), state))
     hc_ok = hc_load([i for o in objs for i in pick(o)], cache, save)
@@ -809,17 +924,20 @@ def write_person(p, pl, todo, state, open_, st, now, hc_ok=True):
         wrong, miss, done = a['id'] in pl['wrong'], [], {}
         has_bio, has_img = bool(a.get('description')) and not wrong, bool(a.get('imagePath')) and not wrong
         if wrong: logging.info(f"   👤 '{a['name']}': the author ID in ABS belongs to '{pl['wrong'][a['id']]['name']}'")
-        old_img = (pl['wrong'][a['id']]['image'] or None) if wrong and a.get('imagePath') else None  # undo loads the old picture again from the web
+        old_img = a.get('_bad_image') or (pl['wrong'][a['id']]['image'] or None) if wrong and a.get('imagePath') or a.get('_bad_image') else None  # undo loads the old picture again from the web
         if not has_bio:
-            if pl['bio'] and write_author(o['lib'], a, 'author_description', pl['bio'], f"authors773: {pl['bio_src']}", a.get('description')): st['bio'] += 1; done['description'] = pl['bio']
+            if pl['bio'] and _norm(pl['bio']) == _norm(a.get('_bad_text')): done['description'] = a['_bad_text']   # review: the same text again - it stays, or every run would write it
+            elif pl['bio'] and write_author(o['lib'], a, 'author_description', pl['bio'], f"authors773: {pl['bio_src']}", a.get('_bad_text') or a.get('description')): st['bio'] += 1; done['description'] = pl['bio']
             else:
                 miss.append(f"biography: {pl['why_bio'] or 'not written'}")
                 if wrong and a.get('description') and write_author(o['lib'], a, 'author_description', None, 'authors773: text of another person', a['description']): st['cleared'] += 1
+                elif a.get('_bad_text') and write_author(o['lib'], a, 'author_description', None, f"authors773: own text taken away: {a['_why_text']}", a['_bad_text']): st['cleared'] += 1
         if not has_img:
-            if pl['image'] and write_author(o['lib'], a, 'author_image', pl['image'], f"authors773: {pl['image_src']}", old_img): st['photo'] += 1; done['imagePath'] = pl['image']
+            if pl['image'] and pl['image'] == a.get('_bad_image'): done['imagePath'] = pl['image']
+            elif pl['image'] and write_author(o['lib'], a, 'author_image', pl['image'], f"authors773: {pl['image_src']}", old_img): st['photo'] += 1; done['imagePath'] = pl['image']
             else:
                 miss.append(f"photo: {pl['why_image'] or 'not written'}")
-                if old_img and write_author(o['lib'], a, 'author_image', None, 'authors773: photo of another person', old_img): st['cleared'] += 1
+                if old_img and write_author(o['lib'], a, 'author_image', None, f"authors773: own photo taken away: {a['_why_image']}" if a.get('_bad_image') else 'authors773: photo of another person', old_img): st['cleared'] += 1
         if (pl['asin'] and not a.get('asin') or wrong) and write_author(o['lib'], a, 'author_asin', pl['asin'] or None, 'authors773', a.get('asin')): st['asin'] += 1
         old = state.get(a['id']) or {}
         n_ = old.get('n', 0) + (0 if old.get('eb') and old.get('name') == a['name'] and now - old.get('t', 0) < RETRY_DAYS[0] * 86400 else 1)  # F1682: a night for the e-books is no new question to the shops

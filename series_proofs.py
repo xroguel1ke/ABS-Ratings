@@ -68,8 +68,15 @@ def plan(rows, same, key, umbrella):
                 if k in drop: continue
             # F1613 ('The Lord of the Rings', the whole book beside its three volumes): Hardcover names the range and every volume of it is held on its own (a volume called like
             # the series, too, is 'It' in another edition: which of them Hardcover's range means is open)
-            if not q and key(v[0]['t']) == k and len(hs) == 1 and (m := RE_RANGE.fullmatch(p := next(iter(hs)))) and m[1].isdigit() and m[2].isdigit() and int(m[1]) < int(m[2]):
-                if set(map(float, range(int(m[1]), int(m[2]) + 1))) <= nums(n, w) and not any(key(r['t']) == k for r in rows if r['w'] != w and vol(n, r['w'])): put[k] = ('', p); by |= {'h:' + r['k'] for r in v if r['hc']}; why.append(f"the volumes {p} of '{n}' in one book"); continue
+            # F1701: Hardcover's short record gives such a book its first number beside the range (['the lord of the rings', 1.0] and '#1-3'): that is no second answer; the file's own #1 is the same first number ('The Lord of the Rings' #1 beside 'The Fellowship of the Ring' #1)
+            # ... and a collection with a title of its own ('The Many Lives of Stephen Leeds', the folder's #4 of 'Legion' = '1-3'): its number is the next one behind the volumes it holds
+            if len(rs := {p for p in hs if RE_RANGE.fullmatch(p)}) == 1 and (m := RE_RANGE.fullmatch(p := next(iter(rs)))) and hs <= {p, m[1], ''} and m[1].isdigit() and m[2].isdigit() and int(m[1]) < int(m[2]) and (q in ('', m[1]) if key(v[0]['t']) == k else q == str(int(m[2]) + 1)):
+                if set(map(float, range(int(m[1]), int(m[2]) + 1))) <= nums(n, w) and (key(v[0]['t']) != k or not any(key(r['t']) == k for r in rows if r['w'] != w and vol(n, r['w']))):
+                    put[k] = (q, p); by |= {'h:' + r['k'] for r in v if r['hc']}; why.append(f"the volumes {p} of '{n}' in one book")
+                    # F1702 ('Stephen Leeds' #1 of the file beside it): a one-book series named after this very title, which neither Hardcover nor Audible gives the book
+                    for n1, q1 in ser:
+                        if key(n1) not in (k, key(v[0]['t'])) and q1 in ('', '1') and len(key(n1).split()) >= 2 and re.search(rf'(?<!\w){re.escape(key(n1))}(?!\w)', key(v[0]['t'])) and set(held[key(n1)]) == {w} and not any(same(h, n1) for h, _ in hc) and not any(r['a'] and any(same(o, n1) for o, _ in r['a']['ser']) for r in v): drop.add(key(n1)); why.append(f"'{n1}' is part of its title")
+                    continue
             # F1614 ('The Assassin's Blade' = Throne of Glass #0.1): Audible's part of the verified edition is '0.1 - 0.5', every source and the folder give its first number only. The edition calls itself a book of several
             # ('The Throne of Glass Novellas'): Audible alone counts the one novel 'To Green Angel Tower' as '3 - 4', that stays 3
             if q and val(q) is not None and len(rg := {plain(str, p) for r in v if r['a'] and RE_MANY.search(r['a']['said']) and not RE_VOLUME.search(r['a']['said']) for o, p in r['a']['ser'] if same(o, n)}) == 1 and range_from(p := next(iter(rg)), q): put[k] = (q, p); by |= {'a:' + r['k'] for r in v if r['a']}; why.append(f"the volumes {p} of '{n}' in one book"); continue

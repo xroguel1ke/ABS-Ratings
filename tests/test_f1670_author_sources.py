@@ -170,7 +170,7 @@ def test_picture_names_and_licences():
 
 
 def test_intro():
-    assert S.intro('Jane Doe (German: [ˈjaːnə]; born 1960) is a writer.').startswith('Jane Doe (German: born 1960)') and S.intro('Jane Doe ( ; born 1960) is .') == 'Jane Doe (born 1960) is.'
+    assert S.intro('Jane Doe (German: [ˈjaːnə]; born 1960) is a writer.').startswith('Jane Doe (born 1960)') and S.intro('Jane Doe ( ; born 1960) is .') == 'Jane Doe (born 1960) is.'
 
 
 def test_a_witness_against_a_namesake_of_the_shop(wiki):

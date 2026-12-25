@@ -79,6 +79,32 @@ def handle1641(names, folder, mates, text, known=lambda n: False):
     b = re.sub(r'[^\w¶]', '', lines1640(text)); return None if any(k(n) in b for n in off) or fw not in b else out
 
 
+RE_PART1704 = re.compile(r'\b(?:illustrat|translat|übersetz|cover|jacket|art\b|artwork|artist|maps?\b|design|photo|foreword|afterword|introduction|preface|vorwort|nachwort|drawings|pictures|narrat|recording|edited|editor|excerpt)')
+
+
+def holder1704(names, folder, mates, text):
+    """F1704 ('Battlemaster' by 'Plum Parrot', the ten other volumes stand here as 'MC Gallup, Plum Parrot'): the pen name on the cover, the real name in the copyright line ('© 2024 by Miles C. Gallup'). The owner keeps both names; a new volume gets them like
+    the others. Everything has to be there: only the folder's author on the book, two or more other volumes of its series and ALL of them by the same two, and this book's own copyright line gives the rights to the second one and to nobody else
+    ('Honor Road' beside volumes by Kirkham and Ross names other holders). Initials count ('MC' = 'Miles C.'). mates: the author lists of the other volumes. -> the list of the others or None"""
+    k = lambda n: re.sub(r'\W', '', _flat(n)); fw = k(folder)
+    if [k(n) for n in names] != [fw] or len(mates) < 2 or len({frozenset(map(k, v)) for v in mates}) != 1 or len(mates[0]) != 2 or fw not in map(k, mates[0]): return None
+    other = next(n for n in mates[0] if k(n) != fw); w = _flat(other).split()
+    if len(w) < 2: return None
+    raw = other.replace('.', ' ').split(); ini = [c for r_, f in zip(raw[:-1], w[:-1]) for c in (f if r_.isupper() and len(r_) <= 3 else [f])]  # 'MC' -> m, c; 'Miles' stays a word
+    b = re.sub(r'\(c\) ', '© ', lines1640(text)); held = []
+    for y in re.finditer(r'(?:©|\(c\)|copyright)[ ©,]*(?:(?:19|20)\d\d[ ,]*)+(?:by )?([^¶]{3,60}?) ?(?:¶|,|all rights|$)', b):
+        # the rights to a part of the book ('Illustrations copyright © 2012 by ...', 'Cover art ¶ © 2012 ...', '© 2012 ..., illustrator') are not the rights to the text: such a line proves nothing
+        *_, up, pre = ['', *b[:y.start()].split('¶')]; up = up.strip() if not pre.strip() else ''  # the line above only when it is a heading ('Cover art'), not 'Cover design by J Caleb Design'
+        if RE_PART1704.search(pre) or len(up.split()) <= 3 and RE_PART1704.search(up) or RE_PART1704.search(b[y.end(1):].split('¶')[0][:25].split('all rights')[0]): continue
+        if not re.search(r'\b(?:publish|press|books|inc|llc|ltd|media|house|design|illustrat)', y[1]): held.append(y[1].split())
+    if re.search(rf"(?:©|copyright)[ ©,\d]*(?:by )?{re.escape(' '.join(_flat(folder).split()))}(?!\w)", b): return None  # the folder's author holds rights himself ('Text © Isuna Hasekura 2012'): two people
+    def he(h):
+        if len(h) < 2 or h[-1] != w[-1]: return False
+        return len(h) - 1 >= 1 and h[0][0] == ini[0][0] and all(a == b or (len(a) == 1 or len(b) == 1) and a[0] == b[0] for a, b in zip(h[:-1], ini))
+    if not held or not all(he(h) for h in held): return None
+    form = [tuple(v) for v in mates]; return list(max(sorted(set(form)), key=form.count))
+
+
 # what Hardcover calls people who made pictures or translated (its 5,789 kept book records, 2026-12-25). 'Contributor' - the second most common of all - is a writer's story in an anthology as well as a cover: it proves nothing, nor do 'Editor', 'Introduction', 'Adapter', 'Creator'
 RE_NO_WRITER1642 = re.compile(r'illustrat|cover|artist|penciller|inker|colou?rist|letterer|design|translat')
 
