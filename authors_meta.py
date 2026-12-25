@@ -9,19 +9,35 @@ An author ID ABS already holds is NOT taken as proof: ABS' own 'match' looks for
 Two people with one name (David Mitchell, novelist / comedian) are told apart per library object; one object with both stays empty.
 Only empty fields are filled. A filled one is replaced (or emptied, when nothing proven exists) only when the author ID ABS took it from
 provably belongs to somebody with ANOTHER name (James C. Hunter's text on James A. Hunter, Peter May's on Peter Dear).
+More witnesses since F1670 (user 2026-12-25), all reached through the book as well (author_sources.py):
+  - 'wikipedia' the person Wikidata names as the author of our book: free picture, introduction of the Wikipedia article;
+  - 'e-book'    the book's own page 'About the author'.
+A text of one of them (or Hardcover's) also proves an Audible author page that says the same.
 Everything that stays empty is listed with the reason (author_meta_open.json). All writes: write_author (DRY_RUN, journal, abs_undo).
 """
-import hashlib, html, io, json, logging, os, re, time
+import hashlib, html, io, json, logging, os, re, time, zlib
 from collections import Counter, defaultdict
 
+import author_sources as S
+
 A = E = None  # abs_ratings / ebook_meta, set by run_task
+S.bind(__import__(__name__))
 AUDNEXUS_GAP, HC_GAP, WAIT_429 = 1.05, 6.2, 300
-RETRY_DAYS = (30, 90)      # an incomplete author is tried again after 30 days, then after 90 more, then only when its books change
+RETRY_DAYS = (30, 90)      # an incomplete author is tried again after 30 days, then after 90 more, then when its books change or (F1678) every 180 days
+LATER = 180
+RULES = 1680               # F1678: what older rules left open is looked at once more under new ones
 CACHE_DAYS = 25            # older answers are asked again (only for authors that are due)
 MIN_SIDE, MAX_BIO = 200, 1500
+SMALL_SIDE, MAX_WIKI = 150, 900  # F1676: better than none: a portrait of 150 x 200; Wikipedia's introductions are long
+MANY = 3                   # F1673: audiobooks whose product names one and the same author page
 STATE, CACHE, OPEN, BLOCK = 'author_meta_state.json', 'author_meta_cache.json', 'author_meta_open.json', 'author_meta_block.json'
+TOTALS = 'author_meta_totals.json'  # F1671: the numbers for the web UI, counted from the lists every run asks anyway
+_DAYS = [CACHE_DAYS]       # F1672 'Fill now': empty answers older than a day are asked again
 _LAST = {}
 PHOTO_WAIT, FAILED = 3, set()  # author objects with a write ABS refused in this run: tried again the next day
+REFUSED, NO_ABS = set(), (0.8, 30, 180)   # review: addresses ABS could not load in this run; offered again after so many days (the next day once, then a month, then half a year)
+WIKIMEDIA, WM_STOP = 'https://upload.wikimedia.org/', set()   # one refusal there (limit, block) ends its pictures for this run
+TIDY = 150                 # F1683: so many texts a run
 
 RE_NOT_PERSON = re.compile(
     r"(?i)^(?:various|full cast|a full cast|unknown|anonym\w*|n/?a|none|diverse|verschiedene|multiple|others?|dads)\b|"
@@ -70,7 +86,7 @@ def _gap(host, gap):
     _LAST[host] = time.monotonic()
 
 
-def _fresh(e): return isinstance(e, dict) and time.time() - e.get('t', 0) < CACHE_DAYS * 86400
+def _fresh(e): return isinstance(e, dict) and time.time() - e.get('t', 0) < _DAYS[0] * 86400
 
 
 def _audnexus(path, region):
@@ -95,6 +111,17 @@ def aud_author(asin, cache, region='us'):
         if j is None: return cache['aud'].get(k) or None
         cache['aud'][k] = {'t': int(time.time()), 'asin': asin, 'name': j.get('name') or '', 'description': j.get('description') or '', 'image': j.get('image') or ''}
     return cache['aud'][k]
+
+
+def author_page(asin, cache, books):
+    """F1674 ('Uschi Zietsch', 'Andreas Gruber': the American page of a German author is empty, audible.de has the text): an author page without a text is asked for in the shop of the books' language once more -
+    audible.de with German books here, else audible.co.uk. The same author ID, so the same person. -> (record or None, True when a shop did not answer)."""
+    r = aud_author(asin, cache)
+    if r is None or r['description']: return r, r is None
+    g = aud_author(asin, cache, 'de' if any(A.map_language(b.get('lang')) == 'German' for b in books) else 'uk')
+    if g is None: return r, True
+    if g['name'] and (not r['name'] or same_name(g['name'], r['name'])) and (g['description'] or g['image']): r = {**g, 'image': r['image'] or g['image']}
+    return r, False
 
 
 def book_author_asins(asin, lang, cache):
@@ -139,10 +166,10 @@ def hc_slim(b):
 # --------------------------------------------------------------------------------------------------------------------- text
 RE_LINK = re.compile(r"(?i)https?:|\bwww\.|\S+@\S+\.\w|(?<!\w)@\w{3,}|\b[\w-]+\.(?:com|net|org|de|co\.uk|io|blog|info|me|ca|us|at|ch|eu|tv|gg)\b")
 RE_PROMO = re.compile(
-    r"(?i)\b(?:facebook|instagram|twitter|tiktok|patreon|discord|bluesky|goodreads|newsletter|mailing list|book ?bub|follow (?:him|her|them|me|us)|sign up|subscribe|"
-    r"join (?:him|her|them|me|us|my|his|the)\b[^.]{0,40}\b(?:list|group|club|community|page)|click (?:here|on|the)|free (?:e-?book|short story|novella|copy)|order (?:now|your|today)|available now|"
+    r"(?i)\b(?:facebook|instagram|twitter|tiktok|patreon|discord|bluesky|goodreads(?! choice)|(?<!from the )newsletter|mailing list|book ?bub|follow (?:him|her|them|me|us)|sign up|subscribe|"
+    r"join (?:him|her|them|me|us|my|his|the)\b[^.]{0,40}\b(?:list|group|club|community|page)|click (?:here|on|the)|free (?:e-?book|short story|novella|copy)|order (?:now|your|today)|available now|\bemailed at\b|"
     r"pre-?order|buy (?:now|it|the book)|look (?:out )?for\b[^.]{0,60}\b(?:next|new) |connect with|(?:visit|find|check out|check|contact|stalk|reach|learn more|more information|for more)\b[^.]{0,60}"
-    r"\b(?:web ?site|online|blog|web ?page|home ?page|social media|page|author)|audiobooks? (?:by|narrated)|photo(?:graph)?(?: credit| by| ©|:)|follow the author|author photo|thanks? (?:you )?for (?:checking|visiting|stopping|looking)|click follow|\btext \w+ to \d+|exclusive content|sale alerts|now available|want a free|new to my work|\bfor faqs|my (?:amazon )?(?:author )?page|author (?:page|profile)|good places to start|out now|new release|besuchen sie|webseite|"
+    r"\b(?:web ?site|online|blog|web ?page|home ?page|social media|page|author)|audiobooks? (?:by|narrated)|photo(?:graph)?(?: credit| by| ©|:)|follow the author|author photo|thanks? (?:you )?for (?:checking|visiting|stopping|looking)|click follow|\btext \w+ to \d+|exclusive content|sale alerts|now available(?! (?:as an?|in) )|via wikimedia commons|turn the page|if you (?:enjoyed|liked|loved)\b|read on for|keep reading|want a free|new to my work|\bfor faqs|my (?:amazon )?(?:author )?page|author (?:page|profile)|good places to start|out now|new release|besuchen sie|webseite|"
     r"folgen sie|mehr (?:informationen|über den autor)|weitere informationen)\b|©|\[source\]")
 RE_PERSON = re.compile(
     r"(?i)\b(?:author|writer|novelist|storyteller|poet|playwright|journalist|professor|scientist|physicist|historian|biologist|philosopher|psychologist|economist|illustrator|"
@@ -163,7 +190,7 @@ def sentences(t):
     return out
 
 
-def clean_bio(text):
+def clean_bio(text, most=MAX_BIO):
     """Plain text: no html, markdown, links, source notes, shop phrases or social-media lines; whole sentences, at most MAX_BIO letters."""
     t = str(text or '')
     if m := re.fullmatch(r'\s*\{"type":\s*"/type/text",\s*"value":\s*(".*")\}\s*', t, re.S):  # Open Library's wrapper
@@ -176,22 +203,32 @@ def clean_bio(text):
     t = re.sub(r'(?i)[-–—(]*\s*(?:from )?(?:the )?wikipedia[^\n.]{0,40}\)?\s*$', ' ', t.strip())
     t = re.sub(r'!?\[([^\]]*)\]\((?:[^)]*)\)', r'\1', t); t = re.sub(r'\[([^\]]*)\]\[\d+\]', r'\1', t); t = re.sub(r'\[\d+\]', '', t)
     t = re.sub(r'\*+|__+|(?m:^#+ )', '', t)
-    t = re.sub(r'(?i)^\s*(?:official |author )?bio(?:graphy)?\s*:\s*', '', t)
+    t = re.sub(r'(?i)^\s*(?:(?:official |author )?bio(?:graphy)?\s*:|about the author:?(?=\s+[A-Z]))\s*', '', t)
     t = re.sub(r'(?i)\b(at|on|via|visit|see|check out|site|website|blog|here|is)(:?)[ \t]{2,}(?=[A-Z])', r'\1\2 http: . ', t)  # Audnexus cuts addresses out: 'visit him at  John lives'
-    t = re.sub(r'(?i)\b(visit|at)[ \t]{2,}(?=[a-z])', r'\1 http: ', t); t = re.sub(r'\(\s+(?=\w)', '', t)
+    t = re.sub(r'(?i)\b(visit|at)[ \t]{2,}(?=[a-z])', r'\1 http: ', t); t = re.sub(r'\(\s+(?=[^()]*\))', '(', t); t = re.sub(r'\(\s+(?=\w)', '', t)
     t = re.sub(r'\((?:[^()]*(?:https?:|www\.|\.com\b)[^()]*)\)', ' ', t)
     keep = []
     for para in t.split('\n'):
+        cut = False
         for s in sentences(re.sub(r'\s+', ' ', para).strip()):
-            if RE_LINK.search(s) or RE_PROMO.search(s): continue
-            keep.append(s)
+            cut = bool(RE_LINK.search(s) or RE_PROMO.search(s) or cut and (re.match(r'[a-z]', s) or s.count(')') > s.count('(')))  # review: what followed a cut address goes with it ('and he tweets from.', 'for more!')
+            if not cut: keep.append(s)
     while len(keep) > 1 and not re.search(r"[.!?…][\"”’')\]]*$", keep[-1]): keep.pop()      # cut off / a dangling label
     while keep and re.search(r":[\"”’')\]]*$|(?:\.\.\.|…)$", keep[-1]): keep.pop()
-    while len(keep) > 1 and sum(map(len, keep)) + len(keep) > MAX_BIO: keep.pop()
-    t = re.sub(r'\s+([,.;!?])', r'\1', ' '.join(keep)).strip()
+    while len(keep) > 1 and sum(map(len, keep)) + len(keep) > most: keep.pop()
+    t = re.sub(r'\s+([,;!?]|\.(?![.\w]))', r'\1', ' '.join(keep)).strip(); t = re.sub(r'(?:, ?)+,', ',', t)
     if t.startswith('"') and t.count('"') % 2: t = t[1:]
     if len(t) > 2 and t[0] == '"' and t[-1] == '"' and t.count('"') == 2: t = t[1:-1]
     return t.strip()
+
+
+def shorter(t, n):
+    """Whole sentences up to n letters, at least the first one."""
+    out = ''
+    for s in sentences(t):
+        if out and len(out) + len(s) >= n: break
+        out = f'{out} {s}'.strip()
+    return out
 
 
 def rough(raw, names):
@@ -205,7 +242,7 @@ def named_start(t, name):
     last = name.split()[-1]
     if len(name.split()) > 1 and re.match(re.escape(last) + r"(?:\s+(?:is|was|has|had|lives|grew|became|writes|started)\b|’s|'s)", t): return name + t[len(last):]
     if re.match(r'(?:has|is|was|lives|writes)\s', t): return f'{name} {t}'
-    return re.sub(r'^(?:He|She)\s+(?=[a-z])', lambda m: name + ' ', t)
+    return re.sub(r'^(?:He|She)\s+(?=[a-z])', lambda m: name + ' ', re.sub(r'^(?:His|Her)\s+(?=[a-z])', lambda m: name + ("’" if name.endswith('s') else "’s") + ' ', t))
 
 
 def bio_fault(t, names):
@@ -236,6 +273,12 @@ def names_our_book(text, phrases):
 
 RE_WRITER = re.compile(r"(?i)\b(?:author|co-?author\w*|writer|writes|wrote|writing|written|novel\w*|books?|fiction|fantasy|litrpg|stor(?:y|ies|yteller|ytelling)|poet|journalist|"
                        r"bestsell\w*|best-selling|publish\w*|autorin?|schriftsteller\w*|roman\w*|bücher\w*|buch)\b")
+# F1675 ('Paul Davies is an internationally acclaimed physicist', 'Ian Morris is an archaeologist and historian': refused as namesakes, because 'physicist' is not the word 'physics' of the genre): the profession fits the
+# subject of our books. Only these pairs - the veterinarian Frank Verstraete still has nothing to do with quantum physics.
+SUBJECTS = [(re.compile(a, re.I), re.compile(b, re.I)) for a, b in (
+    (r'\b(?:astro)?physicist|\bcosmologist|\bastronomer|\bastrobiolog', r'\b(?:astro)?physics|\bphysik|cosmolog|astronom|\buniverse|\bquantum|\bouter space|\bextraterrestrial'), (r'\bhistorian|\barch(?:a)?eologist|\bprofessor of (?:\w+ ){0,2}history', r'\bhistory\b|\barch(?:a)?eolog|\bancient\b'),
+    (r'\bpsycholog|\bneuroscien|\bpsychiatr', r'\bpsycholog|\bneuroscien|\bbrain\b'), (r'\beconomist|\bprofessor of economics', r'\beconom'), (r'\b(?:micro|evolutionary )?biologist|\bzoologist|\bbotanist|\becologist', r'\bbiolog|\bevolution|\bzoolog|\bbotan|\becolog'),
+    (r'\bphilosopher', r'\bphilosoph'), (r'\bmathematician', r'\bmath'))]
 _COMMON = frozenset("about after again their there these those which while where would could should being before other through under between because during first second years "
                     "world great history book books novel series story stories author writer writing lives living wrote written published publisher bestselling times york university "
                     "every never everything people human science english american british family children wife husband currently including several".split())
@@ -249,13 +292,34 @@ def supported(text, books, phrases, fiction):
     name one of our books, share a subject word with their titles / genres, or (novels only) speak of a writer."""
     if names_our_book(text, phrases) or (fiction and RE_WRITER.search(text)): return True
     subj = set().union(*(_content(f"{b['title']} {b.get('series') or ''} {' '.join(b.get('genres') or [])}") for b in books)) if books else set()
-    return bool(subj & _content(text))
+    if subj & _content(text): return True
+    what = ' '.join(f"{b['title']} {' '.join(b.get('genres') or [])}" for b in books)
+    return any(a.search(text or '') and b.search(what) for a, b in SUBJECTS)
 
 
-def texts_agree(a, b, names):
+def texts_agree(a, b, names, strict=False):
     """Two biographies of one person share distinctive words (Hardcover's Chris Harris is from Birmingham, the page it links to a Canadian)."""
     own = {w[:7] for n in names for w in _toks(n)}
-    return len((_content(a) & _content(b)) - own) >= 2 or min(len(_content(a)), len(_content(b))) < 12
+    return len((_content(a) & _content(b)) - own) >= 2 or not strict and min(len(_content(a)), len(_content(b))) < 12
+
+
+def _words(t): return {w[:9] for w in _phrase(t).split() if len(w) >= 4 and w not in _COMMON}
+
+
+_SEEN = {'df': None, 'n': 0}  # in how many of the kept biographies a word stands
+
+
+def count_words(cache):
+    texts = {_phrase(r.get('description'))[:4000] for r in cache['aud'].values()} | {_phrase(r.get('bio'))[:4000] for b in cache['hc'].values() for r in b.get('a') or []}
+    _SEEN.update(df=Counter(w for t in texts if t for w in _words(t)), n=len(texts))
+
+
+def same_story(a, b, names):
+    """F1670: a proven biography and the text of an unproven page tell the same life: they share three words hardly any other biography has ('warhammer', 'nottingham', 'surveying'); how rare a word is, the kept biographies
+    themselves say (in at most 1 of 200). Counted 2026-12-25 on 967 texts: 278 of 504 true pairs, 10 of 60,000 pairs of two authors; 'three uncommon words' without the count joined 4,058 of 40,000. The name fits besides.
+    Under 200 kept texts nothing is proven this way. (texts_agree only refuses a contradiction.)"""
+    if _SEEN['df'] is None or _SEEN['n'] < 200: return False
+    return sum(_SEEN['df'][w] <= max(3, _SEEN['n'] // 200) for w in (_words(a) & _words(b)) - {w[:9] for n in names for w in _toks(n)}) >= 3
 
 
 def owned_phrases(books, names):
@@ -279,7 +343,7 @@ def writes_german(books, texts):
 
 
 # ------------------------------------------------------------------------------------------------------------------ picture
-def image_fault(data, covers=()):
+def image_fault(data, covers=(), side=MIN_SIDE):
     """Why a picture is no usable portrait ('' = fine). Sees: unreadable / tiny / banner formats, flat pictures (logo, silhouette, lettering)
     and our own book covers. Does NOT see: another person, a landscape photo, a drawn avatar, the cover of a book we do not own."""
     if not data: return 'picture not loaded'
@@ -287,7 +351,7 @@ def image_fault(data, covers=()):
     im = E._img750(data)
     if im is None: return 'picture not readable'
     w, h = im.size
-    if min(w, h) < MIN_SIDE: return f'picture too small ({w}x{h})'
+    if min(w, h) < side: return f'picture too small ({w}x{h})'
     if not 0.45 <= w / h <= 2.2: return f'banner format ({w}x{h})'
     if flat_picture(im): return 'logo / placeholder (flat picture)'
     if covers:
@@ -303,15 +367,20 @@ def flat_picture(im):
     return top >= 0.80 or len([1 for c in n.values() if c >= 3]) < 40
 
 
-def fetch_image(url, cache, covers=()):
+def fetch_image(url, cache, covers=(), side=MIN_SIDE):
     """-> cache entry {'why', 'sha', 'w'} of a picture address."""
-    e = cache['img'].get(url)
+    k = url if side == MIN_SIDE else f'{url}#{side}'
+    e = cache['img'].get(k)
     if e and (_fresh(e) or not e['why']): return e
     import requests
-    _gap('img', 0.35)
+    wm = url.startswith(WIKIMEDIA)
+    if wm and WM_STOP: return {'why': 'picture not loaded (Wikimedia refused another one in this run)', 'again': 1}
+    _gap('wikimedia' if wm else 'img', 2 if wm else 0.35)
     try:
         r = requests.get(url, headers={'User-Agent': 'abs-ratings/1.0 (audiobook metadata tool)'}, timeout=60)
-        if r.status_code >= 500 or r.status_code == 429: return {'why': f'picture not loaded (HTTP {r.status_code})', 'again': 1}
+        if wm and r.status_code in (403, 429) or r.status_code >= 500 or r.status_code == 429:
+            if wm: WM_STOP.add(1)
+            return {'why': f'picture not loaded (HTTP {r.status_code})', 'again': 1}
         data = r.content if r.status_code == 200 else b''
     except requests.RequestException: return {'why': 'picture not loaded', 'again': 1}
     if os.getenv('AUTHOR_META_KEEP') and data:
@@ -319,8 +388,39 @@ def fetch_image(url, cache, covers=()):
         with open(os.path.join(_file('img'), hashlib.sha1(url.encode()).hexdigest()), 'wb') as f: f.write(data)
     try: import PIL  # noqa: F401
     except ImportError: return {'why': 'picture not checked (Pillow is missing)', 'again': 1}
-    cache['img'][url] = {'t': int(time.time()), 'why': image_fault(data, covers), 'sha': hashlib.sha1(data).hexdigest()}
-    return cache['img'][url]
+    cache['img'][k] = {'t': int(time.time()), 'why': image_fault(data, covers, side) or lettered(data), 'sha': hashlib.sha1(data).hexdigest()}
+    return cache['img'][k]
+
+
+def lettered(data):
+    """F1684: a book cover we do not own, or a logo with words ('JF Brink', 'Harmon Cooper', 'Craig Alanson'): two big lines of lettering in the middle of the picture. Read by the reader of the covers (cover_text.py); counted on the
+    1,699 photos of 2026-12-21: 14 hits, all covers or logos - 'Christopher Hitchens' with 'Author: ... Photo Credit: ...' below him is none. Without the reader nothing is said."""
+    try:
+        import cover_text
+        lines = (cover_text.examine(data) or {}).get('x') or []
+        n = sum(x[1] >= 85 and abs(x[2] - 500) <= 60 and x[4] >= 33 and len(re.findall(r'[^\W\d_]', x[0])) >= 3 and not re.search(r'(?i)\b(?:photo|foto|author|credit|courtesy|copyright)|©', x[0]) for x in lines)
+    except Exception as e: logging.debug(f'   👤 Lettering of a photo not read ({type(e).__name__}: {e})'); return ''
+    return 'a book cover or logo (lettering)' if n >= 2 else ''
+
+
+def nearly_big(why):
+    """F1676 (41 of 540 missing photos, 'Frederick Forsyth' 172x315): a small portrait, at least 150 x 200."""
+    m = re.fullmatch(r'picture too small \((\d+)x(\d+)\)', why or '')
+    return bool(m) and min(int(m[1]), int(m[2])) >= SMALL_SIDE and max(int(m[1]), int(m[2])) >= MIN_SIDE
+
+
+def foreign_pictures(plans, cache):
+    """One picture at two DIFFERENT people is a placeholder of the shop ('Patrick deWitt', 'Okina Baba' and 'Sean Stewart'), also when the other one is not looked at in this run. F1677: two spellings of one person ('Erich M. Remarque' /
+    'Erich Maria Remarque') or two names with one author page (Plum Parrot = MC Gallup) are no two people; two people of the same name (David Mitchell) are. -> the refused hashes."""
+    sha, by = lambda u: (cache['img'].get(u) or {}).get('sha') if u else None, defaultdict(list)
+    for r in cache['aud'].values():
+        if s := sha(r.get('image')): by[s].append((r['name'], r['asin'], False))
+    for b in cache['hc'].values():
+        for r in b.get('a') or []:
+            if s := sha(r.get('image')): by[s].append((r['name'], '', False))
+    for p, pl in plans:
+        if s := sha(pl['image']): by[s] += [(p['names'][0], pl['asin'], p['split'])]
+    return {s for s, v in by.items() if any(same_name(a[0], b[0]) and a[2] and b[2] or not same_name(a[0], b[0]) and not (a[1] and a[1] == b[1]) for i, a in enumerate(v) for b in v[i + 1:])}
 
 
 # ----------------------------------------------------------------------------------------------------------------- identity
@@ -365,16 +465,22 @@ def plan_person(p, links, cache, block):
     phrases = owned_phrases(p['books'], names)
     prod = [] if p['split'] else sorted({i for n in names for i in links.get(key_of(n), ())})
     hc_ids = [i for r in p['hc'] for i in r['asins']]
-    if not prod and not hc_ids:
+    if not prod:  # F1670: also beside an ID only Hardcover knows ('Chris Harris': Hardcover names a Canadian's page, the product the right one)
         for b in [b for b in p['books'] if b.get('asin')][:2]:
             prod += [i for n, i in book_author_asins(b['asin'], b.get('lang'), cache) if any(same_name(n, x) for x in names) and i not in prod]
     alias = {key_of(x) for r in p['hc'] for x in r['alt'] + [r['name']]}
     held = {o['a']['asin'] for o in p['objs'] if o['a'].get('asin')}
     recs, noted, clash = [], [], False  # (source, record)
+    wiki, own = p.get('wiki') or {}, p.get('own') or []
+    if p.get('wiki', {}) is None: out['again'] = 1  # no (complete) answer of Wikidata / Wikipedia
+    proofs = [x for x in [h['bio'] for h in p['hc']] + own + [wiki.get('ten'), wiki.get('tde')] if x]
+    known = lambda t: bool(t) and (bool(names_our_book(t, phrases)) or any(same_story(t, x, names) for x in proofs))
+    sure = lambda t: bool(t) and (' ' in names_our_book(t, phrases) or any(same_story(t, x, names) for x in proofs))  # review: one word ('Kindred', 'Inferno') does not outweigh a witness who says something else
     fiction = not any(b.get('nf') for b in p['books'])
     for i in sorted(set(prod) | set(hc_ids) | held, key=lambda i: (-((i in prod) + (i in hc_ids)), i not in prod, i not in held, i)):
-        r = aud_author(i, cache)
-        if r is None: noted.append('Audnexus gave no answer'); out['again'] = 1; continue
+        r, silent = author_page(i, cache, p['books'])
+        if silent: out['again'] = 1
+        if r is None: noted.append('Audnexus gave no answer'); continue
         if not r['name']: noted.append('Audible author page is gone'); continue
         if blocked(block, names, 'asin', i):  # looked at by hand: a namesake ('Robert Jordan' of Online Access)
             noted.append('author ID of a namesake (refused by hand)')
@@ -391,39 +497,59 @@ def plan_person(p, links, cache, block):
             continue
         src = 'product+hardcover' if i in prod and i in hc_ids else 'product' if i in prod else 'hardcover-id' if i in hc_ids else ''
         if not src:
-            if not names_our_book(r['description'], phrases): noted.append('the author ID in ABS is not confirmed by a book'); continue
-            src = 'text names our book'
-        if src in ('product', 'hardcover-id'):
-            if any(r['description'] and h['bio'] and not texts_agree(r['description'], h['bio'], names) for h in p['hc']):
-                noted.append('Audible and Hardcover describe different people'); clash = True; continue
+            if not known(r['description']): noted.append('the author ID in ABS is not confirmed by a book'); continue
+            src = 'text names our book' if names_our_book(r['description'], phrases) else 'text agrees with a proven one'
+        if src in ('product', 'hardcover-id') and not sure(r['description']):  # F1670: 'Ken Follett', 'Taylor Branch': the page names our book, Hardcover's short text only has other words
+            other = next((w for w, t in [('Hardcover', h['bio']) for h in p['hc']] + [('Wikipedia', wiki.get('ten')), ('Wikipedia', wiki.get('tde')), *[('the e-book', t) for t in own]] if t and r['description'] and A.text_language(t) == A.text_language(r['description']) and not texts_agree(r['description'], t, names, w == 'Wikipedia')), '')  # the article is long and gives a text and a picture itself: a short page has to agree with it
+            if other:
+                noted.append(f'Audible and {other} describe different people'); clash = True; continue
+        if src in ('product', 'hardcover-id') and not known(r['description']):
+            if prod and hc_ids and (src == 'product' or not any(h['bio'] for h in p['hc'])):  # review ('John Williams': the shop shows a man from Kentucky at 'Stoner', Hardcover names another page): two sources, two pages, and nothing on this one speaks of our books
+                noted.append('the product and Hardcover name different author pages (namesake?)'); continue
+            if src == 'product' and not r['description'] and r['image'] and key_of(r['name']) in {key_of(n) for n in names} and len(prod) == 1 and len({_phrase(b['title']) for b in p['books'] if b.get('asin')}) >= MANY:
+                recs.append((f'product of {MANY}+ books', r)); continue  # F1673 ('James E. Wisher', 14 audiobooks): no text to compare, but the shop itself shows this page at every one of them; a namesake was only ever seen at a single book
             if not supported(r['description'], p['books'], phrases, fiction):
                 noted.append('nothing on the Audible author page fits our books (namesake?)' if r['description'] else 'the Audible author page has no text to check it against our books'); continue
+            if src == 'product': out['weak'] = 1  # F1679: only the shop's link and 'he writes' speak for it: more_sources() lets Wikidata and the e-book contradict ('John Williams' of 'Stoner' and one from Kentucky)
         recs.append((src, r))
     texts = [(s, r['description']) for s, r in recs if r['description']] + [('hardcover', r['bio']) for r in p['hc'] if r['bio']]
     proven = {r['asin'] for _, r in recs}
     for o in p['objs']:  # the person's text in another library
         d = o['a'].get('description')
         if d and o['a']['id'] not in out['wrong'] and (o['a'].get('asin') in proven or names_our_book(d, phrases)): texts.append(('twin', d))
+    texts += [('e-book', t) for t in own]
+    if wiki.get('q') and any(_phrase(t).find(_toks(n)[-1]) >= 0 for t in (wiki.get('ten'), wiki.get('tde')) if t for n in names if _toks(n)):  # a pen name has to stand in the article
+        texts += [('wikipedia', wiki[k]) for k in ('ten', 'tde') if wiki.get(k) and (k == 'ten' or any(A.map_language(b.get('lang')) == 'German' for b in p['books']))]
     german = bool(texts) and writes_german(p['books'], [t for _, t in texts])
     if german:
         for s, r in recs:
             g = aud_author(r['asin'], cache, 'de')
             if g and g['description'] and any(same_name(g['name'], n) for n in names): texts.insert(0, (s + ' (German)', g['description']))
-    texts.sort(key=lambda x: (A.text_language(x[1]) != 'German' if german else False, rough(x[1], names)))
+    texts.sort(key=lambda x: ((A.text_language(x[1]) == 'German') != german, rough(x[1], names)))  # review: the German edition's page about an English author only when there is no English text
     faults = []
     for s, t in texts:
+        note, t = t.rstrip().endswith(S.WIKI) or s == 'wikipedia', t.replace(S.WIKI, '')
         c = named_start(clean_bio(t), names[0]); f = bio_fault(c, names) or blocked(block, names, 'bio', c)
+        if note and not f: c = f'{shorter(c, MAX_WIKI)} {S.WIKI}'  # the licence asks for the source, also at the twin
         if f: faults.append(f"{s}: {f}"); continue
         out['bio'], out['bio_src'] = c, s; break
-    pics = [(s, r['image'], r['asin']) for s, r in recs if r['image']] + [('hardcover', r['image'], '') for r in p['hc'] if r['image'] and not clash]
-    ifaults, covers = [], None
+    pics = [(s, r['image'], r['asin']) for s, r in recs if r['image']] + [('hardcover', r['image'], '') for r in p['hc'] if r['image'] and not clash] + ([(f"wikimedia commons: {wiki.get('lic')}", wiki['url'], '')] if wiki.get('url') else [])
+    ifaults, covers, small = [], None, []
     for s, u, _ in pics:
-        if f := blocked(block, names, 'image', u): ifaults.append(f'{s}: {f}'); continue
+        if f := blocked(block, names, 'image', u) or refused_by_abs(cache, u): ifaults.append(f"{s.split(':')[0]}: {f}"); continue
         if covers is None: covers = own_covers(p['books']) if u not in cache['img'] else ()
         e = fetch_image(u, cache, covers)
         if e.get('again'): out['again'] = 1
-        if e['why']: ifaults.append(f"{s}: {e['why']}"); continue
+        if e['why'] == 'no jpg / png / webp' and (j_ := as_jpeg1300(u)): u = j_; e = fetch_image(u, cache, covers)  # F1676 ('Hannah Kaner'): Hardcover's picture service gives the same photo as JPEG
+        if e.get('again'): out['again'] = 1
+        if e['why']: ifaults.append(f"{s.split(':')[0]}: {e['why']}"); small += [(s, u)] * nearly_big(e['why']); continue
         out['image'], out['image_src'] = u, s; break
+    if not out['image']:
+        for s, u in small:  # F1676: nothing bigger anywhere
+            e = fetch_image(u, cache, own_covers(p['books']), side=SMALL_SIDE)
+            if e.get('again'): out['again'] = 1
+            if not e['why']: out['image'], out['image_src'] = u, s + ' (small)'; break
+    if not out['image'] and wiki.get('why'): ifaults.append(f"wikimedia commons: {wiki['why']}")
     out['asin'] = next((r['asin'] for s, r in recs if r['description'] or r['image']), '')
     base = '; '.join(dict.fromkeys(noted)) or ('' if recs or p['hc'] else 'no proven record (no Audible product, no Hardcover match with this name)')
     if not out['bio']: out['why_bio'] = '; '.join(faults) or base or 'the proven records have no biography'
@@ -458,6 +584,11 @@ def undone(aid, field):
     return any(f'|author:{aid}|{field}|' in str(x) for x in A._undone_ids())
 
 
+def refused_by_abs(cache, url):
+    e = (cache.get('noabs') or {}).get(url) or {}
+    return 'ABS could not load the picture (tried again later)' if e and time.time() - e['t'] < NO_ABS[min(e['n'], len(NO_ABS)) - 1] * 86400 else ''
+
+
 def as_jpeg1300(url):
     """F1300 (runs 2026-12-23 / 24, Robert Jordan and five more: 'Invalid content type "application/octet-stream"'): photos uploaded to Hardcover are served without their type, ABS refuses them.
     Hardcover's own picture service delivers the same photo as JPEG. -> address, '' for any other host."""
@@ -468,13 +599,15 @@ def write_author(lib, a, field, new, source, old=None):
     """The ONLY way this step writes to ABS: one field of one author object, journaled (item 'author:<id>'; abs_undo puts 'old' back: the old
     text / ID, or the picture removed / loaded again from 'old'). DRY_RUN: only the planned-changes file. -> True when ABS has the value."""
     if undone(a['id'], field): return False
+    wm = field == 'author_image' and str(new or '').startswith(WIKIMEDIA)
+    if wm and WM_STOP and not A.DRY_RUN: FAILED.add(a['id']); return False
     if not A.DRY_RUN:
         A.scan_gate()
         url = f"{A.ABS_URL}/api/authors/{a['id']}"
         try:
             if field == 'author_image' and not new: r = A.abs_session.delete(f'{url}/image', timeout=60)
             elif field == 'author_image':
-                for n_ in range(4):  # first live run: ABS' own download failed to connect now and then ('Unknown error') - the same address worked seconds later
+                for n_ in range(2 if wm else 4):  # first live run: ABS' own download failed to connect now and then ('Unknown error') - the same address worked seconds later
                     if n_: time.sleep(PHOTO_WAIT * n_)
                     r = A.abs_session.post(f'{url}/image', json={'url': new}, timeout=120)
                     if r.status_code == 200 or 'content type' in r.text.lower(): break
@@ -487,12 +620,67 @@ def write_author(lib, a, field, new, source, old=None):
             try: got = A.abs_session.get(url, timeout=30).json() or {}
             except Exception: got = {}
         ok = bool(got) and bool(got.get('imagePath')) == bool(new) if field == 'author_image' else _norm(got.get(FIELDS[field])) == _norm(new)
+        if not ok and field == 'author_image' and new and err.startswith('HTTP'):
+            REFUSED.add(new)
+            if wm: WM_STOP.add(1)
         if not ok: FAILED.add(a['id']); logging.warning(f"   👤 '{a['name']}': {field} not written ({err or 'ABS kept another value'})"); return False
     A.journal_change(f"author:{a['id']}", '', a['name'], field, old, new, source, {'lib': lib})
     return True
 
 
 # --------------------------------------------------------------------------------------------------------------------- task
+def shop_text(a, cache):
+    """F1683 (counted 2026-12-25: 535 of 1,744 biographies, 'You can support my writing on PATREON:  And follow m...', 'D&amp;D', 'Visit him online at'): the text is word for word what Audible's author page says - ABS loaded it by itself,
+    nobody wrote it - and has remains of the page in it. -> the same text without them, '' = nothing to do. It keeps its beginning and more than half of its letters, else it stays as it is; a text of yours never equals the page."""
+    d, names = a.get('description') or '', [a['name']]
+    if not d or not a.get('asin') or not any(_norm(d) == _norm((cache['aud'].get(f"{a['asin']}|{r}") or {}).get('description')) for r in ('us', 'uk', 'de')): return ''
+    who = '|'.join(re.escape(w) for w in dict.fromkeys([a['name'], a['name'].split()[0], a['name'].split()[-1]]) if len(w) > 2)
+    t = re.sub(rf'(:|\bat)\s+(?=(?:{who})\b[^.:]{{0,60}}\b(?:is|was|has|lives|grew|writes|works)\b)', r'\1 http: . ', d) if who else d  # review: 'Donate to my patreon ...: Lewis, also known as MelasDelta, is a full-time ...' - only the advert goes
+    if (m := re.search(r'(?:^|[.!?]\s+)([A-Z][^.!?:]*[a-z])\s*$', t)) and len(m[1].split()) >= 5 and m[1].split()[-1].lower() not in ('a', 'an', 'the', 'and', 'or', 'of', 'in', 'at', 'on', 'is', 'was', 'for', 'to', 'with', 'by', 'from', 'here', 'visit'): t = t.rstrip() + '.'  # 'Mark lives in Memphis, Tennessee' only lost its full stop
+    c = clean_bio(t, 10 ** 6)
+    return '' if _norm(c) == re.sub(r'\s+', ' ', d).strip() or re.search(r'\s\d{1,2}\.$', c) or len(c) < 0.5 * len(d) or bio_fault(c[:MAX_BIO], names) or rough(d, names) else c
+
+
+def tidy(libs, cache, st, busy=()):
+    for l, as_ in libs.items():
+        for a in as_:
+            if st['tidied'] >= TIDY: return  # the rest in the next runs
+            if a['id'] not in busy and (c := shop_text(a, cache)) and write_author(l, a, 'author_description', c, 'authors773: advertising and remains of the page removed', a['description']):
+                st['tidied'] += 1
+                if not A.DRY_RUN: a['description'] = c
+
+
+def night():
+    import ebook_content
+    return ebook_content.night()
+
+
+def missing(a): return [w for w, k in (('biography', 'description'), ('photo', 'imagePath')) if not a.get(k)]
+
+
+def kind(why):
+    """F1671: the reason in one of a few words for the web UI."""
+    w = str(why or '')
+    return next((k for k, r in (('hand', r'refused by hand'), ('namesake', r'belongs to|namesake|different (?:people|persons)|not confirmed|several authors'), ('no_record', r'no proven record'), ('no_answer', r'no answer|not loaded|not written'),
+                                ('unusable', r'could not load|too small|logo|banner|no jpg|not readable|cover|too short|describes|names neither|text is|licen[cs]e|no single person')) if re.search(r, w)), 'empty')
+
+
+def totals(libs, state, open_, now):
+    """F1671: {'t', 'libs': {id: {n, photo, bio, both}}, 'why': {'photo' / 'biography': {kind: number}}, 'next': day of the next question} -> author_meta_totals.json. Only the libraries this run could list; no request."""
+    out, live = {'t': now, 'libs': {}, 'why': {'photo': {}, 'biography': {}}}, {}
+    for l, as_ in libs.items():
+        r = Counter(n=0, photo=0, bio=0, both=0)
+        for a in as_:
+            if not a.get('numBooks') or RE_NOT_PERSON.search(a['name']): continue
+            m = missing(a); r['n'] += 1; r['photo'] += 'photo' not in m; r['bio'] += 'biography' not in m; r['both'] += not m
+            if m: live[a['id']] = m
+        out['libs'][l] = dict(r)
+    for i, m in live.items():
+        why = dict(x.split(': ', 1) for x in ((open_.get(i) or {}).get('why') or '').split(' | ') if ': ' in x)
+        for f in m: k = kind(why[f]) if f in why else 'waiting'; out['why'][f][k] = out['why'][f].get(k, 0) + 1
+    return out
+
+
 def due(a, s, now, proven=()):
     """New author, or incomplete and its 30 / 90 day retry has come, or the author got other books since. A complete one is looked at once
     when no product of ours confirms the author ID ABS holds (its owner's name is checked)."""
@@ -500,33 +688,52 @@ def due(a, s, now, proven=()):
     if not s or s.get('name') != a['name']: return True
     if s.get('again') and now - s['t'] > 86400: return True  # no answer from a source last time
     if s.get('done') and now - s['t'] < RETRY_DAYS[0] * 86400: return False
+    if s.get('v') != RULES and 'v' in s: return True  # F1678
+    if s.get('eb') and night(): return True  # F1682: e-books of the stock are only opened at night
+    if s.get('soon') and s.get('n', 1) == 1 and now - s['t'] > 3 * 86400: return True  # F1680: Wikidata had not been asked about its book yet
     n = s.get('n', 1)
-    if n > len(RETRY_DAYS): return (a.get('numBooks') or 0) > s.get('books', 0) and now - s['t'] > RETRY_DAYS[-1] * 86400
+    if n > len(RETRY_DAYS): return (a.get('numBooks') or 0) > s.get('books', 0) and now - s['t'] > RETRY_DAYS[-1] * 86400 or 'v' in s and now - s['t'] > (LATER + zlib.crc32(str(a['id']).encode()) % 30) * 86400  # F1678: new authors get their page later; spread over a month
     return now - s['t'] > RETRY_DAYS[n - 1] * 86400
 
 
-def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None):
+def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False):
     """Photo + biography for the due authors of these libraries. State per ABS author id, answers cached: a stopped run goes on where it was.
-    only (F1105): the keys of the new books of a quick run - only their authors, the others wait for the full run."""
+    only (F1105): the keys of the new books of a quick run - only their authors, the others wait for the full run.
+    now_all (F1672, the web UI's 'Fill now'): every author who lacks something, whatever its next day is; empty answers older than a day are asked again."""
     global A, E
     import ebook_meta
     A, E = mod, ebook_meta
     if getattr(E, 'A', None) is None: E.A = A
     t0, now, st = time.monotonic(), int(time.time()), Counter()
+    _DAYS[0] = 1 if now_all else CACHE_DAYS
     state, block = A.rw_json(_file(STATE)) or {}, A.rw_json(_file(BLOCK)) or {}
     cache = {k: {} for k in ('aud', 'book', 'hc', 'img')}; cache.update(A.rw_json(_file(CACHE)) or {})
     libs = {}
     for l in lib_ids:
         try: libs[l] = A.abs_session.get(f'{A.ABS_URL}/api/libraries/{l}/authors', timeout=120).json()['authors']
         except Exception as e: logging.warning(f'   👤 Authors of library {l} not listed ({type(e).__name__}) - skipped')
+    count_words(cache); WM_STOP.clear(); REFUSED.clear(); FAILED.clear()
     links = defaultdict(set)
     for n, s in list(A.AUTHOR_LINKS.items()): links[key_of(n)] |= set(s)
-    todo = {a['id'] for as_ in libs.values() for a in as_ if a.get('numBooks') and not RE_NOT_PERSON.search(a['name']) and due(a, state.get(a['id']), now, links.get(key_of(a['name']), ()))}
+    old_rules = lambda a, s: bool(s) and 'v' not in s and not s.get('done') and bool(missing(a))  # F1678: left open before there were rules with a number
+    todo = {a['id'] for as_ in libs.values() for a in as_ if a.get('numBooks') and not RE_NOT_PERSON.search(a['name']) and (
+        due(a, state.get(a['id']), now, links.get(key_of(a['name']), ())) or old_rules(a, state.get(a['id'])) or now_all and missing(a))}
     if todo and only is not None:
         here = {key_of(n) for l in libs for it in E.items(l) if f"{l}_{it['id']}" in only for n in re.split(r',\s+', it['media']['metadata'].get('authorName') or '')}
         todo = {a['id'] for as_ in libs.values() for a in as_ if a['id'] in todo and key_of(a['name']) in here}
     st['due'] = len(todo)
-    if not todo: return dict(st)
+    keep = not dry or _dir() != A.SCRIPT_DIR  # a dry run in the live folder leaves no trace
+    ids_ = {a['id']: a for as_ in libs.values() for a in as_}
+    def still_open():
+        """The list without authors that are gone, without what has been filled since (15 entries of 2026-12-21 said 'photo: not written' beside a photo)."""
+        out = {}
+        for k, v in (A.rw_json(_file(OPEN)) or {}).items():
+            if k not in ids_: out.update({k: v} if v.get('lib') not in libs else {}); continue  # a library ABS did not list says nothing
+            if why := ' | '.join(x for x in str(v.get('why') or '').split(' | ') if x.split(':')[0] not in ('photo', 'biography') or x.split(':')[0] in missing(ids_[k])): out[k] = {**v, 'why': why}
+        return out
+    def count(open_): keep and libs and not (len(libs) < len(lib_ids)) and A.rw_json(_file(TOTALS), totals(libs, state, open_, now))  # half a listing would show half the authors
+    if only is None: tidy(libs, cache, st, todo)
+    if not todo: count(still_open()); return dict(st)
     keys = {key_of(a['name']) for as_ in libs.values() for a in as_ if a['id'] in todo}
     objs, books = [], defaultdict(list)
     for l in libs:
@@ -535,61 +742,92 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None):
             for n in re.split(r',\s+', m.get('authorName') or ''):
                 if key_of(n) in keys:
                     books[l, key_of(n)].append({'id': it['id'], 'title': m.get('title') or '', 'series': m.get('seriesName') or '', 'asin': m.get('asin') if l in A.LIBRARY_IDS else '',
+                                                'key': f"{l}_{it['id']}", 'added': it.get('addedAt') or 0, 'size': it.get('size') or 0, 'au': re.split(r',\s+', m.get('authorName') or ''),
+                                                'epub': l not in A.LIBRARY_IDS and not it.get('isMissing') and str((it.get('media') or {}).get('ebookFormat') or 'epub').lower() == 'epub',
                                                 'lang': m.get('language'), 'genres': m.get('genres') or [], 'nf': not A.library_fiction756(l), 'hc': A.hc_facts(f"{l}_{it['id']}").get('id')})
     for l, as_ in libs.items():
         for a in as_:
             if key_of(a['name']) in keys and a.get('numBooks'): objs.append({'lib': l, 'a': a, 'books': books[l, key_of(a['name'])]})
     pick = lambda o: spread([b['hc'] for b in o['books'] if b['hc']], 4)
     logging.info(f"👤 Authors: {len(todo)} new / without photo or biography due ({len(keys)} people)")
-    keep = not dry or _dir() != A.SCRIPT_DIR  # a dry run in the live folder leaves no trace
     save = lambda: keep and (A.rw_json(_file(CACHE), cache), not dry and A.rw_json(_file(STATE), state))
     hc_ok = hc_load([i for o in objs for i in pick(o)], cache, save)
     save()
     for o in objs: o['hc'] = hc_records(o['a']['name'], pick(o), cache)
     people = [p for p in group_people(objs) if any(o['a']['id'] in todo for o in p['objs'])]
-    open_, plans = {k: v for k, v in (A.rw_json(_file(OPEN)) or {}).items() if k in {a['id'] for as_ in libs.values() for a in as_} and k not in todo}, []
+    open_, plans = {k: v for k, v in still_open().items() if k not in todo}, []
     for n, p in enumerate(people, 1):
         if time.monotonic() - t0 > max_seconds: logging.info(f'👤 Authors: time budget used - {len(people) - n + 1} people follow next run'); st['left'] = len(people) - n + 1; break
         try: pl = plan_person(p, links, cache, block)
         except Exception as e: logging.warning(f"   👤 '{p['names'][0]}': failed ({type(e).__name__}: {e}) - again next run"); st['failed'] += 1; continue
         plans.append((p, pl))
         if n % 50 == 0: save(); logging.info(f'   👤 {n}/{len(people)} people looked up')
-    shared = Counter(cache['img'].get(pl['image'], {}).get('sha') for _, pl in plans if pl['image'])
+    more_sources(plans, todo, links, cache, block, st, only is None, save); save()
+    shared = foreign_pictures(plans, cache)
     for p, pl in plans:
-        if pl['image'] and shared[cache['img'][pl['image']].get('sha')] > 1: pl.update(image='', why_image='the same picture belongs to several authors')
+        if pl['image'] and (cache['img'].get(pl['image']) or {}).get('sha') in shared: pl.update(image='', why_image='the same picture belongs to several authors')
         write_person(p, pl, todo, state, open_, st, now, hc_ok)
+    for u in REFUSED: e = cache.setdefault('noabs', {}).get(u) or {}; cache['noabs'][u] = {'t': now, 'n': e.get('n', 0) + 1}
+    REFUSED.clear()
     if A.HC_USAGE.get('requests'): st['hc_requests'] = A.HC_STATE.get('requests', 0)
     save()
     if keep: A.rw_json(_file(OPEN), open_)
+    count(open_)
     logging.info(f"👤 Authors done{' (DRY_RUN)' if A.DRY_RUN else ''}: {json.dumps(dict(st))}")
     run_task.plans = plans  # for reports / tests
     return dict(st)
+
+
+def more_sources(plans, todo, links, cache, block, st, stock, save=lambda: None):
+    """F1680 / F1682: people who still lack something after Audible and Hardcover: Wikidata's author of our books, then (only for a biography) the e-book's own page; then planned once more with these witnesses."""
+    lacks = lambda p, pl: {w for o in p['objs'] if o['a']['id'] in todo for w in (('photo', 'biography') if o['a']['id'] in pl['wrong'] else missing(o['a']))} - ({'photo'} if pl['image'] else set()) - ({'biography'} if pl['bio'] else set())
+    rest = [(i, p, pl) for i, (p, pl) in enumerate(plans) if (lacks(p, pl) or pl.get('weak')) and not any(two_people(o['hc']) for o in p['objs'])]
+    if not rest: return
+    for r in cache.values():  # answers nobody has used for a year
+        for k in [k for k, e in r.items() if isinstance(e, dict) and time.time() - e.get('t', time.time()) > 400 * 86400]: del r[k]
+    asked = S.YS.ENABLED and not S.YS.SIMULATED
+    if asked: S.load([p for _, p, _ in rest], cache)
+    left = S.ebooks([p for _, p, pl in rest if 'biography' in lacks(p, pl)], cache, S.STOCK if stock else 5, save)
+    for i, p, pl in rest:
+        p['wiki'], p['own'] = S.person(p, cache) if asked else {}, S.own_pages(p, cache)
+        try: new = plan_person(p, links, cache, block)
+        except Exception as e: logging.warning(f"   👤 '{p['names'][0]}': failed ({type(e).__name__}: {e}) - again next run"); st['failed'] += 1; pl['again'] = 1; continue
+        if asked and not S.works_of(p['books']): new['soon'] = 1
+        if new.get('weak') and p['wiki'] is None:  # review: only the shop's link speaks for the page and the witness has not answered: nothing is written before it has
+            for f, w in (('bio', 'biography'), ('image', 'photo')):
+                if new[f + '_src'].startswith('product'): new.update({f: '', f + '_src': '', 'why_' + f: 'Wikidata gave no answer, the Audible author page alone is not enough'})
+            new['asin'] = ''
+        if 'biography' in lacks(p, new) and S.unread(p, cache): new['eb'] = 1
+        plans[i] = (p, new)
+    logging.info(f"   👤 Second look: {len(rest)} people ({sum(bool(p.get('wiki')) for _, p, _ in rest)} with a Wikidata entry, {sum(bool(p.get('own')) for _, p, _ in rest)} with a page in their e-book" + (f'; {left} e-books wait for the night)' if left else ')'))
 
 
 def write_person(p, pl, todo, state, open_, st, now, hc_ok=True):
     for o in p['objs']:
         a = o['a']
         if a['id'] not in todo: continue
-        wrong, miss = a['id'] in pl['wrong'], []
+        wrong, miss, done = a['id'] in pl['wrong'], [], {}
         has_bio, has_img = bool(a.get('description')) and not wrong, bool(a.get('imagePath')) and not wrong
         if wrong: logging.info(f"   👤 '{a['name']}': the author ID in ABS belongs to '{pl['wrong'][a['id']]['name']}'")
         old_img = (pl['wrong'][a['id']]['image'] or None) if wrong and a.get('imagePath') else None  # undo loads the old picture again from the web
         if not has_bio:
-            if pl['bio'] and write_author(o['lib'], a, 'author_description', pl['bio'], f"authors773: {pl['bio_src']}", a.get('description')): st['bio'] += 1
+            if pl['bio'] and write_author(o['lib'], a, 'author_description', pl['bio'], f"authors773: {pl['bio_src']}", a.get('description')): st['bio'] += 1; done['description'] = pl['bio']
             else:
                 miss.append(f"biography: {pl['why_bio'] or 'not written'}")
                 if wrong and a.get('description') and write_author(o['lib'], a, 'author_description', None, 'authors773: text of another person', a['description']): st['cleared'] += 1
         if not has_img:
-            if pl['image'] and write_author(o['lib'], a, 'author_image', pl['image'], f"authors773: {pl['image_src']}", old_img): st['photo'] += 1
+            if pl['image'] and write_author(o['lib'], a, 'author_image', pl['image'], f"authors773: {pl['image_src']}", old_img): st['photo'] += 1; done['imagePath'] = pl['image']
             else:
                 miss.append(f"photo: {pl['why_image'] or 'not written'}")
                 if old_img and write_author(o['lib'], a, 'author_image', None, 'authors773: photo of another person', old_img): st['cleared'] += 1
         if (pl['asin'] and not a.get('asin') or wrong) and write_author(o['lib'], a, 'author_asin', pl['asin'] or None, 'authors773', a.get('asin')): st['asin'] += 1
         old = state.get(a['id']) or {}
-        state[a['id']] = {'t': now, 'name': a['name'], 'n': old.get('n', 0) + 1, 'books': a.get('numBooks') or 0,
+        n_ = old.get('n', 0) + (0 if old.get('eb') and old.get('name') == a['name'] and now - old.get('t', 0) < RETRY_DAYS[0] * 86400 else 1)  # F1682: a night for the e-books is no new question to the shops
+        state[a['id']] = {'t': now, 'v': RULES, 'name': a['name'], 'n': n_, **{k: 1 for k in ('eb', 'soon') if miss and pl.get(k)}, 'books': a.get('numBooks') or 0,
                           **({'done': 1} if not miss else {}), **({'again': 1} if miss and (pl.get('again') or not hc_ok or a['id'] in FAILED) else {})}
         if miss: open_[a['id']] = {'name': a['name'], 'lib': o['lib'], 'why': ' | '.join(miss)}; st['open'] += 1
         else: st['complete'] += 1
+        if not A.DRY_RUN: a.update(done)  # for totals()
 
 
 def spread(ids, n):

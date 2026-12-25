@@ -103,6 +103,14 @@
 {% if full %}<tr><td colspan="5" class="small"><span class="dot ok"></span> {{ _('Complete') }}: {{ full|join(', ') }}</td></tr>{% endif %}</table>
 {% if first_ts %}<p class="muted small" style="margin-bottom:0">{{ _('Trend since %(t)s', t=first_ts|dt) }}</p>{% endif %}</div>
 
+<h2 id="authors">{{ _('Authors') }}</h2>
+<div class="card tablewrap">{% if not authors %}<p class="muted">{{ _('Appears after the next scan.') }}</p>{% else %}<table><tr><th>{{ _('Field') }}</th><th>{{ _('Present') }}</th><th>{{ _('Share') }}</th></tr>
+{% for label, have, pct in authors.rows %}<tr><td>{{ _(label) }}</td><td class="num">{{ have }} / {{ authors.n }}</td>
+<td class="covcell"><span class="covrow"><span class="bar {{ 'hi' if pct >= 95 else 'mid' if pct >= 80 else 'lo' }}"><i style="transform:scaleX({{ (pct / 100)|round(3) }})"></i></span><span class="small num">{{ pct }} %</span></span></td></tr>{% endfor %}</table>
+{% if authors.why %}<details><summary>{{ _('Why some are missing') }}</summary><table><tr><th>{{ _('Reason') }}</th><th class="num">{{ _('Photo') }}</th><th class="num">{{ _('Biography') }}</th></tr>
+{% for label, p, b in authors.why %}<tr><td>{{ _(label) }}</td><td class="num">{{ p }}</td><td class="num">{{ b }}</td></tr>{% endfor %}</table></details>{% endif %}
+<p class="muted small" style="margin-bottom:0">{{ _('An author counts once per library.') }} {{ _('Open ones are asked again after 30 and 90 days, then twice a year.') if authors.on else _('Switched off in the settings.') }} {{ _('As of') }} {{ authors.ts|dt }}</p>{% endif %}</div>
+
 <details id="problems" class="fold"{{ ' open' if status_filter or q }}><summary><h2>{{ _('Books without ratings') }} ({{ tiles.problems }})</h2></summary>
 <form class="row" method="get" action="#problems" style="margin-bottom:12px">
  <select name="status" style="flex:1 1 200px"><option value="">{{ _('all') }}</option>

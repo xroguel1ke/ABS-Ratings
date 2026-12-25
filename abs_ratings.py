@@ -183,6 +183,8 @@ GENRE_CLEANUP = os.getenv('GENRE_CLEANUP', 'true').lower() == 'true'  # one spel
 REMOVE_ROLE_CREDITS = os.getenv('REMOVE_ROLE_CREDITS', 'true').lower() == 'true'  # only real authors: remove 'X - illustrator', 'Y - translator', ...
 REMOVE_EMPTY_AUTHORS = os.getenv('REMOVE_EMPTY_AUTHORS', 'true').lower() == 'true'  # delete ABS author objects with 0 books
 AUTHOR_META = os.getenv('AUTHOR_META', 'true').lower() == 'true'  # F773: photo + biography for authors without one (authors_meta.py)
+AUTHORS_NOW = os.getenv('AUTHORS_NOW', 'false').lower() == 'true'  # F1672, task: every author who lacks something at once, not only the due ones
+AUTHOR_EBOOKS_NOW, AUTHOR_EBOOKS_UNTIL = int(os.getenv('AUTHOR_EBOOKS_NOW') or 0) if AUTHORS_NOW else 0, os.getenv('AUTHOR_EBOOKS_UNTIL', '')  # F1682: with it, so many e-books of the stock are opened by day ('YYYY-MM-DD HH:MM': not after that)
 ROLE_NAMES_FILE = os.path.join(SCRIPT_DIR, 'role_credits.json')  # names seen with a role suffix on Audible ('Kurone Mishima - illustrator')
 ROLE_NAMES = set()
 SERIES_ALIASES_FILE = os.path.join(SCRIPT_DIR, "series_aliases.json")  # {library: {"alias name": "series name"}} (editable)
@@ -10553,6 +10555,7 @@ def hc_backlog_used():
 def hc_query(query, variables=None):
     """One GraphQL request. Returns the data dict or None. Raises SourceBlockedException on HTTP 429."""
     if HC_STATE['disabled']: return None
+    if HC_STATE.get('quiet1660'): HC_STATE['unasked1660'] = HC_STATE.get('unasked1660', 0) + 1; return None  # F1660: a pass that promises to ask nobody
     if hc_usage_today() >= HC_DAILY_LIMIT - HC_DAILY_RESERVE:
         HC_STATE['disabled'] = f"own daily budget used ({HC_USAGE['requests']} of {HC_DAILY_LIMIT}, {'paid' if HARDCOVER_PAID else 'free'} plan)"
         logging.warning(f"        ⏭️ Hardcover {HC_STATE['disabled']}. Remaining books follow in the next runs.")
@@ -10814,7 +10817,7 @@ def hc_year_langs828(hc_id, year):
     y_ = int(year)
     d = hc_query("query($id:Int!){ editions(where:{book_id:{_eq:$id}, release_date:{_gte:\"%d-01-01\", _lte:\"%d-12-31\"}}, limit:60){ release_date language{ language } } }" % (y_, y_),
                  {'id': int(hc_id)})
-    if not d or d.get('editions') is None: HC_STATE['no_answer828'] = HC_STATE.get('no_answer828', 0) + 1; return None
+    if not d or d.get('editions') is None: HC_STATE['no_answer828'] = HC_STATE.get('no_answer828', 0) + (not HC_STATE.get('quiet1660')); return None
     return {str(((e or {}).get('language') or {}).get('language') or '').strip().lower() for e in d['editions'] if str((e or {}).get('release_date') or '')[:4] == str(year)}
 
 
@@ -10828,7 +10831,7 @@ def hc_year_language_ok(hc_data, year, book_lang, light_novel=False):
         # F828 review ('How Do You Live?': 1937 once, 2021 four times): the lone early edition left out by F828 may be the ORIGINAL of a translation
         # nobody is credited for - only an English (or unnamed) lone edition is a wrong date
         l0_ = hc_year_langs828(hc_data['id'], raw_)
-        if l0_ is None: logging.info(f"        ⏭️ Year {year} not taken now: Hardcover's editions could not be asked (next run)"); return False
+        if l0_ is None: (logging.debug if HC_STATE.get('quiet1660') else logging.info)(f"        ⏭️ Year {year} not taken now: Hardcover's editions could not be asked (next run)"); return False
         if l0_ and not l0_ & {'', 'english'}:
             logging.info(f"        ⏭️ Year {year} not taken: Hardcover's edition of {raw_} is {', '.join(sorted(l0_))} - maybe the original"); return False
     n_y, n_all = sum(1 for y in hc_data.get('edition_years') or [] if y == int(year)), len(hc_data.get('edition_years') or [])
@@ -10839,7 +10842,7 @@ def hc_year_language_ok(hc_data, year, book_lang, light_novel=False):
     if langs is None:
         # loop 2026-11-29 (The Crown Tower 2013 -> 2011 planned again in a full dry run: the edition request got no answer and the year
         # of the ONE Polish edition was taken): no answer = no change - the next run asks again
-        logging.info(f"        ⏭️ Year {year} not taken now: Hardcover's editions could not be asked (next run)"); return False
+        (logging.debug if HC_STATE.get('quiet1660') else logging.info)(f"        ⏭️ Year {year} not taken now: Hardcover's editions could not be asked (next run)"); return False
     if not langs or '' in langs or 'english' in langs: return True
     if light_novel and langs & ASIAN_ORIGINAL_LANGS: return True  # F131: the original edition of a translated light novel
     logging.info(f"        ⏭️ Year {year} not taken: Hardcover has it only from a {', '.join(sorted(langs))} edition")
@@ -11865,7 +11868,7 @@ def origin_year851(key, title, cur=None):
     return None if listing_value('publishedYear', e_['y']) in _UNDONE_VAL.get((key, 'publishedYear'), ()) else e_['y']
 
 
-def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None, hc_weak=None, contributions=None):
+def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None, hc_weak=None, contributions=None, live=True):
     """F690: the first-publication year step. True = decided (written, or already that year, or refused by your undo): the Hardcover year
     steps leave the year alone. False = no answer (or a library book while YEAR_WD_LIBRARY is off): the existing logic decides."""
     with IO_LOCK: DONE690.add(key); UNCLEAR840.discard(key)
@@ -11877,7 +11880,7 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
         elif write_ok and (update or abs_update)(iid, key, title, {'publishedYear': o851_}, meta, 'year_origin851'):
             logging.info(f"        📅 Year: '{cur_}' -> '{o851_}' (first publication; the original's volume){' (DRY_RUN, not saved)' if DRY_RUN else ''}"); meta['publishedYear'] = o851_
         return True
-    e_, _ = YS.lookup(key, titles, authors)  # asked all the same: the next decision weighs the answer
+    e_, _ = YS.lookup(key, titles, authors, **({} if live else {'live': False}))  # asked all the same: the next decision weighs the answer
     if i1107_ := imprint_year1107(key, (meta or {}).get('title') or title, cur_):
         if cur_ == i1107_: logging.info(f"        ✓ Year {i1107_} = the first publication (the imprint of the e-book)")
         elif write_ok and (update or abs_update)(iid, key, title, {'publishedYear': i1107_}, meta, 'year_imprint1107'):
@@ -11887,7 +11890,7 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
     if (str(hc_year or '').strip().isdigit() and (not wy_ or int(hc_year) < wy_)) or (hc_weak and not wy_):
         # F698 (rerun47A Path of Destruction: the weak match 'Darth Bane, Path of Destruction: A Novel of the Old Republic', 2 ratings, has
         # no year - Open Library was never asked, F697 had nothing to compare): a weak Hardcover match always gets the Open Library answer
-        e_, _ = YS.lookup(key, titles, authors, want_ol=True)
+        e_, _ = YS.lookup(key, titles, authors, want_ol=True, **({} if live else {'live': False}))
     y_, src_, why_ = YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year, hc_weak=hc_weak, eds=eds840(key, title, (meta or {}).get('genres'), (meta or {}).get('language'), contributions), cur=cur_)  # F697: a weak Hardcover match yields to an earlier Open Library year
     if src_ == 'unclear840' and cur_:
         with IO_LOCK: UNCLEAR840.add(key)
@@ -20293,7 +20296,7 @@ def fail_early(log_file, start_time, msg):
 DEBUG_ENV_KEYS = ['ABS_URL', 'LIBRARY_IDS', 'GOODREADS_ENABLED', 'BATCH_SIZE', 'SLEEP_TIMER', 'REFRESH_DAYS', 'DRY_RUN', 'SERIES_ONLY', 'GOODREADS_MAX_PER_RUN',
                   'LOG_LEVEL', 'TZ', 'CODE_VERSION', 'USE_AUDIBLE_API', 'AUDIBLE_API_INTERVAL', 'AUDIBLE_WEB_INTERVAL', 'GOODREADS_INTERVAL',
                   'GR_BLOCK_COOLDOWN', 'GR_MAX_COOLDOWNS', 'RUNTIME_TOLERANCE_PCT', 'RUNTIME_TOLERANCE_MIN', 'FILL_COVERS', 'GENRE_LANGUAGE',
-                  'SERIES_MERGE', 'SERIES_LOCK_AFTER_MERGE', 'AUTHOR_NORMALIZE', 'LIBRARY_REPORT', 'NO_RATINGS_RECHECK_DAYS',
+                  'SERIES_MERGE', 'SERIES_LOCK_AFTER_MERGE', 'AUTHOR_NORMALIZE', 'AUTHOR_META', 'LIBRARY_REPORT', 'NO_RATINGS_RECHECK_DAYS',
                   'GR_MISSING_RECHECK_DAYS', 'SEARCH_PENALTY_SLEEP', 'ABS_TIMEOUT',
                   'HARDCOVER_ENABLED', 'HARDCOVER_INTERVAL', 'HARDCOVER_PAID', 'GR_BOOK_PAGES', 'GOODREADS_PAGES_PER_RUN', 'GR_IMPERSONATE', 'WORKERS', 'REMOVE_RATINGS', 'RATING_ICONS', 'RATING_LABELS', 'RATING_POSITION', 'RATING_LINKS', 'RATING_MIN_COUNT', 'GENRE_RULES', 'RUN_MODE', 'MAINTAIN_SAMPLE', 'MANUAL_LOCK_TAG', 'RATING_ORDER', 'EMBED_NEW_BOOKS', 'QUICK_RUN']  # never API_TOKEN
 
@@ -20538,6 +20541,16 @@ def main():
     if MOVE_RATINGS:
         if keep_own_writes(move_ratings_pass) == 'stopped':  # their fingerprints: no 'manual updates' in the next run
             import signal; signal.signal(signal.SIGTERM, signal.SIG_DFL); os.kill(os.getpid(), signal.SIGTERM)  # F1627: the web UI shows 'stopped'
+        log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
+        return
+    if AUTHORS_NOW:  # F1672: the web UI's 'Fill now'
+        if not AUTHOR_META: logging.warning("Photos and biographies of the authors are switched off in the settings - nothing done")
+        else:
+            try:
+                import authors_meta, sys as sys_
+                wait_for_abs_scan('the author task')
+                authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN, max_seconds=3 * 3600, now_all=True)
+            except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
     if REMOVE_RATINGS:

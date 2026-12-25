@@ -1065,6 +1065,16 @@ def move_ratings():
     return redirect(url_for('run_view', run_id=run_id))
 
 
+@app.route('/authors/fill', methods=['POST'])
+@login_required
+def fill_authors():
+    """F1672: settings, 'Fill now' below 'Photos and biographies of the authors': every author who lacks one is looked up at once, not only those whose day has come."""
+    if not core.load_settings().get('AUTHOR_META'): flash(T('Photos and biographies of the authors are switched off. Switch them on and save first.'), 'error'); return redirect(url_for('settings') + '#metadata')
+    run_id, err = core.RUNNER.start('full', dry_run=request.form.get('dry') == 'on', label='Photos and biographies of the authors', run_settings={'AUTHORS_NOW': True, 'ABS_BACKUP': request.form.get('backup') == 'on'})
+    if err: flash(T(err), 'error'); return redirect(url_for('settings') + '#metadata')
+    return redirect(url_for('run_view', run_id=run_id))
+
+
 @app.route('/api/search')
 @login_required
 def api_search():
@@ -1255,7 +1265,7 @@ def status_context():
     rows, generated = core.coverage()
     trend = core.coverage_trend()
     first = {k: v for k, v in (trend[0]['pct'] if len(trend) > 1 else {}).items()}
-    return dict(rows=rows, generated=generated, newbooks=core.new_books(), api=core.api_status(), isbn_bad=core.isbn_report(), locks=core.lock_report(), first=first,
+    return dict(rows=rows, authors=core.author_status(), generated=generated, newbooks=core.new_books(), api=core.api_status(), isbn_bad=core.isbn_report(), locks=core.lock_report(), first=first,
                 first_ts=(trend[0]['ts'] if len(trend) > 1 else ''), points=len(trend), health=core.health())
 
 

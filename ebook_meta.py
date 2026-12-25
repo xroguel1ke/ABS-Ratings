@@ -21,6 +21,7 @@ import first_run as FR
 import first_proofs as FP
 import first_kinds as FK
 import first_credits as FC  # F1640 - F1645
+import kept_answers as KA  # F1660
 import settle as RL
 A = None  # the abs_ratings module (bound by run_task)
 
@@ -1548,9 +1549,8 @@ def framed_year1596(em, hc, oy=None):
     return FK.framed1596(int(hc['year']), hc.get('edition_years'), hc.get('edition_days'), max(lo, default=None), min(hi, default=None), min(all_, default=None), oy)
 
 
-def year_step766(iid, key, em, tags, path, hc=None):
-    """-> True when the twin's proven first publication decided the year (written or already right)."""
-    if 'lock_year' in tags or 'lock_publishedYear' in tags or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}): return False
+def year_pick766(key, em, path, hc=None):
+    """The choice of year_step766 alone -> (year or None, source, why)."""
     y_, src_, why_ = twin_year766(em, path)
     if o_ := A.origin_year851(key, em.get('title'), em.get('publishedYear')): y_, src_, why_ = o_, 'year_origin851', "the original's volume"  # F851
     elif i_ := A.imprint_year1107(key, em.get('title'), em.get('publishedYear')): y_, src_, why_ = i_, 'year_imprint1107', 'the imprint'  # F1107: before F1106 and all sources
@@ -1561,6 +1561,13 @@ def year_step766(iid, key, em, tags, path, hc=None):
         src_, why_ = 'year_hc767', f"{y_} = the audiobook's year and most of Hardcover's first editions"
     cur_ = str(em.get('publishedYear') or '').strip()
     if not y_ and hc and (not cur_ or not re.fullmatch(r'1[4-9]\d\d|20\d\d', cur_)) and (r_ := framed_year1596(em, hc, ((A.YS.cached(key) or {}).get('ol') or {}).get('y'))): y_, src_, why_ = str(r_[0]), 'year_hc767', r_[1]  # F1596
+    return y_, src_, why_
+
+
+def year_step766(iid, key, em, tags, path, hc=None):
+    """-> True when the twin's proven first publication decided the year (written or already right)."""
+    if 'lock_year' in tags or 'lock_publishedYear' in tags or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}): return False
+    y_, src_, why_ = year_pick766(key, em, path, hc); cur_ = str(em.get('publishedYear') or '').strip()
     if not y_: return False
     if src_ == 'year_hc767' and FK.omnibus_year1597(hc, y_, cur_, ((A.YS.cached(key) or {}).get('ol') or {}).get('y')): return True  # F1597
     if cur_ != y_:
@@ -1670,6 +1677,23 @@ def worlds1591(lid, authors, lang='english'):
     return out
 
 
+def hc_sub_fill1411(lid, key, hc, em, authors, path):
+    """The subtitle of the accepted Hardcover book for an e-book without one, through all the checks (hc_step; F1660: from the kept record as well) -> subtitle or ''"""
+    title = em.get('title') or ''
+    hs = hc_sub1411(hc, title, em.get('series') or [], em.get('language'), authors, em.get('genres') or [], A.strip_rating_block(em.get('description')), path, lid)
+    if not hs: return ''
+    # F755: the subtitle rules of fields_step733 too (a value they would clear is never written)
+    tr_ = title_rules755(title, [(s_.get('name'), s_.get('sequence')) for s_ in em.get('series') or [] if s_.get('name')], authors, em.get('language'), hs)[0]
+    hs = '' if 'title' in tr_ else tr_.get('subtitle', hs)
+    m8_ = {'title': title, 'language': em.get('language'), 'authorName': ', '.join(authors)}
+    tw_ = _same_twin(m8_, _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, path)[0] or hc_twin834(key, m8_)  # the same audiobook as twin_step
+    if hs and tw_ and lang_of(em.get('language')) in ('', lang_of(tw_[1]['media']['metadata'].get('language'))) and twin_no_sub835(hs, title, (tw_[1].get('media') or {}).get('metadata') or {}): hs = ''  # F835
+    # F972: another book's subtitle (nothing in this book speaks for it), or one that was taken off this book before
+    if hs and (d_ := A.strip_rating_block(em.get('description'))) and not MF.sub_backed(hs, d_, *(em.get('genres') or []), *(s_.get('name') for s_ in em.get('series') or []), MF.folder_tail(sys.modules[__name__], path)): hs = ''
+    if hs and A.sub_dropped672(key, hs): hs = ''
+    return hs if hs and not RE_AUDIO_SUB.search(hs) and not A.sub_repeats667(hs, title, em.get('series')) else ''
+
+
 def hc_step(lid, iid, st):
     """Stage 2 for one e-book (fresh metadata). -> 'pending' when the year step waits for Wikidata, else None."""
     f_ = full(iid); em = f_['media']['metadata']; key = f"{lid}_{iid}"
@@ -1720,17 +1744,7 @@ def hc_step(lid, iid, st):
     if not g and 'lock_genres' not in tags and (hg := ebook_genres752(hc_genres(hc.get('genre_votes')))): up['genres'] = hg
     # F755: the ISBN (and publisher) come from isbn_pub_step755 right after this step (e-book edition first, audio editions out)
     if not str(em.get('subtitle') or '').strip() and not ({'lock_subtitle', 'lock_title'} & tags):
-        hs = hc_sub1411(hc, title, em.get('series') or [], em.get('language'), authors, em.get('genres') or [], A.strip_rating_block(em.get('description')), f_.get('path'), lid)
-        if hs:  # F755: the subtitle rules of fields_step733 too (a value they would clear is never written)
-            tr_ = title_rules755(title, [(s_.get('name'), s_.get('sequence')) for s_ in em.get('series') or [] if s_.get('name')], authors, em.get('language'), hs)[0]
-            hs = '' if 'title' in tr_ else tr_.get('subtitle', hs)
-        m8_ = {'title': title, 'language': em.get('language'), 'authorName': ', '.join(authors)}
-        tw_ = _same_twin(m8_, _CTX759.get('audio') or {}, _AUDIO_BY750, _CTX759.get('links') or {}, f_.get('path'))[0] or hc_twin834(key, m8_)  # the same audiobook as twin_step
-        if hs and tw_ and lang_of(em.get('language')) in ('', lang_of(tw_[1]['media']['metadata'].get('language'))) and twin_no_sub835(hs, title, (tw_[1].get('media') or {}).get('metadata') or {}): hs = ''  # F835
-        # F972: another book's subtitle (nothing in this book speaks for it), or one that was taken off this book before
-        if hs and (d_ := A.strip_rating_block(em.get('description'))) and not MF.sub_backed(hs, d_, *(em.get('genres') or []), *(s_.get('name') for s_ in em.get('series') or []), MF.folder_tail(sys.modules[__name__], f_.get('path'))): hs = ''
-        if hs and A.sub_dropped672(key, hs): hs = ''
-        if hs and not RE_AUDIO_SUB.search(hs) and not A.sub_repeats667(hs, title, up.get('series') or em.get('series')): up['subtitle'] = hs
+        if hs := hc_sub_fill1411(lid, key, hc, em, authors, f_.get('path')): up['subtitle'] = hs
     if not {'lock_series', 'lock_metadata'} & tags and 'series' not in (A.MANUAL_FIELDS.get(key) or {}) and (wn_ := FK.named_world1591([hc.get('subtitle'), em.get('subtitle')], [(s_.get('name'),) for s_ in em.get('series') or []], worlds1591(lid, authors, lang_of(em.get('language'))))):  # F1591
         se_ = [{'name': s_.get('name'), 'sequence': s_.get('sequence')} for s_ in em.get('series') or [] if s_.get('name')] + [{'name': wn_, 'sequence': None}]
         if A.without_user_dropped_series(key, se_, em.get('series') or []) == se_ and not taken_off1161(key, series_key732(wn_)): up['series'] = se_
@@ -3184,14 +3198,15 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover check failed ({type(e).__name__}: {e})")
                 try: genre_step761(lid, it, dry, st)
                 except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': genre step failed ({type(e).__name__}: {e})")
-                try: tags_step752(lid, it, dry, st)  # F752
-                except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': tags step failed ({type(e).__name__}: {e})")
             if A.HARDCOVER_ENABLED: res = hc_step(lid, it['id'], st)
             else: res = None
             ivf_ = int((state.get(it['id']) or {}).get('ivf') or 0)
             try: iv_ok = isbn_pub_step755(lid, it, dry, st, ivf_)  # F755
             except Exception as e:
                 iv_ok = False; logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': ISBN / publisher step failed ({type(e).__name__}: {e})")
+            if not yp_only:  # F1665: the labels behind hc_step, from the rating line it has just written ('Ascension': 4.4 in the text, 'Hardcover 4.2+' as label; 129 e-books were a turn behind)
+                try: it['media']['metadata']['description'] = full(it['id'])['media']['metadata'].get('description'); tags_step752(lid, it, dry, st)  # F752
+                except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': tags step failed ({type(e).__name__}: {e})")
             if not yp_only:  # F878 ('The Return of the Shadow', 2026-12-22, a page of text as cover): searched when the Hardcover book and the ISBN are known, not before
                 try: cover_step742(lid, it, dry, st)
                 except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': cover step failed ({type(e).__name__}: {e})")
@@ -4084,23 +4099,29 @@ def twin_goodreads772(cur_d, twin_d, lang, twin_lang):
 RE_UPLOAD792 = re.compile(r'(?i)^\W*(?:upped|uploaded|scanned|converted|ripped) by\b[^.]{0,60}\W*$')
 
 
-def isbn_pub_step755(lid, it, dry, st, fails=0):
+def isbn_moved1662(key, old, new):
+    _EB_ISBN755.get(old, set()).discard(key)
+    if new: _EB_ISBN755.setdefault(new, set()).add(key)
+
+
+def isbn_pub_step755(lid, it, dry, st, fails=0, kept=None):
     """F755 for one e-book: ISBN + publisher (isbn_pub755) and the description (desc_choice755). Hardcover's editions of the SURE book (the
-    e-book's Hardcover id from hc_step) - no id: no ISBN search, only the local repairs. -> False when Hardcover could not be asked."""
+    e-book's Hardcover id from hc_step) - no id: no ISBN search, only the local repairs. -> False when Hardcover could not be asked.
+    kept (F1662): {'item': the book, 'eds': the kept edition list with 'own'}: nobody is asked, nothing noted, nothing written -> the updates."""
     key = f"{lid}_{it['id']}"
-    f_ = full(it['id']); em = f_['media']['metadata']
+    f_ = kept['item'] if kept else full(it['id']); em = f_['media']['metadata']
     locks = __import__('abs_series').expand_locks({t.strip() for t in f_['media'].get('tags') or [] if isinstance(t, str)})
-    if 'lock_all' in locks: return True
+    if 'lock_all' in locks: return {} if kept else True
     lang = A.map_language(em.get('language')) or ''
     hid = (A.HC_CACHE.get(key) or {}).get('id')
     cur = isbn13_755(em.get('isbn'))
     eds, own, hdesc, hc_ok = None, None, '', True
     if hid and A.HARDCOVER_ENABLED and fails < IV_MAX_FAILS755:
         hc_ok = False
-        if not A.HC_STATE.get('disabled'):
+        if kept or not A.HC_STATE.get('disabled'):
             try:
-                data = editions766(int(hid))
-                if data is not None and cur and not any(cur in (isbn13_755(e.get('isbn_13')), isbn13_755(e.get('isbn_10'))) for e in data.get('editions') or []):
+                data = kept['eds'] if kept else editions766(int(hid))
+                if not kept and data is not None and cur and not any(cur in (isbn13_755(e.get('isbn_13')), isbn13_755(e.get('isbn_10'))) for e in data.get('editions') or []):
                     ow_ = hc_ask760(HC_OWN766, {'i13': cur, 'i10': isbn10_755(cur) or '-'})  # not among the book's editions: whose ISBN is it?
                     data = None if ow_ is None else {**data, 'own': ow_.get('own') or []}
             except Exception as e:
@@ -4139,19 +4160,21 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
         _NARR755['rx'] = re.compile(r'\b(?:' + '|'.join(re.escape(n) for n in nm_) + r')\b') if nm_ else None
         try:
             nd_, dwhy, rev = desc_choice755(cur_d, lang, '', hdesc, '')
-            if not nd_ and (rev or not A._plain_text(A.strip_rating_block(cur_d))):  # F770: then Apple Books, then the audiobook's paragraphs
+            if not kept and not nd_ and (rev or not A._plain_text(A.strip_rating_block(cur_d))):  # F770: then Apple Books, then the audiobook's paragraphs
                 ap_ = apple_description770(em.get('title'), [a.get('name') for a in em.get('authors') or [] if a.get('name')], lang_of(em.get('language')), em.get('subtitle'), eb_series849(em, lid)) if em.get('authors') else ''
                 if ap_ and others792(_EB_TEXT792.get((lid, text_key792(ap_)), set()), key, em.get('title')): ap_ = ''  # F1310: it stands on another volume here
                 nd_, dwhy, rev = desc_choice755(cur_d, lang, own830(ap_), hdesc, own830(twm.get('description')))
         finally: _NARR755['rx'] = None
-        review758(key, 'description', None)
+        if not kept: review758(key, 'description', None)
         pt_ = A._plain_text(A.strip_rating_block(cur_d))
         if not nd_ and pt_ and (RE_UPLOAD792.search(pt_) or _letters755(pt_) < 15):  # F792: '3', 'upped by @...': nothing is better than that
             up['description'] = A.build_description('', {}, {k: v for k, v in A.parse_rating_block(cur_d).items() if k in ('Hardcover', 'Goodreads')}); why.append('junk description removed')
         # F792: the same text on two volumes ('The Wandering Inn' 3-7): Hardcover's own text of this book, when it is another one
         elif not nd_ and (tk_ := text_key792(cur_d)) and others1115(_EB_TEXT792.get((lid, tk_), set()) - {key}, key, em.get('title'), cur_d, lambda k: {'title': _EB_INFO792.get(k), 'description': _EB_FULL1115.get(k) or cur_d}):
             hd_, hk_ = desc_choice755('', lang, '', hdesc, '')[0], text_key792(hdesc)
-            if hd_ and hk_ and hk_ != tk_ and not _EB_TEXT792.get((lid, hk_), set()) - {key}: nd_, dwhy = hd_, "description of another volume -> Hardcover's text"; _EB_TEXT792.setdefault((lid, hk_), set()).add(key)
+            if hd_ and hk_ and hk_ != tk_ and not _EB_TEXT792.get((lid, hk_), set()) - {key}:
+                nd_, dwhy = hd_, "description of another volume -> Hardcover's text"
+                if not kept: _EB_TEXT792.setdefault((lid, hk_), set()).add(key)
             else: rev = 'the same description stands on another volume; no text of its own found'
         gr_ = {}
         if tw and twm:
@@ -4163,11 +4186,10 @@ def isbn_pub_step755(lid, it, dry, st, fails=0):
             old_ = {**{k: v for k, v in A.parse_rating_block(cur_d).items() if k in ('Hardcover', 'Goodreads')}, **gr_}
             built = A.build_description(nd_, {}, old_)
             if built and A.normalize_desc(built) != A.normalize_desc(cur_d): up['description'] = built; why.append(dwhy)
-        if rev: review758(key, 'description', rev, em.get('title'))
+        if rev and not kept: review758(key, 'description', rev, em.get('title'))
     for k_ in [k_ for k_ in up if f"lock_{k_}" in locks or k_ == 'publisher' and k_ in (A.MANUAL_FIELDS.get(key) or {})]: up.pop(k_)
-    if 'isbn' in up:
-        _EB_ISBN755.get(cur, set()).discard(key)
-        if up['isbn']: _EB_ISBN755.setdefault(up['isbn'], set()).add(key)
+    if kept: return up
+    if 'isbn' in up: isbn_moved1662(key, cur, up['isbn'])
     if up:
         logging.info(f"   📕 '{em.get('title')}': {'; '.join(why)}")
         st['isbn_pub'] = st.get('isbn_pub', 0) + 1
@@ -7621,12 +7643,13 @@ def rules_pass1565(rows, state, ctx, dry, st, seconds=None):
     t0, fp, n, hit, bad = time.monotonic(), program1291(), 0, 0, 0; limit = SECS1565 if seconds is None else seconds
     for lid, it in rows:
         if time.monotonic() - t0 > limit or n and n % 50 == 0 and (audio_waiting799() or A.embed_waits1330()): break
-        n += 1; s_ = state[it['id']]; seen_ = {k: st.get(k, 0) for k in ('fields', 'series')}
+        n += 1; s_ = state[it['id']]; seen_ = {k: st.get(k, 0) for k in ('fields', 'series', 'tags', 'kept1660')}
         try:
             _QUIET1565['on'] = True
             if not (folder_mismatch(it) or (A.OVERRIDES.get(f"{lid}_{it['id']}") or {}).get('ignore')):  # another book's metadata: F731's work; a book you left out
                 fields_step733(lid, it, dry, st)
                 if series_step732(lid, it, ctx, dry, st, True): series_step732(lid, it, ctx, dry, st)
+                KA.book(sys.modules[__name__], lid, it, dry, st)  # F1660
         except Exception as e:
             bad += 1; net_ = isinstance(e, A.requests.exceptions.RequestException); k_ = 0 if net_ else int((s_.get('rx') or [0, 0])[1]) + 1 if (s_.get('rx') or [0])[0] == fp else 1
             logging.warning(f"   📕 '{((it.get('media') or {}).get('metadata') or {}).get('title')}': rules of this version failed ({type(e).__name__}: {e})" + (' - again next run' if k_ < 3 else ' - for the third time, left alone until the program changes'))
@@ -7637,7 +7660,7 @@ def rules_pass1565(rows, state, ctx, dry, st, seconds=None):
         finally: _QUIET1565['on'] = False
         hit += any(st.get(k, 0) > v for k, v in seen_.items())
         if not dry and not A.DRY_RUN: s_['rv'] = fp; s_.pop('rx', None)
-    if rows: logging.info(f"   📕 New program version: titles, series and labels of {n} finished e-books judged once more, {hit} changed, {len(rows) - n + bad} more wait ({time.monotonic() - t0:.0f} s)")
+    if rows: logging.info(f"   📕 New program version: titles, series, labels and the kept answers of {n} finished e-books judged once more, {hit} changed, {len(rows) - n + bad} more wait ({time.monotonic() - t0:.0f} s)")
     if hit: st['rules'] = st.get('rules', 0) + hit
     return n
 
@@ -11184,8 +11207,6 @@ def tags_step752(lid, it, dry, st):
     new = ebook_tags752(cur, twin_tags, m.get('description'), (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('gv'), m.get('genres'))
     if new == cur: return False
     f_ = full(it['id']); em = f_['media']['metadata']
-    logging.info(f"   📕 '{m.get('title')}': tags {cur} -> {new}")
-    st['tags'] = st.get('tags', 0) + 1
-    ok_ = bool(A.abs_update(it['id'], f"{lid}_{it['id']}", m.get('title'), {}, em, 'ebook_tags752', tags=new, old_tags=cur)) and not dry
-    it.setdefault('media', {})['tags'] = new
-    return ok_
+    if not A.abs_update(it['id'], f"{lid}_{it['id']}", m.get('title'), {}, em, 'ebook_tags752', tags=new, old_tags=cur): return False  # F1661: undone by you, held by the brake: no line and no count, the listing keeps what ABS has
+    logging.info(f"   📕 '{m.get('title')}': tags {cur} -> {new}"); st['tags'] = st.get('tags', 0) + 1; it.setdefault('media', {})['tags'] = new
+    return not dry

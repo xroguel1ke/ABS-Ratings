@@ -32,7 +32,10 @@
  <label class="chk"><input type="checkbox" form="rewritesym" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="rewritesym" name="backup"> {{ _('ABS backup') }}</label>
  <span class="muted">{{ _('Save the new choice first.') }}</span></div>{% elif key == 'RATING_POSITION' %}<div class="row small" style="gap:8px;justify-content:flex-end;padding:0 0 12px;border-bottom:1px solid var(--line)">
  <button type="submit" form="moverat" class="btn" data-confirm="{{ _('Move the ratings of ALL books to the chosen position? (only the place changes, can be undone)') }}">{{ _('Change now') }}</button>
- <label class="chk"><input type="checkbox" form="moverat" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="moverat" name="backup"> {{ _('ABS backup') }}</label></div>{% endif %}{% endfor %}
+ <label class="chk"><input type="checkbox" form="moverat" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="moverat" name="backup"> {{ _('ABS backup') }}</label></div>{% elif key == 'AUTHOR_META' %}<div class="row small" style="gap:8px;justify-content:flex-end;padding:0 0 12px;border-bottom:1px solid var(--line)" data-dep="AUTHOR_META">
+ <a href="{{ url_for('dashboard') }}#authors">{{ _('Status') }}</a>
+ <button type="submit" form="fillauthors" class="btn" data-confirm="{{ _('Look up every author without a photo or biography now? Takes up to an hour; scans wait that long. Can be undone.') }}">{{ _('Fill now') }}</button>
+ <label class="chk"><input type="checkbox" form="fillauthors" name="dry"> {{ _('Test run') }}</label><label class="chk"><input type="checkbox" form="fillauthors" name="backup"> {{ _('ABS backup') }}</label></div>{% endif %}{% endfor %}
 
 {% if group == 'Logs' %}<p class="cardextra"><a class="btn" href="{{ url_for('logs') }}">{{ _('View and download logs') }} {{ icon('arrow-right', 14) }}</a></p>{% endif %}
  {% if group == 'Connection' %}<p class="small" id="test_abs"></p>{% elif group == 'Hardcover' %}<p class="small" id="test_hardcover"></p>{% elif group == 'Calendar' %}<p class="small" id="test_gcal"></p>{% if gcal_state.at %}<p class="small muted">{{ _('Last sync') }}: {{ gcal_state.at|dt }} · {% if gcal_state.ok %}{{ _('%(c)s new · %(u)s changed · %(d)s removed', c=gcal_state.counts.created, u=gcal_state.counts.updated, d=gcal_state.counts.deleted) }}{% else %}<span style="color:var(--err)">{{ gcal_state.error }}</span>{% endif %}</p>{% endif %}<p class="small muted">{{ _('Setup (once, about 10 minutes): see the README, section Release calendar.') }} <a href="https://github.com/xroguel1ke/abs_ratings#release-calendar-google" target="_blank" rel="noopener">README {{ icon('arrow-up-right', 14) }}</a></p>{% endif %}
@@ -128,5 +131,6 @@ document.querySelectorAll('.resetbtn').forEach(b=>b.addEventListener('click',()=
 </script>
 <form id="moverat" method="post" action="{{ url_for('move_ratings') }}"><input type="hidden" name="position" value="{{ s.RATING_POSITION }}"></form>
 <script>(function(){ const a=document.getElementById('RATING_POSITION'), b=document.querySelector('#moverat [name=position]'); if(a&&b){ const f=()=>{ b.value=a.value; }; a.addEventListener('change',f); window.addEventListener('pageshow',f); f(); } })();</script>
+<form id="fillauthors" method="post" action="{{ url_for('fill_authors') }}"></form>
 <form id="rewritesym" method="post" action="{{ url_for('rewrite_symbols') }}"></form>
 {% endblock %}

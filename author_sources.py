@@ -1,0 +1,293 @@
+"""F1680 - F1684 (user 2026-12-25: 'more authors with a biography and a picture'): two more sources for authors_meta.py, both reached through OUR BOOK, never through a search for a name.
+
+F1680 Wikidata: the entry of the book year_source.py has already found (year_cache.json: title and author fit) names its author (P50). That person's entry has a picture (P18, Wikimedia
+      Commons: free licences only) and the title of the Wikipedia article. The author must carry our author's full name or have it as an alias, be one human being (Q5), and all our books must lead to the same one.
+      Addresses, each only for authors who still lack something, in batches: www.wikidata.org/w/api.php (50 works or 50 people a request), commons.wikimedia.org/w/api.php (50 pictures),
+      en.wikipedia.org / de.wikipedia.org/w/api.php (20 introductions); the chosen picture itself from upload.wikimedia.org. Pacing and stop after an error: year_source._get(free) - 3 s apart.
+F1682 the e-book's own 'About the author' page. Read through ABS like the text check (ebook_content.fetch), only the pages that can hold it. New e-books at once, the stock 02:00-05:00.
+No answer is never 'no': only an answer is kept (author_meta_cache.json: 'wdw' works, 'wdp' people, 'eb' e-books), anything else is asked again."""
+import html, logging, os, re, time, zipfile
+
+M = YS = None   # authors_meta / year_source, set by bind()
+WIKI = '(Wikipedia, CC BY-SA 4.0)'   # the licence of the text asks for its source; the only addition to a biography
+API = 'https://%s/w/api.php'
+NOW_MAX, NOW_SEC = 3000, 7200         # the one-time reading by day: files a day, seconds a run
+STOCK, RETRY = 60, 180               # e-books of the stock opened in a night run; a file that could not be read: again after so many days
+EBV = 1                              # version of about(): a new one reads the files once more
+WIDTH = 500                          # one of the sizes Wikimedia keeps ready
+
+
+def bind(m):
+    global M, YS
+    import year_source
+    M, YS = m, year_source
+
+
+# ---------------------------------------------------------------------------------------------------------------- Wikidata
+def _val(c): return ((c.get('mainsnak') or {}).get('datavalue') or {}).get('value')
+
+
+def _claims(x, p):
+    """The values of a property: the preferred ones if there are any; never the deprecated ones."""
+    cs = [c for c in (x.get('claims') or {}).get(p) or [] if c.get('rank') != 'deprecated' and _val(c) is not None]
+    return [_val(c) for c in [c for c in cs if c.get('rank') == 'preferred'] or cs]
+
+
+def works_of(books):
+    """The Wikidata works year_source.py has accepted for these books (no series, film, other volume: 'x'; the title is a label of the entry: 'l')."""
+    out = []
+    for b in books:
+        for w in YS.cached(b.get('key') or '').get('wd') or []:
+            if isinstance(w, dict) and re.fullmatch(r'Q\d+', str(w.get('q'))) and w.get('l') and not w.get('x') and w['q'] not in out: out.append(w['q'])
+    return out
+
+
+def _entities(ids, props, languages='en|de|mul|en-gb|en-us'):
+    d = YS._get(API % 'www.wikidata.org', {'action': 'wbgetentities', 'ids': '|'.join(ids), 'props': props, 'languages': languages, 'sitefilter': 'enwiki|dewiki', 'format': 'json'}, 'application/json', free=True)
+    return d['entities'] if d and isinstance(d.get('entities'), dict) else None
+
+
+def _batches(ids, n): return [ids[i:i + n] for i in range(0, len(ids), n)]
+
+
+def load(people, cache):
+    """Fills the cache for these people ([{'names', 'books', ...}]). -> False when a request had no answer (what is missing is asked again next run)."""
+    if not YS.ENABLED or YS.SIMULATED: return False
+    W, P, ok = cache.setdefault('wdw', {}), cache.setdefault('wdp', {}), True
+    now = lambda: int(time.time())
+    for ids in _batches(sorted({q for p in people for q in works_of(p['books'])[:12] if not M._fresh(W.get(q))}), 50):
+        d = _entities(ids, 'claims')
+        if d is None: return False
+        for q in ids:
+            if q in d or len(ids) == 1: W[q] = {'t': now(), 'a': [v['id'] for v in _claims(d.get(q) or {}, 'P50') if isinstance(v, dict) and v.get('id')][:12]}
+    ask = sorted({a for p in people for q in works_of(p['books'])[:12] for a in (W.get(q) or {}).get('a') or [] if not M._fresh(P.get(a))}); got = {}
+    for ids in _batches(ask, 50):
+        d = _entities(ids, 'labels|aliases|claims|sitelinks')
+        if d is None: ok = False; break
+        for q in ids:
+            x = d.get(q) or {}
+            nm = [v.get('value') for v in (x.get('labels') or {}).values()] + [a.get('value') for l in (x.get('aliases') or {}).values() for a in l]
+            got[q] = {'lab': list(dict.fromkeys(v.get('value') for v in (x.get('labels') or {}).values() if v.get('value'))), 'n': list(dict.fromkeys(n for n in nm if n))[:60], 'q5': 'Q5' in {v.get('id') for v in _claims(x, 'P31') if isinstance(v, dict)}, 'pic': next((v for v in _claims(x, 'P18') if isinstance(v, str)), ''),
+                      'en': ((x.get('sitelinks') or {}).get('enwiki') or {}).get('title') or '', 'de': ((x.get('sitelinks') or {}).get('dewiki') or {}).get('title') or ''}
+    wanted = {q for q, e in got.items() if e['q5'] and any(M.same_name(n, x) for p in people for n in p['names'] for x in e['n'])}   # a co-author we do not look for costs nothing more
+    pics = {('File:' + got[q]['pic']).replace('_', ' '): q for q in wanted if got[q]['pic']}
+    for names in _batches(sorted(pics), 50):
+        d = YS._get(API % 'commons.wikimedia.org', {'action': 'query', 'titles': '|'.join(names), 'prop': 'imageinfo', 'iiprop': 'url|mime|size|extmetadata', 'iiurlwidth': WIDTH, 'format': 'json'}, 'application/json', free=True)
+        if not d or not isinstance((d.get('query') or {}).get('pages'), dict): ok = False; break
+        back = {n.get('to'): n.get('from') for n in d['query'].get('normalized') or []}
+        for pg in d['query']['pages'].values():
+            q = pics.get(back.get(pg.get('title')) or pg.get('title')) or pics.get(pg.get('title'))
+            if q: got[q].update(picture(pg, got[q]['pic']))
+        for n in names: got[pics[n]].setdefault('why', 'no picture at Wikimedia Commons')
+    for l in ('en', 'de'):
+        of = {got[q][l]: q for q in wanted if got[q][l]}
+        for ts in _batches(sorted(of), 20):
+            d = YS._get(API % f'{l}.wikipedia.org', {'action': 'query', 'titles': '|'.join(ts), 'prop': 'extracts|pageprops', 'ppprop': 'wikibase_item|disambiguation', 'exintro': 1, 'explaintext': 1, 'exlimit': 20, 'redirects': 1, 'format': 'json'}, 'application/json', free=True)
+            if not d or not isinstance((d.get('query') or {}).get('pages'), dict): ok = False; break
+            for pg in d['query']['pages'].values():
+                q = (pg.get('pageprops') or {}).get('wikibase_item')   # the article says itself whose it is: a moved or redirected title brings no other person
+                if q in wanted and 'disambiguation' not in pg['pageprops']: got[q]['t' + l] = intro(pg.get('extract'))
+            for t in ts: got[of[t]].setdefault('t' + l, '')
+    for q, e in got.items():
+        if q not in wanted or (not e['pic'] or 'url' in e or 'why' in e) and all(not e[l] or 't' + l in e for l in ('en', 'de')): P[q] = {'t': now(), **e}   # complete answers only
+    return ok
+
+
+RE_FREE = re.compile(r'(?i)^(?:cc0|cc[ -]by(?:[ -]sa)?[ -]\d|cc[ -]by(?:[ -]sa)?$|public domain|pd\b|gfdl|attribution\b|no restrictions|ogl|fal\b)')
+RE_NO_FACE = re.compile(r"(?i)\b(?:signature|autograph|unterschrift|grave\w*|grab\w*|tomb\w*|plaque|gedenk\w*|memorial|monument|denkmal|statue|bust|büste|logo|cover|title ?page|book|house|haus|birthplace|geburtshaus|coat of arms|wappen|street|stra(?:ß|ss)e|"
+                        r"museum|manuscript|letter|stamp|briefmarke|star on|hands?|group|family|familie|couple|panel|left|right|links|rechts|meets?|meeting|interview\w*|audience|wife|brothers?|sisters?|firma|tombe|tumba|and|und|with|mit|et|y)\b|&|\+")
+
+
+def picture(pg, name):
+    """{'url', 'lic'} of a free portrait at Commons, else {'why'}. Two people in one picture and a grave are told by the name of the file ('Lindqvist und Meyer.jpg', 'Grab von ...')."""
+    i = (pg.get('imageinfo') or [{}])[0]; x = i.get('extmetadata') or {}
+    g = lambda k: re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]*>', ' ', str((x.get(k) or {}).get('value') or '')))).strip()
+    if not i.get('thumburl') and not i.get('url'): return {'why': 'no picture at Wikimedia Commons'}
+    if i.get('mime') not in ('image/jpeg', 'image/png', 'image/webp'): return {'why': 'no jpg / png / webp'}
+    if RE_NO_FACE.search(re.sub(r'[_\W]+', ' ', re.sub(r'&|\+', ' and ', name.rsplit('.', 1)[0]))): return {'why': 'the picture shows no single person (name of the file)'}
+    if not RE_FREE.match(g('LicenseShortName')): return {'why': f"no free licence ({g('LicenseShortName')[:30] or 'not stated'})"}
+    u = i['thumburl'] if i.get('thumburl') and (i.get('width') or 0) > WIDTH else i['url']
+    return {'url': u, 'lic': f"{name[:80]}, {g('LicenseShortName')[:30]}" + (f", {g('Artist')[:50]}" if g('Artist') else '')}
+
+
+def intro(t):
+    """Wikipedia's introduction without what the plain text leaves behind: pronunciation, empty brackets, other scripts."""
+    t = re.sub(r'\s+', ' ', str(t or ''))
+    t = re.sub(r'/[^/()\n]{2,60}/\s*[;,]?\s*|\[[^\]\n]{2,60}\]\s*[;,]?\s*', '', t)
+    t = re.sub(r'\b(?:pronounced|IPA|listen|pronunciation)\b:?\s*[;,]?\s*(?=[);])', '', t)
+    t = re.sub(r'\(\s*[;,:]\s*', '(', re.sub(r'\s*[;,:]\s*\)', ')', t)); t = re.sub(r'\s*\(\s*\)', '', t)
+    return re.sub(r'\s+([,.;])', r'\1', t).strip()[:6000]
+
+
+RE_SHARED = re.compile(r'(?i)\b(?:shared|joint(?:ly)?|collective(?:ly)?|house name|collaborat\w*|co-?(?:writ|author)\w*|together|one of (?:the |several |many )?(?:authors|writers)|wife|husband|brothers?|sisters?|both|duo|couple|team|gemeinsam\w*|zusammen|mehrere\w*|sammelpseudonym)\b')
+
+
+def pen_name(e, names):
+    """Our name is only an ALIAS of this person (Joanne Rowling = 'Robert Galbraith'): the article has to say so, and must not speak of a shared one there ('Erin Hunter', 'James S. A. Corey', 'Ilona Andrews' are several people:
+    neither the face nor the life of one of them)."""
+    said = [s for t in (e.get('ten'), e.get('tde')) if t for s in M.sentences(t) for n in names if f' {M._phrase(n)} ' in f' {M._phrase(s)} ']
+    return bool(said) and not any(RE_SHARED.search(s) for s in said)
+
+
+def person(p, cache):
+    """The one Wikidata person behind the books of p -> {'q', 'n', 'url', 'lic', 'ten', 'tde', ...}, {} (none, or two different ones), None = not (completely) asked."""
+    W, P, found = cache.get('wdw') or {}, cache.get('wdp') or {}, {}
+    if p.get('split'): return {}
+    works = works_of(p['books'])[:12]
+    for q in works:
+        if q not in W: return None
+        for a in W[q]['a']:
+            if a not in P: return None
+            if P[a].get('q5') and any(M.same_name(n, x) for n in p['names'] for x in P[a].get('n') or []):
+                if any(M.same_name(n, x) for n in p['names'] for x in P[a].get('lab') or P[a]['n']) or len(W[q]['a']) == 1 and pen_name(P[a], p['names']): found[a] = P[a]
+                else: return {}   # a pen name that is not proven to be this one person's
+    return {'q': next(iter(found)), **next(iter(found.values()))} if len(found) == 1 else {}
+
+
+# ------------------------------------------------------------------------------------------------------- the e-book's own page
+RE_ABOUT = re.compile(r"(?i)^\W*(?:(?:a note )?(?:about|meet|on) the (?:authors?|writers?)|(?:the )?author(?:['’]?s)? (?:bio(?:graphy)?|profile|page)|biographical note|about the author and .{3,60}|"
+                      r"(?:über|zu|zum|zur) (?:den |die |der |dem )?autor(?:in|en|innen)?|(?:der autor|die autor(?:in|en))|autoren(?:porträt|portrait|info(?:rmation)?|vita)|(?:zur person|vita))\W*$")
+RE_NAME_HEAD = re.compile(r"(?i)^\W*(?:about|meet|über)\s+(.{3,60}?)\W*$")
+RE_NEXT = re.compile(r"(?i)^\W*(?:about the (?:publisher|narrator|translator|illustrator|artist|series|book|type)|(?:the |about )?(?:translator|illustrator)\b|(?:also|other|more|further)\b.{0,40}\b(?:by|from|books|titles|novels)\b|books by\b|by the same|by [\w. ]{3,40}\W*$|"
+                     r"acknowledge?ments?|copyright|newsletter|connect with|stay in touch|follow\b|discover (?:more|your)|table of contents|contents|glossary|appendix|notes|index|weitere (?:titel|bücher)|über das buch|impressum|danksagung|chapter \d|kapitel \d|the end|"
+                     r"(?:a )?(?:note|word) (?:from|on|about)|(?:about|meet|über)\s+[A-ZÄÖÜ].{2,50}$|if you (?:enjoyed|liked|loved)\b|look out for\b|turn the page\b|read on\b|keep reading\b|praise for\b|soundtrack\b|wenn (?:ihnen|dir)\b|(?:an? )?(?:interview|excerpt|extract|leseprobe|preview)\b)")
+RE_LEGAL = re.compile(r"(?i)©|\(c\)\s*\d|\bcopyright\b|\ball rights reserved\b|\balle rechte\b|\bisbn\b|\bgmbh\b|\bfirst published\b|\bpublished by\b|\bprinted in\b")   # 'Die Therapie': the imprint stands under the text about Sebastian Fitzek
+
+
+def _is_head(x, names):
+    if len(x) > 70: return False
+    if RE_ABOUT.match(x): return True
+    m = RE_NAME_HEAD.match(x)
+    return bool(m) and any(M.key_of(m[1]) == M.key_of(n) for n in names)
+
+
+def _tells(t, name):
+    """The text speaks of this person by name near its beginning - the full name ('Jane Doe', 'Jane A. Doe'), not only the surname."""
+    k = M._toks(name); w = M._toks(t[:260])
+    if not k: return False
+    if len(k) == 1: return k[0] in w
+    long = [x for x in (k[0], k[-1]) if len(x) > 1]
+    return k[-1] in w and all(x in w for x in long) and (len(k[0]) > 1 or any(a[:1] == k[0] and k[-1] in w[i + 1:i + 5] for i, a in enumerate(w)))
+
+
+def about(lines, names, others=()):
+    """The biography on one page (its lines) -> '' or the text. names: spellings of our author, others: the book's other authors.
+    A page about several people gives only the paragraphs that begin with our author, up to the next one's name."""
+    for i, x in enumerate(lines):
+        if not _is_head(x, names): continue
+        out = []
+        for y in lines[i + 1:i + 40]:
+            if RE_NEXT.match(y) and len(y) < 90 or RE_LEGAL.search(y) or out and len(y) < 120 and re.search(r'[:?]\W*$', y) and not _tells(y, names[0]): break   # questions to the author, 'Lieblingssatz aus dem Buch:'
+            out.append(y)
+            if sum(map(len, out)) > 4000: break
+        while out and re.match(r"['‘\"“„»]", out[0]) and not any(_tells(out[0][:90], n) for n in names): out.pop(0)   # a motto of the author in front ('Sapiens')
+        while out and len(out[0]) < 60 and not re.search(r'[.!?]\W*$', out[0]): out.pop(0)   # the name as a second heading, 'Photo: ...'
+        if not out: continue
+        if others or re.search(r'(?i)\bauthors\b|\bautoren\b', x):
+            mine, on = [], False
+            for y in out:
+                head = y[:90]
+                if any(_tells(head, n) for n in names) and not any(_tells(y[:40], o) for o in others): on = True
+                elif any(_tells(head, o) for o in others) or on and re.match(r"(?:[A-Z][\w.'’-]+ ){2,4}(?:is|was|has|lives|writes|ist|lebt|wurde)\b", y): on = False   # the next person, also one ABS does not name
+                if on: mine.append(y)
+            out = mine
+        t = '\n'.join(out)
+        if re.match(r'(?:His|Her|Their|Seine?|Ihre?)\b', t): continue   # the beginning is missing
+        if len(set(re.findall(r'\b(?!Ma?c|De|La|Le|Van|Fitz)[A-Za-z]*[a-z][A-Z][a-z]{2,}', t))) >= 4: continue   # review: the file lost its spaces ('New YorkTimes', 'TheKill Order')
+        if out and any(_tells(t, n) for n in names): return t[:4000]
+    return ''
+
+
+def read_about(f, people, others):
+    """{key of the name: text} for people ([[spellings]]) of one EPUB (file object). Only pages called 'about...', and the first 12 and last 25 of the reading order."""
+    import ebook_content as C
+    try: z = zipfile.ZipFile(f)
+    except Exception as e: raise C.Unreadable(f'no EPUB ({type(e).__name__})')
+    out = {}
+    with z:
+        info = {i.filename: i for i in z.infolist()}
+        order = [n for n in info if re.search(r'(?i)\.x?html?$', n)]
+        opf = next((n for n in info if n.lower().endswith('.opf')), None)
+        if opf:   # the reading order of the file's own record
+            import posixpath, urllib.parse
+            page = lambda n, cap=1_500_000: z.open(info[n]).read(cap).decode('utf-8', 'replace')
+            with z.open(info[opf]) as h: o = h.read(3_000_000).decode('utf-8', 'replace')
+            at = lambda tag: {k.lower(): html.unescape(v) for k, _, v in re.findall(r'([\w:-]{1,40})\s*=\s*(["\'])(.*?)\2', tag, re.S)}
+            man = {a.get('id'): posixpath.normpath(posixpath.join(posixpath.dirname(opf), urllib.parse.unquote(a.get('href') or ''))) for a in map(at, re.findall(r'<(?:\w{1,20}:)?item\b[^<>]{0,5000}>', o))}
+            order = [n for n in (man.get(at(t).get('idref')) for t in re.findall(r'<(?:\w{1,20}:)?itemref\b[^<>]{0,5000}>', o)) if n in info] or order
+        near = []
+        if opf:   # what the table of contents calls so, wherever it stands (long previews behind it)
+            try: near = [t[2] for t in C.toc_of(page, info, next((posixpath.normpath(posixpath.join(posixpath.dirname(opf), urllib.parse.unquote(a.get('href') or ''))) for a in map(at, re.findall(r'<(?:\w{1,20}:)?item\b[^<>]{0,5000}>', o)) if 'nav' in (a.get('properties') or '').split()), '')) if t[2] in info and any(_is_head(t[1], ns) for ns in people)]
+            except Exception: pass
+        order = list(dict.fromkeys(order)); near += [n for n in order if re.search(r'(?i)about|author|autor|\bata\b|bio', n.rsplit('/', 1)[-1])]
+        for n in dict.fromkeys([*near, *order[:-26:-1], *order[:12]]):
+            if info[n].file_size > 1_500_000: continue
+            try:
+                with z.open(info[n]) as h: raw = h.read().decode('utf-8', 'replace')
+            except Exception: continue   # one damaged or encrypted page
+            if not re.search(r'(?i)author|autor|about|über|meet|biograph|vita|zur person', raw): continue
+            L = C.lines_of(raw)
+            for names in people:
+                k = M.key_of(names[0])
+                if k not in out and (t := about(L, names, others)): out[k] = t
+            if len(out) == len(people): break
+    return out
+
+
+def _import_waits(at=[0, False]):
+    """ABS has got a book since this run began (asked every 30 s): the reading by day makes room for it."""
+    if time.time() - at[0] < 30: return at[1]
+    at[0], at[1] = time.time(), False
+    for l in dict.fromkeys([*M.A.LIBRARY_IDS, *M.A.EBOOK_LIBRARY_IDS]):
+        try: new = (M.A.abs_session.get(f'{M.A.ABS_URL}/api/libraries/{l}/items', params={'sort': 'addedAt', 'desc': 1, 'limit': 3, 'minified': 1}, timeout=20).json() or {}).get('results') or []
+        except Exception: continue
+        if any(float(i.get('addedAt') or 0) / 1000 > M.A.PROC_START for i in new if isinstance(i, dict)): at[1] = True
+    return at[1]
+
+
+def ebooks(people, cache, budget=STOCK, save=lambda: None):
+    """F1682: opens e-books for the people without a biography -> number of files still to be read (another night). At most 3 files a person, never the same file twice."""
+    import ebook_content as C
+    st, left, opened, fails, night = cache.setdefault('eb', {}), 0, 0, 0, C.night()
+    # review: AUTHOR_EBOOKS_NOW = files (run setting of ONE run started on purpose, with AUTHORS_NOW): the stock at any hour, so many files a day, two hours at most, not after AUTHOR_EBOOKS_UNTIL, and it stops when an import waits
+    now_, until, t0, why, day = int(getattr(M.A, 'AUTHOR_EBOOKS_NOW', 0) or 0), str(getattr(M.A, 'AUTHOR_EBOOKS_UNTIL', '') or ''), time.time(), '', time.strftime('%Y-%m-%d')
+    done = (cache.get('ebn') or {}).get(day, 0) if now_ else 0
+    if now_: night, budget = True, max(0, min(now_, NOW_MAX) - done)
+    for p in people:
+        k = M.key_of(p['names'][0])
+        have = [b for b in p['books'] if b.get('epub')]
+        seen = lambda b: (e := st.get(b['id'])) and e.get('v') == EBV and (k in e.get('n', ()) or 'fail' in e and time.time() - e['t'] < RETRY * 86400)
+        if any((st.get(b['id']) or {}).get('a', {}).get(k) for b in have): continue
+        tried = sum(1 for b in have if seen(b))
+        for b in sorted(have, key=lambda b: (b.get('lang') not in (None, '', 'English', 'en'), -(b.get('added') or 0))):
+            if tried >= 3: break
+            if seen(b): continue
+            fresh = (b.get('added') or 0) > (time.time() - C.NEW_H * 3600) * 1000   # still on the cache disk, as F1190
+            if now_ and not why: why = 'the time given is over' if until and time.strftime('%Y-%m-%d %H:%M') >= until else 'two hours are over' if time.time() - t0 > NOW_SEC else 'an import waits' if _import_waits() else ''
+            if why or fails >= 3 or opened >= budget or not (fresh or night): left += 1; break
+            opened += 1; tried += 1
+            if now_:
+                cache['ebn'] = {day: done + opened}
+                if opened % 50 == 0: save(); logging.info(f'   👤 "About the author": {opened} e-books read in {time.time() - t0:.0f} s')
+            try: t = read_about(C.fetch(M.A, b['id'], b.get('size') or 0), [p['names']], [n for n in b.get('au') or [] if not any(M.same_name(n, x) for x in p['names'])])
+            except (C.Unreadable, zipfile.BadZipFile) as e: st[b['id']] = {'t': int(time.time()), 'v': EBV, 'fail': str(e)[:80]}; continue
+            except Exception as e: fails += 1; left += 1; logging.debug(f"   👤 e-book '{b['title']}' not read ({type(e).__name__}) - again next run"); break   # ABS did not deliver it: no answer
+            e = st.get(b['id']) or {}
+            if e.get('v') != EBV or 'fail' in e: e = {'v': EBV, 'n': [], 'a': {}}
+            st[b['id']] = {'t': int(time.time()), 'v': EBV, 'n': [*e['n'], k], 'a': {**e['a'], **t}}
+            if t: break
+    if opened: logging.info(f'   👤 "About the author" looked for in {opened} e-books' + (f', stopped: {why}' if why else ''))
+    return left
+
+
+def unread(p, cache):
+    """An e-book of p that may still hold the page (at most three files a person are opened)."""
+    k, st = M.key_of(p['names'][0]), cache.get('eb') or {}
+    have = [b for b in p['books'] if b.get('epub')]; seen = [b for b in have if (e := st.get(b['id'])) and e.get('v') == EBV and (k in e.get('n', ()) or 'fail' in e)]
+    return len(seen) < min(3, len(have))
+
+
+def own_pages(p, cache):
+    """The texts of the e-books' own pages about p."""
+    k = M.key_of(p['names'][0])
+    return list(dict.fromkeys(t for b in p['books'] if (t := ((cache.get('eb') or {}).get(b['id']) or {}).get('a', {}).get(k))))

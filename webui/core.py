@@ -86,6 +86,7 @@ FIELDS = [
     ('SERIES_MERGE', 'Merge series automatically', 'bool', True, 'Only safe cases; uncertain ones go to the review list', 'Series & authors'),
     ('AUTHOR_NORMALIZE', 'Unify author spellings', 'bool', True, '', 'Series & authors'),
     ('REMOVE_ROLE_CREDITS', 'Keep only real authors', 'bool', True, 'Removes illustrators, translators etc. from the author field if a real author remains', 'Series & authors'),
+    ('AUTHOR_META', 'Photos and biographies of the authors', 'bool', True, 'Filled automatically for new authors and those without one, only for people your books prove (Audible, Hardcover, Wikipedia, the e-book itself). Yours are never replaced', 'Series & authors'),  # F1670
     ('MISSING_SERIES', 'List missing volumes of your series', 'bool', True, 'Compares your series with Audible after every scan', 'Series & authors'),
     ('SERIES_LIST_DAYS', 'Missing volumes: refresh Audible series lists after (days)', 'int', 1, 'New volumes on Audible show up at the latest after this time (1 = daily)', 'Series & authors'),
     ('MISSING_NOVELLAS', 'Missing volumes: include novellas (0.5, 2.5 ...)', 'bool', False, '', 'Series & authors'),
@@ -842,6 +843,7 @@ class RunManager:
             env = script_env(s, extra)
             if (run_settings or {}).get('REMOVE_RATINGS'): env['REMOVE_RATINGS'] = run_settings['REMOVE_RATINGS']  # remove-ratings task
             if (run_settings or {}).get('MOVE_RATINGS'): env['MOVE_RATINGS'] = 'true'  # F1621: every rating block to RATING_POSITION
+            if (run_settings or {}).get('AUTHORS_NOW'): env['AUTHORS_NOW'] = 'true'  # F1672: photo + biography of every author who lacks one
             if (run_settings or {}).get('REWRITE_RATING_SYMBOLS'): env['REWRITE_RATING_SYMBOLS'] = 'true'  # rewrite all rating symbols
             os.makedirs(LOG_DIR, exist_ok=True)
             if kind == 'undo':
@@ -873,6 +875,11 @@ class RunManager:
             # F1109: EBOOK_TEXT_NOW = files (run setting of ONE full run started on purpose): the text check of the e-book stock at any hour, up to so many files that day
             # review: never a selection, a scheduled / quick start. A waiting job may (the way it is started from outside): after a restart it goes on, each file is read once
             if kind == 'full' and trigger == 'manual' and not only_items and str(n_ := (run_settings or {}).get('EBOOK_TEXT_NOW') or '').isdigit() and int(n_): env.update(EBOOK_TEXT_CHECK='all', EBOOK_TEXT_PER_NIGHT=str(int(n_)))
+            # F1682: AUTHOR_EBOOKS_NOW = files, AUTHOR_EBOOKS_UNTIL = 'YYYY-MM-DD HH:MM' (both only with AUTHORS_NOW, one full run started on purpose or waiting in pending_items.json): 'About the author' in the e-books of the stock by day
+            env.pop('AUTHOR_EBOOKS_NOW', None); env.pop('AUTHOR_EBOOKS_UNTIL', None); rs_ = run_settings or {}
+            if kind == 'full' and trigger == 'manual' and not only_items and rs_.get('AUTHORS_NOW') and re.fullmatch(r'[1-9]\d{0,4}', str(rs_.get('AUTHOR_EBOOKS_NOW') or '')):
+                until_ = str(rs_.get('AUTHOR_EBOOKS_UNTIL') or '')
+                if not until_ or re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d', until_): env.update(AUTHOR_EBOOKS_NOW=str(int(rs_['AUTHOR_EBOOKS_NOW'])), AUTHOR_EBOOKS_UNTIL=until_)   # an unreadable date: no reading by day
             out = open(os.path.join(LOG_DIR, f"console_{run_id}.log"), 'w', encoding='utf-8')
             self.proc = subprocess.Popen(cmd, cwd=APP_DIR, env=env, stdout=out, stderr=subprocess.STDOUT,
                                          start_new_session=True)
@@ -1462,6 +1469,22 @@ def coverage():
     try: _coverage_trend(rows, rep.get('generated', '') or datetime.now().strftime('%Y-%m-%d'))
     except (OSError, RuntimeError): pass  # F144: the trend is a nicety - a file F134 refuses must never break the status page
     return rows, rep.get('generated', '')
+
+
+AUTHOR_WHY = (('empty', 'The proven sources have none'), ('unusable', 'Found, but not usable (too small, a logo, too short)'), ('namesake', 'Could be another person of the same name'), ('no_record', 'No source knows the author by your books'),
+              ('hand', 'Refused by hand'), ('no_answer', 'A source did not answer, asked again tomorrow'), ('waiting', 'Not looked at yet'))
+
+
+def author_status():
+    """F1671: photos and biographies of the authors for the coverage card, from the tool's own file (written by every run); no request to ABS. None = no run has counted yet."""
+    d = _load_json(os.path.join(CONFIG_DIR, 'author_meta_totals.json'), {})
+    libs = [v for v in ((d.get('libs') or {}) if isinstance(d, dict) else {}).values() if isinstance(v, dict)]
+    s = {k: sum(int(v.get(k) or 0) for v in libs) for k in ('n', 'photo', 'bio', 'both')}
+    if not s['n']: return None
+    w = lambda f, k: int(((d.get('why') or {}).get(f) or {}).get(k) or 0)
+    return {**s, 'ts': datetime.fromtimestamp(d.get('t') or 0).strftime('%Y-%m-%d %H:%M'), 'on': bool(load_settings().get('AUTHOR_META')),
+            'rows': [(lab, s[k], round(100 * s[k] / s['n'], 1)) for lab, k in (('Photo', 'photo'), ('Biography', 'bio'), ('Both', 'both'))],
+            'why': [(lab, w('photo', k), w('biography', k)) for k, lab in AUTHOR_WHY if w('photo', k) or w('biography', k)]}
 
 
 def _coverage_trend(rows, stamp):
