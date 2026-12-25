@@ -3701,6 +3701,7 @@ def journal_change(iid, key, title, field, old, new, source, extra=None):
     entry = {'run': RUN_ID, 'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'item': iid, 'key': key,
              'title': title, 'field': field, 'old': _plain(old), 'new': _plain(new), 'source': source, 'dry_run': DRY_RUN}
     if extra: entry.update(extra)
+    if field in EN.AGAIN_FIELDS and not DRY_RUN and key: EMBED_MOVED1795.add(key)
     if BR.counted(key, source, field): entry['counted'] = True  # F922
     path = PLANNED_FILE if DRY_RUN else CHANGES_FILE
     try:
@@ -4251,8 +4252,10 @@ def embed_on():
     """Embedding is possible in THIS run: switch on, a quick-mode run (new books), a real run, no record / replay test."""
     return EMBED_NEW_BOOKS and QUICK_RUN and not DRY_RUN and not (recorder.RECORD_DIR or recorder.REPLAY_DIR)
 
-def embed_why_not(key, item, asin=None):
-    """None = the book can be embedded now (EN.why_not; asin = this run's ASIN when ABS has none yet), else (reason, final)."""
+EMBED_MOVED1795 = set()  # F1795: books of which this run wrote a field that also stands in the file
+
+def embed_why_not(key, item, asin=None, again=False):
+    """None = the book can be embedded now (EN.why_not; asin = this run's ASIN when ABS has none yet), else (reason, final). again: F1795, a book that is embedded already."""
     md_ = ((item or {}).get('media') or {}).get('metadata') or {}
     if asin and not EN.item_asin(item): item = dict(item or {}, media=dict((item or {}).get('media') or {}, metadata=dict(md_, asin=asin)))
     with IO_LOCK:
@@ -4263,7 +4266,7 @@ def embed_why_not(key, item, asin=None):
     # F503 (round 51): the file differs from its chapter fingerprint (the chain swapped it) - the chapter check runs first, else
     # forceEmbedChapters writes ABS's OLD chapter times into the new file
     fp_old_ = (EN.load(EN.chapter_files_path(SCRIPT_DIR)) or {}).get(key)
-    if key in (EN.load(EN.embedded_file(SCRIPT_DIR)) or {}): return ('already embedded', True)  # (before the print check: no log noise)
+    if not again and key in (EN.load(EN.embedded_file(SCRIPT_DIR)) or {}): return ('already embedded', True)  # (before the print check: no log noise)
     # F548 (round 85): a change you saved for this book waits for its run, or your override changed after this run loaded it
     if key in EN.pending_keys(SCRIPT_DIR): return ('a change you saved waits for its run', False)
     try:
@@ -4273,7 +4276,28 @@ def embed_why_not(key, item, asin=None):
     if EN.past_end(item): return ('the chapters run past the end of the file: chapter check first', False)  # F1140: they would be written into the file
     if fp_old_ and EN.file_print(item) and not EN.same_audio(fp_old_, item): return ('the audio file changed: chapter check first', False)
     return EN.why_not(key, item, EN.load(EN.embedded_file(SCRIPT_DIR)), EN.load(EN.tries_file(SCRIPT_DIR)), queue_, decisions=dec_, journal=CHANGES_FILE,
-                     merge_review=mrv_, merge_decisions=mdec_)
+                     merge_review=mrv_, merge_decisions=mdec_, again=again)
+
+def embed_again1795(key, item):
+    """F1795: an embedded book whose title, subtitle, authors, narrators, series, genres or chapters are other ones than its file has. -> None (nothing changed, or no new import),
+    or (changed fields, embedded values, repeats so far, None = embed it again now / (reason, final)). Settled = this run has looked at the book and changed none of these fields."""
+    if (EN.age_sec(item) or EN.AGAIN_SEC + 1) > EN.AGAIN_SEC: return None
+    e_ = EN.embedded_values1795(SCRIPT_DIR, [key]).get(key)
+    diff_ = EN.changed1795(e_['values'], item) if e_ else []
+    if not diff_: return None
+    why_ = EN.again_why_not1795(item, e_, diff_, key, SCRIPT_DIR)
+    if why_ is None and key in EMBED_MOVED1795: why_ = ('changed in this run, the next one has to confirm it', False)
+    if why_ is None:
+        journal_last(key, 'title')  # fills _UNDONE_VAL
+        md_ = ((item or {}).get('media') or {}).get('metadata') or {}
+        for f_ in diff_:
+            bad_ = undone_before(key, f_, item['media'].get('chapters')) if f_ == 'chapters' else bool(v_ := listing_value(f_, md_.get(f_))) and v_ in _UNDONE_VAL.get((key, f_), ())
+            if bad_: why_ = (f'the {f_} in ABS is one you undid', False); break
+    why_ = why_ or embed_why_not(key, item, again=True)
+    if why_ is None:
+        ids_ = EN.listening1795(lambda p_: abs_session.get(f"{ABS_URL}{p_}", timeout=30).json())
+        if EN.heard1795(item, ids_): why_ = ('somebody is listening to it' if ids_ else 'ABS does not tell whether somebody is listening', False)
+    return diff_, e_['values'], e_['n'], why_
 
 def embed_clears_subtitle(key, item, asin):
     """file_tag_subtitle guard (user decision 2026-12-06: never embed a wrong value ABS holds). When this book is embedded at the end of
@@ -4290,7 +4314,8 @@ def embed_clears_subtitle(key, item, asin):
 def embed_new_books():
     """End of a quick-mode run: ABS embeds the checked metadata into the audio files of this run's new books that are ready (< 24 h in
     ABS = still on the cache, ASIN set, no open title/series/author/ASIN review entry, not embedded before, no m4b catch-up, no ABS task
-    running). One book at a time; a book that has to wait is started again by the web UI's quick mode (webui/core.py quick_poll)."""
+    running). One book at a time; a book that has to wait is started again by the web UI's quick mode (webui/core.py quick_poll).
+    F1795: also a recent book that is embedded already but was corrected since (embed_again1795), at most EN.AGAIN_RUN a run."""
     if not embed_on(): return
     keys = [k for k in ONLY_ITEMS if (RESULTS.get(k) or {}).get('run') == RUN_ID and (RESULTS.get(k) or {}).get('status') != 'error']
     if not keys: return
@@ -4298,13 +4323,18 @@ def embed_new_books():
     if lk_ == 'present': logging.info("   🏷️ Metadata not embedded: the m4b catch-up is running (lock file) - tried again at the next quick-mode poll"); return
     if lk_ == 'invisible': logging.info(f"   ℹ️ m4b catch-up lock not visible here ({EN.LOCK_FILE}) - that check is skipped")
     import chapter_audio as _CA
+    n_again_ = 0
     for key in keys:
         iid = key.partition('_')[2]
         try: item = abs_session.get(f"{ABS_URL}/api/items/{iid}", params={'expanded': 1}, timeout=30).json()
         except Exception as e: logging.warning(f"   ⚠️ Embed: book {key} not readable ({type(e).__name__}) - tried again at the next poll"); continue
         md_ = (item.get('media') or {}).get('metadata') or {}
         title = md_.get('title') or key
-        why_ = embed_why_not(key, item)
+        why_, again_ = embed_why_not(key, item), None
+        if why_ is not None and why_[0] == 'already embedded' and (again_ := embed_again1795(key, item)):
+            why_ = again_[3]
+            if why_ is None and n_again_ >= EN.AGAIN_RUN: why_ = (f'{EN.AGAIN_RUN} repeats in this run already', False)
+            if why_ is not None: logging.info(f"   🏷️ '{title}': {', '.join(again_[0])} changed after embedding - not written into the file again: {why_[0]}{'' if why_[1] else ' (tried again later)'}"); continue
         if why_ is None and (EMBED_JOBS.get(key) or {}).get('kept_subtitle'): why_ = ('the subtitle abs_ratings found wrong was kept (audio tag)', False)
         if why_ is not None:
             if why_[0] != 'already embedded': logging.info(f"   🏷️ '{title}': metadata not embedded - {why_[0]}{'' if why_[1] else ' (tried again later)'}")
@@ -4327,15 +4357,27 @@ def embed_new_books():
             except Exception: sub_now_ = 'unknown'
             if str(sub_now_ or '').strip():
                 logging.info(f"   🏷️ '{title}': metadata not embedded - an ABS scan restored the subtitle (tried again at the next poll)"); continue
+        try: full_ = abs_session.get(f"{ABS_URL}/api/items/{iid}", params={'expanded': 1}, timeout=30).json()  # F1795: what ABS writes now is what the file gets
+        except Exception: full_ = None
+        if not isinstance(full_, dict) or not full_.get('media'): full_ = None
+        if again_:
+            now_why_ = 'its values changed a moment ago or ABS does not answer' if full_ is None or EN.item_values1795(full_) != EN.item_values1795(item) else (embed_again1795(key, full_) or (0, 0, 0, ('nothing differs any more', True)))[3]
+            if now_why_ is not None:  # everything once more right before the write: the wait for a scan can take 15 minutes (mover, pool, listener, another file)
+                now_why_ = now_why_ if isinstance(now_why_, str) else now_why_[0]
+                logging.info(f"   🏷️ '{title}': not embedded again - {now_why_} (tried again later)"); continue
+            n_again_ += 1
+            logging.info(f"   🏷️ '{title}': {', '.join(again_[0])} changed after embedding - written into the file once more ({again_[2] + 1} of {EN.MAX_AGAIN})")
         try: done_, err = EN.embed_book(abs_session, ABS_URL, iid)
         except Exception as e: done_, err = False, f"{type(e).__name__}: {e}"
         if done_ and err: logging.warning(f"   ⚠️ '{title}': {err}")
         if not done_:
-            n_ = EN.note_failure(SCRIPT_DIR, key, err)
+            n_ = EN.note_failure(SCRIPT_DIR, key, err); n_again_ = max(n_again_, EN.AGAIN_RUN)  # F1795: after a failure no repeat in this run
             logging.warning(f"   ⚠️ '{title}': metadata not embedded ({err}) - try {n_}/{EN.MAX_TRIES}{', given up' if n_ >= EN.MAX_TRIES else ', tried again at the next poll'}")
             continue
-        EN.mark_embedded(SCRIPT_DIR, key)
-        journal_change(iid, key, title, 'file_tags', None, {'asin': md_.get('asin'), 'subtitle_cleared': clear_, 'backup': False}, 'embed')  # F634
+        EN.mark_embedded(SCRIPT_DIR, key, full_ or item, again_[2] + 1 if again_ else 0)
+        now_ = EN.item_values1795(full_ or item)
+        journal_change(iid, key, title, 'file_tags', None, {'asin': md_.get('asin'), 'subtitle_cleared': clear_, 'backup': False, **({'again': again_[2] + 1, 'changed': {
+            f_: [f'{len(x_)} chapters' if f_ == 'chapters' else x_ for x_ in (again_[1][f_], now_[f_])] for f_ in again_[0]}} if again_ else {})}, 'embed')  # F634; F1795
         with IO_LOCK: OUR_WRITTEN.add(key)  # the rescan stamps the item: its fingerprint is refreshed (no 'manual update' next run)
         logging.info(f"   🏷️ '{title}': metadata embedded into the audio file")
         try:  # the embed changed the file size: new fingerprint, so quick mode does not take it for a file the chain replaced
@@ -4353,8 +4395,13 @@ def embed_new_books():
                     cur_.pop(key, None); rw_json(files_, cur_)
             if clear_ and str((((new_.get('media') or {}).get('metadata') or {}).get('subtitle')) or '').strip():
                 logging.warning(f"   ⚠️ '{title}': the subtitle came back after the embed - the file still has the old tag")
+            if again_ and (bad_ := 'ABS did not read the file again' if err else EN.bad_embed1795(full_, new_)):  # F1795: never a second time over a file that is not as expected
+                EN.mark_embedded(SCRIPT_DIR, key, full_, EN.MAX_AGAIN); n_again_ = EN.AGAIN_RUN
+                logging.error(f"   ❌ '{title}': the file is not as expected after it was embedded again ({bad_}) - no more repeats for this book, none in this run")
             order_shrunk1340(key, new_)  # F1340: ABS has measured the written file: a shorter one is noted, a later run orders it
-        except Exception as e: logging.warning(f"   ⚠️ '{title}': state after the embed not read ({type(e).__name__})")
+        except Exception as e:
+            logging.warning(f"   ⚠️ '{title}': state after the embed not read ({type(e).__name__})")
+            if again_: EN.mark_embedded(SCRIPT_DIR, key, full_, EN.MAX_AGAIN); n_again_ = EN.AGAIN_RUN  # F1795: not verified = the last one
 
 def embed_step1330(final):
     """F1330 (bench of 566 raw audiobooks, 2026-12-24: 'title', 'series', 'authors' or 'narrators' of 20 and some field of 150 changed after the embed - ABS was right, the file kept the old value
@@ -15008,6 +15055,15 @@ def title_note1740(e):
     if src_ == 'ebook_opf731' or 'undo' in src_: _TITLES1740.pop(k_, None); return  # what stood there before was another book's
     t_ = _TITLES1740.setdefault(k_, ['', set()]); t_[0] = str(e.get('new') or ''); t_[1].add(str(e.get('old') or ''))
 
+_SWAPPED1780 = {}  # F1780: key -> the authors of the other book whose metadata the repair from the file (F731) took off, until a source has written the publisher since (filled with _JOURNAL_LAST, read once per run)
+
+
+def swap_note1780(e):
+    k_, src_ = e.get('key'), str(e.get('source') or '')
+    if e.get('field') == 'authors' and src_ == 'ebook_opf731': _SWAPPED1780[k_] = [str(x_.get('name') if isinstance(x_, dict) else x_) for x_ in e.get('old') or [] if x_]
+    elif e.get('field') == 'publisher' and src_ != 'spelling790': _SWAPPED1780.pop(k_, None)
+
+
 _LINE1440 = {}  # F1440: key -> the last title of the journal with a genre line that a rule of ours cut off (filled with _JOURNAL_LAST, read once per run)
 _SUB_DROPPED672 = {}  # F672: key -> normalised subtitles an earlier run of ours removed (filled with _JOURNAL_LAST, read once per run)
 
@@ -15079,6 +15135,7 @@ def journal_last(key, field):
                             and 'undo' not in str(e.get('source') or '') and not off1044_:
                         _SUB_DROPPED672.setdefault(e.get('key'), set()).add(normalize_title_text(str(e.get('old'))))  # F672
                     if e.get('field') == 'title' and not off1044_: title_note1740(e)
+                    if e.get('field') in ('authors', 'publisher') and not off1044_: swap_note1780(e)
                     if e.get('field') == 'title' and not off1044_ and _RE_LINE1440.search(str(e.get('old') or '')) and not _RE_LINE1440.search(str(e.get('new') or '')) and not str(e.get('source') or '').startswith(_TOOL_SRC_DENY689):
                         _LINE1440[e.get('key')] = str(e['old'])
                     if e.get('field') == 'authors' and isinstance(e.get('new'), list) and e['new'] and not off1044_:  # F917

@@ -43,8 +43,10 @@ KNOWN = {
     'SOURCE_STATE', 'SUMMARY_INDEX', 'TITLE_OWNERS', 'UNMAPPED_GENRES', '_ASIN_TITLE', '_AUD_ISBN',
     '_BLOCK_KEYS', '_CORRUPT_KEPT', '_GUARD_STOP', '_HOST_LOCKS', '_JOURNAL_LAST', 'RUN_ISBN1646', '_YEAR_WRITES666', '_LOADED', '_LANG_WORDS', '_LANG_MORE945',  # RUN_ISBN1646 (F1646): who wrote an ISBN in this run, beside _JOURNAL_LAST
     '_MEMBERS_CACHE', '_OWN_TS', '_SCAN_GATE', '_SUM_HEAD', 'DRY_REVIEW', 'USER_DROPS', 'LISTING_FAILED', '_SERIES_REL_PREFETCH', '_SERIES_PROD_PREFETCH', '_SRC_SAVE_N', '_NAME_SUFFIX_TOK', '_RW_BLOCKED', 'ASIAN_ORIGINAL_LANGS', '_SERIES_CHILDREN', '_SERIES_SEQ', '_SERIES_SORT692', '_THROTTLE_LOCKS',
+    '_SWAPPED1780',  # F1780: whose record a repair took off the book, the same as F672: filled with _JOURNAL_LAST (IO_LOCK), read once per run
     '_UNDONE_VAL', '_UNDONE_TAGS', '_LINE1440', '_TITLES1740', '_SUB_DROPPED672',  # _LINE1440: F1440, the same as F672: filled with _JOURNAL_LAST (IO_LOCK), read once per run
     '_TEXT_EB1574', '_SUM_SH', '_HC_REJ', 'SERIES_AUTHOR_N', 'AUTHOR_LANG', '_VOL_WORDS', 'TASK_FAILED', '_gr_sample_saved', '_last_request', 'reports',
+    'EMBED_MOVED1795',  # F1795: run-wide keys of books whose file fields this run wrote (added by journal_change, one operation; read at the run's end)
     'EMBED_JOBS',  # 2026-12-06: run-wide 'subtitle cleared for the embed' marks, written under IO_LOCK, read at the run's end
     'PENDING_MANUAL', 'MANUAL_QUEUED', 'BOOK_DONE',  # F519: run-wide manual-update bookkeeping (IO_LOCK), pending_manual.json
     'LISTING690', 'DONE690',  # F690: run-wide listing facts for the library year pass / keys the per-book year step did (IO_LOCK)

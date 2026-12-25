@@ -55,6 +55,210 @@ def save(path, data):
     os.replace(path + '.tmp', path)
 
 
+def values_file(data_dir): return os.path.join(data_dir, 'embedded_values.json')  # F1795: {key: {'at': time in embedded.json, 'n': repeats, 'values': what was written}}
+
+
+# F1795 (2026-12-25, 'The Dragon's Blade' 1 - 3 went into their files with wrong titles; user decision 2026-12-06): a book is embedded AGAIN only when a field ABS would
+# restore from the file is another one than the file has. Never for the description / rating block, publisher, year. Only new imports whose files are proven to lie on the
+# cache pool; the stock waits for the user's word.
+AGAIN_FIELDS = ('title', 'subtitle', 'authors', 'narrators', 'series', 'genres', 'chapters')
+AGAIN_SEC = 7 * 24 * 3600  # since the import. The 24 h of the first embed only GUESS that the mover has not run; here on_cache1795 proves it, the limit just ends the watch (= the mover's own longest pause)
+MAX_AGAIN = 2              # repeats per book
+AGAIN_RUN = 5              # repeats per run
+CH_TOL1795 = 0.5           # s: a chapter start that moved less is the same
+
+
+def canon1795(field, v):
+    """One form for a value from the full item, from the journal (lists of names / dicts) or from a listing ('A #1, B'). The order of names, series and genres does not count.
+    None = the value says nothing (a journal entry without it)."""
+    if field == 'subtitle': return re.sub(r'\s+', ' ', str(v or '')).strip()
+    if v is None: return None
+    if field == 'title': return re.sub(r'\s+', ' ', str(v)).strip() or None
+    if field == 'chapters':
+        try: return [[round(float(c.get('start') or 0), 2), str(c.get('title') or '').strip()] for c in v]
+        except (TypeError, ValueError, AttributeError): return None
+    if not isinstance(v, str):
+        try: v = ', '.join(str(x) if not isinstance(x, dict) else f"{x.get('name')} #{x['sequence']}" if x.get('sequence') not in (None, '') else str(x.get('name')) for x in v if x)
+        except TypeError: return None
+    return sorted({re.sub(r'\s+', ' ', p).strip() for p in v.split(',')} - {''})
+
+
+def item_values1795(item):
+    """{field: value} of a FULL item."""
+    m = (item or {}).get('media') or {}; md = m.get('metadata') or {}
+    return {f: canon1795(f, m.get('chapters') if f == 'chapters' else md.get(f)) for f in AGAIN_FIELDS}
+
+
+def changed1795(old, item):
+    """The fields that differ from the embedded values, in the order of AGAIN_FIELDS; a field one side says nothing about is no difference."""
+    def same(f, a, b):
+        if f != 'chapters': return a == b
+        try: return len(a) == len(b) and all(abs(x[0] - y[0]) <= CH_TOL1795 and x[1] == y[1] for x, y in zip(a, b))
+        except (TypeError, IndexError): return True  # damaged: no evidence
+    now, old = item_values1795(item), old if isinstance(old, dict) else {}
+    return [f for f in AGAIN_FIELDS if old.get(f) is not None and now[f] is not None and type(old[f]) is type(now[f]) and not same(f, old[f], now[f])]
+
+
+def journal_values1795(journal, keys):
+    """For books without remembered values (embedded before F1795, damaged file): {key: {'n': repeats, 'values'}} from changes.jsonl. The 'old' of a field's first write
+    after the last embed is what the file got; a field without a later write is left out (nothing of ours has changed it). A book without an embed entry is left out."""
+    keys, out = set(keys), {}
+    if not keys: return out
+    try:
+        with open(journal, encoding='utf-8', errors='replace') as f:
+            for l in f:
+                i = l.find('"key": "')
+                if i < 0 or l[i + 8:l.find('"', i + 8)] not in keys: continue
+                try: e = json.loads(l)
+                except ValueError: continue
+                if not isinstance(e, dict) or e.get('dry_run') or e.get('key') not in keys: continue
+                k, fld = e['key'], e.get('field')
+                if fld == 'file_tags' and e.get('source') == 'embed': out[k] = {'n': out[k]['n'] + 1 if k in out else 0, 'values': {}}
+                elif k in out and fld in AGAIN_FIELDS: out[k]['values'].setdefault(fld, canon1795(fld, e.get('old')))
+    except OSError: return {}
+    return out
+
+
+def embedded_values1795(data_dir, keys, embedded=None):
+    """{key: {'n', 'values'}} of embedded books: remembered, else from the journal (read once for all). An entry that is not the one of the last embed does not count."""
+    emb = load(embedded_file(data_dir)) if embedded is None else embedded
+    mem, out = load(values_file(data_dir)), {}
+    for k in keys:
+        e = mem.get(k)
+        if k in emb and isinstance(e, dict) and isinstance(e.get('values'), dict) and type(e.get('n')) is int and e.get('at') == emb[k]: out[k] = e
+    if (rest := [k for k in keys if k in emb and k not in out]): out.update(journal_values1795(journal_file(data_dir), rest))
+    return out
+
+
+def on_cache1795(item, at=None):
+    """Every audio file of a FULL item lies on the cache pool with the size ABS knows (F671: the pool is mounted at CACHE_BOOKS_ROOT; no mount = not proven = False).
+    Only the pool is asked, no hard disk wakes up. at (epoch s of the last embed): the file must also be the one that embed wrote - the chain had put another file into
+    'Camelot', 'Helgoland' and 'The Plains of Passage' since, and what we know of the old file says nothing about the new one."""
+    import chapter_audio as CA
+    afs = ((item or {}).get('media') or {}).get('audioFiles') or []
+    def ok(a):
+        if (c := CA.cache_path(a['metadata']['path'])) is None: return False
+        st = os.stat(c)
+        return st.st_size == int(a['metadata']['size']) and (at is None or -300 <= at - st.st_mtime <= TASK_WAIT_SEC + 1800)  # = embed_time1140
+    try: return bool(afs) and all(ok(a) for a in afs)
+    except (OSError, KeyError, TypeError, ValueError): return False
+
+
+def mover_time1795(now=None):
+    """01:00 - 06:00: the mover starts at 02:00, the weekly backup stops ABS at 01:20 (Monday), and an embed takes some minutes - no repeat then."""
+    from datetime import datetime as _dt
+    import chapter_audio as CA
+    now = now or _dt.now()
+    return now.hour == CA.AUDIO_WINDOW[0] - 1 or CA.audio_window_open(now)
+
+
+POOL_FULL1795 = 78            # %: at 80 % the mover starts at every full hour of the day
+POOL_REST1795 = 12 * 3600     # s after the pool was last seen that full: that mover may still be at work while the share is falling
+LISTEN_SEC1795 = 6 * 3600     # s: progress younger than this = somebody is in the middle of the book
+RE_MP4_1795 = re.compile(r'(?i)\.(?:m4b|m4a|mp4)$')
+
+
+def pool_share1795():
+    """(used %, free bytes) of the cache pool as df shows them (rounded up); None = not readable."""
+    import chapter_audio as CA
+    try: v = os.statvfs(CA.CACHE_BOOKS_ROOT); used = v.f_blocks - v.f_bfree; return -(-100 * used // (used + v.f_bavail)), v.f_bavail * v.f_frsize
+    except (OSError, ZeroDivisionError): return None
+
+
+def pool_busy1795(data_dir, need=0):
+    """None = the pool has room and no emergency mover is to be expected; else the reason. A full pool is noted (time of cache/pool_full1795)."""
+    s, note = pool_share1795(), os.path.join(data_dir, 'cache', 'pool_full1795')
+    if s is None: return 'the free space of the cache pool is not readable'
+    if s[0] >= POOL_FULL1795:
+        try:
+            os.makedirs(os.path.dirname(note), exist_ok=True)
+            with open(note, 'w'): pass
+        except OSError: pass
+        return f'the cache pool is {s[0]} % full (the mover may start)'
+    try:
+        if time.time() - os.path.getmtime(note) < POOL_REST1795: return 'the cache pool was nearly full a short time ago (the mover may still run)'
+    except OSError: pass
+    return f'only {s[1] / 1e9:.0f} GB free on the cache pool' if s[1] < 3 * need + 10 * 10 ** 9 else None
+
+
+def unwritable1795(old, item, fields):
+    """Changed fields the file cannot get or that only LOST something. ABS leaves an empty field out and ffmpeg then keeps the file's OLD tag: the rescan after the embed would bring a removed series
+    ('The Harlequin Tea Set': Hercule Poirot #46), genre or narrator back into ABS. mp3 / flac also keep tags ABS does not write (subtitle, series)."""
+    new, afs = item_values1795(item), ((item or {}).get('media') or {}).get('audioFiles') or []
+    mp4 = all(RE_MP4_1795.search(str((a.get('metadata') or {}).get('path') or '')) for a in afs)
+    out = [f for f in fields if f not in ('title', 'subtitle') and old.get(f) and not new[f]]
+    if not mp4: out += [f for f in fields if f == 'series' and f not in out or f == 'subtitle' and not new[f]]
+    if 'series' in fields and 'series' not in out and any(' #' in x and x.rpartition(' #')[0] in new['series'] for x in old.get('series') or []): out.append('series')  # only the number went ('The Lost Stories')
+    return out
+
+
+def swings1795(journal, key, item, fields):
+    """The changed fields whose present value was written twice or more since the book's first embed: two rules disagree - such a value never goes into the file."""
+    now, n, on = item_values1795(item), {}, False
+    try:
+        with open(journal, encoding='utf-8', errors='replace') as f:
+            for l in f:
+                if key not in l: continue
+                try: e = json.loads(l)
+                except ValueError: continue
+                if not isinstance(e, dict) or e.get('key') != key or e.get('dry_run'): continue
+                fld = e.get('field')
+                if fld == 'file_tags' and e.get('source') == 'embed': on = True
+                elif on and fld in fields and canon1795(fld, e.get('new')) == now[fld]: n[fld] = n.get(fld, 0) + 1
+    except OSError: return []
+    return [f for f in fields if n.get(f, 0) > 1]
+
+
+def listening1795(get, now=None):
+    """Ids of the entries / books somebody is listening to: an open session (ABS closes a forgotten one after 36 h), or progress of any user younger than 6 h (ABS forgets its sessions at a restart). get(path) -> JSON.
+    None = not known (then nothing is written again). ABS rewrites the file in place: a player that holds it gets broken sound."""
+    try:
+        d = get('/api/sessions/open'); out = set()
+        for s in [*d['sessions'], *(d.get('shareSessions') or [])]:
+            if not s.get('libraryItemId'): return None  # a shared book that is not named
+            out.add(s['libraryItemId'])
+        us = get('/api/users')['users']
+        if not us: return None
+        for u in us:
+            for p in get(f"/api/users/{u['id']}")['mediaProgress']:
+                if (now or time.time()) - float(p.get('lastUpdate') or 0) / 1000 < LISTEN_SEC1795: out |= {p.get('libraryItemId'), p.get('mediaItemId')}  # (ABS does not name the entry of old progress)
+        return out - {None}
+    except Exception: return None
+
+
+def heard1795(item, ids):
+    """Somebody listens to this item (ids = listening1795; None = not known = yes)."""
+    return ids is None or bool({(item or {}).get('id'), ((item or {}).get('media') or {}).get('id')} & ids)
+
+
+def again_why_not1795(item, e, diff, key, data_dir, now=None):
+    """None = a changed book may be embedded again as far as its age, its files, the pool and the values go; else (reason, final). e = its entry of embedded_values1795, diff = changed1795."""
+    a = age_sec(item, now)
+    if a is None or a > AGAIN_SEC: return 'imported more than 7 days ago', True
+    if e['n'] >= MAX_AGAIN: return f"embedded again {e['n']} times already", True
+    at = _epoch(load(embedded_file(data_dir)).get(key))
+    if at is None or not on_cache1795(item, at): return 'its files are not (all) on the cache disk as the embed left them', True
+    if (u := unwritable1795(e['values'], item, diff)): return f"ABS cannot take the old {', '.join(u)} out of the file, or only its number went", True
+    if key in load(os.path.join(data_dir, 'redownload.json')): return 'the import chain looks for a better file', False
+    if mover_time1795(): return 'the mover may be running (01:00 - 06:00)', False
+    if (w := pool_busy1795(data_dir, sum(int(x['metadata']['size']) for x in item['media']['audioFiles']))): return w, False
+    if (u := swings1795(journal_file(data_dir), key, item, diff)): return f"the {', '.join(u)} was written more than once since the embed (two rules disagree)", True
+    return None
+
+
+def bad_embed1795(before, after):
+    """What is wrong with the file after a repeat (both FULL items; 'after' as ABS measured and read the file anew); None = sound."""
+    m, n = (before or {}).get('media') or {}, (after or {}).get('media') or {}
+    size = lambda x: sum(int((a.get('metadata') or {}).get('size') or 0) for a in x.get('audioFiles') or [])
+    try:
+        if len(m.get('audioFiles') or []) != len(n.get('audioFiles') or []): return 'another number of audio files'
+        if abs(float(m.get('duration') or 0) - float(n.get('duration') or 0)) > 2: return f"length {float(m.get('duration') or 0):.0f} s -> {float(n.get('duration') or 0):.0f} s"
+        if size(n) < 0.9 * size(m): return f'size {size(m)} -> {size(n)} bytes'
+    except (TypeError, ValueError): return 'its length is not readable'
+    if (d := changed1795(item_values1795(before), after)): return f"ABS reads another {', '.join(d)} from it"
+    return None
+
+
 def age_sec(item, now=None):
     """Seconds since ABS added the book (addedAt, ms), None when unknown."""
     try: added = float((item or {}).get('addedAt') or 0) / 1000
@@ -195,14 +399,15 @@ def busy_tasks(tasks):
     return [t for t in (tasks or []) if isinstance(t, dict) and not t.get('isFinished')]
 
 
-def why_not(key, item, embedded, tries, queue, now=None, decisions=None, journal=None, merge_review=None, merge_decisions=None):
+def why_not(key, item, embedded, tries, queue, now=None, decisions=None, journal=None, merge_review=None, merge_decisions=None, again=False):
     """None = this book may be embedded now (static checks); else (reason, final): final = never again (too old, done, given up);
-    not final = wait and try at a later poll (no ASIN yet - the chain writes it 1-3 min after the import -, open review entry)."""
-    if key in (embedded or {}): return 'already embedded', True
+    not final = wait and try at a later poll (no ASIN yet - the chain writes it 1-3 min after the import -, open review entry).
+    again (F1795): an embedded book whose values changed - the same conditions, its age and place are again_why_not1795's."""
+    if key in (embedded or {}) and not again: return 'already embedded', True
     if int(((tries or {}).get(key) or {}).get('n') or 0) >= MAX_TRIES: return f'given up after {MAX_TRIES} failed tries', True
     a = age_sec(item, now)
     if a is None: return 'time the book was added is unknown', True
-    if a > MAX_AGE_SEC: return f'added {a / 3600:.0f} h ago (more than 24 h: the files may be on the array already)', True
+    if a > MAX_AGE_SEC and not again: return f'added {a / 3600:.0f} h ago (more than 24 h: the files may be on the array already)', True
     if not item_asin(item): return 'no ASIN in ABS yet', False
     if (b := open_blocks(queue, key, decisions, item, journal)): return f"open review entry ({', '.join(b)})", False
     if (b := merge_blocks(merge_review, key, item, merge_decisions)): return f"open series-task review entry ({', '.join(b)})", False  # F549
@@ -217,10 +422,16 @@ def note_failure(data_dir, key, error):
     return n
 
 
-def mark_embedded(data_dir, key):
+def mark_embedded(data_dir, key, item=None, n=0):
+    """item (F1795): the full item as it was embedded, n = the how manieth repeat; its values are kept for AGAIN_SEC."""
     p = embedded_file(data_dir); e = load(p)
-    e[key] = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    e[key] = at = datetime.now(timezone.utc).isoformat(timespec='seconds')
     save(p, e)
+    if item is None: return
+    p = values_file(data_dir); old = time.time() - AGAIN_SEC - 24 * 3600
+    v = {k: x for k, x in load(p).items() if isinstance(x, dict) and (_epoch(x.get('at')) or 0) > old}
+    v[key] = {'at': at, 'n': n, 'values': item_values1795(item)}
+    save(p, v)
 
 
 def get_tasks(session, abs_url, timeout=15):
@@ -257,6 +468,8 @@ def embed_book(session, abs_url, iid, sleep=None, monotonic=None, wait_sec=None)
         except OSError: return False
     _tmp = lambda ps_: [p_ for p_ in ps_ or () if os.path.exists('.tmp'.join(os.path.splitext(p_)))]
     disk_ = _disk()
+    if _tmp(disk_):  # F1795 review: a broken-off copy (ABS restarted, disk full) leaves the audio file cut off and the temp file whole - a second embed would write over the only whole copy
+        return False, f"a temp file of an earlier embed lies beside the audio file ({os.path.basename(_tmp(disk_)[0])}): it may be the only whole copy, do not delete it"
     before_ = _stamps()
     r = session.post(f"{abs_url}/api/tools/item/{iid}/embed-metadata", params={'forceEmbedChapters': '1', 'backup': '0'}, timeout=60)  # F634: no backup copy (main cache)
     if r.status_code != 200: return False, f"embed request refused (HTTP {r.status_code}: {str(getattr(r, 'text', ''))[:120]})"

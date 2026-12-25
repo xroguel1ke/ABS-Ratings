@@ -320,10 +320,17 @@ def pitch1261(sub):
     s = re.sub(r'\s+', ' ', str(sub or '')).strip(); return bool(RE_PITCH1261.fullmatch(s) or RE_PITCH1371.fullmatch(s))
 
 
+# F1786: a pitch for the edition, not a line of the book. 'beloved' alone decides nothing ('My Beloved World', 'The Beloved Children's Story' as the name of a retelling): praise + 'collection / anthology / classic of ...',
+# a classic that inspired a film ('The True Story That Inspired the Movie' says what a non-fiction book is about and stays), an invitation at the start
+RE_AD1786 = re.compile(r"(?i)^\W*(?:(?:an?|the) (?:much[- ])?beloved (?:[\w'’-]+ ){0,2}?(?:anthology|collection|classic|novel|story|tale|series|bestseller) of\b"
+                       r"|(?:an?|the) (?!(?:[\w'’-]+ ){0,2}?(?:true|real|untold) )(?:[\w'’-]+ ){0,3}?(?:classic|novel|book|story|series|bestseller) (?:that|which) inspired (?:the|an?) (?:[\w'’-]+ ){0,4}?(?:film|movie|motion picture|tv series|series|show|musical|anime)\b"
+                       r"|(?:enter|step into|escape to|escape into|dive into|return to) (?:an?|the) (?:[\w'’-]+ ){0,3}?world of\b)")
+
+
 def blurb993(sub):
     """F993 (import 2026-12-23 'The Story of Russia' with "'An excellent short study'" from Audible): the subtitle is nothing but a quoted line of praise, with or without the
     paper that wrote it. A name in quotation marks stays ('"The Music Room"', '"The Magnificent Seven"'), so does a quotation inside a subtitle ("A Prequel to 'Vicious'"). -> bool"""
-    if pitch1261(sub): return True
+    if pitch1261(sub) or RE_AD1786.match(str(sub or '')): return True  # F1786
     m = RE_QUOTE993.match(str(sub or ''))
     if not m: return False
     q, who = m[1][1:-1].strip(), (m[2] or '').strip(); w = [x for x in re.findall(r"[^\W\d_][\w'’-]*", q)[1:] if len(x) > 3]
@@ -894,6 +901,7 @@ PUB_FILE = 'publisher1010.json'  # {library_item: {'q': what was asked, 'n': ans
 PUB_MAX, PUB_WAIT = 300, (30, 90, 180)  # books per run that ask Hardcover; days until a book without an answer is asked again
 SRC_PUB, SRC_BLOCK, SRC_HC, SRC_WRONG, SRC_MARKET = 'publisher_audible1010', 'publisher_isbn1011', 'publisher_hc1012', 'publisher_house1164', 'publisher_market1240'
 SRC_BACK1646 = 'publisher_back1646'
+SRC_SWAP1780, SRC_SELF1785 = 'publisher_swap1780', 'publisher_self1785'
 RE_SELF1011 = re.compile(r'(?i)independently published|self[- ]?published|createspace|kindle direct|\bkdp\b|amazon digital services|lulu|bookbaby|ingram')  # their number block belongs to thousands of authors
 HC_AUDIO1012 = ("query($ids:[Int!]){ books(where:{id:{_in:$ids}}){ id editions(where:{_or:[{reading_format_id:{_eq:2}}, {audio_seconds:{_gt:0}}]}, order_by:{users_count:desc_nulls_last}, limit:40){ "
                 "asin isbn_13 audio_seconds publisher{ name } language{ language } contributions{ contribution author{ name } } } } }")
@@ -1142,7 +1150,38 @@ def other_market1240(E, pub, isbn, lang, count):
 def market_back1240(A, key, pub):
     """F1240: the publisher this rule took off this book does not come back from a source (Hardcover's edition with the right number can hold the same wrong house: off and on in every run)."""
     j = A.journal_last(key, 'publisher') or {}
-    return bool(pub) and j.get('source') == SRC_MARKET and A.listing_value('publisher', j.get('old')) == A.listing_value('publisher', pub)
+    return bool(pub) and j.get('source') in (SRC_MARKET, SRC_SWAP1780, SRC_SELF1785) and A.listing_value('publisher', j.get('old')) == A.listing_value('publisher', pub)
+
+
+def swap_left1780(A, E, ebooks):
+    """F1780 ('Unmapped' with 'Seven Seas Entertainment', 'The Wandering Inn' 3 - 7 with 'Signet' / 'Roc', "Why Zebras Don't Get Ulcers" with 'PublicAffairs'): ABS had shown another book's record, the repair of 2026-12-20 / 21 (F731, F738)
+    took title, authors, series, year, ISBN and text off and left the publisher. The journal knows whose record it was; no source has written the publisher since. The house is that book's when
+    (a) another book of its authors has it and none of today's authors has (books repaired the same way prove nothing), or
+    (b) it was the same author's book of another market ('Sword Art Online 11': 'Hunan Fine Arts Publishing House'): nobody else here has that house, and five or more others of this author have, four of five of them, one other.
+    Neither ('Galaxy Outlaws', 'Engineer's Odyssey': the publisher is their own) = it stays. -> {key: why}"""
+    from collections import Counter
+    A.journal_last('', 'publisher'); sw = A._SWAPPED1780
+    if not sw: return {}
+    turn = lambda a: ' '.join(sorted(E.fold(a).split()))  # 'Kawahara Reki' = 'Reki Kawahara'
+    rows = [(f"{l_}_{it['id']}", house_key1011(m.get('publisher')), {E.person_key871(a) for a in E.author_list732(m.get('authorName'))} | {turn(a) for a in E.author_list732(m.get('authorName'))}) for l_, it in ebooks for m in [(it.get('media') or {}).get('metadata') or {}]]; out = {}
+    for k, h, mine in rows:
+        if k not in sw or not h or not mine: continue
+        old = {f(a) for a in sw[k] for f in (E.person_key871, turn)} - {''}; rest = [(p, au) for k2, p, au in rows if k2 != k and p and k2 not in sw]
+        if not old & mine:
+            if any(p == h and au & old for p, au in rest) and not any(p == h and au & mine for p, au in rest): out[k] = f"the house of {', '.join(sw[k])}, whose record stood here"
+        elif not any(p == h for p, _ in rest) and len(o := [p for p, au in rest if au & mine]) >= 5 and Counter(o).most_common(1)[0][1] >= 0.8 * len(o): out[k] = 'the house of another market, left of the record that stood here'
+    return out
+
+
+SELF1785 = 2007  # before that nobody brought out an e-book of his own under his own name
+
+
+def self_house1785(E, m, isbn, book, blocks):
+    """F1785 ('Gods and Generals' 1996 with the publisher 'Jeff Shaara', its ISBN is Random House's; 'The Door into Summer' with 'Robert A. Heinlein'): the author's own name as publisher of a book first published before SELF1785, while its
+    ISBN lies among the numbers of a big house (F1164). A self-published book of today keeps its author ('Paladin's Grace', 'Dungeon Crawler Carl'). Replaced like F1164: only by Hardcover's edition with exactly this ISBN, of that group; until then it stays. -> the group of the ISBN or ''"""
+    y = str(m.get('publishedYear') or '')[:4]; pub = E.fold(m.get('publisher'))
+    if not pub or not y.isdigit() or int(y) >= SELF1785 or pub not in {E.fold(a) for a in E.author_list732(m.get('authorName'))} or not isbn: return ''
+    return block_family1164(isbn, book, blocks)
 
 
 def publishers(A, E, ebooks, audio, dry, st, only=None):
@@ -1186,6 +1225,10 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
         k, m = f"{l_}_{it['id']}", md(it); was = m.get('publisher') or ''
         if (only is None or it['id'] in only) and not empty(m) and ((o_ := other_market1240(E, was, m.get('isbn'), m.get('language'), count)) or E.abroad1413(was, m.get('isbn'))) and not A.yours981(k, 'publisher', was) and not held_(A, Q, k, it, 'publisher'):
             write(l_, it, {'publisher': ''}, SRC_MARKET, f"{'all other books of this publisher here are German' if o_ else 'a house of another country (F1413)'}, the ISBN {m.get('isbn')} is not its", was)
+    swap = swap_left1780(A, E, ebooks)
+    for l_, it in ebooks if swap else ():  # F1780: emptied, the next lines fill it from the ISBN
+        k, m = f"{l_}_{it['id']}", md(it); was = m.get('publisher') or ''
+        if k in swap and (only is None or it['id'] in only) and not A.yours981(k, 'publisher', was) and not held_(A, Q, k, it, 'publisher'): write(l_, it, {'publisher': ''}, SRC_SWAP1780, swap[k], was)
     left = [(l_, it, i) for l_, it in ebooks if (only is None or it['id'] in only) and empty(md(it)) and (i := E.isbn13_755(md(it).get('isbn'))) and not held_(A, Q, f"{l_}_{it['id']}", it, 'publisher')]
     if left:
         hid = lambda l_, it: (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id') or it['id']; seen, wit = {}, {}
@@ -1201,7 +1244,8 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
             k, m = f"{l_}_{it['id']}", md(it); w = {x: p for s in ser(l_, m) for x, p in wit.get(('s', s), {}).items()} or {x: p for a in E.author_list732(m.get('authorName')) for x, p in wit.get(('a', E.person_key871(a)), {}).items()}
             if (p := block_house1011(i, hid(l_, it), blocks, list(w.values()))) and not none(m)(p) and write(l_, it, {'publisher': Q.house980(p)}, SRC_BLOCK, f"the block of numbers of ISBN {i}, like the other books of the series / author"): continue
             if due1012(state, k, i, now): ask_e.append((k, l_, it, i))
-    wrong = {}  # F1164: e-book key -> (the group its ISBN belongs to, the publisher that stands there)
+    wrong, own = {}, set()  # own: F1785
+    # F1164: e-book key -> (the group its ISBN belongs to, the publisher that stands there)
     if ebooks:
         hid = lambda l_, it: (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id') or it['id']; obs, eds = {}, {}
         for h, e in E.kept_editions1011():
@@ -1214,10 +1258,11 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
             if (b_ := house_back1646(A, k, was, md(it).get('isbn'), E.isbn13_755)) and (only is None or it['id'] in only) and not held_(A, Q, k, it, 'publisher'):
                 write(l_, it, {'publisher': b_}, SRC_BACK1646, 'the ISBN that spoke against it was not the file\'s own', was); continue
             g = other_house1164(was, i, h, blocks)
-            if not g or not file_isbn1164(A, k) or only is not None and it['id'] not in only or held_(A, Q, k, it, 'publisher') or A.yours981(k, 'publisher', was): continue
+            if s_ := '' if g else self_house1785(E, m, i, h, blocks): g = s_; own.add(k)  # F1785: whoever wrote the ISBN, this publisher is none
+            if not g or k not in own and not file_isbn1164(A, k) or only is not None and it['id'] not in only or held_(A, Q, k, it, 'publisher') or A.yours981(k, 'publisher', was): continue
             p = hc_isbn_house1013(eds.get((i, h)), i, h, m.get('title'), none(m))
             if p and family1164(p) == g:
-                if not write(l_, it, {'publisher': Q.house980(p)}, SRC_WRONG, f"Hardcover's edition with its ISBN {i}, a number of {g}", was): wrong[k] = (g, was)
+                if not write(l_, it, {'publisher': Q.house980(p)}, SRC_SELF1785 if k in own else SRC_WRONG, f"Hardcover's edition with its ISBN {i}, a number of {g}", was): wrong[k] = (g, was)
                 continue
             wrong[k] = (g, was)
             if due1012(state, k, i, now): ask_e.append((k, l_, it, i))
@@ -1247,7 +1292,7 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
                 m = md(it); p = hc_isbn_house1013(d['editions'], i, (A.HC_CACHE.get(k) or {}).get('id'), m.get('title'), none(m)); p = '' if market_back1240(A, k, p) or E.abroad1413(p, i) else p; g, was = wrong.get(k) or ('', '')
                 if g:  # F1164
                     if not (p and family1164(p) == g): note(k, i)
-                    elif write(l_, it, {'publisher': Q.house980(p)}, SRC_WRONG, f"Hardcover's edition with its ISBN {i}, a number of {g}", was): wrong.pop(k)
+                    elif write(l_, it, {'publisher': Q.house980(p)}, SRC_SELF1785 if k in own else SRC_WRONG, f"Hardcover's edition with its ISBN {i}, a number of {g}", was): wrong.pop(k)
                     else: note(k, i, p)
                     continue
                 if not (p and write(l_, it, {'publisher': p}, SRC_HC, f"Hardcover's edition with the ISBN {i}")): note(k, i, p)

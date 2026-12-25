@@ -505,7 +505,7 @@ add({  # page tour 2026-11-08
     'Free plan: 5,000 requests a day, paid: 50,000. Both 60 per minute': 'Gratis: 5.000 Anfragen pro Tag, bezahlt: 50.000. Beide 60 pro Minute',
     '1 book': '1 Buch',
     'All data shown belongs to the other book; the script leaves it alone. Set the right ASIN as "another book" on the book page.': 'Alle angezeigten Daten gehören zum anderen Buch; das Skript lässt den Eintrag in Ruhe. Setze auf der Buchseite die richtige ASIN als „anderes Buch“.',
-    'A half-written copy of an aborted conversion. It is excluded from playback; delete it in the book folder.': 'Eine halb geschriebene Kopie einer abgebrochenen Umwandlung. Sie ist von der Wiedergabe ausgeschlossen; lösche sie im Buchordner.',
+    'A copy left over from an interrupted conversion or embedding. It is excluded from playback. It can be the only whole copy: delete it only when the book itself plays to the end.': 'Eine übrig gebliebene Kopie einer abgebrochenen Umwandlung oder Einbettung. Sie ist von der Wiedergabe ausgeschlossen. Sie kann die einzige vollständige Kopie sein: Lösche sie erst, wenn das Buch selbst bis zum Ende läuft.',
     'Light or dark: moon button at the top right. The first visit follows your system.': 'Hell oder dunkel: Mond-Knopf oben rechts. Beim ersten Besuch gilt die Systemeinstellung.',
     'Remove illustrators, translators etc. from the author field (if a real author remains)': 'Illustratoren, Übersetzer usw. aus dem Autorfeld entfernen (wenn ein echter Autor bleibt)',
     'No findings': 'Ohne Befund',

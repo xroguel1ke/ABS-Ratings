@@ -3,7 +3,7 @@ Core of the web UI: settings, run manager (starts abs_ratings.py as a subprocess
 notifications (Apprise) and readers for the files the script writes into the data folder.
 The script itself stays a normal command line program; the UI only passes environment variables.
 """
-import glob, json, os, re, secrets, signal, subprocess, sys, threading, time, zipfile, io
+import glob, json, os, re, secrets, signal, subprocess, sys, threading, time, zipfile, zlib, io
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -1133,7 +1133,7 @@ def scheduler_loop():
         time.sleep(20)
 
 
-_quick = {'t': 0, 'tried': {}, 'cover': {}, 'dry_new': set(), 'embed': {}, 'embed_wait': set()}  # embed: key -> embed runs started (2026-12-06)  # F317: dry_new = new books a DRY_RUN quick run already tried  # cover: key -> failed-try count a retry was started for
+_quick = {'t': 0, 'tried': {}, 'cover': {}, 'dry_new': set(), 'embed': {}, 'embed_wait': set(), 'again_seen': {}}  # embed: key -> embed runs started (2026-12-06)  # F317: dry_new = new books a DRY_RUN quick run already tried  # cover: key -> failed-try count a retry was started for
 
 def file_print(item):
     """= chapter_audio.file_print (the web UI does not import the script modules; tests/test_chapter_files.py keeps both equal)."""
@@ -1196,6 +1196,38 @@ def save_prints1140(read, new):
         os.makedirs(os.path.dirname(CHAPTER_FILES), exist_ok=True); cur = _load_json(CHAPTER_FILES, {}); cur = cur if isinstance(cur, dict) else {}
         cur.update({k: v for k, v in new.items() if cur.get(k) == read.get(k)}); _save_json(CHAPTER_FILES, cur); return True
     except (OSError, RuntimeError): return False  # (never in the way of the new books - F157: also a save F134 refuses)
+
+
+def embed_again_due1795(s, listed, emb_done, tries, queue, dec, pend, mrv, mdec):
+    """F1795: recent, embedded books whose files lie on the cache pool and whose title / subtitle / authors / narrators / series / genres / chapters changed since. The full items
+    are asked in one request and only of books ABS has touched since the last look. -> {key: name for the count of started runs} (at most EN.AGAIN_RUN)"""
+    import chapter_audio as CA
+    if EN.pool_busy1795(CONFIG_DIR) or EN.mover_time1795() or not os.path.isdir(CA.CACHE_BOOKS_ROOT): return {}  # (the pool first: every look notes a full one)
+    root, now, look = CA.DATA_BOOKS_ROOT.rstrip('/') + '/', time.time(), []
+    for k, it in listed.items():
+        p = str(it.get('path') or '')
+        if k in emb_done and k not in pend and (EN.age_sec(it, now) or EN.AGAIN_SEC + 1) <= EN.AGAIN_SEC and _quick['again_seen'].get(k) != (it.get('updatedAt'), emb_done[k]) \
+                and p.startswith(root) and '..' not in p and os.path.exists(os.path.join(CA.CACHE_BOOKS_ROOT, p[len(root):])): look.append(k)
+    if not look: return {}
+    look = sorted(look, key=lambda k: listed[k].get('updatedAt') or 0)[:200]
+    try:
+        r = requests.post(f"{s['ABS_URL'].rstrip('/')}/api/items/batch/get", json={'libraryItemIds': [listed[k]['id'] for k in look]}, headers={'Authorization': f"Bearer {s['API_TOKEN']}"}, timeout=120)
+        got = {d['id']: d for d in r.json().get('libraryItems') or [] if isinstance(d, dict) and d.get('id')} if r.status_code == 200 else {}
+    except (requests.RequestException, ValueError, AttributeError): return {}
+    vals, due = EN.embedded_values1795(CONFIG_DIR, look, emb_done), {}
+    for k in look:
+        it = got.get(listed[k]['id'])
+        if not it: continue
+        e = vals.get(k); diff = EN.changed1795(e['values'], it) if e else []
+        why = ('unchanged', True) if not diff else EN.again_why_not1795(it, e, diff, k, CONFIG_DIR) or EN.why_not(k, it, emb_done, tries, queue, decisions=dec, journal=EN.journal_file(CONFIG_DIR), merge_review=mrv, merge_decisions=mdec, again=True)
+        name = f"{k}|{zlib.crc32(repr(EN.item_values1795(it)).encode()):08x}"
+        if why is None and _quick['embed'].get(name, 0) >= EN.MAX_TRIES: why = ('the runs did not embed it', True)
+        if why is None: due[k] = name
+        elif why[1]: _quick['again_seen'][k] = (listed[k].get('updatedAt'), emb_done[k])
+    if due:  # somebody listens: not due and not counted - the next look asks again
+        ids = EN.listening1795(lambda p: abs_get(s, p, timeout=30).json())
+        due = {k: n for k, n in due.items() if not EN.heard1795(got[listed[k]['id']], ids)}
+    return dict(list(due.items())[:EN.AGAIN_RUN])
 
 
 def quick_poll(s):
@@ -1264,6 +1296,11 @@ def quick_poll(s):
             old_p = (ipaths.get(k) or [None])[0]
             if k in {c[0] for c in changed} or k not in hist or EN.same_print(_quick['tried'].get(k), fp) or old_p and listed[k].get('path') and old_p != listed[k].get('path'): continue  # F318
             changed.append((k, fp))
+    again_ = {}
+    if emb_on:  # F1795: corrected after the embed - never in the way of the poll
+        try: again_ = embed_again_due1795(s, listed, emb_done, emb_tries, emb_queue, emb_dec, emb_pend, emb_mrv, emb_mdec)
+        except Exception as e_: import logging; logging.getLogger('webui').warning(f"Quick mode: corrected books not looked at for a new embed ({type(e_).__name__}: {e_})")
+        embed_due += [k for k in again_ if k not in embed_due]
     if embed_due and changed:  # F503 (round 51): a swapped file gets its chapter check first - never ABS's old chapters into the new file
         ch_k_ = {c[0] for c in changed}; embed_due = [k for k in embed_due if k not in ch_k_]
     if embed_due and EN.lock_state() == 'present': embed_due = []  # m4b catch-up converts files: next poll
@@ -1283,7 +1320,7 @@ def quick_poll(s):
     _quick_state('checked', new=len(new), changed=len(changed), cover=len(cover_due), embed=len(embed_due), new_ebooks=new_eb)
     def _emb_started(res_, keys_):  # embed retries counted per started run (never a run every poll for a book that cannot be embedded)
         if not (isinstance(res_, tuple) and len(res_) > 1 and res_[1]):
-            for k_ in keys_: _quick['embed'][k_] = _quick['embed'].get(k_, 0) + 1
+            for k_ in (again_.get(k_, k_) for k_ in keys_): _quick['embed'][k_] = _quick['embed'].get(k_, 0) + 1
     if new:
         emb_ = [k for k in embed_due if k not in new][:max(0, int(s.get('BATCH_SIZE') or 300) - len(new))]
         res_n = RUNNER.start('full', trigger='quick', only_items=new[:int(s.get('BATCH_SIZE') or 300)] + emb_, label=f'Quick mode: {len(new)} new book(s)')

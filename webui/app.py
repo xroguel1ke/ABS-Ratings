@@ -608,7 +608,7 @@ def explain_entry(x, res_all):
         why = T("Its chapters and Audible's runtime of the same book are longer than the file - an incomplete download or another (shorter) edition. Check the end of the book.")
     elif kind == 'tmpfile':
         what = T('A temporary file lies next to the real audio file: %(f)s', f=cand)
-        why = T('A half-written copy of an aborted conversion. It is excluded from playback; delete it in the book folder.')
+        why = T('A copy left over from an interrupted conversion or embedding. It is excluded from playback. It can be the only whole copy: delete it only when the book itself plays to the end.')
     elif kind == 'duplicate_file':  # F168
         what = T('ABS lists the same audio file twice: %(f)s', f=cand)
         why = T('A known ABS scan glitch after a folder move: ABS shows twice the length. The file itself is fine; the script counts it once.')

@@ -993,7 +993,8 @@ def parse_opf731(xml):
     isbn = next((re.sub(r'[^0-9Xx]', '', v) for v in g(r'<dc:identifier[^>]*>(.*?)</dc:identifier>') if re.fullmatch(r'(?:urn:)?(?:isbn:)?\s*97[89][\d-]{10,14}', v.strip(), re.I)), '')
     lang = (g(r'<dc:language[^>]*>(.*?)</dc:language>') or [''])[0]
     desc = (re.findall(r'<dc:description[^>]*>(.*?)</dc:description>', x, re.S | re.I) or [''])[0]
-    return {'title': title, 'authors': auth, 'series': series, 'isbn': isbn, 'language': lang, 'description': __import__('html').unescape(desc).strip()}
+    pub = (g(r'<dc:publisher[^>]*>(.*?)</dc:publisher>') or [''])[0]
+    return {'title': title, 'authors': auth, 'series': series, 'isbn': isbn, 'language': lang, 'description': __import__('html').unescape(desc).strip(), 'publisher': pub}
 
 
 def read_opf731(iid):
@@ -1030,6 +1031,12 @@ def repair_from_opf731(lid, it, dry):
           'description': o['description']}
     if o['authors']: up['authors'] = [{'name': a} for a in o['authors']]
     if o['language']: up['language'] = A.map_language(o['language']) or o['language']
+    # F1780 ('Unmapped' kept 'Seven Seas Entertainment', the house of 'Perfect Blue'; 'The Wandering Inn' 3 - 7 kept 'Signet' / 'Roc'): what only the other book had goes, too. The file's own publisher, else none; volumes of one author mostly
+    # have one house, there an empty record says nothing
+    pub = str(o.get('publisher') or '').strip(); pub = '' if RE_PUB_NONE921.match(pub) else pub; other = bool(o['authors']) and not any(same_author761(x, y.get('name')) for x in o['authors'] for y in em.get('authors') or [])
+    if pub or other and em.get('publisher'): up['publisher'] = pub
+    if em.get('narrators'): up['narrators'] = []
+    if em.get('asin'): up['asin'] = ''
     up = {k: v for k, v in up.items() if not _locked837(k, tags) and v != em.get(k) and not (k == 'authors' and [x['name'] for x in v] == [x.get('name') for x in em.get('authors') or []])}
     logging.warning(f"   📕 '{em.get('title')}' -> '{o['title']}': ABS showed another book's metadata - the e-book's own data (OPF) restored ({', '.join(sorted(up))})")
     if not dry and up: A.abs_update(it['id'], f"{lid}_{it['id']}", em.get('title'), up, em, OPF_SOURCE731)
