@@ -841,9 +841,10 @@ def run(A, E, ebooks, audio, dry, st, only=None):
                 if p.get('noau') and 'authors' not in up and len(au := [x for x in E.author_list732(m.get('authorName')) if P(x) not in p['noau']]) < len(E.author_list732(m.get('authorName'))) and au:
                     up['authors'] = [{'name': x} for x in au]; more['authors'] = {'noau': sorted(A.name_key(x) for x in E.author_list732(m.get('authorName')) if P(x) in p['noau'])}; why.append('who wrote the radio play is not the author')
                 if p.get('order') and 'authors' not in up: up['authors'] = [{'name': x} for x in p['order']]; more['authors'] = {'ord': [A.name_key(x) for x in p['order']]}; why.append('authors in the order the other volumes / Hardcover and the e-book file name them')
-            if sub and 'subtitle' not in up and (x := '' if A.sub_repeats667(sub, up.get('title', t), [{'name': n, 'sequence': q} for n, q in ser]) or E.RE_NOVEL_OF1371.fullmatch(sub) and E.sub_series761(sub, [{'name': n} for n, _ in ser]) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
+            if sub and 'subtitle' not in up and (x := '' if A.RE_GENERIC_SUBTITLE.fullmatch(sub.strip()) or A.sub_repeats667(sub, up.get('title', t), [{'name': n, 'sequence': q} for n, q in ser]) or E.RE_NOVEL_OF1371.fullmatch(sub) and E.sub_series761(sub, [{'name': n} for n, _ in ser]) else clean_subtitle(sub, t, [n for n, _ in ser])) != sub:
                 if not x and (RE_ED_ONLY.match(sub) or blurb993(sub) or not no_credit1089(sub) or not remark1826(sub)): x = stored_subtitle(A, k, it, m, up.get('title', t), ser)  # F973
                 up['subtitle'] = x; why.append('subtitle without label / repeat')
+            # RE_GENERIC_SUBTITLE (F2462): 'A Novel' on 'Timeline' - the book step takes it off only while the book is new; 'A Memoir', 'A Life', 'A Biography' stay
             if re.search(r':\s+\([^()]+\)$', up.get('title', t)): up['title'] = re.sub(r':\s+(\([^()]+\))$', r' \1', up.get('title', t)); why.append('no colon in front of a bracket')  # F1829: 'EvP: (Environment vs. Player)'
             if not sub and 'subtitle' not in up:
                 if x := v1828.get(k) if up.get('title', t) == t else None: up['subtitle'] = x; why.append('the name of the volume, as the other volumes have theirs')  # F1828
@@ -852,7 +853,7 @@ def run(A, E, ebooks, audio, dry, st, only=None):
             if w972 := bool(sub) and 'subtitle' not in up and wrong_sub972(A, E, k, it, m, aud, *p972): up['subtitle'] = ''; why.append("Hardcover's subtitle of another book")
             if up and put(A, E, Q, k, it, m, up, '; '.join(why), new, {**(one.get(k) or {}), **d994} if k in aud else None, alone.get(k) or p.get('so1'), dry, st, {n.lower(): q for n, q in no991.get(k, ()) if (n, q) not in ser0}, more) and w972 and k in aud:
                 for q in p972[0](k, it, m): p972[2].setdefault(q, set()).add(E.fold(sub))  # the e-books come behind the audiobooks: the copy goes in the same run
-            g = next((u for u in link(k, m) if other_volume(u, t, ser, firsts)), ''); w2304 = '' if g else A.SR.line(A, m, k in aud); g = g or w2304 and A.SR.link(m.get('description')); g_ = g and re.search(r'/show/(\d+)', g)[1]
+            g = next((u for u in link(k, m) if other_volume(u, t, ser, firsts)), ''); w2304 = '' if g else A.SR.line(A, m, k in aud, None if k in aud else E.twin_votes2455(it)); g = g or w2304 and A.SR.link(m.get('description')); g_ = g and re.search(r'/show/(\d+)', g)[1]
             # once per page: when the search brings the same one back the pages' own check has let it pass - no search and no two writes in every run
             if g and (new.get(k) or {}).get('gr') != g_ and not held_(A, Q, k, it, 'description') and E.goodreads_step779(k, it, {}, {}, st, other=g.rsplit('/', 1)[-1] + (f' ({w2304})' if w2304 else '')): new[k] = {**new.get(k, {}), 't': new.get(k, {}).get('t', t), 'gr': g_}
         except Exception as e: logging.warning(f"   📚 '{t}': main fields failed ({type(e).__name__}: {e})")
@@ -1067,6 +1068,19 @@ def audible_publisher1585(A, key, cur, pub, authors=(), lang=None, narrators=(),
     if tag: return pub
     if not theirs: return pub if sk(cur) in by else ''
     return '' if ours and (moved or (A.journal_last(key, 'asin') or {}).get('old') or reads_for1585(A, key, cur, narrators)) else pub
+
+
+def series_house2461(A, key, it, m, sib, none=lambda p: False):
+    """F2461 (stock of 4,998 audiobooks, 2026-12-26: 16 with another audio house than the product their ASIN names, nearly all because the ASIN was once the other market's): audible_publisher1585 keeps the house the file came with
+    ('Little, Brown Audio' on 'The Wishsong of Shannara'). It goes when two or more other volumes of the series with the same narrator carry Audible's house, and more than carry this one. sib: {item id: publisher}. -> publisher or ''"""
+    from abs_series import apply_spellings790
+    a, r = (A.SOURCE_STATE.get(key) or {}).get('aud') or {}, A.RESULTS.get(key) or {}; cur = str(m.get('publisher') or '')
+    if not RE_AUDIO1585.search(cur) or not m.get('asin') or not m['asin'] == a.get('asin') == r.get('asin') or r.get('status') != 'ok': return ''
+    pub = str((((r.get('compare') or {}).get('Verlag') or ['', ''])[1:2] or [''])[0] or '').strip()
+    if not RE_AUDIO1585.search(pub) or core1585(pub) in ('audible', core1585(cur)) or none(pub): return ''
+    n = [core1585(p) for p in sib.values() if p]; c = n.count(core1585(pub))
+    if c < 2 or c <= n.count(core1585(cur)) or not own_recording1585(A, (it.get('media') or {}).get('duration') or 0, str(m.get('narratorName') or '').split(', '), a): return ''
+    return apply_spellings790({'publisher': pub}, A.spell_map790(), audio=True)['publisher']
 
 
 def own_recording1585(A, dur, narrators, aud):
@@ -1336,6 +1350,8 @@ def publishers(A, E, ebooks, audio, dry, st, only=None):
     ask_a, ask_e = [], []
     for l_, it in audio:
         k, m = f"{l_}_{it['id']}", md(it)
+        if (only is None or it['id'] in only) and not empty(m) and (p := series_house2461(A, k, it, m, {i: p_ for s in ser(l_, m) for i, p_ in by.get((s, frozenset(names(m))), {}).items() if i != it['id']}, none(m))) and not A.yours981(k, 'publisher', m['publisher']) and not held_(A, Q, k, it, 'publisher'):
+            write(l_, it, {'publisher': p}, SRC_PUB, "Audible's for this very recording, as on the other volumes with this narrator", m['publisher']); continue  # F2461
         if only is not None and it['id'] not in only or not empty(m) or held_(A, Q, k, it, 'publisher'): continue
         r = A.RESULTS.get(k) or {}; a = (A.SOURCE_STATE.get(k) or {}).get('aud') or {}; v = ((r.get('compare') or {}).get('Verlag') or ['', ''])[1:2]; pub = str((v or [''])[0] or '').strip(); dur = (it.get('media') or {}).get('duration') or 0
         own = bool(m.get('asin')) and m.get('asin') == a.get('asin') == r.get('asin') and r.get('status') == 'ok'

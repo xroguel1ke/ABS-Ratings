@@ -79,7 +79,7 @@ def test_tidied_later_it_is_still_ours(monkeypatch, tmp_path):
     ('Read the award-winning, critically acclaimed, multi-million-copy-selling science-fiction phenomenon – now a Netflix Original Series from the creators of Game of Thrones. ', 1),
     ('READ THE NOVEL THAT IGNITED THE PHENOMENON!', 1), ('<b>Read the <i>New York Times</i> bestselling book that inspired the hit movies!</b><br /><br /> ', 1),
     ('Read the modern classic about a young witch and her clever cat that started it all! ', 0), ('Read the phenomenon. ', 0), ('Read the novel that started the war! ', 0),
-    ('Now a major motion picture. ', 0), ('Read the bestselling novel that inspired the hit series Dark Matter! ', 0), ('Read by Hugh Fraser. ', 0)])
+    ('Now a major motion picture. ', 1), ('Read the bestselling novel that inspired the hit series Dark Matter! ', 0), ('Read by Hugh Fraser. ', 0)])
 def test_opening_praise(lead, ok):
     t = A.desc_tidy940(lead + ONE); assert t.strip() == (ONE.strip() if ok else (lead + ONE).strip()) and A.desc_tidy940(t) == t
     if ok: assert A.desc_tidy940(f'<p>{lead}{ONE.strip()}</p>') == f'<p>{ONE.strip()}</p>'

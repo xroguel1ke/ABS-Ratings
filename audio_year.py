@@ -29,6 +29,7 @@ SOURCES = {'audible': "Audible's release date", 'recording': 'the (P) year of th
 WHY = {'none': 'no source names the release of this recording', 'before': 'the audio year lies before the first publication', 'future': 'its release date is still to come', 'edition': 'not proven to be this recording',
        'refused': 'you undid the audio year', 'hand': 'you set the year by hand after the switch', 'locked': 'the whole book is locked'}
 RE_P = re.compile(r'(?i)(?:\(\s*p\s*\)|℗|&#8471;|&#x2117;)\s*(?:copyright\s*)?((?:19|20)\d\d)(?!\d)')
+RE_P2450 = re.compile(r'(?i)(?:\(\s*p\s*\)|℗|&#8471;|&#x2117;)\s*(?:by\s+)?[^\W\d_][^\d<>©.!?]{2,60}?\b((?:19|20)\d\d)(?!\d)')  # F2450 '(P) Penguin Audio 2022': the year behind the house
 RE_MADE = re.compile(r'\bProduktion:\s*[^.<>\d]{3,60}\b((?:19|20)\d\d)(?!\d)')  # 'Produktion: Hessischer Rundfunk 2005'
 RE_READER = re.compile(r'(?i:\b(?:read|narrated|performed) by|\bgelesen von)\s+((?:[^\W\d_a-z][\w.\'’-]*\s+){1,3}[^\W\d_a-z][\w\'’-]+)')
 _Y2317 = r'((?:19|20)\d\d)(?![\d-])'  # not '2020-6' (misheard 2026)
@@ -45,7 +46,7 @@ def year4(v):
 
 
 # ---- the store
-BOTH = ('b', 'bs', 'a', 'as', 'at', 'first', 'fh')  # what the journal keeps of an entry (`rebuild`)
+BOTH = ('b', 'bs', 'a', 'as', 'at', 'first', 'fh', 'p', 'pt')  # what the journal keeps of an entry (`rebuild`)
 
 
 def _paths(folder): p = os.path.join(folder, FILE); return p, p + '.copy'
@@ -210,7 +211,24 @@ def back(folder, key, old):
 
 
 # ---- the audio year
-def proof(A, it, rec, b=''):
+def keep_p2450(folder, key, old, new, asin=''):
+    """F2450: the notice '© Terry Pratchett 1983 (P) Penguin Audio 2022' goes from the end of a description (text_ends); its (P) year stays the proof of this edition: 'p' = the notice, 'pt' = the ASIN it was read with, 'pn' = in this very run.
+    Only when the new text is the old one without it."""
+    import text_ends as TE
+    p = TE.rights(old)
+    if not key or not p or TE.rights(new): return False
+    if (r := RE_READER.search(re.sub(r'\s+', ' ', TE.lines(old)[0]))) and r[0] not in p: p = f'{r[0]} … {p}'  # whose recording it is: `proof` asks ('World War Z')
+    n = lambda t: re.sub(r'\W+', '', TE.lines(t)[0]).lower()
+    if (x := n(new))[:300] not in n(old) or not x: return False
+    with _LOCK:
+        new_ = store(folder).get(key) is None; e = _entry(folder, key)
+        if new_: e['n'] = 1
+        if (e.get('p'), e.get('pt')) != (p, asin := str(asin or '').strip()): e.update(p=p, pt=asin)
+        e['pn'] = 1; _S[folder]['dirty'] = True
+    return True
+
+
+def proof(A, it, rec, b='', kept=''):
     """F1992: -> (year, source, ASIN, '') or ('', '', '', why). it: a book of ABS, rec: the kept answer of Audible (source_state 'aud')."""
     m = (it.get('media') or {}).get('metadata') or {}; rec = rec or {}; asin = str(m.get('asin') or '').strip(); today = time.strftime('%Y-%m-%d'); names = m.get('narrators') or [x for x in str(m.get('narratorName') or '').split(', ') if x]
     day = str(rec.get('release') or '')[:10]; why, shop = 'none', ''
@@ -222,7 +240,8 @@ def proof(A, it, rec, b=''):
         elif day > today or int(day[:4]) < FIRST_SHOP: why = 'future' if day > today else 'none'
         else: shop = day[:4]
     text = re.sub(r'(?:&nbsp;|\s)+', ' ', A.strip_rating_block(m.get('description') or ''))
-    years = {x for x in RE_P.findall(text) + RE_MADE.findall(text)}
+    said_ = lambda t: {x for x in RE_P.findall(t) + RE_P2450.findall(t) + RE_MADE.findall(t)}
+    if not (years := said_(text)) and kept: years, text = said_(kept), kept  # F2450: the notice this very text ended with
     if len(years) == 1 and why != 'edition':
         p = next(iter(years)); said = RE_READER.search(text)  # 'Read by William Dufris (p) 2006': the text of another recording
         if FIRST_REC <= int(p) <= int(shop or today[:4]) and not (said and names and not A.narr_keys([said[1]]) & A.narr_keys(names)) and not (year4(b) and int(p) < int(b)): return p, 'recording', asin, ''
@@ -300,7 +319,9 @@ def collect(A, items, full):
             if other and A.AUDIOBOOK_YEAR == 'audio' and 'h' not in e: e['n'] = 1  # F1998: a new recording follows the switch like a new book
             if _length(it): e['d'] = _length(it)
             if how == 'book' and 's' not in e and raw and raw == e.get('a') != e['b'] and not mine and (A.AUDIOBOOK_YEAR == 'audio' or (d.get('_') or {}).get('done')): e['s'] = raw  # a scan of ABS read it from a file that was embedded with it
-            y, src, asin, why = proof(A, it, (A.SOURCE_STATE.get(key) or {}).get('aud'), e.get('b'))
+            if other and not e.get('pn') or 'p' in e and e.get('pt') != str(m.get('asin') or '').strip(): [e.pop(q, None) for q in ('p', 'pt')]  # F2450: the notice of another recording
+            e.pop('pn', None)
+            y, src, asin, why = proof(A, it, (A.SOURCE_STATE.get(key) or {}).get('aud'), e.get('b'), e.get('p', ''))
             if e.get('as') == 'given': pass  # the caller's own proof
             elif y: e.update({'a': y, 'as': src, 'at': asin}); e.pop('x', None)
             elif e.get('a') and e.get('at') and e['at'] == str(m.get('asin') or '').strip() and why == 'none': pass  # the kept answer is gone (outage, another state file): what was proven for this edition stays

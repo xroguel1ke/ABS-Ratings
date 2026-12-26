@@ -12,7 +12,7 @@ F1152 the volume in the chapter headings ('VOLUME 14: CHAPTER 1'). F1154 nearly 
 F1290 several(): a single volume whose file holds several complete books ('The Eagle Has Landed' was 'The Liam Devlin Novels') = 'wrong' when it is certain, a review entry when only very probable.
 F1630-F1635 proof(): what is 'unclear' is looked at once more: the number and title the author gives at the end, the imprint, the file's record with the author, the length of the audiobook, the cover of a picture book; the rest gets a 'kind' and never an order.
 F1636 rival(), F1637 stranger(): a 'right' becomes 'unclear' when the file shows itself as another volume or book, names another author or is in another language.
-F2220 lengths(): the words against the unabridged audiobook, a note; F2221 an order only for a collection whose file holds one story.
+F2220 lengths(): the words against the unabridged audiobook, a note; F2221 an order only for a collection whose file holds one story, F2500 or for a single book far below the same reader's other books of this author.
       Old books: look_again() reads the file once more at night (full run or the web UI's job 'texts') and makes years and verdict anew; more than 8 orders a day are only noted (brake.order).
 Nothing is deleted or changed here: 'wrong' becomes an order of the kind 'ebook_wrong_file' and an entry of the review list, both gone with the next file."""
 import base64, bisect, difflib, functools, hashlib, io, json, os, re, time, html, logging, posixpath, unicodedata, urllib.parse, zipfile, zlib
@@ -33,6 +33,7 @@ RUN_SEC, MAX_FAILS = 1800, 5       # a run over the library reads at most 30 min
 STOCK_ORDERS, RULE = 8, 'ebook_text_check|file'   # F1290: more wrong files than that among the old books in 24 hours: brake.order() - the others are only noted
 FINDINGS, FINDINGS_DAYS = 'ebook_text_findings.txt', 14   # in the reports folder: what the pass over the old books found
 KINDS = {'long': 'several volumes in one file?', 'short': 'only a part, or another version?', 'version': 'an older or newer version of the book?', 'other': 'signs of another volume', 'author': 'another book of this title?', 'language': 'an edition in another language?', 'open': 'it says too little'}   # F1633
+PACE2500, ALONE2500 = 0.65, 'only a part of this book'   # F2500: a single book, under 65 % of what the same reader's other books of this author have
 LENGTHS = {'short': 'probably only a part of the book?', 'long': 'more in the file than the audiobook?'}   # F2220
 ANSWERS = 'ebook_length_answers.json'   # F2223: {id of the e-book: {'nw': words, 'why': text}}: looked at by a person, neither note nor order for this text
 MAX_TRIES = 3          # that many different files with a wrong text in one folder: no further order, the owner looks
@@ -70,6 +71,13 @@ def has(k, w):
 
 
 def fold(w): return ''.join(c for c in unicodedata.normalize('NFKD', w.replace('ß', 'ss').replace('’', "'")) if not unicodedata.combining(c)).lower()
+
+
+LEAST2500 = 5 * 3600   # review: 'Blockade Billy' (2.7 h) has a second story in the recording that nobody mentions: 66 % of the reader's pace, and nothing is missing in the e-book. In a long novel a bonus story does not weigh 40 %
+RE_BONUS2500 = re.compile(r'(?i)\bbonus\b|\balso (?:includes|contains|features)\b|\b(?:includes|including|plus|features|contains)\s+(?:(?:the|an?|two|three|exclusive|original|full|complete)\s+)*(?:[\w-]+\s+){0,2}(?:short stor(?:y|ies)|novellas?|novelettes?|prequel)\b|\benthält (?:auch|außerdem|zusätzlich)\b|\bkurzgeschichten?\b')
+
+
+def alone2500(e): return str((e or {}).get('part') or '').startswith(ALONE2500)
 
 
 def _isbn13(x):
@@ -1593,10 +1601,22 @@ class Check:
         text = f"{nw:,} words, the audiobook has {'/'.join(f'{h:.1f}' for h in sorted(H.values())[:3])} h ({100 * (max(R) if kind == 'short' else min(R)) / USUAL:.0f} % of the usual {USUAL:,} words an hour): " + ('probably only a part of the book, or another version' if kind == 'short' else 'more than this book in the file, or an abridged recording')
         if not t or t['id'] not in H: text += '; that audiobook is in another folder: perhaps another edition, or not the same work'
         if kind == 'short' and RE_ONE_STORY.search(b['d']) and all(RE_STORIES.search(f"{x['title']} {x.get('subtitle') or ''}") for i in H for x in [self.heard_[i][1]['media']['metadata']]): return 'one', '', False   # F2223 'Graveyard Shift': the e-book is the one story, the recording the collection
-        if kind != 'short' or not collection(b) or not t or t['id'] not in H: return kind, text, False
-        a = aud(t['id']); tm = tw[1]['media']['metadata']
-        sure = max(R) <= SURE2221 * USUAL and collection(t) and key(plain_title(t['t'])) == key(plain_title(b['t'])) and bool(a.get('asin')) and a['asin'] == tm.get('asin') and abs(float(a.get('runtime_sec') or 0) - t['dur']) <= 60 + 0.02 * t['dur'] and (A.RESULTS.get(self.heard_[t['id']][0]) or {}).get('status') == 'ok'
+        if kind != 'short' or not t or t['id'] not in H: return kind, text, False
+        a = aud(t['id']); tm = tw[1]['media']['metadata']; many_ = collection(b)
+        if not many_:   # F2500: a single book - only beside the other books of this author read by the same person
+            if collection(t) or t['dur'] < LEAST2500 or RE_BONUS2500.search(f"{t['t']} {t.get('sub') or ''} {t.get('d') or ''}") or len(P := self.paces(k, tw[1])) < 3 or max(R) > PACE2500 * P[len(P) // 2] or max(R) > PACE2500 * P[0] / 0.9: return kind, text, False
+            text = text.replace(' words an hour):', f' words an hour; {len(P)} other books of this author and reader have {100 * P[0] / USUAL:.0f} - {100 * P[-1] / USUAL:.0f} %):')
+        sure = (max(R) <= SURE2221 * USUAL and collection(t) or not many_) and key(plain_title(t['t'])) == key(plain_title(b['t'])) and bool(a.get('asin')) and a['asin'] == tm.get('asin') and abs(float(a.get('runtime_sec') or 0) - t['dur']) <= 60 + 0.02 * t['dur'] and (A.RESULTS.get(self.heard_[t['id']][0]) or {}).get('status') == 'ok'
         return kind, text, sure
+
+    def paces(self, k, au):
+        """F2500: the words an hour of the other e-books of this author whose audiobook (same folder) has the same reader, slowest first. Not those with a note of their own."""
+        f = lambda i, n: str(((i.get('media') or {}).get('metadata') or {}).get(n) or '').split(',')[0].strip().lower(); who = f(au, 'authorName'), f(au, 'narratorName'); out = []
+        for k2, (l_, it) in self.items.items() if all(who) else ():
+            e = self.books.get(k2) or {}; tw = self.E._AUDIO_BY750.get(('__folder__', self.E.folder_key739(it.get('path')))) if k2 != k and e.get('nw') and e.get('v') == 'right' and not e.get('many') and not e.get('len') and not e.get('part') and f(it, 'authorName') == who[0] else None
+            d = float((tw[1].get('media') or {}).get('duration') or 0) if tw else 0
+            if d > 3600 and (f(tw[1], 'authorName'), f(tw[1], 'narratorName')) == who: out.append(e['nw'] / d * 3600)
+        return sorted(out)
 
     def lengths(self, new_only=False):
         """F2220 / F2221: 'len' = the note for the report, 'part' = the order. An import run looks at new files only, each once with the audiobook of its folder ('lc': the whole library takes 5 s), and at the standing orders. An order goes when the length fits or the entry is no collection any more; not because the audiobook is away for a while."""
@@ -1617,7 +1637,7 @@ class Check:
             b = self.book(k)
             if z and z[0] in LENGTHS and abs(known.get(k.split('_', 1)[-1], 0) - e['nw']) <= 0.02 * e['nw']: z = 'answered', '', False   # F2223; another text is a new question
             if z is None:
-                if e.get('part') and collection(b): continue   # the audiobook is away for a while: its order stays
+                if e.get('part') and (collection(b) or alone2500(e)): continue   # the audiobook is away for a while: its order stays
                 z = 'none', '', False
             kind, text, sure = z; path = self.items[k][1].get('path') or k
             if text[:400] != e.get('len', ''):
@@ -1625,12 +1645,12 @@ class Check:
                 e.pop('len', None); e.pop('lk', None); n += 1
                 if text: e.update(len=text[:400], lk=kind)
             if bool(e.get('la')) != (kind in ('one', 'answered')): n += 1; e.pop('la', None) if e.get('la') else e.update(la=1)   # answered: F1632's older note is silent, too
-            if e.get('part') and (kind != 'short' or not collection(b)):
+            if e.get('part') and (kind != 'short' or not (collection(b) or alone2500(e))):
                 e.pop('part'); e.pop('hold', None); n += 1; self.withdraw(k, {'v': 'right'}, 'F2221')
             elif sure and not e.get('part') or e.get('part') and e.get('hold'):
                 if self.dry: continue
                 if new := not e.get('part'):
-                    e['part'] = f"only a part of this collection of stories: {text.split('):')[0]})"[:400]; n += 1
+                    e['part'] = f"{'only a part of this collection of stories' if collection(b) else ALONE2500}: {text.split('):')[0]})"[:400]; n += 1
                     if e.get('p') not in (t := self.st.setdefault('part_tries', {}).setdefault(path, [])): t.append(e.get('p')); del t[:-10]
                 else: brake.begin(self.A)
                 if new or 'wave' not in (brake.RUN.held.get(RULE) or {}): self.finding(k, e, b, 'right'); n += 1
@@ -1649,7 +1669,7 @@ class Check:
             part_ = on and e.get('v') == 'right' and e.get('part'); why_ = part_ or e.get('why'); several_ = bool(part_) or str(why_).startswith('file holds '); wrong = on and e.get('v') == 'wrong' or bool(part_); tries = (self.st.get('part_tries') or {} if part_ else self.tries).get(it.get('path') or k) or ()   # F2221
             if wrong and e.get('hold') and brake.released(self.A, RULE): del e['hold']; self.changed = True   # F1290: you applied the entry of the brake
             held = wrong and bool(e.get('hold')); stop = wrong and len(tries) > MAX_TRIES
-            self.E.review758(k, 'text', f"{'' if several_ else 'wrong text in the file: '}{why_} - " + (f'already the {len(tries)}. wrong file, no further download: please look at it' if stop else 'only noted, no download: too many such files were found in one night' if held else 'the chain loads another file') if wrong else None, m.get('title'))
+            self.E.review758(k, 'text', None if part_ and alone2500(e) else f"{'' if several_ else 'wrong text in the file: '}{why_} - " + (f'already the {len(tries)}. wrong file, no further download: please look at it' if stop else 'only noted, no download: too many such files were found in one night' if held else 'the chain loads another file') if wrong else None, m.get('title'))
             self.E.review758(k, 'several', f"probably not this book alone, {e['many']}" if on and e.get('many') else None, m.get('title'))   # F1290
             self.E.review758(k, 'omnibus', f"collection incomplete? not found in the file: {', '.join(e['miss'])}" if on and e.get('miss') else None, m.get('title'))
             self.E.review758(k, 'unreadable', f"the text cannot be checked: {e.get('bad') or 'ABS does not deliver the file'}" if on and (e.get('v') == 'unreadable' or e.get('f', 0) >= 3) else None, m.get('title'))

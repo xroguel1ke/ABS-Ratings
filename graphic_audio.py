@@ -17,13 +17,14 @@ UA = 'Mozilla/5.0 (compatible; book-metadata-check/1.0)'
 GAP, CATALOG_DAYS, OPEN_DAYS, PAGE_DAYS = 1.1, 7, 2, 180
 RULES2264 = 1  # F2264: raise it with every change that makes `find` prove more: the books without proof are then looked at once in the next full run
 PER_RUN, PER_QUICK, SAVE_EVERY = 300, 100, 25  # books looked up in one run (about 3 s each), the rest in the next one; the state is saved in between
-CAST_MAX = 12  # readers per book: the publisher's order (narrator and leading roles first), then 'Full Cast' for the rest (up to 60 names)
+CAST_MAX = 12  # readers per book: the publisher's order (narrator and leading roles first); F2505: 'Full Cast' only when nobody is named
 NAME, SUB = 'GraphicAudio', 'Dramatized Adaptation'
 # F1975 (user 2026-12-25): the year shown is that of the AUDIO release ('audio') or the first publication of the book ('book'). Both are kept with their proof in the state; this is the one place that chooses; the common switch AUDIOBOOK_YEAR (F1990) is followed as soon as it exists.
 YEAR_SHOWN = (os.getenv('GRAPHIC_AUDIO_YEAR') or os.getenv('AUDIOBOOK_YEAR') or 'audio').strip().lower()
 _NUM = {w: str(i) for i, w in enumerate('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split())}
 RE_PART = re.compile(r'(?i)[\s,:–-]*[(\[]?\s*(?:part\s+)?(\d{1,2})\s+of\s+(\d{1,2})\s*[)\]]?\s*$')
 RE_FORM = re.compile(r'(?i)[\s:,–-]*[(\[]?\s*(?:a\s+)?(?:dramati[sz]ed\s+adaptation|graphic\s*audio(?:,?\s*llc\.?)?|full[- ]cast(?:\s+edition)?|unabridged|mp3 cd)\s*[)\]]?')
+RE_SERNO = re.compile(r'\s*[(\[][^()\[\]]{2,80}?,?\s*#\s*\d+(?:\.\d+)?(?:\s*[-–]\s*\d+)?[)\]]\s*$')  # F2463: 'The Wind in the Willows (The Wind in the Willows #1) (Unabridged)', the tag of a download
 RE_EDITION = re.compile(r"(?i)(?:\s*[:,–(\[-]\s*(?:[\w’'-]+ ){1,5}|\s+\w+ anniversary (?:[\w’'-]+ ){0,2})edition\s*[)\]]?\s*$")  # any edition the publisher names behind the title ('Tenth Anniversary Author's Definitive Edition'): another production, kept in the subtitle
 RE_LINE = re.compile(r'(?i)\s*:\s*(?:an?|the)\s+[\w\'’ ]{2,40}\s(?:novel|adventure|story|novella)\s*$')  # 'Tress of the Emerald Sea: A Cosmere Novel'
 RE_GA = re.compile(r'(?i)graphic\s*audio')
@@ -60,7 +61,7 @@ def bare(t):
         if m := RE_PART.search(n):
             if 0 < int(m[1]) <= int(m[2]): part, of = int(m[1]), int(m[2])
             n = n[:m.start()].strip(' -–:,')
-        n = re.sub(r'\s*[(\[]\s*[)\]]', '', n)
+        n = RE_SERNO.sub('', re.sub(r'\s*[(\[]\s*[)\]]', '', n)) or n
         if n == t: break
         t = n
     return t, part, of
@@ -653,15 +654,78 @@ def spelled(st, ns):
     or the one Audible has when it never writes the page's (the first live test run knew few pages: 'Zeke Altonn' 14 times on the publisher's pages, 0 at Audible, 'Zeke Alton' 37 times there)."""
     aud = collections.Counter(a['name'] for e in st['audible'].values() for p in e['p'] for a in p['narrators'] if RE_GA.search(str(p.get('publisher_name')))); n = collections.Counter(x for p in st['pages'].values() for x in p.get('cast') or []) + aud
     turn = lambda x: ' '.join(x.split()[1:] + x.split()[:1])  # 'Gabriel Rayner' once, 'Rayner Gabriel' 33 times
-    ns = [t if len(x.split()) == 2 and n[t := turn(x)] >= 10 * max(n[x], 1) else x for x in ns]
+    ns = [t if len(x.split()) == 2 and n[t := turn(x)] >= 10 * max(n[x], 1) else x for x in ns]; one = {**one_person(st), **persons2322(st)}; one = {x: one.get(y, y) if x not in persons2322(st) else y for x, y in one.items()}   # F2322 (ensemble, kept in the state) goes first, F2501 for the forms it does not know
     out = [max([y for y in n if y[:1] == x[:1] and (n[y] >= 3 * max(n[x], 1) or aud[y] and not aud[x] and name(x) != name(y)) and difflib.SequenceMatcher(None, name(x), name(y)).ratio() >= 0.92] or [x], key=n.get) for x in ns]
-    one = persons2322(st); out = [one.get(y) or one.get(x) or y for x, y in zip(ns, out)]
+    out = [one.get(y) or one.get(x) or y for x, y in zip(ns, out)]
     return [__import__('abs_series').accents2134(y, n, 10) for y in out]  # F2134: a tenth of the publisher's pages, two at least, have the accent (one cast, one company); a single page may be a slip
 
 
 def cast(names_):
     ns = [n for i, n in enumerate(names_) if name(n) not in ('fullcast', 'afullcast', 'graphicaudioplayers') and name(n) not in {name(x) for x in names_[:i]}]
-    return ns[:CAST_MAX] + (['Full Cast'] if len(ns) > CAST_MAX or len(ns) < len(names_) else [])
+    return ns[:CAST_MAX] or (['Full Cast'] if names_ else [])
+
+
+RE_TOLD = re.compile(r"(?i)\b(?:narrated|performed|read) by:?\s+([^:!?]{20,3000}?)\s*\.?\s*$")
+
+
+def told(p):
+    """F2505 ('Shadow's Edge': Audible's reader is 'full cast', its text ends 'Narrated by: Casie Platt, Christopher Graybill, ...'): the names of that line of the text, when Audible's list names nobody. Three at least."""
+    ns = [n['name'] for n in p.get('narrators') or []]
+    if any(name(n) not in ('fullcast', 'afullcast') for n in ns): return ns
+    rows = [re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', t))).strip() for t in re.split(r'(?i)</p>|<br\s*/?>', str(p.get('publisher_summary') or ''))]; x = next((people(m[1]) for t in reversed(rows) if (m := RE_TOLD.search(t))), [])
+    return x if len(x) >= 3 else ns
+
+
+SHORT2501 = {'chris': 'christopher', 'matt': 'matthew', 'mike': 'michael', 'nick': 'nicholas', 'rob': 'robert', 'bob': 'robert', 'tom': 'thomas', 'tim': 'timothy', 'joe': 'joseph', 'dan': 'daniel', 'dave': 'david', 'ben': 'benjamin', 'will': 'william', 'bill': 'william', 'jim': 'james', 'ken': 'kenneth',
+             'andy': 'andrew', 'tony': 'anthony', 'steve': 'steven', 'greg': 'gregory', 'jeff': 'jeffrey', 'ed': 'edward', 'sam': 'samuel', 'alex': 'alexander', 'pat': 'patrick', 'kate': 'katherine', 'liz': 'elizabeth', 'jen': 'jennifer', 'jenny': 'jennifer', 'sue': 'susan', 'becky': 'rebecca'}
+_ONE2501 = {'k': None, 'm': {}}
+
+
+def one_person(st):
+    """F2501: {spelling: the one this company uses most} for the readers of GraphicAudio written in two ways: another case or apostrophe ('K'Lai'), the short form of the first name ('Chris' / 'Christopher Genebach'), with and without the middle name ('Ryan Dalusung', 'Ryan Carlo Dalusung').
+    Never two people: not when the group has two different middle names or first names, nor when two of the spellings stand on one production - save a single slip where chance alone would have brought ten ('Bradley Smith' until 2018, 'Bradley Foster Smith' since, 92 and 63 productions)."""
+    sets = [set(p.get('cast') or ()) for p in st['pages'].values() if p.get('cast')] + [{a['name'] for a in p['narrators']} for e in st['audible'].values() for p in e['p'] if RE_GA.search(str(p.get('publisher_name')))]; k = (id(st), len(st['pages']), sum(map(len, sets)))
+    if _ONE2501['k'] == k: return _ONE2501['m']
+    n = collections.Counter(x for s in sets for x in s); by, out = {}, {}
+    for x in n:
+        w = [t for t in (name(t) for t in x.split()) if t]
+        if len(w) >= 2 and not (w[-1] in ('jr', 'sr', 'ii', 'iii') or 'cast' in w): by.setdefault((SHORT2501.get(w[0], w[0]), w[-1]), []).append((x, w))
+    for g in by.values():
+        if len(g) < 2: continue
+        mid = {' '.join(w[1:-1]) for _, w in g} - {''}; full = {m for m in mid if not any(o != m and o.startswith(m) for o in mid)}  # 'C.' is 'Carlo'
+        if len(full) > 1: continue
+        forms = {}  # one key per way of writing: letters only
+        for x, w in g: forms.setdefault(' '.join(w), []).append(x)
+        F = list(forms.values()); on = [[sum(x in s for x in f) > 0 for s in sets] for f in F]; clash = False
+        for i in range(len(F)):
+            for j in range(i + 1, len(F)):
+                both = sum(a and b for a, b in zip(on[i], on[j])); clash = clash or both > (1 if sum(on[i]) * sum(on[j]) / len(sets) >= 10 else 0)
+        if clash: continue
+        best = max((x for x, _ in g), key=lambda x: (n[x], len(x), x)); n[best] >= 3 and out.update({x: best for x, _ in g if x != best})
+    _ONE2501.update(k=k, m=out); return out
+
+
+def drama_of(A, S, b, one):
+    """F2463 (live 2026-12-26, Audible Studios' 'The Wind in the Willows'): title, subtitle and series of a proven drama of another house (BBC, Audible, Marvel ...) that has no ordinary edition here. The title is Audible's when it is the same one ('Northern Lights' stays beside 'His Dark Materials Part 1:
+    Northern Lights'), else ours without the marks. A series only with a number that Audible gives and the importer's folder does not contradict; a universe without one. -> (title, subtitle, series or None)"""
+    rows = [(bare(x['title'])[0], str(x.get('sequence') or '').strip()) for x in one.get('series') or [] if x.get('title')]
+    def cut(t):
+        t = bare(t)[0]; m = re.search(r'\s*[(\[]([^()\[\]]+)[)\]]$', t); return t[:m.start()] or t if m and key(m[1]) in {key(n) for n, _ in rows} else t  # 'Doctor Aphra (Star Wars)'
+    ours, theirs = cut(b['title']), cut(one.get('title')); t = theirs if theirs and (not ours or key(ours) == key(theirs)) else ours; sub = str(one.get('subtitle') or '').strip()
+    if A.RE_GENERIC_SUBTITLE.fullmatch(sub) or RE_FORM.fullmatch(sub) or key(sub) in {key(n) for n, _ in rows} | {key(t)}: sub = ''
+    p = place(b); n = next(((n, q) for n, q in rows if re.fullmatch(r'\d+(?:\.\d+)?', q) and not S.umbrella_series692(n) and not (p and key(p[0]) == key(n) and p[1] != q)), None)
+    ser = [{'name': n[0], 'sequence': n[1]}] if n else [{'name': u, 'sequence': None}] if (u := next((n for n, _ in rows if S.umbrella_series692(n)), '')) else None
+    if ser and any(key(x) == key(ser[0]['name']) and q == (ser[0]['sequence'] or '') for x, q in b['series']): ser = None  # the same: our spelling stays
+    if ser and b['series'] and not n: ser = None
+    return t, sub, ser
+
+
+RE_ADAPTER = re.compile(r"(?i:\b(?:retelling|retold|adapt(?:ed|ation)|dramati[sz](?:ed|ation))(?: for (?:audio|radio))? by )((?:[A-Z][\w.'’-]*\s?){2,4})")
+
+
+def no_adapter(A, b, one, authors):
+    """F2463: who retold or dramatized the book ('In this retelling by Dina Gregory') is not its author, as in the other libraries (F2140). Only beside the author of the book, who has to be named. -> the authors"""
+    ad = {name(m[1]) for m in RE_ADAPTER.finditer(A._plain_text(str(one.get('publisher_summary') or '')))}; return [a for a in authors if name(a) not in ad] or authors
 
 
 def want(A, S, b, hit, w, ys, st, row=''):
@@ -680,6 +744,9 @@ def want(A, S, b, hit, w, ys, st, row=''):
         put('publisher', NAME, 'publisher')
     elif w: put('title', w['title'], lib); put('subtitle', w['sub'] if w.get('same') and not b['sub'] else '', lib); put('publisher', w['publisher'] if w.get('same') else '', lib)
     if not ga and one: put('publisher', one['publisher_name'], 'Audible')
+    if not ga and one and not w:
+        t_, s_, r_ = drama_of(A, S, b, one); put('title', t_, 'Audible'); put('subtitle', s_, 'Audible'); put('series', r_, 'Audible'); own_ = [a for a in b['authors'] if not nobody(a)]
+        if len(x_ := no_adapter(A, b, one, own_)) < len(own_): put('authors', x_, 'Audible')
     if w: put('authors', w['authors'], lib)
     elif ps or ga and au:
         a_, s_ = (ps[0]['authors'], 'publisher') if ps else ([a['name'] for a in au[0]['authors'] if not nobody(a['name']) and not re.search(r'\s[-–]\s', a['name'])], 'Audible')  # F2202: 'Graphic Audio LLC.' would stay when the publisher's page is gone; 'X - translator'
@@ -690,7 +757,7 @@ def want(A, S, b, hit, w, ys, st, row=''):
         n = row or next((s for s in (*(bare(x['title'])[0] for p in au for x in p.get('series') or [] if x.get('title')), *(s for s, _ in b['series'])) if key(s) == key(sn[0])), sn[0]); put('series', [{'name': n, 'sequence': sn[1]}], sn[2])  # row: F2195
     elif ga and (x := glued(b)): put('series', x, 'folder')
     c = spelled(st, [x for q in ps for x in q['cast']]); c = [x for i, x in enumerate(c) if name(x) not in {name(y) for y in c[:i]}]
-    if ga: put('narrators', cast(c), 'publisher'); put('narrators', cast(spelled(st, [n['name'] for p in au for n in p['narrators']])), 'Audible')
+    if ga: put('narrators', cast(c), 'publisher'); put('narrators', cast(spelled(st, [n for p in au for n in told(p)])), 'Audible')
     elif w and w.get('same'): put('narrators', [x for x in w['cast'] if x], lib)
     elif au and len(b['readers']) < 2: put('narrators', cast([n['name'] for n in au[0]['narrators']]), 'Audible')
     if one: put('asin', one['asin'], 'Audible')

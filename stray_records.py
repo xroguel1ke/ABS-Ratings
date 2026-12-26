@@ -6,6 +6,7 @@ books (main_fields.run -> goodreads_step779: the line goes, the tool's own Goodr
 import re
 
 MIN_HC, TIMES = 20, 10   # stock 2026-12-26, 7,573 Goodreads lines: with 20 and more votes at Hardcover every right record has 16 times as many or more, the 47 below 10 times are strays (but the halves of translations, see below)
+MAX_GR, MIN_AUD, TIMES_AUD = 30, 60, 25   # F2455, stock 2026-12-26: beside so many votes at Audible the English records with fewer than 30 votes of their own are strays ('Last Ride' 2 / 1,291, 'Mythos' 10 / 16,996, 'War of Secrets' 13 / 627); every other one has a fifth as many or more
 RE_KIND = re.compile(r'(?i)\b(?:for (?:kids|children)|young readers?(?: edition)?|manga|comics?(?! novels?\b)|graphic novel|box(?:ed)? ?set|typescripts?|screenplay|play ?script|study guide|workbook|coloring book)\b')
 RE_SET = re.compile(r'\b(?:omnibus|collection|collected|complete|bundle|pack|sammelband|gesamtausgabe|books? \d+ (?:(?:to|and|through) )?\d+)\b')  # our book is a set itself, by another word: 'Books 1-3' and Goodreads' 'Box Set'
 RE_READ = re.compile(r'(?i)\b(?:gesprochen|gelesen|vorgelesen|read|narrated|performed) (?:von|by) (.+)$')
@@ -35,21 +36,24 @@ def why(url, name, count, w):
             if hit: return ''   # the record of this very recording ('... - Gesprochen von Rufus Beck')
             if len(x[1].split()) <= 4 and not words(w['title']).endswith(r[x.start():]): return f"the recording read by '{x[1]}'"
         if (x := RE_KIND.search(r)) and not RE_KIND.search(ours) and not (x[0].startswith('box') and RE_SET.search(f"{words(w['title'])} {words(w.get('sub'))}")): return f"another kind of book ('{x[0]}')"
-    n, h = votes(count), votes(w.get('hc'))
+    n, h, a = votes(count), votes(w.get('hc')), votes(w.get('aud')); english = str(w.get('lang') or '').strip().lower() in ('', 'english', 'en', 'eng')
+    # F2455: not a translation (Goodreads has few German readers) and not a set (its record is a seldom one)
+    if 0 < n < MAX_GR and a >= max(MIN_AUD, TIMES_AUD * n) and english and not RE_SET.search(f"{words(w['title'])} {words(w.get('sub'))}"): return f"{n} votes, Audible has {a}: a record that was never joined to its work"
     if not n or h < MIN_HC or n >= TIMES * h: return ''
     # one half of a translation ('Schattenblender' and 'Sphären der Macht' = 'The Broken Eye'): Hardcover counts the whole work, the record with exactly our title is the half's
-    if str(w.get('lang') or '').strip().lower() not in ('', 'english', 'en', 'eng') and words(w['title']) in rec: return ''
+    if not english and words(w['title']) in rec: return ''
     return f"{n} votes, Hardcover has {h}: a record that was never joined to its work"
 
 
-def of_book(A, m, desc=None, audio=False, hc=None):
-    """'w' for why() from the metadata of a book as ABS or its listing gives it. hc: Hardcover's record of this run, else the number in the rating block."""
+def of_book(A, m, desc=None, audio=False, hc=None, aud=None):
+    """'w' for why() from the metadata of a book as ABS or its listing gives it. hc: Hardcover's record of this run, else the number in the rating block; aud: Audible's of this run, or the rating line of an e-book's audiobook (F2455)."""
     ser = [s.get('name') for s in m.get('series') or [] if isinstance(s, dict)] or [n for n, _ in A.split_series_name(m.get('seriesName') or '')]
     rd = m.get('narrators') if isinstance(m.get('narrators'), list) else re.split(r',\s*', str(m.get('narratorName') or ''))
+    blk = A.parse_rating_block(m.get('description') if desc is None else desc or '')
     return {'title': m.get('title'), 'sub': m.get('subtitle'), 'series': ser, 'lang': m.get('language'), 'readers': [r for r in rd or [] if r] if audio else [],
-            'hc': (hc or {}).get('count') or A.parse_rating_block(m.get('description') if desc is None else desc or '').get('Hardcover')}
+            'hc': (hc or {}).get('count') or blk.get('Hardcover'), 'aud': (aud.get('count') if isinstance(aud, dict) else aud) or blk.get('Audible')}
 
 
-def line(A, m, audio=False):
+def line(A, m, audio=False, aud=None):
     """The same for the line a book shows now."""
-    d = m.get('description') or ''; g = A.parse_rating_block(d).get('Goodreads'); return why(link(g) or link(d), '', g, of_book(A, m, d, audio)) if g else ''
+    d = m.get('description') or ''; g = A.parse_rating_block(d).get('Goodreads'); return why(link(g) or link(d), '', g, of_book(A, m, d, audio, aud=aud)) if g else ''

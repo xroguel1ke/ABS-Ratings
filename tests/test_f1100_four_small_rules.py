@@ -94,11 +94,11 @@ def test_f1102_a_translation_is_searched_again_when_its_neighbours_change(lib, m
     vol('b', 'Der schwarze Mönch', '2', 20); vol('e', 'Der Teufel von Bamberg', '5'); vol('i', 'Die Schwarze Madonna', '9', 20); vol('x', 'Das Vermächtnis', '10'); vol('y', 'The Play of Death', '6', lang='English')
     st = {i: {'t': 1} for i in 'beixy'}
     def due(): monkeypatch.setitem(E._CTX759, 'sib', E.sib_index762(lib.list(EB))); return [(it['id'], n) for _, it, n in E.series_due1102(lib.list(EB), st)]
-    assert due() == [('e', '2:20|9:20')]  # 10 has nothing behind it
-    st['e']['nb'] = ['2:20|9:20']; assert due() == []
+    assert due() == [('e', 'F2507|2:20|9:20')]  # 10 has nothing behind it
+    st['e']['nb'] = ['F2507|2:20|9:20']; assert due() == []
     A.HC_CACHE.pop(f'{EB}_i'); assert due() == []  # nothing after it now
-    vol('g', 'Der Rat der Zwölf', '7', 70); assert due() == [('e', '2:20|7:70')]
-    st['e']['nb'] = ['2:20|9:20', '2:20|7:70']; assert due() == []; vol('i', 'Die Schwarze Madonna', '9', 20); lib.md(f'{EB}_g')['seriesName'] = ''; assert due() == []  # review: back to an earlier answer - not asked again
+    vol('g', 'Der Rat der Zwölf', '7', 70); assert due() == [('e', 'F2507|2:20|7:70')]
+    st['e']['nb'] = ['F2507|2:20|9:20', 'F2507|2:20|7:70']; assert due() == []; vol('i', 'Die Schwarze Madonna', '9', 20); lib.md(f'{EB}_g')['seriesName'] = ''; assert due() == []  # review: back to an earlier answer - not asked again
     A.HC_CACHE[f'{EB}_e'] = {'id': 50}; st['e'].pop('nb'); assert due() == []
 
 

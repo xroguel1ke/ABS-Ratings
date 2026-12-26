@@ -3,7 +3,7 @@ import os
 import time
 import requests
 from bs4 import BeautifulSoup
-import re, json, random, difflib, logging, urllib.parse, unicodedata, functools
+import re, json, random, difflib, bisect, logging, urllib.parse, unicodedata, functools
 import html as html_lib
 import recorder
 import source_state as SST
@@ -749,6 +749,7 @@ RE_BLOCK_HEAD = re.compile(r'^(Audible|Goodreads|Hardcover|GraphicAudio) \(')  #
 # The old frame is still recognised; its end is a LINE of its own ('<br>⭐'), so a yellow-star rating line never ends the block early.
 import rating_block as RB  # F1620: where the block stands
 import audio_year as AY  # F1990: first publication and release of the recording
+import text_ends as TE  # F2450 - F2452: rights, credits and lists behind the text of a description
 BLOCK_RULE = RB.RULE
 BLOCK_END = RB.END
 RE_RATING_BLOCK = RB.RE_BLOCK  # top or bottom, EN or DE head, with or without the closing line (F1620)
@@ -2775,6 +2776,14 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
                 continue
             out.remove(y)
             notes = [t for t in notes if not t.startswith(f"'{y['name']}' #")] + [f"'{y['name']}' #{y['sequence']} not added (the book's series holds that name with the same number)"]
+    if len(out) == 2:  # F2522 ('Day of the Dragon', a new import with Audible's 'World of Warcraft' and 'WarCraft' #1): F2520 at the book's own turn, so that the leftover neither comes nor comes back
+        try:
+            h_ = hc_facts(f"{lib}_{item_data.get('id')}"); t_ = str(((item_data.get('media') or {}).get('metadata') or {}).get('title') or '')
+            here_ = lambda n: {strip_lead0(str(e_['sp'][1]).removesuffix('.0')) for k_, e_ in list(HC_CACHE.items()) if k_.startswith(f'{lib}_') and isinstance(e_, dict) and not e_.get('ro') and len(e_.get('sp') or ()) > 1 and e_['sp'][0] and same(e_['sp'][0], n)}
+            nos_ = lambda n: sum(1 for q in here_(n) if SEQ_WORKS.get((lib, n.strip().lower(), q, map_language(book_lang) or '')))  # review: as in F2520, numbers Hardcover has in that very series; numbers of Audible's alone prove no count
+            if (not t_ or not h_.get('t') or title_similarity(t_, h_['t']) >= 0.6) and (gone_ := __import__('franchise_place').leftover2520([(y['name'], y.get('sequence')) for y in out], h_.get('sp'), [(a['name'], a.get('sequence')) for a in aud_series], same, lambda n: bool(__import__('abs_series').franchise_series692(n)), lambda n: nos_(n) >= 5)):
+                out = [y for y in out if y['name'] != gone_]; notes.append(f"'{gone_}' removed (no number for this book there; it is '{out[0]['name']}' #{out[0]['sequence']})")
+        except Exception as e: logging.warning(f"        ⚠️ place in the franchise: {type(e).__name__}: {e}")
     return out, notes
 
 def tag_narrators(item_data):
@@ -4388,6 +4397,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             logging.error(f"        ❌ ABS update failed for '{title}' (HTTP {r.status_code}): {r.text[:200]}")
             _restore_authors(); AY.back(SCRIPT_DIR, key, y1990_)
             return False
+    if 'description' in (updates or {}) and key and str(key).split('_', 1)[0] in LIBRARY_IDS: AY.keep_p2450(SCRIPT_DIR, key, (old_meta or {}).get('description') or '', updates['description'] or '', (updates or {}).get('asin') or (old_meta or {}).get('asin'))  # F2450
     if DRY_RUN and 'publishedYear' in (updates or {}): AY.PLANNED.add((key, str(updates['publishedYear'])))
     for field, new in (updates or {}).items():
         journal_change(iid, key, title, field, (old_meta or {}).get(field), new, source, extra)
@@ -13106,7 +13116,7 @@ PROMO_SENTENCES = [re.compile(x, re.I) for x in (
 # of the book ('The basis for the film starring Will Smith, I Am Legend is a classic of horror') and stays; so do praise quotes, taglines, 'Read by ...', what an edition contains ('Includes an introduction by ...').
 _STORY2050 = re.compile(r"(?i)\b(?:this|these|here|tells?|follows?|stor(?:y|ies)|tales?|novels?|memoir|biography|when|who|whose|where|is|was|are|were|has|had|have|must|delivers?|brings?|comes|returns?|begins?|he|she|his|her|their|they|you|"
                         r"erzählt|handelt|geschichten?|roman|ist|war|sind|muss|wird|wenn|dies\w*|er|ihr|ihre|seine?)\b")
-_NET2050 = r"(?:amazon(?: prime)?|prime video|netflix|hbo(?: max)?|hulu|apple tv\+?|apple|disney\+?|peacock|paramount\+?|bbc|itv|amc|pbs|showtime|starz|syfy|sky|mgm\+|masterpiece)(?!\w)"
+_NET2050 = r"(?:amazon(?: prime)?|prime video|netflix|hbo(?: max)?|hulu|apple tv\+?|apple|disney\+?|peacock|paramount\+?|bbc|itv|amc|fx|pbs|showtime|starz|syfy|sky|mgm\+|masterpiece)(?!\w)"
 _SHOW2050 = rf"(?:(?:original|major|epic|hit|new|global|smash|limited|mystery|drama|feature|streaming|animated|live-action|tv|television|{_NET2050})[ -]+)*(?:(?:mini-?)?series|show|film|movie|motion picture)(?: adaptation)?"
 _CAST2050 = r"(?:[ ,:(–—-]+(?:starring|directed|produced|created|from|on|for|by|streaming|available|releasing|coming|as seen|with|based on|and starring|in (?:cinemas|theat(?:er|re)s))\b[^!?]{0,230})?"
 ANNOUNCE2050 = tuple(re.compile(x, re.I) for x in (
@@ -13134,6 +13144,22 @@ ANNOUNCE2050 = tuple(re.compile(x, re.I) for x in (
     # F2055 a piece of another book at the end of this one, named as one (a whole bonus story, 'an excerpt of the diary of Anne Frank' are part of the book and stay)
     r"(?:(?:this|the) (?:edition|e-?book|book) )?(?:includes?|contains?|features?|with|plus) (?:an? |the )?(?:exclusive |special |bonus |free )*(?:sneak (?:peek|preview)|preview|excerpt|teaser|sample chapters?)\b(?!.*\b(?:songs?|music|score|soundtrack|interview|diar(?:y|ies)|letters?|journals?|speech(?:es)?)\b)(?=.*\b(?:book (?:\d|one|two|three|four|five|six)|(?:next|second|third|upcoming|forthcoming|new|other|first) (?:[\w'-]+ ){0,3}(?:book|novel|novella|volume|installment|thriller|title)|sequel|prequel|series)\b)[^!?]{3,220}",
     r"(?:mit|enthält|inklusive) (?:einer? )?(?:exklusiven? |großen? )*leseprobe\b[^!?]{0,150}",
+))
+# F2453 (2026-12-26, live sample 2: 14 Jack Ryan novels begin 'Tom Clancy's Jack Ryan: Ghost War is out now on Prime Video!'): what F2050 had no words for; film_lead2453 takes them as one sentence, too
+FILM2453 = tuple(re.compile(x, re.I) for x in (
+    rf"[^.!?]{{2,80}} (?:is|are) (?:out now|now out|now streaming|now available|now playing) (?:on|in) (?:{_NET2050}|theat(?:er|re)s|cinemas)[^.!?]{{0,40}}",
+    rf"(?:now|soon to be) an? (?:(?:\w+ )?docu-?series|(?:amazon )?prime original series|(?:major |hit |epic )*{_NET2050}® (?:original )?(?:limited )?series)\b[^.!?]{{0,110}}",
+    rf"now the (?:[\w-]+ ){{0,2}}{_NET2050} (?:original )?series\b[^.!?]{{0,110}}",
+    r"the book behind the (?:\w+ )?season of [^.!?]{3,100}",
+    r"don't miss the (?:series|show|film|movie)\W+(?:now )?streaming\b[^.!?]{0,60}",
+    r"[^.!?]{3,40}'s new (?:novel|book|thriller) [^.!?]{3,60} is out now",
+    r"now celebrating the \d+(?:st|nd|rd|th) anniversary of [^.!?]{3,110}",
+    rf"discover the story behind the (?:new |hit )?{_NET2050} (?:original )?series",
+    rf"as seen on {_NET2050}[^.!?]{{0,60}}",
+    rf"season (?:\d+|one|two|three|four|five|six) (?:is )?(?:now )?streaming(?: now)?(?: on {_NET2050})?",
+    rf"watch the (?:[\w-]+ ){{0,3}}{_NET2050} original (?:documentary|series|film)",
+    rf"the (?:epic )?(?:saga|book|novel) that inspired the {_NET2050} (?:original )?series [\w ]{{3,30}}",
+    r"soon to be adapted into an? (?:major )?(?:motion picture|film|(?:tv |television )?series)[^.!?]{0,60}",
 ))
 _LOOSE2050 = ANNOUNCE2050[4:5] + ANNOUNCE2050[13:18] + ANNOUNCE2050[18:21]  # their own words ('is', 'these', 'novels', 'this edition') are in _STORY2050
 RE_ERA2050 = re.compile(r"(?i)a new (?:era|chapter)\b[\w' ]{0,40} begins")  # nothing by itself, beside an announcement part of it ('A new era of Hogwarts begins. The HBO Original Series ... is coming this Christmas to HBO Max.')
@@ -13188,6 +13214,7 @@ def announce2050(x):
     if RE_FANS2054.fullmatch(x):  # not the words of a title ('He Who Fights with Monsters', 'The Will of the Many'); 'For fans of Tom Clancy and Lee Child, a heart-pumping thriller of betrayal ...' stays
         l_ = re.sub(r"\b[A-ZÄÖÜ][\w'-]*", 'X', x[1:])
         return not (_STORY2050.search(l_) or RE_DOES2054.search(l_) or re.search(r'[a-zäöüß]\.[A-ZÄÖÜ]', x) or re.search(r"[,.] (?:an?|the|one|eine?|der|die|das) |\s'|[^\w\s.,&'/()+#-]", l_))
+    if any(pt.fullmatch(x) for pt in FILM2453): return True
     if any(pt.fullmatch(x) for pt in ANNOUNCE2050[:5]):
         plain_ = re.sub(r"(?i)\bthe (?:book|novel|true story)(?= (?:that inspired|behind)\b)|\bbased on [^.!?]{0,60}|\bas seen\b|\b(?:is|are|will be)(?= (?:now |soon )?(?:coming|streaming|playing|airing|showing)\b)|(?<=coming )this\b", '', x)
         return film_note2050(x) and not _STORY2050.search(plain_)
@@ -13356,6 +13383,39 @@ def strip_promo_tail(html, par=promo_par2050):
     return out if out != (html or '') else html
 
 
+def film_lead2453(html):
+    """F2453: the announcement of a film or series as ONE sentence (or one part of a line with •) of the first two lines, and as the last one of the text: only that sentence goes. Whole sentences alone ('..., now a major motion picture' at the end of
+    a sentence about the book stays), and only the film patterns: an order, a prize or a list of bestsellers beside the text stays."""
+    if not html or not re.search(r"(?i)series|picture|film|season|streaming|out now|anniversary|seen on|movie|documentary", html): return html
+    say = lambda x: (x := x.replace('’', "'").replace('‘', "'").strip(' *•|–—-').rstrip(' .!').rstrip()) and not re.search(r'[“”"]', x) and (
+        any(pt.fullmatch(x) for pt in (*FILM2453, *PROMO_SENTENCES[2:4])) or any(pt.fullmatch(x) for pt in ANNOUNCE2050[:5]) and announce2050(x))
+    out = html
+    for _ in range(4):
+        p, at = TE.lines(out); hit = None; body = p.strip()
+        spans = [m.span() for m in re.finditer(r'[^\n]+', p) if m[0].strip()]
+        bold = {m.start() for m in re.finditer(r'(?i)</?(?:b|strong)>', out)}; edge = sorted({bisect.bisect_left(at, b) for b in bold})
+        for n, (a, b) in enumerate(spans):
+            if n > 1 and n != len(spans) - 1: continue
+            stops = sorted({a, b, *(a + m.end() for m in re.finditer(r"[.!?…][\"”’')]*(?=\s)(?<!\b[A-Z]\.)(?<!\b[DMJS]r\.)(?<!\bSt\.)|\s[•*|](?=\s)", p[a:b])), *(e for e in edge if a < e < b and (p[e - 1:e].isspace() or p[e:e + 1].isspace()))})
+            for i, x in enumerate(stops[:-1]):
+                for y in stops[i + 1:i + 4]:
+                    last = not p[y:].strip()
+                    if (n < 2 and not (n == 1 and x - a > 700) or last) and say(p[x:y]):
+                        if RE_ERA2050.fullmatch(p[a:x].strip().rstrip('.!')): continue  # 'A new era of Hogwarts begins.' in front of it: the paragraph as a whole (strip_promo_lead / _tail)
+                        if re.search(r"(?i)^\W*the \w+ (?:for|behind) the .*(?:picture|film|series)\W*$", p[x:y]) and (z := next((q for q in stops if q > y), 0)) and re.fullmatch(r"\s*(?:[A-ZÄÖÜ][A-Z'’-]+\s*){1,4}", p[y:z]): y = z  # 'THE INSPIRATION FOR THE MAJOR MOTION PICTURE' + 'OPPENHEIMER' in print of its own
+                        after = p[y:b].lstrip(' •|*'); before = p[a:x].rstrip()
+                        if after and not re.match(r"[\"“'‘(\d#]|[^\W\d_a-zß]", after) or before and not re.search(r"[.!?…:•|*\"”’')\]]$", before) and x not in edge: continue
+                        hit = (x, y, b); break
+                if hit: break
+            if hit: break
+        if not hit: break
+        x, y, b = hit; y += len(p[y:b]) - len(p[y:b].lstrip(' •|*')) if not p[:x].strip(' •|*\n') or re.match(r'\s*[•|*]\s', p[y:b]) and re.search(r'[•|*]\s*$', p[:x]) else 0
+        n = TE.drop(out, x, y, at)
+        if len(_plain_text(n)) < DESC_MIN_LEN or n == out: break
+        out = n
+    return out
+
+
 RE_CAPS2056 = re.compile(r"((?:\s|<[^>]+>)*)([A-Z][^a-z<]{15,200}?)\s+(?=[\"“‘']|[A-Z][a-z]|[A-Z]\s+[a-z])")
 
 
@@ -13378,7 +13438,8 @@ def strip_audio_notes2056(html):
     for _ in range(4):
         if (n := strip_promo_tail(strip_promo_lead(ad))) == ad: break
         ad = n
-    return html if out in (ad, html or '') else out
+    out = TE.spoken(html if out in (ad, html or '') else out)  # F2454
+    return out if out == html else film_lead2453(out)  # F2453: 'Now a Netflix Film' stood behind the lines that went ('Remarkably Bright Creatures'); in one pass, not in the next run
 
 # F475 (main-library dry run 2026-12-03, Lichtbringer 'Ungekürzte Lesung mit Bodo Primus ca. 27h 11min', Schattenblender '(Laufzeit ca.
 # 17 h)'): a LAST paragraph of Audible's summary that only gives the reading / running time is no part of the blurb
@@ -13618,7 +13679,10 @@ def tidy940(d):
     for _ in range(3):  # what one step takes off can show the next ('... From the Hardcover edition. Review ...')
         if (n_ := shop_text942(marks940(t))) == t: break
         t = n_
-    t = strip_promo_tail(strip_promo_lead(make1232(lead1210(t))))  # F2050: every text of both kinds, not only Audible's
+    t = strip_promo_tail(film_lead2453(strip_promo_lead(make1232(lead1210(t)))))  # F2050: every text of both kinds, not only Audible's
+    for _ in range(4):  # F2450: '© ... (P) ...', credits, the author's addresses and other books; an announcement can stand in front of them
+        if (n_ := film_lead2453(strip_promo_tail(TE.tail(t, DESC_MIN_LEN)[0]))) == t: break
+        t = n_
     if re.search(r'(?i)</p>\s*</p>', t): t = close_p940(t)
     # F943 a lost character ('What Do You Care ...': 'Feynman\ufffds curiosity', 'Nobel Laureate \ufffd possessed'): only the two certain places
     if '\ufffd' in t: t = re.sub(r"(?<=[A-Za-z])\ufffd(?=(?:s|t|re|ve|ll|d|m)\b)", '’', re.sub(r'(?<=[\w.,!?] )\ufffd(?= \w)', '–', t))
@@ -16415,7 +16479,7 @@ def rating_only_pass(item, key, idx, total):
         if hc_data and hc_data.get('id') and not DRY_RUN: HC_CACHE[key] = hc_cache_entry(key, hc_data)
     if 'goodreads' in due:
         hc_gids = (hc_data or {}).get('gr_ids') or (hc_fetch_gr_ids(hc_data['id']) if hc_data and hc_data.get('id') and not GR_STATE['blocked'] else [])
-        GR_CTX['series'] = gr_book_series(meta, aud); GR_CTX['manual'] = ov.get('goodreads'); GR_CTX['work2304'] = SR.of_book(sys.modules[__name__], meta, audio=True, hc=hc_data)  # F356, F2304
+        GR_CTX['series'] = gr_book_series(meta, aud); GR_CTX['manual'] = ov.get('goodreads'); GR_CTX['work2304'] = SR.of_book(sys.modules[__name__], meta, audio=True, hc=hc_data, aud=aud)  # F356, F2304
         gr_data, gr_status = get_goodreads_data(meta.get('isbn'), aud.get('title_raw') or title, authors, authors[0] if authors else "",
                                                 ov.get('goodreads') or GR_CACHE.get(key), hc_gids)
         if not gr_data and gr_status not in ('deferred', 'blocked', 'disabled'): stats['gr_missing'] += 1
@@ -18522,7 +18586,7 @@ def process_queue(work_queue, history, failed, recheck):
                             import ebook_meta as _em1450; _em1450.A = sys.modules[__name__]  # F1450 (Solo Command: "Children's Audiobooks" at its first run from one shelf of three): judged before it is written
                             aud1450_ = _em1450.audience_now1450(key, lads_, [(s_.get('name'), s_.get('sequence') or s_.get('part')) for s_ in (abs_updates.get('series') or meta.get('series') or []) + (md_raw.get('series') or []) if isinstance(s_, dict)],
                                                                 [a_.get('name') if isinstance(a_, dict) else a_ for a_ in abs_updates.get('authors') or meta.get('authors') or []] + list(aud_data.get('authors_raw') or []), lambda: votes1167().get(key))
-                            rebuilt_ = _rg(cur_h_, lads_, GENRE_MAX or 6, __import__('abs_series').series_drops1450(GENRE_SERIES_DROPS, key, lads_, True) | ({'classics'} if mod_ else set()) | user_dropped(key, 'genres') | aud1450_, hcv_)
+                            rebuilt_ = _rg(cur_h_, lads_, GENRE_MAX or 6, __import__('abs_series').series_drops1450(GENRE_SERIES_DROPS, key, lads_, True) | ({'classics'} if mod_ else set()) | user_dropped(key, 'genres') | aud1450_, hcv_, [title, *(s_.get('name') for s_ in (md_raw.get('series') or []) + (meta.get('series') or []) if isinstance(s_, dict))])
                             m_, sp_, drop_ = _gfa(lads_, cur_h_, hcv_)
                             with IO_LOCK:
                                 GENRE_LADDERS[key] = lads_
@@ -19687,7 +19751,7 @@ def process_queue(work_queue, history, failed, recheck):
                             | ({'classics'} if __import__('abs_series').classics_modern646(abs_updates.get('publishedYear') or id_year or meta.get('publishedYear'), id_year,
                                                                                            (HC_CACHE.get(key) or {}).get('year')) else set())  # F646
                         hint451_ = [g_ for g_ in hint451_ if _gk451(g_) not in drop451_]
-                        if lads451_: id_gen = _rg451(hint451_, lads451_, GENRE_MAX or 6, drop451_, hcv451_)
+                        if lads451_: id_gen = _rg451(hint451_, lads451_, GENRE_MAX or 6, drop451_, hcv451_, [title, *(x['name'] for x in id_ser)])
                         else: id_gen = [g_ for g_ in dict.fromkeys(hint451_ + [_cg451(x) for x in id_gen if x]) if g_ and _gk451(g_) not in drop451_]
                         g_run451_ = abs_updates.get('genres', meta.get('genres')) or []
                         if id_gen and sorted(_gk451(x) for x in id_gen) == sorted(_gk451(x) for x in g_run451_ if isinstance(x, str)): id_gen = []
@@ -20360,7 +20424,7 @@ def process_queue(work_queue, history, failed, recheck):
                         drop2_ = __import__('abs_series').series_drops1450(GENRE_SERIES_DROPS, key, lads2_) | user_dropped(key, 'genres') \
                             | ({'classics'} if __import__('abs_series').classics_modern646(meta.get('publishedYear'), ((aud_data or {}).get('meta_raw') or {}).get('releaseDate'),
                                                                                            hc_data.get('year')) else set())  # F646
-                        new2_ = _rg2(hint2_ + base2_, lads2_, GENRE_MAX or 6, drop2_, dict(GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv') or {}, **hv2_)) \
+                        new2_ = _rg2(hint2_ + base2_, lads2_, GENRE_MAX or 6, drop2_, dict(GENRE_HC.get(key) or (HC_CACHE.get(key) or {}).get('gv') or {}, **hv2_), [title, *(s_.get('name') for s_ in meta.get('series') or [] if isinstance(s_, dict))]) \
                             if lads2_ else (hint2_ + base2_)[:max(GENRE_MAX or 6, len(base2_))]
                         if new2_ and {_gk2(x) for x in hint2_} <= {_gk2(x) for x in new2_} and sorted(map(_gk2, new2_)) != sorted(map(_gk2, g_now)):
                             upd_['genres'] = new2_
@@ -20672,7 +20736,7 @@ def process_queue(work_queue, history, failed, recheck):
                 gr_title = (aud_data or {}).get('title_raw') or search_title  # Audible's clean title searches best
                 cached_url = ov.get('goodreads') or (None if item.get('_manual_trigger') else GR_CACHE.get(key))
                 hc_gids = (hc_data or {}).get('gr_ids') or (hc_fetch_gr_ids(hc_data['id']) if hc_data and hc_data.get('id') and GOODREADS_ENABLED and not GR_STATE['blocked'] and 'goodreads' in src_due else [])
-                GR_CTX['series'] = gr_book_series(meta, aud_data); GR_CTX['manual'] = ov.get('goodreads'); GR_CTX['work2304'] = SR.of_book(sys.modules[__name__], meta, audio=True, hc=hc_data)  # F2304, F356 / F358: ov (test values in a dry run)
+                GR_CTX['series'] = gr_book_series(meta, aud_data); GR_CTX['manual'] = ov.get('goodreads'); GR_CTX['work2304'] = SR.of_book(sys.modules[__name__], meta, audio=True, hc=hc_data, aud=aud_data)  # F2304, F356 / F358: ov (test values in a dry run)
                 if 'goodreads' in src_due or not GOODREADS_ENABLED:
                     gr_data, gr_status = get_goodreads_data(meta.get('isbn'), gr_title, authors, authors[0] if authors else "", cached_url, hc_gids,
                                                             force=bool(item.get('_manual_trigger') or ONLY_ITEMS))
@@ -20741,6 +20805,7 @@ def process_queue(work_queue, history, failed, recheck):
                                   and (same_recording(abs_dur, meta.get('narrators'), aud_data) or title_similarity(title, t_raw_) >= 0.7
                                        # F352: 'Changes: The Dresden Files, Book 12' is 'Changes' (the series label is no title difference)
                                        or title_similarity(title, re.sub(r'(?i):\s*[^:]*,\s*(?:book|volume|vol\.?)\s*\d+(?:\.\d+)?\s*$', '', t_raw_)) >= 0.9))
+                    if aud_ok and aud_data.get('asin') == asin: AY.keep_p2450(SCRIPT_DIR, key, aud_data.get('summary'), summary, asin)  # F2450
                     aud_good = aud_ok and len(_plain_text(summary)) >= DESC_MIN_LEN and text_language(summary) in (None, b_lang)
                     if aud_good and own_ and len(_plain_text(own_)) >= DESC_MIN_LEN and _sum_norm(own_) != _sum_norm(summary) and (dup_ := summary_of_other_asin(asin)):
                         # user 2026-11-30 (F89): Audible's summary of this ASIN is the text of another library book ('The Rise of Endymion'

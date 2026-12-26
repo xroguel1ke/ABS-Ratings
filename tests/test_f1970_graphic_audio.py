@@ -161,7 +161,7 @@ def test_f1973_an_edition_goes_into_the_subtitle(w):
 def test_f1974_the_cast():
     p = G.people; assert p('Narrated by David Cui Cui, David Cui Cui as Murderbot, Drew Kopas As Hugh, Karen Novack at Bessy, Farroutef the Destroyer, Dark D and Terence Aselford with Alexander Strain. With Ken Jackson') == \
         ['David Cui Cui', 'Drew Kopas', 'Karen Novack', 'Terence Aselford', 'Alexander Strain', 'Ken Jackson']
-    ns = [f'Reader Number{chr(65 + i)}' for i in range(20)]; assert G.cast(ns) == ns[:12] + ['Full Cast'] and G.cast(ns[:3]) == ns[:3] and G.cast([*ns[:3], 'full cast']) == ns[:3] + ['Full Cast']
+    ns = [f'Reader Number{chr(65 + i)}' for i in range(20)]; assert G.cast(ns) == ns[:12] and G.cast(ns[:3]) == ns[:3] and G.cast([*ns[:3], 'full cast']) == ns[:3] and G.cast(['full cast']) == ['Full Cast'] and G.cast([]) == []
     st = {'pages': {i: {'cast': ['Zeke Alton']} for i in range(4)} | {9: {'cast': ['Zeke Altonn']}}, 'audible': {}}; assert G.spelled(st, ['Zeke Altonn', 'Eva Wilhelm']) == ['Zeke Alton', 'Eva Wilhelm']
 
 

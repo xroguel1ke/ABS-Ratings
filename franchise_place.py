@@ -1,7 +1,7 @@
-"""F2380 - F2388 (user 2026-12-26: 'World of Warcraft' had two books #2): the place of a book in a franchise that has several series.
+"""F2380 - F2388, F2520 - F2522 (user 2026-12-26: 'World of Warcraft' had two books #2): the place of a book in a franchise that has several series.
 F2380 the publisher's line of books ('The Well of Eternity: Blizzard Legends', '(Blizzard Legends)') is no part of a title or subtitle. F2381 a subtitle of series + number + line, in any order, is a label. F2382 the number of a sub-series
 ('World of Warcraft: War of the Ancients, Book 2') never stands on the umbrella ('World of Warcraft' #2). F2383 a book without a place in a counted series, which Hardcover counts in another main series of the same franchise ('Warcraft' #3),
-stands there. F2384 one number on two different books of a series: the one whose number no source names loses it. F2386 the complete edition of a serial is not its part 1. F2387 the label of a sub-series counts in the series pass, too. F2388 a title is never cut down to the name of its umbrella. Pure functions; the callers write."""
+stands there. F2384 one number on two different books of a series: the one whose number no source names loses it. F2386 the complete edition of a serial is not its part 1. F2387 the label of a sub-series counts in the series pass, too. F2388 a title is never cut down to the name of its umbrella. F2520 a book that has its place in the other series does not stand in the umbrella without a number as well. F2521 one spelling of a name in the whole franchise ('WarCraft'). Pure functions; the callers write."""
 import re
 
 _W = lambda x: re.findall(r"[^\W_]+", re.sub(r"['’`]", '', str(x or '')).lower())
@@ -137,6 +137,36 @@ def complete2386(title, series, aud, hc, sn, umbrella, chapters=lambda: ()):
     return (u, m[2]) if parts2386(chapters()) == sn else None
 
 
+def leftover2520(ser, hc, au, same, closed, counted):
+    """F2520 ('Day of the Dragon': 'World of Warcraft' without a number AND 'WarCraft' #1): two series, one without a number, the other with the very number Hardcover has for this book in it, one name inside the other: the one without is only what a shop
+    calls the franchise. counted(name): five works here have Hardcover's number of that very series, so it is counted and this book has no place in it ('Star Wars' is closed(), 'The Cosmere' names no part; Discworld and Drizzt have numbers in both).
+    -> the name that goes, or ''"""
+    if len(ser) != 2 or not hc or not hc[0]: return ''
+    for (n, q), (s, p) in (ser, ser[::-1]):
+        if number(q) or not re.fullmatch(r'[1-9]\d*', number(p)) or number(hc[1]) != number(p) or not same(hc[0], s) or same(n, s): continue
+        if not (inside(s, n) or inside(n, s)) or closed(n) or closed(s) or any(b and same(a, n) for a, b in au): continue
+        if counted(n): return n
+    return ''
+
+
+def spelled2521(groups):
+    """F2521 ('WarCraft', as Audible spells one volume, beside 'World of Warcraft', 'Warcraft: The Official Movie'): the capitals inside a word of a series name against the names here that contain it. groups: {name in small letters: [(name, {surnames})]}.
+    Two longer names and more books than the series itself has, one spelling in all of them, a shared author; only 'WarCraft' -> 'Warcraft', never the other way ('LitRPG' stays when nobody writes it otherwise). -> {name in small letters: new name}"""
+    out = {}
+    for k, rows in groups.items():
+        odd = sorted({n for n, _ in rows if re.search(r'[a-zß-ÿ][A-Z]', n)}); au = set().union(*(a for _, a in rows))
+        for n in odd:
+            seen, names, books = set(), set(), 0
+            for k2, rows2 in groups.items():
+                if k2 == k or k not in k2: continue
+                for b, a in rows2:
+                    if a & au and (s := inside(n, b)) and s.lower() == k: seen.add(s); names.add(k2); books += 1
+            if len(seen) != 1 or len(names) < 2 or books <= len(rows): continue
+            new = seen.pop(); x, y = n.split(), new.split()
+            if new != n and len(x) == len(y) and all(p == q or re.search(r'[a-zß-ÿ][A-Z]', p) and q == p.capitalize() for p, q in zip(x, y)): out[k] = new
+    return out
+
+
 def places2383(rows, same, closed, taken_by=lambda k, n, q: False):
     """F2383 / F2384 over the whole stock. rows: {'k': book, 'lib', 'w': its work (title, author), 'ser': [(name, number)], 'au': Audible's series, 'hc': Hardcover's (name, number), 'sn': main volumes Hardcover counts there, 'free': may be written, 'fo': the folder's number, 'la': its language}.
     same(a, b): one series under two names; closed(name): a franchise without a count ('Star Wars': nothing is moved there); taken_by(k, name, number): a step of ours or you wrote this number.
@@ -151,11 +181,15 @@ def places2383(rows, same, closed, taken_by=lambda k, n, q: False):
             if number(q): held.setdefault((r['lib'], ' '.join(_W(n)), number(q)), []).append(r)
     spelled = {' '.join(_W(n)): n for r in rows for n, _ in r['ser']}
     ours = lambda r, n: next((number(b) for a, b in [r['hc'] or ('', '')] if a and number(b) and same(a, n)), '')
+    counted = lambda r, n: len({x['w'] for x in by.get((r['lib'], ' '.join(_W(n))), ()) if x is not r and (o := ours(x, n)) and any(same(a, n) and number(b) == o for a, b in x['ser'])}) >= 5
+    for r in rows:  # F2520
+        if r['free'] and len(r['ser']) == 2 and (n := leftover2520(r['ser'], r['hc'], r['au'], same, closed, lambda n_: counted(r, n_))):
+            out[r['k']] = [x for x in r['ser'] if x[0] != n]; why[r['k']] = f"its place is there, '{n}' has none for it"
     for r in rows:
         if not r['free'] or len(r['ser']) != 1 or not r['hc'] or not r['hc'][0]: continue
         (n, q), (hn, hq) = r['ser'][0], r['hc']; q, hq, name = number(q), number(hq), inside(hn, n)
         if not name or closed(n) or same(hn, n) or not re.fullmatch(r'[1-9]\d*', hq) or any(b and same(a, n) for a, b in r['au']) or q and (r.get('fo') == q or taken_by(r['k'], n, q)): continue
-        if len({x['w'] for x in by[(r['lib'], ' '.join(_W(n)))] if x is not r and (o := ours(x, n)) and any(same(a, n) and number(b) == o for a, b in x['ser'])}) < 5: continue
+        if not counted(r, n): continue
         t = there.get(' '.join(_W(hn))) or {}; works = {w for v in t.values() for w in v}
         if not ((r.get('sn') or 0) >= 3 or len(t) >= 2 and len(works) >= 2) or len(t.get(hq) or ()) > 1: continue  # two works on this number at Hardcover: no counted series
         name = spelled.get(' '.join(_W(hn)), name)

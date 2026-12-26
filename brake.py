@@ -135,7 +135,7 @@ def room(A, source, field, share=0.6):
     """Review of F2362: may a step that works off a backlog go on? Not when the rule is held, nor when it has used that share of its 24 hours: the rest belongs to the new and the due books."""
     if not ON: return True
     begin(A); A.journal_last('', field); rule = rule_of(source, field); h = RUN.held.get(rule) or {}  # journal_last: what the last 24 hours counted
-    return 'wave' not in h and ('until' in h or len({*RUN.seen.get(rule, ()), *RUN.mine.get(rule, ())}) < share * limit(field))
+    return 'wave' not in h and ('until' in h or len({*(k for k, t in (RUN.seen.get(rule) or {}).items() if t >= time.time() - WINDOW_H * 3600), *RUN.mine.get(rule, ())}) < share * limit(field))  # a run may last longer than a day
 
 
 def _load(A):

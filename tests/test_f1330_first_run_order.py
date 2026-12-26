@@ -245,7 +245,7 @@ def test_a_volume_between_two_matched_ones_is_searched_again_at_once(task, monke
     def hc(l_, i_, st): asked.append(i_); A.HC_CACHE.update({f'{l_}_{i_}': {'id': int(i_[1])}} if i_ != 'v5' else {})
     monkeypatch.setattr(E, 'hc_step', hc); monkeypatch.setattr(E, 'isbn_pub_step755', lambda *a, **k: True)
     monkeypatch.setattr(A, 'DRY_RUN', False); monkeypatch.setattr(A, 'abs_update', lambda *a, **k: True)
-    task.go(); assert asked.count('v5') == 2 and asked[-1] == 'v5' and A.rw_json(task.sf)['v5']['nb'] == ['4:4|6:6']
+    task.go(); assert asked.count('v5') == 2 and asked[-1] == 'v5' and A.rw_json(task.sf)['v5']['nb'] == ['F2507|4:4|6:6']
     asked.clear(); task.go(new_only=False); assert asked == []  # the full run asks nothing twice
 
 

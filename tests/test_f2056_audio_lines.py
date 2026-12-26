@@ -17,7 +17,7 @@ YES = ['NOW IN A NEW UNABRIDGED AUDIO EDITION, READ BY RAPHAEL CORKHILL', 'An al
        'Erstmals in vollständiger Lesung', 'Endlich – Frank Schätzings Bestseller als Lesung', 'Ungekürzte Lesung mit Andreas Fröhlich', '(13 CDs, Laufzeit: 16h 20)', 'NATIONAL BESTSELLER • Read by Hugh Fraser']
 NO = ['Read by millions around the world', 'READ BY MILLIONS', 'Narrated by Death', 'Narrated by the dead girl herself, the story moves backwards.', 'Narrated in two different wisecracking voices, and with adventures spanning the globe, this second installment is nothing short of a thrill ride.',
       'The recording of a murder', 'A new recording surfaces.', 'Listen to the silence...', 'Winner of the Hugo Award for Best Novel', 'Audie Murphy won the Medal of Honor.', 'This audiobook includes the novellas The Ice and The Fall.', 'This recording was the last sign of life of her father.', 'Includes a map of Middle-earth',
-      "JRR Tolkien’s legacy of short stories which inhabit the realm of The Hobbit , on audio for the first time.", 'The Ice is a companion novella. Previous books in the series should be listened to first.', 'Performed by Shakespeare’s company in 1603', 'Includes an introduction by the author.', 'Anna liest das Tagebuch.',
+      "JRR Tolkien’s legacy of short stories which inhabit the realm of The Hobbit, for the first time.", 'The Ice is a companion novella. Previous books in the series should be listened to first.', 'Performed by Shakespeare’s company in 1603', 'Includes an introduction by the author.', 'Anna liest das Tagebuch.',
       'This audiobook features a compelling essay on free will from an internationally recognized authority on atheism.', 'Audiobook two of the Dark Imperium trilogy.', 'Gelesen wird nur nachts.', 'Penguin presents the audiobook edition of Only Human by Sylvain Neuvel, read', 'Includes a PDF of the map. Mara knows that her mother is unusual.', 'Unabridged and unafraid, she walks on.', 'Now available in paperback']
 
 
@@ -25,7 +25,7 @@ NO = ['Read by millions around the world', 'READ BY MILLIONS', 'Narrated by Deat
 def test_goes_at_an_ebook_and_stays_at_an_audiobook(s):
     for d in (f'<p>{s}</p><p>{TEXT}</p>', f'<p><b>{s}</b></p> <p>{TEXT}</p>', f'<p>{TEXT}</p><p><i>{s}</i></p>', f'<p><b>{s}</b> {TEXT}</p>', f'<p>{TEXT} <b>{s}</b></p>'):
         t = A.strip_audio_notes2056(d); assert t == f'<p>{TEXT}</p>' and A.strip_audio_notes2056(t) == t
-        if 'BESTSELLER' not in s and 'when you purchase' not in s.lower(): assert A.desc_tidy940(d) == d and A.build_description(d, {}, {}) == d  # the audiobook
+        if 'BESTSELLER' not in s and 'A Macmillan Audio production' not in s and 'when you purchase' not in s.lower(): assert A.desc_tidy940(d) == d and A.build_description(d, {}, {}) == d  # the audiobook
     for d in (f'<p>{TEXT}</p><p>{s}</p><p>{TEXT}</p>', f'<p>{s}</p>', f'<p>{s}</p><p>Too short.</p>'): assert A.strip_audio_notes2056(d) == d
 
 

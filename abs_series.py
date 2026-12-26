@@ -15,6 +15,7 @@ Called from abs_ratings.py at the end of a run (or alone with SERIES_ONLY=true).
 All writes go through ctx['abs_update'], so they are journaled and respect DRY_RUN.
 """
 import re, time, json, html, logging, difflib, os, unicodedata, functools, itertools
+import genre_order as GO
 import settle as RL
 import rating_block as RB
 from collections import defaultdict
@@ -2522,7 +2523,7 @@ _GENRE_SYN = {
     'Fantasy': ['Fantasy fiction', 'Fantasy Fiction', 'Fantasy & Magic', 'Fantasy & Magie'],
     'Epic Fantasy': ['Fantasy - Epic', 'Epische Fantasy'],
     'Urban Fantasy': ['Urban', 'Paranormal & Urban', 'Zeitgenössische Fantasy'],
-    'Romance': ['Liebesromane'],
+    'Romance': ['Liebesromane', 'M F Romance', 'M/F Romance'],
     'Sword & Sorcery': ['Schwerter & Magie'],
     'Adventure': ['Action & Adventure', 'Action', 'Action and Adventure', 'Sea Adventures', 'Action & Abenteuer'],
     'Mystery': ['Mysteries', 'Detective and mystery stories', 'International Mystery & Crime'],
@@ -2607,7 +2608,7 @@ GENRE_TOP = {'Teen & Young Adult': 'Young Adult', "Children's Audiobooks": "Chil
              'Jugendliche & Heranwachsende': 'Young Adult', 'Kinder-Hörbücher': "Children's Audiobooks"}  # audience roots (F424: Audible.de's too)
 F626_CANON = {'roleplayinggames', 'sliceoflife'}  # F626: synonyms / spellings rebuild_genres writes in their canonical form
 F626_CANON |= {genre_key(x) for x in ('Psychologie', 'Literatur des Absurden', 'Großstadtleben', 'Übernatürliches')}  # F639: audible.de leaves in English
-RENAMED983 = frozenset(genre_key(x) for x in ('Military & Wars', 'Crime', 'Biological Sciences', 'Education & Learning'))
+RENAMED983 = frozenset(genre_key(x) for x in ('M F Romance', 'Military & Wars', 'Crime', 'Biological Sciences', 'Education & Learning'))
 F626_CANON |= RENAMED983
 
 
@@ -3029,8 +3030,9 @@ def places_last1245(genres):
     return [x for x in g if x not in p] + p if p and g[0] in p and len(p) < len(g) else genres
 
 
-def rebuild_genres(cur, ladders, gmax=6, extra_drop=None, hc=None):
-    """See _rebuild_genres_core. F643: plus the 'nothing left' fallback (keep_dropped_genre643)."""
+def rebuild_genres(cur, ladders, gmax=6, extra_drop=None, hc=None, names=()):
+    """See _rebuild_genres_core. F643: plus the 'nothing left' fallback (keep_dropped_genre643). names (F2458): the book's series and title."""
+    first_ = next((genre_key(g) for g in cur or [] if isinstance(g, str)), '')
     res = _rebuild_genres_core(cur, ladders, gmax, extra_drop, hc)
     res = glued_genres664(res, ladders)  # F664: a glued entry the rebuild kept next to the genres Audible gave
     if any(g in _SENT664_BACK for g in res or [] if isinstance(g, str)): res = [_SENT664_BACK.get(g, g) if isinstance(g, str) else g for g in res]
@@ -3038,6 +3040,8 @@ def rebuild_genres(cur, ladders, gmax=6, extra_drop=None, hc=None):
         fb_ = keep_dropped_genre643(writing_ladders664(ladders), extra_drop)  # F664: the writing leaves as the core saw them
         if fb_ and only_places1245([fb_]): fb_ = keep_dropped_genre643(writing_ladders664(ladders), PLACES1245 | {str(x).lower() for x in extra_drop or ()}) or fb_
         if fb_: return [fb_]
+    if 'sciencefiction' not in {str(x).lower() for x in extra_drop or ()}: res = GO.universe(res, names, gmax)
+    if first_ not in GO.LATER: res = GO.order(res)  # F2457: Audible's order puts it in front again; a book that has it there is judged with the readers' votes (normalize_genres)
     return places_last1245(res)
 
 
@@ -4833,7 +4837,7 @@ def series_genre_fill(ctx, records):
                             drop_ = set(sdrops.get(key_(r)) or ()) | {big} | subs
                             # only when the rebuild from Audible's ladders keeps the swapped genre (Sword Art Online: Audible's 'Science
                             # Fiction' is only a LitRPG stand-in - the rebuild drops it again and the book would have neither)
-                            if other_big in {genre_key(g) for g in rebuild_genres(new_, lads_all[key_(r)], gmax, drop_, (ctx.get('genre_hc') or {}).get(key_(r)))
+                            if other_big in {genre_key(g) for g in rebuild_genres(new_, lads_all[key_(r)], gmax, drop_, (ctx.get('genre_hc') or {}).get(key_(r)), GO.names_of(r))
                                              if isinstance(g, str)}:
                                 sdrops[key_(r)] = drop_
                                 if new_ != r['genres']: r['genres'] = new_; moved_ = True
@@ -4963,7 +4967,7 @@ def series_genre_fill(ctx, records):
             sig_ = (id(r), tuple(r['genres']), frozenset(sdrops.get(k_) or ())) if all(isinstance(g, str) for g in r['genres']) else None
             if sig_ and sig_ in reb950_: new_ = list(reb950_[sig_])  # its drops are noted already
             else:
-                new_ = rebuild_genres(r['genres'], lads_all[k_], gmax, sdrops.get(k_), hc_)
+                new_ = rebuild_genres(r['genres'], lads_all[k_], gmax, sdrops.get(k_), hc_, GO.names_of(r))
                 if drops is not None:
                     dr_ = genres_from_audible(lads_all[k_], new_, hc_)[2]
                     if dr_: drops[k_] = sorted(set(drops.get(k_) or ()) | dr_)
@@ -5257,7 +5261,7 @@ def normalize_genres(ctx, records, only=None):
     '1750488324482') and genres in a non-Latin script on English/German books are removed. Order kept, lock_genres respected.
     only (F1332): the books it may write; the counts are always those of the whole library."""
     from collections import Counter
-    abs_update, dry = ctx['abs_update'], ctx['dry_run']
+    abs_update, dry = ctx['abs_update'], ctx['dry_run']; votes_ = ctx.get('genre_votes1167') or {}
     split_ = lambda g: [x.strip() for x in re.split(r'\s*;\s*|\s*\|\s*|\s+/\s+|(?<=\S):(?=\S)', g) if x.strip()]
     cnt = Counter(x for r in records for g in r['genres'] if isinstance(g, str) for x in split_(g))
     best = {}
@@ -5343,6 +5347,7 @@ def normalize_genres(ctx, records, only=None):
                 keep_ = set(sorted(out, key=lambda g: (cls_(g) if isinstance(g, str) else 1, 0 if isinstance(g, str) and genre_key(g) in aud_g else 1,
                                                        -cnt_all.get(genre_key(g) if isinstance(g, str) else '', 0)))[:gmax])
                 out = [g for g in out if g in keep_]  # the book's own order
+        out = GO.tidy(out, GO.names_of(r) if not (ctx.get('library_nf') and ctx['library_nf'](r.get('lib'))) else (), votes_.get(f"{r['lib']}_{r['id']}"), gmax)  # F2457, F2458
         props.append((r, places_last1245(out)))
     if gmax:
         # rarity on the RESULT (a genre left on one book after the cap goes now, not one run later - stable in one run)
