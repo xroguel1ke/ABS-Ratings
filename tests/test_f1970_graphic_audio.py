@@ -52,7 +52,7 @@ class World: pass
 @pytest.fixture
 def w(monkeypatch, tmp_path):
     x = World(); x.its, x.other, x.pages, x.map, x.prods, x.wrote, x.covers, x.asked, x.cover = {}, [], {}, [], [], [], [], [], {}
-    x.down, x.new, x.people, x.wiki = set(), pic(1), {}, ''
+    x.down, x.new, x.people, x.wiki = set(), pic(1), {}, ''; x.chs = {}
     for n, v in dict(SCRIPT_DIR=str(tmp_path), DRY_RUN=False, MANUAL_FIELDS={}, GRAPHIC_AUDIO_LIBRARY_IDS=[GA], LIBRARY_IDS=[AU], EBOOK_LIBRARY_IDS=[], ABS_URL='http://abs').items(): monkeypatch.setattr(A, n, v)
     monkeypatch.setattr(G, 'GAP', 0); monkeypatch.setattr(A, 'throttle', lambda *a: None); monkeypatch.setattr(A, 'undone_before', lambda *a: False); monkeypatch.setattr(G, 'YEAR_SHOWN', 'audio')
 
@@ -64,6 +64,7 @@ def w(monkeypatch, tmp_path):
         if 'graphicaudio' in h: p = x.pages.get(url.split('/')[-1]); return R(text=p) if p else R(code=404)
         if 'wikidata' in h: return R(text=__import__('json').dumps({'search': [{'label': params['search'], 'description': d} for d in x.people.get(params['search'], [])]}))
         if 'wikipedia' in h: return R(text=__import__('json').dumps({'parse': {'wikitext': {'*': x.wiki}}}))
+        if 'audnex' in h: c = x.chs.get(url.split('/')[-2]); return R(c) if c else R(code=404)  # F2250
         if 'audible' in h: return R({'products': [p for p in x.prods if (p['asin'] == params['asins'] if 'asins' in params else True)]})
         raise AssertionError(url)
 

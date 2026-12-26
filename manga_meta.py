@@ -456,7 +456,7 @@ def recall1961(A, notes, its):
 
 def books(A, lib):
     """The whole records of a library (the short listing has no series numbers)."""
-    ids = [x['id'] for x in A.abs_session.get(f'{A.ABS_URL}/api/libraries/{lib}/items', params={'limit': 0}, timeout=120).json()['results'] if not x.get('isMissing')]; out = []
+    its = A.abs_session.get(f'{A.ABS_URL}/api/libraries/{lib}/items', params={'limit': 0}, timeout=120).json()['results']; __import__('new_books').note(lib, its); ids = [x['id'] for x in its if not x.get('isMissing')]; out = []  # F2261
     for i in range(0, len(ids), 50): out += A.abs_session.post(f'{A.ABS_URL}/api/items/batch/get', json={'libraryItemIds': ids[i:i + 50]}, timeout=120).json()['libraryItems']
     return out
 

@@ -9,12 +9,13 @@ A production is taken only when title AND author agree and the length fits: Audi
 file's tags / folder (`fits`). Everything else in the library (Full-Cast Editions, Audible Originals, BBC, Hörspiel) is matched by its ASIN or its length at Audible (`other`) and keeps its form.
 No proof = nothing is written and the book is on the log's list. An outage is no answer: nothing is noted, the book is asked again in the next run (`Outage`).
 State graphic_audio1970.json: the kept answers (asked again after REFRESH_DAYS) and per book what was written last: a value that is neither that nor the file's tag is yours and stays (`mine`). Journal source SRC."""
-import collections, difflib, html, json, logging, os, re, time, unicodedata
+import collections, datetime, difflib, hashlib, html, json, logging, os, re, time, unicodedata
 
 FILE, SRC = 'graphic_audio1970.json', 'graphic_audio1970'
 SITE = 'https://www.graphicaudio.net/'  # sends visitors from Europe to graphicaudiointernational.net, same pages
 UA = 'Mozilla/5.0 (compatible; book-metadata-check/1.0)'
 GAP, CATALOG_DAYS, OPEN_DAYS, PAGE_DAYS = 1.1, 7, 2, 180
+RULES2264 = 1  # F2264: raise it with every change that makes `find` prove more: the books without proof are then looked at once in the next full run
 PER_RUN, PER_QUICK, SAVE_EVERY = 300, 100, 25  # books looked up in one run (about 3 s each), the rest in the next one; the state is saved in between
 CAST_MAX = 12  # readers per book: the publisher's order (narrator and leading roles first), then 'Full Cast' for the rest (up to 60 names)
 NAME, SUB = 'GraphicAudio', 'Dramatized Adaptation'
@@ -645,14 +646,15 @@ def covers(A):
 
 
 def due(e, b, now, refresh):
-    """A new book, another file, or the answers are old; a book without proof every OPEN_DAYS."""
-    if not e or e.get('size') != b['size']: return True
+    """A new book, another file, or the answers are old; a book without proof every OPEN_DAYS, and at once when the rules prove more than those it failed with (F2264: 'DRUDEN' waited two days for the version made for it)."""
+    if not e or e.get('size') != b['size'] or e.get('kind') == 'none' and e.get('rules') != RULES2264: return True
     return not 0 <= now - e.get('t', 0) < (refresh if e.get('kind') != 'none' else min(refresh, OPEN_DAYS)) * 86400
 
 
 def run(A, E, only_new=False, report=None):
     """The step: every book of GRAPHIC_AUDIO_LIBRARY_IDS (quick run: only those never looked at). report: a list that gets one entry per book (preview)."""
-    import abs_series as S, brake as BR
+    import abs_series as S, brake as BR, new_books as NB
+    READ2262.clear()
     if getattr(E, 'A', None) is None: E.A = A  # quick mode (GRAPHIC_ONLY): no e-book step ran before that sets it
     libs = [l for l in A.GRAPHIC_AUDIO_LIBRARY_IDS if l not in A.LIBRARY_IDS and l not in A.EBOOK_LIBRARY_IDS]
     if not libs: return {}
@@ -662,7 +664,8 @@ def run(A, E, only_new=False, report=None):
         if r.status_code != 200: (logging.debug if r.status_code == 404 else logging.warning)(f'🎭 GraphicAudio: library {l} not listed (HTTP {r.status_code})'); continue
         its = [i for i in r.json().get('results') or [] if not i.get('isMissing')]; here = {f"{l}_{i['id']}" for i in its}
         if its: st['books'] = {k: e for k, e in st['books'].items() if not k.startswith(l + '_') or k in here}
-        rows += [(l, i) for i in its if not only_new or f"{l}_{i['id']}" not in st['books']]
+        NB.note(l, its)  # F2261: the self-check of new books, figures of their own
+        rows += [(l, i) for i in its if not only_new or f"{l}_{i['id']}" not in st['books'] or st['books'][f"{l}_{i['id']}"].get('cr')]
     if not rows: return n
     idx = index(E, [(l, i, True) for l in A.LIBRARY_IDS for i in E.items(l)] + [(l, i, False) for l in A.EBOOK_LIBRARY_IDS for i in E.items(l)]); bad, said, short, cov = 0, [], [], None
     def cat(days):
@@ -678,7 +681,7 @@ def run(A, E, only_new=False, report=None):
         k = f"{l}_{i['id']}"; e = st['books'].get(k) or {}; n['books'] += 1
         try:
             it = E.full(i['id']); b, m, tags = facts(it), it['media']['metadata'], it['media'].get('tags') or []; locks = S.expand_locks({t.strip() for t in tags if isinstance(t, str)})
-            if 'lock_all' in locks or (A.OVERRIDES.get(k) or {}).get('ignore'): continue
+            if 'lock_all' in locks or (A.OVERRIDES.get(k) or {}).get('ignore'): e.pop('cr', None); continue
             d = due(e, b, now, A.REFRESH_DAYS)
             if d and (bad >= 3 or left <= 0): n['later'] += 1; continue  # a source is away, or enough for one run: the rest in the next one
             left -= bool(d)
@@ -690,10 +693,11 @@ def run(A, E, only_new=False, report=None):
                 try: cat(CATALOG_DAYS if e else 1); hit = find(A, b, st); bad = 0
                 except Outage as x: bad += 1; n['later'] += 1; logging.warning(f"🎭 '{b['title']}': {x} - again in the next run"); continue
                 same = not e.get('hit') or e['hit'].get('key') == hit.get('key')  # still the same production
-                e = {'t': int(now), 'size': b['size'], 'hit': hit, 'kind': hit['kind'], 'w': e.get('w') or {}, 'cover': (e.get('cover') or '') if same else '', 'work': e.get('work') if same else None, **({f_: e[f_] for f_ in ('row', 'turn') if e.get(f_)} if same else {})}
+                e = {'t': int(now), 'size': b['size'], 'hit': hit, 'kind': hit['kind'], **({'rules': RULES2264} if hit['kind'] == 'none' else {}), 'w': e.get('w') or {}, 'cover': (e.get('cover') or '') if same else '', 'work': e.get('work') if same else None, **({f_: e[f_] for f_ in ('row', 'turn') if e.get(f_)} if same else {}), **({'ch': e['ch']} if e.get('ch') else {})}
             hit = e['hit']
             if hit['kind'] == 'none':
                 n['open'] += 1; said.append(f"{b['title']} ({hit['why']})"); FRESH.extend([k] * (k not in st['books'])); st['books'][k] = e
+                if e.get('ch'): chapters(A, i['id'], k, b, it, hit, e, locks, m.get('asin'), now)  # another file came: the times of the old one go
                 if report is not None: report.append({'id': i['id'], 'b': b, 'm': m, 'hit': hit, 'new': {}, 'src': {}, 'years': {}, 'chg': {}})
                 continue
             w = work(E, b, hit, idx)
@@ -720,43 +724,148 @@ def run(A, E, only_new=False, report=None):
                 if cov is None: cov = covers(A)
                 src_, u_ = cov.get(k, ('', ''))
                 if src_ == SRC or src_.startswith(HAND): e['cover'] = u_ or 'yours'
-            cv = put_cover(A, E, i['id'], k, b, it, hit, e, locks, bool(new.get('asin') == '' or new.get('isbn') == '')) if d else ''
+            cr = None if d or not e.get('cr') else cover_again(A, k, e['cr'], it['media'].get('coverPath') or '', now)
+            if e.get('cr') and not d and cr is None:
+                o_, p_ = e.pop('cr'), it['media'].get('coverPath') or ''
+                if isinstance(o_, dict) and o_.get('replace') and p_ and o_.get('cover') != p_: e['cover'] = 'yours'  # another cover since: it stays, also at the next look
+            cv = put_cover(A, E, i['id'], k, b, it, hit, e, locks, bool(new.get('asin') == '' or new.get('isbn') == '')) if d or cr else ''
             FRESH.extend([k] * (k not in st['books'])); st['books'][k] = e
-            if report is not None: report.append({'id': i['id'], 'b': b, 'm': m, 'hit': hit, 'new': v, 'src': src, 'years': e['years'], 'chg': new, 'done': done, 'cover': cv, 'w': bool(w)})
+            ch = chapters(A, i['id'], k, b, it, hit, e, locks, done.get('asin', m.get('asin')), now)
+            if report is not None: report.append({'id': i['id'], 'b': b, 'm': m, 'hit': hit, 'new': v, 'src': src, 'years': e['years'], 'chg': new, 'done': done, 'cover': cv, 'w': bool(w), 'ch': ch})
         except Exception as x: logging.warning(f"🎭 '{((i.get('media') or {}).get('metadata') or {}).get('title')}': not processed ({type(x).__name__}: {x})")  # one book never stops the others
     if short: logging.warning(f"🎭 GraphicAudio: {len(short)} files are shorter than the production, a part may be missing: {'; '.join(short[:20])}")
     n['changed'] += rows_follow(A, E, S, st, libs, idx)
+    if not A.DRY_RUN: open2263(A, st, now)
     st['audible'] = {q: x for q, x in st['audible'].items() if now - x['t'] < 2 * max(A.REFRESH_DAYS, 30) * 86400}
     save()
     logging.info(f"🎭 GraphicAudio: {n['books']} books, {n['changed']} changed, {n['open']} without proof, {n['later']} later (source away, or more than one run takes)" + (f": {'; '.join(said[:20])}" if said else ''))
     return n
 
 
+COVER_TRIES = 8  # F2260: as for the audiobooks: a replacement ends then or after a day, a book without any cover is tried once a day
+
+
+def cover_again(A, k, cr, path, now):
+    """F2260: is the failed download of this book tried again? None = it is over: you set another cover since, you undid it, or a replacement failed for too long."""
+    try: age = now - datetime.datetime.fromisoformat(cr['ts']).timestamp(); n = int(cr['n'])
+    except (KeyError, TypeError, ValueError): return None
+    if cr.get('cover') != path or A.cover_undone(k) or cr.get('replace') and (n >= COVER_TRIES or age > 86400): return None
+    return n < COVER_TRIES or age >= 86400
+
+
+def cover_failed(A, k, e, path, now, pic=''):
+    """A picture could not be loaded, or ABS did not take it: noted in the form the web UI reads (`_cover_retry_due`). Not in a test run, not when the brake held it."""
+    import brake as BR
+    if A.DRY_RUN or BR.held(k, SRC): return ''
+    e['cr'] = {'n': int((e.get('cr') or {}).get('n') or 0) + 1, 'ts': datetime.datetime.fromtimestamp(now, datetime.timezone.utc).isoformat(timespec='seconds'), 'replace': bool(path), 'cover': path, **({'pic': pic} if pic else {})}; return ''
+
+
+REPORT2263 = 'graphic_open.json'
+
+
+def open2263(A, st, now):
+    """F2263: the productions without proof and those too short, in a file for the reports: {key: {title, kind 'unproven' / 'short', why, item_id, path, asin, min, audible_min, since}}. No review list (nobody reads it) and no order: 'without proof' proves nothing
+    about the file, and too short files the chain finds and orders by itself. An entry goes by itself: proven, another file, the book is gone, or the chain has read the whole text of this very file."""
+    p = os.path.join(A.SCRIPT_DIR, REPORT2263); old = A.rw_json(p, track=False); old = old if isinstance(old, dict) else {}; out = {}
+    for k, e in st['books'].items():
+        h, (sec, _, path) = e.get('hit') or {}, (e.get('size') or [0, 0, ''])
+        kind = 'unproven' if h.get('kind') == 'none' else 'short' if h.get('short') and sum(x.get('runtime_length_min') or 0 for x in h.get('aud') or []) * 60 > sec + 300 else ''
+        if not kind: continue
+        aud = sum(x.get('runtime_length_min') or 0 for x in h.get('aud') or [])
+        if kind == 'short' and A.settled1360(k, sec, round(aud - sec / 60)): continue
+        o = old.get(k) or {}; out[k] = {'title': path.split('/')[-1], 'kind': kind, 'why': h.get('why') or '', 'item_id': k.split('_', 1)[-1], 'path': path, 'asin': h['aud'][0]['asin'] if len(h.get('aud') or []) == 1 else '',
+                                        'min': round(sec / 60), 'audible_min': aud, 'since': o['since'] if o.get('kind') == kind and o.get('since') else time.strftime('%Y-%m-%d', time.localtime(now))}
+    if out != old: A.rw_json(p, out)
+    for t, ks in (('new', out.keys() - old.keys()), ('settled', old.keys() - out.keys())):
+        if ks: logging.info(f"🎭 GraphicAudio report ({REPORT2263}), {t}: " + '; '.join(f"{(out.get(k) or old[k]).get('title')} ({(out.get(k) or old[k]).get('kind')})" for k in sorted(ks)[:20]))
+
+
 def put_cover(A, E, iid, k, b, it, hit, e, locks, foreign=False):
-    """The production's own square cover, when the present one is missing, not square, small, or another picture. -> why, or ''"""
+    """The production's own square cover, when the present one is missing, not square, small, or another picture. -> why, or ''. F2260: a failed download leaves e['cr']."""
     url = cover_of(hit)
-    if not url or 'lock_cover' in locks or 'cover' in (A.MANUAL_FIELDS.get(k) or {}) or A.cover_undone(k): return ''
-    has = bool(it['media'].get('coverPath')); why = 'no cover'
+    if not url or 'lock_cover' in locks or 'cover' in (A.MANUAL_FIELDS.get(k) or {}) or A.cover_undone(k): e.pop('cr', None); return ''
+    pic = ''; path = it['media'].get('coverPath') or ''; has = bool(path); why = 'no cover'; failed = lambda: cover_failed(A, k, e, path, time.time(), pic)
     if has and e.get('cover'): return ''  # F1977: looked at once - what stands there now is ours or yours
     if has:
         r = A.abs_session.get(f'{A.ABS_URL}/api/items/{iid}/cover', params={'raw': 1}, timeout=60)
-        if r.status_code not in (200, 404): return ''
+        if r.status_code not in (200, 404): return failed()
+        pic = hashlib.md5(r.content).hexdigest() if r.status_code == 200 else ''
+        if pic and (e.get('cr') or {}).get('pic', pic) != pic: e.pop('cr'); e['cover'] = 'yours'; return ''  # ABS keeps the path when you put another picture there
         why = judge(E, r.content, url, A, len(hit['aud'] or hit['pages']) > 1 and not foreign) if r.status_code == 200 else 'no cover'
-    if why is None: return ''
-    if why and not A.abs_set_cover(iid, k, b['title'], url, SRC, replace=has): return ''
-    e['cover'] = url; return why
+    if why is None: return failed()
+    if why is False: e.pop('cr', None); return ''
+    if why and not A.abs_set_cover(iid, k, b['title'], url, SRC, replace=has): return failed()
+    e.pop('cr', None); e['cover'] = url; return why
+
+
+NIGHT2262 = 10  # audio files read for one run (about 2 min each); the rest in the next night
+READ2262 = []  # the books whose audio this run has read
+READS2262 = 3  # nights a file that cannot be read is tried
+CH_MARK, CH_MIN = 3 * 3600, 3  # marks further apart on average are parts of a download (as abs_ratings.chapters_poor); a list of less than three real chapters is no gain
+
+
+def file_marks(it, dur, name_):
+    """The chapters as the files themselves give them (what ABS shows after a scan): their own marks, else one per file; one file without marks = one chapter for the whole book."""
+    out, off = [], 0.0
+    for f in sorted((x for x in it['media'].get('audioFiles') or [] if not x.get('exclude')), key=lambda x: x.get('index') or 0):
+        t = (f.get('metaTags') or {}).get('tagTitle') or os.path.splitext(str((f.get('metadata') or {}).get('filename') or ''))[0]
+        out += [(off + float(c.get('start') or 0), c.get('title') or '') for c in f.get('chapters') or []] or [(off, t)]; off += float(f.get('duration') or 0)
+    if len(out) < 2 or out[-1][0] >= dur or any(y[0] <= x[0] for x, y in zip(out, out[1:])): out = [(0.0, name_)]
+    return [{'id': i, 'start': round(s, 3), 'end': round(out[i + 1][0] if i + 1 < len(out) else dur, 3), 'title': t or f'Chapter {i + 1}'} for i, (s, t) in enumerate(out)]
+
+
+def chapters(A, iid, k, b, it, hit, e, locks, asin, now):
+    """F2250: Audible's chapters of the proven production, when the file has none, one, or only marks hours apart. In ABS only, never the file. -> why, or ''
+    match_chapters decides, but its loose rule (length within 60 s: the list as listed, laid on the file's pauses at night) does not count here: no night step sees this library, 'The Desert Prince' (-35 s) would get every mark 28 s late.
+    Written once per file (e['ch']['size']): what stands there afterwards is ours or yours, also when you removed it. Marks the file does not have are yours. A replaced file for which nothing fits gets its own marks (`own`: only a stopgap, Audible's may still come):
+    the times of the old one are wrong for it."""
+    import chapter_audio as CA
+    one = hit['aud'][0] if len(hit.get('aud') or []) == 1 else {}; old = it['media'].get('chapters') or []; dur = float(it['media'].get('duration') or 0); c = e.get('ch') or {}; size = b['size'][:2]
+    if not A.MATCH_CHAPTERS or not dur or 'lock_chapters' in locks or 'chapters' in (A.MANUAL_FIELDS.get(k) or {}) or CA.duplicate_audio(it): return ''
+    if (asin or one.get('asin')) != one.get('asin'): one = {}
+    j = A.journal_last(k, 'chapters') or {}; ours = A.same_chapters(j.get('new'), old, tol=1.0)
+    swapped = c['size'] != size if c.get('size') else abs(float(((j.get('new') or [{}])[-1]).get('end') or dur) - dur) > 2  # (without a state: our list ends where the old file did)
+    if j and (j.get('source') != SRC or not swapped and not (ours and c.get('own') == size)): return ''
+    stale = bool(j) and ours  # the file was replaced, ABS still has the times of the old one
+    if not one and not stale: return ''
+    if not stale and len(old) > 1 and (dur / len(old) <= CH_MARK or any(min(abs(float(x.get('start') or 0) - y['start']) for y in file_marks(it, dur, '')) > 2 for x in old)): return ''
+    night = c.get('audio') != size and len(READ2262) < NIGHT2262 and A.CHAPTER_AUDIO and not A.DRY_RUN and not CA.CACHE_ONLY and CA.audio_window_open() and CA.available()
+    if c.get('seen') == size and c.get('asin') == one.get('asin', '') and 0 <= now - c['t'] < (A.REFRESH_DAYS if c.get('n') else OPEN_DAYS) * 86400 and not (night and c.get('wait')): return ''
+    aud = A.audible_chapters(one['asin'], one['host'].replace('api.', 'www.')) if one else None; real = [x for x in aud[0] if not A.RE_CHAPTER_EXTRA.search(x[2])] if aud else []
+    enough = len(real) >= max(CH_MIN, 0 if stale else 2 * len(old)); new, why = A.match_chapters([] if stale else old, dur, aud) if enough else (None, f'Audible has {len(real)}'); audio, bad = c.get('audio'), c.get('bad', 0) if c.get('seen') == size else 0
+    if new and 'length within' in why: new, why = None, why + ', not exact enough without the pauses'
+    if enough and not new and night:  # F2262: refused for its length: the pauses of the file, at night, once per file, only with chapter_audio's own proof (no list 'as listed')
+        READ2262.append(k); sil = CA.book_silences(it, A.SILENCE_CACHE_DIR)
+        if sil is not None: audio = size; new, w2 = CA.decide([] if stale else old, dur, aud, sil); why = f'{why}; pauses: {w2}'
+        elif CA.audio_files(it):  # the file is there but cannot be read: three nights, then no more
+            bad += 1; why += '; the pauses could not be read'
+            if bad >= READS2262: audio = size
+        if new and old and A.same_chapters(new, old): new = None
+    elif enough and not new and audio == size: why += '; pauses read before'
+    done = A.abs_set_chapters(iid, k, b['title'], new, old, SRC) if new else None
+    if done is False: return ''  # ABS did not take it: again in the next run
+    n_, own = len(new or []), c.get('own') if stale and not swapped else None
+    if stale and swapped and not done:
+        mk = file_marks(it, dur, b['title']); n_, poor = len(mk), len(mk) < 2 or dur / len(mk) > CH_MARK
+        done = A.abs_set_chapters(iid, k, b['title'], mk, old, SRC); why += '; the times of the replaced file went'
+        if done is False: return ''
+        own = size if poor else None
+    elif done: own = None
+    wait = enough and not new and audio != size and (not done or own)
+    e['ch'] = {'t': int(now), 'seen': size, 'size': size if done else c.get('size'), 'asin': one.get('asin', ''), 'n': len(real), 'why': why, **({'audio': audio} if audio else {}), **({'wait': 1} if wait else {}), **({'own': own} if own else {}), **({'bad': bad} if bad else {})}
+    logging.info(f"📑 '{b['title']}': " + (f"{n_} chapters from {'Audible' if new else 'the file itself'} (before: {len(old)}; {why})" if done else f'no chapters from Audible ({why})')); return why if done else ''
 
 
 def judge(E, data, url, A, parts=False):
-    """Why the cover in ABS goes: '' = it stays, None = the new one could not be loaded. parts: the file holds all parts, but the shop's picture says '1 of 2' - a large square cover of yours is better, unless the book carried the
+    """Why the cover in ABS goes: '' = it stays, None = the new one could not be loaded, False = the new one is no good (F2260: not asked for again). parts: the file holds all parts, but the shop's picture says '1 of 2' - a large square cover of yours is better, unless the book carried the
     ASIN of another recording ('Super Powereds: Year Four', 'Read by Kyle McCarley')."""
     im = E._img750(data)
     if im is None: return 'unreadable'
     w, h = im.size
     try: r = paced(A, url)
     except A.requests.RequestException: return None
-    new = E._img750(r.content) if r.status_code == 200 else None
-    if new is None or abs(new.size[0] - new.size[1]) > 0.03 * max(new.size) or min(new.size) < 500: return None
+    if r.status_code != 200 or (new := E._img750(r.content)) is None: return None
+    if abs(new.size[0] - new.size[1]) > 0.03 * max(new.size) or min(new.size) < 500: return False
     if abs(w - h) > 0.03 * max(w, h): return f'not square ({w}x{h})'
     if min(w, h) < 800 and min(new.size) > 1.2 * min(w, h): return f'small ({w}x{h})'
     return '' if parts or E.same_picture763(data, r.content, 70) else 'another picture'

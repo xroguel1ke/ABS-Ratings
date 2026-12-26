@@ -60,7 +60,7 @@ FIELD_NAMES = {'entry': 'Empty entry', 'asin': 'ASIN', 'title': 'Title', 'subtit
 def field_label(f): return T(FIELD_NAMES.get(f, f))
 # F1350: where the later value of a new book came from, in plain words (the journal's source stands in the tooltip); the first pattern that fits
 NEW_SOURCES1350 = ((r'^(?:reapply:)?(?:audible|asin|online|proven)', 'Audible'), (r'hardcover|_hc', 'Hardcover'), (r'twin', "the book's other edition (audiobook / e-book)"), (r'folder', 'the folder name'),
-                   (r'^(?:file|spoken|ebook_opf|ebook_content)', 'the file itself'), (r'series|number|umbrella|franchise', 'a check of the whole series'), (r'spelling|normalize|clean|title_form|own_title|bare_title|order', 'a rule for spelling and form'))
+                   (r'^graphic_audio|^manga', 'the step for this library'), (r'^(?:file|spoken|ebook_opf|ebook_content)', 'the file itself'), (r'series|number|umbrella|franchise', 'a check of the whole series'), (r'spelling|normalize|clean|title_form|own_title|bare_title|order', 'a rule for spelling and form'))
 
 
 def new_source1350(x):

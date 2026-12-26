@@ -691,6 +691,7 @@ add({'Closed automatically': 'Automatisch erledigt',  # F698
 # --- F900: self-check of new books (overview + review list) ---
 add({
     'New books': 'Neue Bücher', 'Appears after the first new book has been processed.': 'Erscheint, sobald das erste neue Buch bearbeitet ist.',
+    'Graphic Audio': 'Graphic Audio', 'Manga': 'Manga', '%(x)s of the last %(y)s came in with a wrong value. Up to 5 is normal; they are corrected already.': '%(x)s der letzten %(y)s kamen mit einem falschen Wert an. Bis zu 5 sind normal; sie sind schon korrigiert.',  # F2261
     # F1350
     'The last 100 new books of each kind': 'Die letzten 100 neuen Bücher jeder Art', 'Audiobooks': 'Hörbücher', 'E-books': 'E-Books', 'Audiobook': 'Hörbuch', 'E-book': 'E-Book',
     'Was wrong': 'War falsch', 'Filled later': 'Später ergänzt', 'Of these changed by you': 'Davon von dir geändert', 'Changed later': 'Später geändert', 'First value': 'Erster Wert', 'Value now': 'Wert jetzt',
@@ -701,7 +702,7 @@ add({
         'Neue Hörbücher werden schlechter: %(x)s der letzten %(y)s kamen mit falschem Titel, Autor, falscher Reihe oder falschem Sprecher an. Bis zu 5 sind normal. Für diese Bücher musst du nichts tun, sie sind schon korrigiert.',
     'New e-books are getting worse: %(x)s of the last %(y)s came in with a wrong title, author, series or narrator. Up to 5 is normal. You need not do anything for these books, they are corrected already.':
         'Neue E-Books werden schlechter: %(x)s der letzten %(y)s kamen mit falschem Titel, Autor, falscher Reihe oder falschem Sprecher an. Bis zu 5 sind normal. Für diese Bücher musst du nichts tun, sie sind schon korrigiert.',
-    "the book's other edition (audiobook / e-book)": 'die andere Ausgabe des Buchs (Hörbuch / E-Book)', 'the folder name': 'der Ordnername', 'the file itself': 'die Datei selbst',
+    "the book's other edition (audiobook / e-book)": 'die andere Ausgabe des Buchs (Hörbuch / E-Book)', 'the folder name': 'der Ordnername', 'the step for this library': 'der Schritt für diese Bibliothek', 'the file itself': 'die Datei selbst',
     'a check of the whole series': 'eine Prüfung der ganzen Reihe', 'a rule for spelling and form': 'eine Regel für Schreibweise und Form', 'another rule of the tool': 'eine andere Regel des Programms',
     'subtitle, year or publisher corrected': 'Untertitel, Jahr oder Verlag korrigiert',
     'only the spelling corrected': 'nur die Schreibweise korrigiert', 'series only renamed, joined or added': 'Reihe nur umbenannt, zusammengelegt oder ergänzt',

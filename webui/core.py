@@ -1336,13 +1336,15 @@ def quick_poll(s):
             if lib in str(s.get('LIBRARY_IDS') or '') or lib in str(s.get('EBOOK_LIBRARY_IDS') or ''): continue
             try: new_mg += sum(it.get('id') not in seen_mg and not it.get('isMissing') for it in abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or [])
             except (requests.RequestException, ValueError, AttributeError): pass
-    new_ga = []  # F1980: books of the library Graphic Audio the step never looked at
+    new_ga, ga_cov = [], []  # F1980: books of the library Graphic Audio the step never looked at
     ga_ = [l.strip() for l in str(s.get('GRAPHIC_AUDIO_LIBRARY_IDS') or '').replace(';', ',').split(',') if l.strip()]
     if ga_ and not s.get('DRY_RUN'):
         try:
             gst_ = _load_json(os.path.join(CONFIG_DIR, 'graphic_audio1970.json'), {}).get('books') or {}
             for lib in ga_:
-                new_ga += [f"{lib}_{it['id']}" for it in abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or [] if f"{lib}_{it.get('id')}" not in gst_ and not it.get('isMissing') and 'lock_all' not in ((it.get('media') or {}).get('tags') or [])]
+                its_ = abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or []
+                ga_cov += [k for it in its_ if (k := f"{lib}_{it['id']}") and (r_ := (gst_.get(k) or {}).get('cr')) and (r_.get('replace') or not (it.get('media') or {}).get('coverPath')) and _cover_retry_due(k, r_)]  # F2260
+                new_ga += [f"{lib}_{it['id']}" for it in its_ if f"{lib}_{it.get('id')}" not in gst_ and not it.get('isMissing') and 'lock_all' not in ((it.get('media') or {}).get('tags') or [])]
         except (requests.RequestException, ValueError, AttributeError): new_ga = []
     _quick_state('checked', new=len(new), changed=len(changed), cover=len(cover_due), embed=len(embed_due), new_ebooks=new_eb + new_mg)
     def _emb_started(res_, keys_):  # embed retries counted per started run (never a run every poll for a book that cannot be embedded)
@@ -1374,6 +1376,9 @@ def quick_poll(s):
         _quick['ga_n'] = _quick.get('ga_n', 0) + 1 if set(new_ga) == _quick.get('ga') else 0
         _quick['ga_t'], _quick['ga'] = time.time(), set(new_ga)
         RUNNER.start('graphic', trigger='quick', label=f'Quick mode: {len(new_ga)} new Graphic Audio book(s)')
+    elif ga_cov:  # F2260: the waits of the audiobooks; the run takes every book of this library with a failed cover
+        for k in ga_cov: n_, prev_ = gst_[k]['cr'].get('n'), _quick['cover'].get(k); _quick['cover'][k] = (n_, time.time(), (prev_[2] + 1) if prev_ and prev_[0] == n_ else 1)
+        RUNNER.start('graphic', trigger='quick', label=f'Quick mode: cover retry for {len(ga_cov)} Graphic Audio book(s)')
 
 
 _texts = {'next': 0, 'off': '', 'env': {}, 'open': (None, False)}  # F1290
