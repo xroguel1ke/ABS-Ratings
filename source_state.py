@@ -8,6 +8,7 @@ A blocked / deferred / disabled source changes nothing (no miss): the next run s
 A book is due when at least one ENABLED source is due; only the due sources are asked.
 State file: source_state.json  {key: {source: {'st', 'ts', 'misses', 'why'}, 'aud': {compact Audible facts}}}
 """
+import zlib
 from datetime import datetime, timedelta, timezone
 
 SOURCES = ('audible', 'hardcover', 'goodreads')
@@ -33,6 +34,15 @@ def is_due(entry, refresh_days, now=None):
     return now - ts >= timedelta(days=refresh_days)  # found / paused
 
 
+SPREAD2394 = 21
+
+
+def spread2394(key, days):
+    """F2394: 4,638 of 6,071 e-books and 1,986 of 5,185 audiobooks had been looked at on one day and were due again on one day (more than a day's Hardcover requests from 2027-01-18 on). Every book comes up to 20 days
+    earlier, always the same number for the same book. Short intervals (new releases, a setting under 60 days) stay."""
+    return days - zlib.crc32(str(key).encode()) % SPREAD2394 if days >= 60 else days
+
+
 def refresh_days_for(book, refresh_days, new_release=None, now=None):
     """User 2026-11-19: new releases gain many ratings at first. new_release = (within days, short refresh days) or None (off):
     a book whose Audible release date ('aud' -> 'release') lies within those days - or is still to come - is refreshed after the
@@ -49,6 +59,7 @@ def refresh_days_for(book, refresh_days, new_release=None, now=None):
 def due_sources(state, key, enabled, refresh_days, now=None, new_release=None):
     book = state.get(key) or {}
     days = refresh_days_for(book, refresh_days, new_release, now)
+    days = spread2394(key, days)  # the same day as the book itself: else it comes and no source is asked
     return [s for s in enabled if is_due(book.get(s), days, now)]
 
 

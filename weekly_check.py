@@ -70,6 +70,13 @@ def compare(old, now, log, key_item=lambda k: k.partition('_')[2]):
     return len(both), by, lost, back
 
 
+def stopped2395(A, since):
+    """F2395: the writes the guard against two rules (swings.py, F2283) held back since then: the journal has no line for them. swings.json begins anew with every version of the program, so has this list. -> [[key, title, field, value that stays, by, value held back, by, times]]"""
+    d = A.rw_json(os.path.join(A.SCRIPT_DIR, 'swings.json'), track=False); d = d if isinstance(d, dict) else {}
+    return [[k.partition('|')[0], e.get('title') or '', e.get('field'), str(e.get('a') or '')[:200], e.get('by'), str(e.get('b') or '')[:200], e.get('wants'), e.get('n', 0)]
+            for k, e in d.items() if isinstance(e, dict) and e.get('field') and not e.get('only noted') and (e.get('t') or 0) >= since]
+
+
 def grouped(lost, name):
     """[(text)] of the changes without a line, the biggest group first: a series that got another name as a whole (all its books at once, no line per book) is ONE change."""
     g = defaultdict(list)
@@ -96,10 +103,11 @@ def run(A, stock):
     if was and len(now) < 0.5 * len(was): logging.warning(f"📋 Weekly check: only {len(now)} of {len(was)} books are listed - not compared, the values of last week stay"); return None
     if was and old.get('fields') == list(FIELDS):
         since = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(float(old['at']))); n, by, lost, back = compare(was, now, writes(A, since)); name = lambda k: title.get(k) or k
-        rep = {'at': int(t0), 'since': int(old['at']), 'books': n, 'by': dict(by.most_common()), 'unexplained': [[k, name(k), f, a[:200], b[:200]] for k, f, a, b in lost][:200], 'unexplained_n': len(lost), 'back_and_forth': [[k, name(k), f, s] for k, f, s in back][:200], 'back_n': len(back)}
+        rep = {'at': int(t0), 'since': int(old['at']), 'books': n, 'by': dict(by.most_common()), 'unexplained': [[k, name(k), f, a[:200], b[:200]] for k, f, a, b in lost][:200], 'unexplained_n': len(lost), 'back_and_forth': [[k, name(k), f, s] for k, f, s in back][:200], 'back_n': len(back), 'stopped': (stop := stopped2395(A, float(old['at'])))[:200], 'stopped_n': len(stop)}
         logging.info(f"📋 Weekly check: {n} books compared with {time.strftime('%d.%m.', time.localtime(float(old['at'])))}: {sum(by.values())} changes by our rules" + (f" ({', '.join(f'{k} {v}' for k, v in by.most_common(8))})" if by else ''))
         if lost: logging.warning(f"📋 Weekly check: {len(lost)} values changed without a line in the journal (changed in Audiobookshelf itself, a file read again, or a lost state): " + '; '.join(grouped(lost, name)[:6]))
         if back: logging.warning(f"📋 Weekly check: {len(back)} values went back and forth: " + '; '.join(f"'{name(k)}' {f}: {s}" for k, f, s in back[:5]))
+        if stop: logging.info(f"📋 Weekly check: {len(stop)} values stand still because two rules wrote against each other: " + '; '.join(f"'{x[1]}' {x[2]}: '{x[3][:50]}' ({x[4]}), held back '{x[5][:50]}' ({x[6]})" for x in stop[:5]))
         p = os.path.join(A.SCRIPT_DIR, FILE); A.rw_json(p, {'weeks': ([rep] + ((A.rw_json(p, track=False) or {}).get('weeks') or []))[:8]})
     A.rw_json(os.path.join(A.SCRIPT_DIR, VALUES), {'at': t0, 'fields': list(FIELDS), 'books': now})
     backup(A)

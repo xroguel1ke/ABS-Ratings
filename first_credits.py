@@ -244,3 +244,36 @@ def no_author2132(names, lead, hc, genres, no_roles, key=lambda n: _flat(n), des
         if r.get(k) and r[k] <= set(no_roles) and not (comic and 'translator' not in r[k]): out.append((n, f"Hardcover credits him here only as {', '.join(sorted(r[k]))}"))
         elif 'editor' not in r.get(k, ()) and (d == 'translator' or d and not any(RE_PICTURES1640.search(g) for g in g_ if not light)): out.append((n, f"the book's own text knows him as {d}"))
     return out if len(out) < len(names) else []
+
+
+# ------------------------------------------------------------------------------------------------ F2340 (2026-12-26, owner: illustrators are no authors, the finished books too)
+RE_ART2340 = re.compile(r'(?i)illustrat|\bpainter\b|\bartists?\b|\b(?:graphic|cover|book) designer')
+# who draws comics often writes them, too; game designers write the novels of their games, fighters, musicians, scientists and photographers their lives and travels: such a co-author is a real one
+RE_PEN2340 = re.compile(r'(?i)writer|novelist|author|poet|journalist|editor|comic|cartoon|manga|\bgames?\b|martial|recording|music|singer|\brap|hip.?hop|make-?up|performance|escape|photograph|direct|actor|actress|explorer|scien|histor|professor|academic|scholar|naturalist|architect|activist|producer|animat')
+
+
+def drawn2340(names, lead, roles, genres, elsewhere, same):
+    """F2340 ('World of Warcraft: Traveler' by 'Greg Weisman, Samwise Didier'): who may be the illustrator of a finished book although no source gives him a role HERE: a further author Hardcover's record of this very book does not know, neither
+    as author nor otherwise, while it calls the folder's author (lead) its author. Hardcover's silence alone is no proof (F2132: Ola Rosling, Michael Bhaskar), the caller asks who he is (artist2340). Not in comics, manga and picture books, not in an
+    anthology (four names and more), nobody who stands at another title here (elsewhere(name)). roles: [[name, role]] of the record, None = not known. -> [names]"""
+    n = [x for x in names if x]
+    if not 2 <= len(n) <= 3 or not roles or not any(same(lead, x) for x in n) or not any(r == 'author' and same(lead, x) for x, r in roles) or any(re.search(r'(?i)\b(?:comics?|manga|graphic|picture ?books?|bilderb\w*|anthology|anthologies|art)\b', str(g)) for g in genres or ()): return []
+    return [x for x in n if not same(lead, x) and len(_flat(x).split()) > 1 and not any(same(x, y) for y, _ in roles) and not elsewhere(x)]
+
+
+def named2340(name, text):
+    """The book's own text speaks of him, and not as the one who drew: then he is more than its illustrator."""
+    w = _flat(name).split(); t = _flat(re.sub(r'<[^>]+>', ' ', str(text or '')))
+    return bool(w) and len(w[-1]) > 2 and any(not re.search(r'illustrat|\bart(?:work)? by|\bdrawn|drawings|\bartist', t[max(0, m.start() - 60):m.end() + 40]) for m in re.finditer(rf'\b{re.escape(w[-1])}\b', t))
+
+
+def artist2340(name, found, year='', facts=False):
+    """Wikidata's search for this name ([{'label', 'description'}]) -> True: everybody called so is an artist / illustrator and nothing else. The same question as graphic_audio.artist (F1974), but asked of namesakes, too: a writer Wikidata does not know shares his name with a painter
+    more often than one thinks ('Peter Straub, German painter', 'Charles Soule, American artist (1809-1869)', both beside the novelists of our books). So: no second person of another trade or without a description, nobody who was dead or not grown up when the book came out (year).
+    facts: a non-fiction book, where artists are real co-authors: only an illustrator."""
+    k = lambda s: re.sub(r'\W', '', _flat(s)); d = [str(x.get('description') or '') for x in found or () if isinstance(x, dict) and k(x.get('label')) == k(name)]
+    d = [x for x in d if not re.search(r'(?i)\b(?:family|given|male|female|unisex) name\b|disambiguation|surname', x)]; y = int(m[0]) if (m := re.search(r'(?:19|20)\d\d', str(year or ''))) else 0
+    def lived(x):
+        ys = [int(v) for v in re.findall(r'\b1\d{3}\b|\b20\d\d\b', x)]
+        return not ys or len(ys) == 1 and ys[0] >= 1900 and (not y or y - ys[0] >= 16) and not re.search(r'(?i)\bdied|†|-\s*\d{4}\)|–\s*\d{4}\)|century', x) or len(ys) == 2 and bool(y) and ys[0] + 16 <= y <= ys[1] + 5
+    return bool(d) and all(RE_ART2340.search(x) and not RE_PEN2340.search(x) and lived(x) and 'century' not in x and (not facts or 'illustrat' in x.lower()) for x in d)

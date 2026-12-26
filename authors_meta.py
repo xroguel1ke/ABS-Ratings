@@ -46,7 +46,6 @@ RE_NOT_PERSON = re.compile(
     r"(?i)^(?:various|full cast|a full cast|unknown|anonym\w*|n/?a|none|diverse|verschiedene|multiple|others?|dads)\b|"
     r"\b(?:various|autoren|full cast|publish\w*|verlag|press|studios?|productions?|media group|books? inc|editors?|editions?|magazine|"
     r"translat\w+|narrat\w+|illustrat\w+|great courses|audio(?:books?)?|history hourly|university|society|institute|company|entertainment|llc|gmbh|ltd|retail)\b")
-RE_TWO_NAMES = re.compile(r"(?i)\s(?:and|und|with|mit|&|aka|/)\s|;")
 
 
 def _dir(): return os.getenv('AUTHOR_META_DIR') or A.SCRIPT_DIR
@@ -526,7 +525,8 @@ def fetch_image(url, cache, covers=(), side=MIN_SIDE):
         with open(os.path.join(_file('img'), hashlib.sha1(url.encode()).hexdigest()), 'wb') as f: f.write(data)
     try: import PIL  # noqa: F401
     except ImportError: return {'why': 'picture not checked (Pillow is missing)', 'again': 1}
-    cache['img'][k] = {'t': int(time.time()), 'why': image_fault(data, covers, side) or lettered(data), 'sha': hashlib.sha1(data).hexdigest()}
+    im = E._img750(data) if data else None
+    cache['img'][k] = {'t': int(time.time()), 'why': image_fault(data, covers, side) or lettered(data), 'sha': hashlib.sha1(data).hexdigest(), **({'px': im.size[0] * im.size[1]} if im is not None else {})}   # px: F2341
     return cache['img'][k]
 
 
@@ -1120,13 +1120,14 @@ def look_up(people, todo, open_, run, hc_ok):
         plans.append((p, pl))
         if n % 50 == 0: run.save(); logging.info(f'   👤 {n}/{len(people)} people looked up')
     more_sources(plans, todo, run.links, cache, run.block, st, run.stock, run.save); run.save()
+    for p, pl in plans: last_resort2341(p, pl, run)
     shared = foreign_pictures(plans, cache)
     for p, pl in plans:
         if pl['image'] and (cache['img'].get(pl['image']) or {}).get('sha') in shared: pl.update(image='', why_image='the same picture belongs to several authors')
         for f, (v, w) in {'author_image': ('image', 'why_image'), 'author_description': ('bio', 'why_bio')}.items():
             if f in p.get('no', ()): pl.update({v: '', w: 'refused by hand (taken away in another library)'})  # F2122
         if pl['image'] and pl['image'] in p.get('bar', ()): pl.update(image='', why_image='replaced by hand in another library')
-        write_person(p, pl, todo, run.state, open_, st, run.now, hc_ok)
+        write_person(p, pl, todo, run.state, open_, st, run.now, hc_ok, cache)
     return plans
 
 
@@ -1206,6 +1207,7 @@ def beside(every, side, waiting, open_, run, here=None):
     if run.stock:
         todo |= tidy(side, cache, own, todo); todo |= revise(side, cache, run.block, own, todo)   # their own count: a faulty value here never stops the work on the others
         for k, v in own.items(): st[k] += v
+        todo |= larger2341(side, todo, run)
     lack = [(l, a) for l, as_ in side.items() for a in as_ if a.get('numBooks') and not RE_NOT_PERSON.search(a['name']) and (a['id'] in todo or missing(a)) and (here is None or key_of(a['name']) in here)]
     if not lack: return []
     names = Counter(key_of(a['name']) for as_ in every.values() for a in as_ if a.get('numBooks'))
@@ -1266,7 +1268,7 @@ def more_sources(plans, todo, links, cache, block, st, stock, save=lambda: None)
     logging.info(f"   👤 Second look: {len(rest)} people ({sum(bool(p.get('wiki')) for _, p, _ in rest)} with a Wikidata entry, {sum(bool(p.get('own')) for _, p, _ in rest)} with a page in their e-book" + (f'; {left} e-books wait for the night)' if left else ')'))
 
 
-def write_person(p, pl, todo, state, open_, st, now, hc_ok=True):
+def write_person(p, pl, todo, state, open_, st, now, hc_ok=True, cache=None):
     for o in p['objs']:
         a = o['a']
         if a['id'] not in todo: continue
@@ -1287,7 +1289,8 @@ def write_person(p, pl, todo, state, open_, st, now, hc_ok=True):
                 if wrong and a.get('description') and write_author(o['lib'], a, 'author_description', None, 'authors773: text of another person', a['description']): st['cleared'] += 1
                 elif a.get('_bad_text') and write_author(o['lib'], a, 'author_description', None, f"authors773: own text taken away: {a['_why_text']}", a['_bad_text']): st['cleared'] += 1
         if not has_img:
-            if pl['image'] and pl['image'] == a.get('_bad_image'): done['imagePath'] = pl['image']
+            if a.get('_small2341') and not bigger2341(pl, a['_bad_image'], (cache or {}).get('img') or {}): done['imagePath'] = a['_bad_image']   # F2341: no larger one: ours stays
+            elif pl['image'] and pl['image'] == a.get('_bad_image'): done['imagePath'] = pl['image']
             elif pl['image'] and write_author(o['lib'], a, 'author_image', pl['image'], f"authors773: {pl['image_src']}", old_img): st['photo'] += 1; done['imagePath'] = pl['image']
             else:
                 miss.append(f"photo: {'refused by hand (taken away in ABS)' if taken(a, 'author_image') else pl['why_image'] or 'not written'}")
@@ -1300,6 +1303,63 @@ def write_person(p, pl, todo, state, open_, st, now, hc_ok=True):
         if miss: open_[a['id']] = {'name': a['name'], 'lib': o['lib'], 'why': ' | '.join(miss)}; st['open'] += 1
         else: st['complete'] += 1
         if not A.DRY_RUN: a.update(done)  # for totals()
+
+
+# --------------------------------------------------------------------- F2341 (2026-12-26, owner: a small photo is better than none): AniList's staff picture as the last resort of a manga author
+ANILIST2341 = 'https://s4.anilist.co/file/anilistcdn/staff/large/'
+# AniList proves the person (he made the series we have), but shows drawings (Sui Ishida, Koyoharu Gotouge) and a mask (Gege Akutami) beside photos, and nothing in its answer tells them apart: only a picture somebody has LOOKED AT. The name of the
+# file changes with the picture, so another one is not covered by the look at this one. A new author's picture is named in the list of the open authors until it stands here.
+SEEN2341 = {'n96868-R5aBOYlTExZR.jpg': 'Kentaro Miura', 'n96901-f40brDFeIlzf.png': 'Akira Toriyama'}
+NO_PHOTO2341 = {'n125415-B1o6NtIImcCK.png', 'n110753-MBFVFP7mwF3b.jpg', 'n119973-pzMtyCVGBWNt.jpg'}   # looked at: a mask, two drawings
+
+
+def staff2341(name, books, cache):
+    """The address of AniList's picture of the one person of this name who made a series of these books, '' = none; kept 30 days (cache 'al'), None = no answer."""
+    import manga_meta as MM
+    k = key_of(name); e = cache.setdefault('al', {}).get(k)
+    if e and time.time() - e['t'] < 30 * 86400: return e['url']
+    ours = {MM.fold(re.sub(r'\s*#[\d.,–-]+$', '', s)) for b in books for s in re.split(r',\s+', b.get('series') or '')} - {''}
+    try: d = MM.ask('graphql.anilist.co', 'https://graphql.anilist.co', json={'query': 'query($n:String){Page(perPage:10){staff(search:$n){id name{full} image{large} staffMedia(perPage:25,type:MANGA,sort:POPULARITY_DESC){nodes{title{romaji english}}}}}}', 'variables': {'n': name}})
+    except MM.Away: return None
+    st = ((d.get('data') or {}).get('Page') or {}).get('staff')
+    if not isinstance(st, list): return None
+    made = lambda s: {MM.fold(t) for m in (s.get('staffMedia') or {}).get('nodes') or [] for t in ((m or {}).get('title') or {}).values() if t}
+    hit = [s for s in st if MM.person((s.get('name') or {}).get('full')) == MM.person(name) and any(o == t or o.startswith(t + ' ') or t.startswith(o + ' ') for o in ours for t in made(s) if len(t) > 3 and len(o) > 3)]
+    u = str((hit[0].get('image') or {}).get('large') or '') if len(hit) == 1 else ''
+    cache['al'][k] = {'t': int(time.time()), 'url': u if u.startswith(ANILIST2341) else ''}
+    return cache['al'][k]['url']
+
+
+def last_resort2341(p, pl, run):
+    """A manga author without any other photo gets AniList's, when it has been looked at. Changes pl."""
+    if pl['image'] or p['split'] or not any(kind_of(o['lib']) == 'manga' for o in p['objs']) or any(two_people(o.get('hc') or []) for o in p['objs']): return
+    n = p['names'][0]; u = staff2341(n, p['books'], run.cache); run.busy = True
+    if u is None: pl['again'] = 1; return
+    f = u.rsplit('/', 1)[-1]
+    if not u or f in NO_PHOTO2341: return
+    if f not in SEEN2341: pl['why_image'] = f"{pl['why_image']}; AniList has a picture nobody has looked at yet: {u}"; return
+    if key_of(SEEN2341[f]) != key_of(n) or blocked(run.block, p['names'], 'image', u) or refused_by_abs(run.cache, u): return
+    e = fetch_image(u, run.cache)
+    if e.get('again'): pl['again'] = 1
+    if not e['why']: pl.update(image=u, image_src='anilist (last resort)')
+
+
+def larger2341(side, busy, run):
+    """The manga authors to look at once more: no photo and AniList not asked yet; or AniList's photo of ours, 90 days after the last look (a larger one from elsewhere takes its place, bigger2341). -> their ids"""
+    out, last = set(), None
+    for l, as_ in side.items():
+        for a in as_ if kind_of(l) == 'manga' else ():
+            t = run.now - (run.state.get(a['id']) or {}).get('t', 0)
+            if not a.get('numBooks') or a['id'] in busy or RE_NOT_PERSON.search(a['name']) or undone(a['id'], 'author_image'): continue
+            if not a.get('imagePath'): out |= {a['id']} if key_of(a['name']) not in run.cache.get('al', {}) and t > 86400 / 2 and not taken(a, 'author_image') else set(); continue
+            u = wrote(a['id'], 'author_image')
+            if u.startswith(ANILIST2341) and t > RETRY_DAYS[1] * 86400 and still_ours(a, u, run.cache): a['_bad_image'], a['_small2341'], a['_why_image'], a['imagePath'] = u, 1, 'a larger one', None; out.add(a['id'])
+    return out
+
+
+def bigger2341(pl, old, img):
+    """The planned photo comes from another source and has more points than AniList's old one (230 x 345)."""
+    u = pl['image']; return bool(u) and u != old and not u.startswith(ANILIST2341) and (img.get(u) or {}).get('px', 10 ** 9) > (img.get(old) or {}).get('px', 230 * 345)
 
 
 def spread(ids, n):

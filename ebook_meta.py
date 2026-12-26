@@ -33,7 +33,6 @@ TWIN_SOURCE = 'ebook_twin725'
 # first-publication step (F690) is not sure enough - only Wikidata / Hardcover + Open Library / your own value, or a confirmation in the last log
 YEAR_OK_SOURCES = ('year_origin851', 'year_imprint1107', 'year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'manual', 'applied:', 'review')
 PLAN_FILES = [p for p in os.getenv('EB_PLAN_FILES', '').split(',') if p]  # optional: a distribution plan {eb_target, ab_target} (e-book copied FOR that audiobook)
-AUDIO_GENRES = {'audiobook', 'audiobooks', 'hörbuch', 'hörbücher', 'audio drama', 'hörspiel'}
 RE_TAGLINE = re.compile(r'(?i)\b(novel|novella|litrpg|gamelit|adventure|fantasy|saga|book|volume|vol|series|epic|thriller|progression|memoir|'
                         r'chronicles?|trilogy|cultivation|isekai|dungeon|romance|mystery|stor(?:y|ies)|edition|tale|cozy|sci-fi|apocalypse|'
                         r'harem|wuxia|xianxia|roman|band|teil|reihe)\b')
@@ -3155,7 +3154,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 if not s_: due.append((lid, it))
                 elif (it.get('updatedAt') or 0) > s_.get('t', 0): later1105.add(it['id'])  # F1105 review: changed in ABS since - the full run's work, the end of this run must not note it as done
                 continue
-            if (other_ := force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or mm_old_ or hc_old_ or y840_ or s_.get('sw') or part89_ or now - s_.get('t', 0) > refresh_days * 86400000) or s_.get('yp'):
+            if (other_ := force_all or not s_ or (it.get('updatedAt') or 0) > s_.get('t', 0) or mm_old_ or hc_old_ or y840_ or s_.get('sw') or part89_ or now - s_.get('t', 0) > A.SST.spread2394(it['id'], refresh_days) * 86400000) or s_.get('yp'):
                 due.append((lid, it))
                 if not other_: year1331.add(it['id'])
     if st.get('moved') and not dry: A.rw_json(state_file, state)  # F803
@@ -3543,6 +3542,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         for l859_ in A.LIBRARY_IDS:
             try: number_pass859(l859_, items(l859_), dry, st)  # the audiobooks first: the e-books take their numbers
             except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Series numbers: failed ({type(e).__name__}: {e})")
+        try: place_pass2383([(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], dry, st)  # behind raw_numbers2205, before the steps that make the e-books follow
+        except Exception as e: bad1291_ += 1; logging.warning(f"   📚 Place in the franchise: failed ({type(e).__name__}: {e})")
         try: ebook_numbers863([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st)
         except Exception as e: bad1291_ += 1; logging.warning(f"   📕 Series against Hardcover: failed ({type(e).__name__}: {e})")
         try: sub_series1161([(l_, i_) for l_ in lib_ids for i_ in items(l_)], [(l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)], dry, st, only=set(A.ONLY1105 or ()) if new_only else None)
@@ -5498,6 +5499,19 @@ def raw_numbers2205(rows, ours=lambda i, n, q: False):
             a_, h_ = [num(b) for a, b in au if same(a, n)], [num(b) for a, b in hc if same(a, n)]
             if a_ and not any(a_) and num(q) not in h_ and (any(h_) if h_ else any(num(b) and set(fold(a).split()) < set(fold(n).split()) for a, b in hc)) and not ours(i_, n, num(q)): out.setdefault(i_, {})[n] = num(q)
     return out
+
+
+def place_taken2384(lib, key, title, name, number, language=None):
+    """F2384: does another book of this library (another work, not another edition) hold this number of the series? From the listing. Review: a book in another language is no other work for sure ('Exil' beside 'Exile')."""
+    if A.recorder.RECORD_DIR or A.recorder.REPLAY_DIR: return False
+    try:
+        for it in items(lib):
+            m = (it.get('media') or {}).get('metadata') or {}
+            if f"{lib}_{it['id']}" == key or it.get('isMissing') or fold(name) not in fold(m.get('seriesName')) or core_title(m.get('title')) == core_title(title): continue
+            if language and m.get('language') and lang_of(m['language']) != lang_of(language): continue
+            if any(fold(n) == fold(name) and num(q) == num(number) for n, q in A.split_series_name(m['seriesName'], lib_series_names732(lib))): return True
+    except Exception as e: logging.debug(f"place_taken2384: {type(e).__name__}: {e}")
+    return False
 
 
 def counted2206(k, rows):
@@ -8055,6 +8069,8 @@ def people_pass871(ebooks, audio, dry, st):
         if all_: A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_people_check871.json'), todo)
     try: credits_pass1640(ebooks, audio, {k: hc_[i][1] for k, i in ids.items() if i in hc_}, set(ids), put)  # F1640
     except Exception as e: logging.warning(f"   📚 Translators / illustrators as authors: failed ({type(e).__name__}: {e})")
+    try: art_pass2340(ebooks, audio, put)
+    except Exception as e: logging.warning(f"   📚 Illustrators of finished books: failed ({type(e).__name__}: {e})")
     try: co_pass889(ebooks, audio, {k: hc_[i][1] for k, i in [*ids.items(), *ab_.items()] if i in hc_}, put, dry)
     except Exception as e: logging.warning(f"   📚 Missing co-authors: failed ({type(e).__name__}: {e})")
     save_opf871(dry, {x_['id'] for _, x_ in ebooks})
@@ -8087,6 +8103,33 @@ def credits_pass1640(ebooks, audio, hc, asked, put):
                 if no: new, why = [a for a in au if a not in no], 'an illustrator / translator on Hardcover, neither the book nor its record there names him'
             if new and put(it, k, {'authors': [{'name': a} for a in new]}, 'first_credits1640', f"authors {', '.join(au)} -> {', '.join(new)} ({why})"): m['authorName'] = ', '.join(new)
         except Exception as x: logging.warning(f"   📚 '{m.get('title')}': credits failed ({type(x).__name__}: {x})")
+
+
+def art_pass2340(ebooks, audio, put):
+    """F2340: the illustrator as a further author of a FINISHED book, in all four libraries, without a role at any source of the book (first_credits.drawn2340 / artist2340). A role Hardcover names is F783's (every VERIFY_DAYS771 days, all books) and F2132's.
+    Hardcover's records of the few candidates come 100 per request and are kept, so is Wikidata's answer about a person; no answer = asked again next run. Journal source no_author2132: he stays off by the same guards. Not whom a title page or a file named (co_authors889)."""
+    P = person_key871; same = lambda a, b: P(a) == P(b); at, rows = {}, []
+    for l_, it in [*audio, *ebooks]:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"; au = author_list732(m.get('authorName')); f_ = str(it.get('relPath') or '').replace('\\', '/').strip('/').split('/')[0]
+        for a in au: at.setdefault(P(a), set()).add(core_title(m.get('title')))
+        if len(au) in (2, 3) and not it.get('isMissing') and str(h := (A.HC_CACHE.get(k) or {}).get('id') or '').isdigit(): rows.append((it, k, m, au, next((a for a in au if same(a, f_)), ''), int(h)))
+    rows = [r for r in rows if r[4] and any(len(at[P(a)]) == 1 for a in r[3] if a != r[4])]; hc_books871([r[5] for r in rows])
+    for it, k, m, au, lead, h in rows:
+        try:
+            ro = (kept_roles1351(h) or (None, None))[1]; mine = {A.name_key(x) for x in (A.CO_AUTHORS889.get(k) or {}).get('a') or []}
+            off = [x for x in FC.drawn2340(au, lead, ro, m.get('genres'), lambda n: len(at[P(n)]) > 1, same) if A.name_key(x) not in mine and not FC.named2340(x, A.strip_rating_block(m.get('description') or '')) and artist2340(x, m.get('publishedYear'), A.library_nonfiction1103(k.split('_', 1)[0]))]
+            if off: put(it, k, {'authors': [{'name': a} for a in au if a not in off]}, 'no_author2132', f"authors {', '.join(au)} -> {', '.join(a for a in au if a not in off)} (Hardcover's record of the book does not name him, Wikidata knows only an artist of this name, the book's text does not speak of him)")
+        except Exception as e: logging.warning(f"   📚 '{m.get('title')}': illustrator check failed ({type(e).__name__}: {e})")
+
+
+def artist2340(n, year='', facts=False):
+    """Wikidata's answer about one person, kept 20-34 days beside Hardcover's (nobody found: 2 days). No answer = False, asked again."""
+    k = 'art2340:' + re.sub(r'\W+', ' ', fold(n)).strip(); d = answer_get855(k)
+    if d is None:
+        r = A.YS._get('https://www.wikidata.org/w/api.php', {'action': 'wbsearchentities', 'search': n, 'language': 'en', 'format': 'json', 'limit': 7}, 'application/json', free=True) if A.YS.ENABLED else None
+        if not isinstance((r or {}).get('search'), list): return False
+        d = {'s': [{'label': x.get('label'), 'description': x.get('description')} for x in r['search'] if isinstance(x, dict)]}; answer_put855(k, d)
+    return FC.artist2340(n, d.get('s'), year, facts)
 
 
 def removed889(k, name):
@@ -8367,6 +8410,55 @@ def number_pass859(lib, books, dry, st, hc=None, others=()):
     return done
 
 
+def place_pass2383(books, dry, st):
+    """F2383 / F2384 (franchise_place.places2383) over audiobooks and e-books: 'The Last Guardian' = 'Warcraft' #3 and not 'World of Warcraft' without a number (e-book: with the file's #5). -> books written"""
+    Q, P = __import__('abs_series'), __import__('franchise_place'); by, rows, n_, first = {}, [], 0, {}
+    for l_, it in books:
+        m = (it.get('media') or {}).get('metadata') or {}; k = f"{l_}_{it['id']}"
+        if it.get('isMissing') or not m.get('seriesName'): continue
+        h = A.hc_facts(k); sp = h.get('sp') or (); t_ = str(m.get('title') or ''); by[k] = (l_, it); sp0_ = sp
+        if h.get('t') and core_title(h['t']) != core_title(t_) and A.title_similarity(t_, h['t']) < 0.6: sp = ()  # as number_pass859: a record found for another book proves nothing
+        box = ' / ' in t_ or A.is_boxset_title(re.sub(r'\([^)]*\)', '', t_)) or bool(RE_OMNI759.search(t_)) or A.is_boxset_subtitle(m.get('subtitle')); a_ = (A.SOURCE_STATE.get(k) or {}).get('aud') or {}
+        au = [(x.get('name'), num(x.get('sequence'))) for x in (a_.get('meta_raw') or {}).get('series') or [] if x.get('name')] if l_ in A.LIBRARY_IDS and a_.get('asin') == m.get('asin') else []
+        rows.append({'k': k, 'lib': l_, 'w': (core_title(t_), surname(m.get('authorName'))), 'ser': A.split_series_name(m['seriesName'], lib_series_names732(l_)), 'au': au, 'hc': (sp[0], num(sp[1])) if len(sp) > 1 and sp[0] else None, 'sn': h.get('sn'), 'fo': num(folder_number858(it)), 'la': A.map_language(m.get('language')),
+                     'free': not box and 'series' not in (A.MANUAL_FIELDS.get(k) or {}) and not (A.OVERRIDES.get(k) or {}).get('ignore') and not {'lock_all', 'lock_series', 'lock_metadata'} & Q.expand_locks({x.strip() for x in it['media'].get('tags') or [] if isinstance(x, str)})})
+        r = rows[-1]  # F2387: the label of a sub-series first ('World of Warcraft: War of the Ancients, Book 2', here still the subtitle or Audible's), so that no order of the steps goes through 'World of Warcraft' without a number
+        if not r['free'] or len(r['ser']) != 1 or left_alone915(k): continue
+        aud_ = (a_.get('title_raw'), a_.get('subtitle_raw'), [n for n, _ in au]) if l_ in A.LIBRARY_IDS and a_.get('title_raw') and a_.get('asin') == m.get('asin') else (t_, m.get('subtitle'), []) if l_ not in A.LIBRARY_IDS else None
+        if not aud_ or not any(P.label2381(x, m.get('publisher') or '') for x in aud_[:2]): continue
+        j_ = P.judge(t_, m.get('subtitle'), r['ser'], m.get('publisher') or '', aud_, sp0_, lambda n, q: place_taken2384(l_, k, t_, n, q, m.get('language')), [h.get('t')], False)
+        if 'series' in j_: first[k] = {f: v for f, v in j_.items() if f != 'title' or l_ in A.LIBRARY_IDS}; r['was'], r['ser'] = r['ser'], j_['series']
+    plan, why = P.places2383(rows, lambda a, b: series_key732(a) == series_key732(b) or same_series859(a, b), lambda n: bool(Q.franchise_series692(n)), number_ours2205)
+    for k, j_ in first.items(): plan[k], why[k] = j_['series'], 'the label of its sub-series'
+    for k, new in plan.items():
+        l_, it = by[k]
+        try:
+            f_ = full(it['id']); em = f_['media']['metadata']; cur = em.get('series') or []; up = [{'name': n, 'sequence': q or None} for n, q in new]
+            if sorted((x.get('name'), num(x.get('sequence'))) for x in cur) != sorted((n, num(q)) for n, q in A.split_series_name(it['media']['metadata']['seriesName'], lib_series_names732(l_))): continue
+            if A.without_user_dropped_series(k, up, cur) != up or left_alone915(k) or left1900(k, up, em, 'franchise_place2383') is None: continue
+            tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+            more = {f: v for f, v in (first.get(k) or {}).items() if f != 'series' and em.get(f) == it['media']['metadata'].get(f) and not A.held1430(k, f, tags, em.get(f)) and not (f == 'subtitle' and l_ in A.LIBRARY_IDS and A.file_tag_subtitle(f_) and not A.embed_clears_subtitle(k, f_, em.get('asin')))}
+            if dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), {'series': up, **more}, em, 'franchise_place2383'):
+                n_ += 1; logging.info(f"   📚 '{em.get('title')}': series {it['media']['metadata']['seriesName']} -> {'; '.join(f'{n} #{q}' if q else n for n, q in new)} ({why[k]})")
+        except Exception as e: logging.warning(f"   📚 '{it['media']['metadata'].get('title')}': place in the franchise failed ({type(e).__name__}: {e})")
+    for r in rows:  # F2386
+        l_, it = by[r['k']]; m = it['media']['metadata']; h = A.hc_facts(r['k'])
+        if r['k'] in plan or not r['free'] or l_ not in A.LIBRARY_IDS or not ((A.SOURCE_STATE.get(r['k']) or {}).get('aud') or {}).get('asin') == m.get('asin') or left_alone915(r['k']): continue
+        here = lambda u: next((n for x in rows if x['lib'] == l_ and x is not r for n, q in x['ser'] if fold(n) == fold(u) and not Q.franchise_series692(n)), '')
+        try:
+            f_ = {}
+            def chapters(): f_.update(full(it['id'])); return f_['media'].get('chapters')
+            if not (c_ := P.complete2386(m.get('title'), r['ser'], r['au'], r['hc'], r['sn'], here, chapters)): continue
+            em = f_['media']['metadata']; up = {'series': [{'name': c_[0], 'sequence': None}]}; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
+            if A.without_user_dropped_series(r['k'], up['series'], em.get('series') or []) != up['series'] or left1900(r['k'], up['series'], em, 'franchise_place2383') is None: continue
+            if em.get('title') == m.get('title') and not A.held1430(r['k'], 'title', tags, em.get('title')): up['title'] = c_[1]
+            if dry and not A.DRY_RUN or A.abs_update(it['id'], r['k'], em.get('title'), up, em, 'franchise_place2383'):
+                n_ += 1; logging.info(f"   📚 '{em.get('title')}': series {m['seriesName']} -> {c_[0]} (the complete edition of a serial in {r['sn']} parts, not its part 1)")
+        except Exception as e: logging.warning(f"   📚 '{m.get('title')}': place in the franchise failed ({type(e).__name__}: {e})")
+    if n_: st['places2383'] = st.get('places2383', 0) + n_
+    return n_
+
+
 def first_series_pass1323(books, dry, st, raw=(), new=()):
     """F1323 / F1324 (first_run.series_plan): one series under two names, the folder's series, the wider series of all other volumes. An e-book with an audiobook gets the audiobook's (twin_pass1092)."""
     Q = __import__('abs_series'); by, rows = {}, []; lock_ = lambda tags: {'lock_all', 'lock_series', 'lock_metadata'} & Q.expand_locks({x.strip() for x in tags or [] if isinstance(x, str)})
@@ -8572,7 +8664,6 @@ def series_step732(lid, it, ctx, dry, st, look=False):
 # A broken title is cleaned when the cleaned title is the folder's, else the folder title is taken; an author that shares no name with
 # the author folder (or carries junk) becomes the folder's author. Afterwards the twin / Hardcover steps work on the clean values.
 FIELDS_SOURCE733 = 'ebook_fields733'
-FIELDS_VERSION733 = 733
 RE_BAD_TITLE733 = re.compile(r'(?i)^\(eng\)|microsoft word|\.(?:epub|mobi|azw3?|pdf|rtf|docx?)\b|^cr!|\(v\d[\d.]*\)|\((?:retail|mobi|epub)\)|'
                              r'\(\d{10,13}\)|\s[a-z]{2,4}-\d{1,3}$|\((?:[a-z0-9-]+\.)+(?:cc|com|org|net|ru)\)|\s/\s*ebook\b|\sebook$|'
                              r'[a-z0-9]_[a-z0-9]|^\d+\)\s|,\s*#\d+$|^\d{1,3}(?:\.\d+)?\s*-\s+(?=\S)|#\d+\s*-\s|\s\d{2}\s+-\s|^\[[^\]]{2,60}\]\s*-\s')  # '8 - Monster ...', 'Shannara Saga #13 - Heritage 01 - '
@@ -12008,17 +12099,46 @@ def form_fill1460(key, m, lid, cur, ok):
     g = ok(votes_genres985(votes)); return (lead(g), "Hardcover's readers, the form stays") if tells(g) else ([], '')
 
 
+def single_marks2345(books, dry):
+    """F2345 for the e-books: what only one volume of a series carries (abs_series.single_genres2345), judged over e-books AND audiobooks together. An e-book with an audiobook follows that one: its mark counts here as well, and a genre the audiobook still
+    has stays (the twin step would bring it back). The marks are kept in genre_series_drops: user_dropped reads them. -> {book key: genre keys that go}, {book key: names that come back}"""
+    import abs_series as S
+    pre, md = S.SINGLE2345_PREFIX, lambda it: (it.get('media') or {}).get('metadata') or {}; votes, rows, here, off = A.votes1167(), [], {}, {}
+    for lid, it in [(l_, i_) for l_, i_ in books if A.library_fiction756(l_)] + [(l_, i_) for l_ in A.LIBRARY_IDS if A.library_fiction756(l_) for i_ in items(l_)]:
+        m, k = md(it), f"{lid}_{it['id']}"; e_ = lid not in A.LIBRARY_IDS; cur = [g for g in m.get('genres') or [] if isinstance(g, str)]
+        if e_: here[k] = (it, m)
+        rows.append(S.single_row2345(k, A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid)), author_list732(m.get('authorName')), cur, A.GENRE_SERIES_DROPS, votes.get(k), e_ and 'genres' not in (A.MANUAL_FIELDS.get(k) or {}) and not A.yours981(k, 'genres', cur), A.strip_rating_block(m.get('description') or '')))
+    got = S.single_genres2345(rows) if votes else {k[len(pre):]: set(v) for k, v in A.GENRE_SERIES_DROPS.items() if str(k).startswith(pre) and k[len(pre):] in here}
+    for k, (it, m) in here.items():
+        gs = set(got.get(k) or ())
+        if tw := _same_twin(m, {}, _AUDIO_BY750, {}, it.get('path'))[0] or hc_twin834(k, m):
+            have = {S.genre_key(g) for g in md(tw[1]).get('genres') or [] if isinstance(g, str)}; gs = {g for g in gs | set(A.GENRE_SERIES_DROPS.get(f"{pre}{tw[0]}_{tw[1]['id']}") or ()) if g not in have}
+        if gs: off[k] = gs
+    new, back = {}, {}
+    for k, (_, m) in here.items():
+        e_, b_ = S.settle2345(A.GENRE_SERIES_DROPS, k, off.get(k) or ()); new.update(e_); have = {S.genre_key(g) for g in m.get('genres') or [] if isinstance(g, str)}
+        if b_ := [n for n in b_ if S.genre_key(n) not in have]: back[k] = b_
+    old = {k: v for k, v in A.GENRE_SERIES_DROPS.items() if str(k).startswith((pre, S.WAS2345_PREFIX)) and k.split('|', 1)[1] in here}
+    if new != old:
+        for k in old: A.GENRE_SERIES_DROPS.pop(k, None)
+        A.GENRE_SERIES_DROPS.update(new)
+        if not dry and not A.DRY_RUN: A.rw_json(A.GENRE_SERIES_DROPS_FILE, A.GENRE_SERIES_DROPS)
+    return off, back
+
+
 def genre_pass985(books, dry, st):
     """F985 (2026-12-23: 21 e-books without a genre, 18 of them processed and emptied afterwards when ABS read the file again): every e-book of the stock in every run, from the listing, no request outside. An empty
     one: the audiobook of its folder, the other volumes of its series, Hardcover's stored votes. Two names of one genre become one (F983); what the series check took off the audiobook (F984) goes here too."""
     import abs_series as S
     md = lambda it: (it.get('media') or {}).get('metadata') or {}; done = 0; lone = {k[len(S.LONE984_PREFIX):]: set(v) for k, v in A.GENRE_SERIES_DROPS.items() if str(k).startswith(S.LONE984_PREFIX)}
+    try: single, back = single_marks2345(books, dry)
+    except Exception as e: single, back = {}, {}; logging.warning(f"   🏷️ Genres of single volumes: failed ({type(e).__name__}: {e})")
     aud_ = S.KIDS845 | {'youngadult'}; gk_ = lambda gs: {S.genre_key(g) for g in gs or [] if isinstance(g, str)}; votes_ = None
     for lid, it in books:
         m, key = md(it), f"{lid}_{it['id']}"; cur = list(m.get('genres') or []); tw = _AUDIO_BY750.get(('__folder__', folder_key739(it.get('path')))); why = ''
         if tw and (core_title(md(tw[1]).get('title')) != core_title(m.get('title')) or lang_of(md(tw[1]).get('language')) != lang_of(m.get('language'))): tw = None
         if cur and not S.only_places1245(cur):
-            off = lone.get(f"{tw[0]}_{tw[1]['id']}", set()) if tw else set()
+            off = (lone.get(f"{tw[0]}_{tw[1]['id']}", set()) if tw else set()) | single.get(key, set())  # F2345
             if tw and gk_(cur) & aud_:  # F1450: the mark of its audiobook. Not while that has the genre itself (you undid the removal): twin_pass1092 would bring it back in every run
                 ak_ = f"{tw[0]}_{tw[1]['id']}"; am_ = S.audience_marks1450(A.GENRE_SERIES_DROPS, ak_, A.GENRE_LADDERS.get(ak_)); have_ = gk_(md(tw[1]).get('genres'))
                 off = off | {g for g in am_ if not have_ & (S.KIDS845 if g == 'childrensaudiobooks' else {g})}
@@ -12032,7 +12152,8 @@ def genre_pass985(books, dry, st):
             if (j_ := A.journal_last(key, 'genres') or {}).get('source') in ('ebook_fields733', 'ebook_moved803') and not tw and new == cur and list(j_.get('new') or []) == cur and isinstance(j_.get('old'), list) and joined2312(j_['old']) != j_['old']:
                 drop = A.user_dropped(key, 'genres'); g_ = [x for x in ebook_genres752(j_['old']) if not A.genre_blocked756(x, lid) and S.genre_key(x) not in drop and x.lower() not in drop and S.genre_key(x) not in off]
                 if gk_(g_) > gk_(cur): new, why = g_, "the file's subject line put together"  # F2312
-            if off & {'fantasy', 'historicalthriller', 'historicalmystery'} and not any(S.genre_key(g) == 'historicalfiction' for g in new) and any(S.genre_key(g) == 'historicalfiction' for g in md(tw[1]).get('genres') or []): new = ['Historical Fiction', *new]  # F1016
+            if back.get(key): new += [g for g in back[key] if S.genre_key(g) not in A.user_dropped(key, 'genres')][:max(0, (A.GENRE_MAX or 6) - len(new))]
+            if tw and off & {'fantasy', 'historicalthriller', 'historicalmystery'} and not any(S.genre_key(g) == 'historicalfiction' for g in new) and any(S.genre_key(g) == 'historicalfiction' for g in md(tw[1]).get('genres') or []): new = ['Historical Fiction', *new]  # F1016
         else:
             drop = A.user_dropped(key, 'genres'); ok = lambda gs: [x for x in ebook_genres752(gs) if not A.genre_blocked756(x, lid) and S.genre_key(x) not in drop and x.lower() not in drop]
             tg = md(tw[1]).get('genres') if tw else None; new, why = ok(tg), 'of its audiobook'

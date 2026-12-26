@@ -25,7 +25,6 @@ import requests
 UA = 'abs-ratings/1.0 (audiobook metadata tool)'
 WD_URL = 'https://query.wikidata.org/sparql'
 OL_URL = 'https://openlibrary.org/search.json'
-HOSTS = ('query.wikidata.org', 'openlibrary.org')  # net_guard: optional sources, never wait for / stop the run over them
 
 # record / replay test runs (recorder.py): the step is OFF unless YEAR_REPLAY=1 - the recordings made before F690 hold no Wikidata / Open Library
 # answers (every book would be an HTTP-599 miss) and a copied year_cache.json would change the replays' years. YEAR_REPLAY=1: the cache

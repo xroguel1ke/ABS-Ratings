@@ -1238,6 +1238,47 @@ def embed_again_due1795(s, listed, emb_done, tries, queue, dec, pend, mrv, mdec)
     return dict(list(due.items())[:EN.AGAIN_RUN])
 
 
+LOOKS2390, PROOFS2390 = 'proof_looks2390.json', {'spoken_narrators.json': 's', 'proven_editions.json': 'p'}
+
+
+def proofs_due2390(listed, hist):
+    """F2390 (22 books in 10 days, some hours to a day after the proof): the chain has heard a narrator or proven an edition for a book that is already known: it gets one quick run now, not at the next run over the library.
+    Hourly. Only a transcript that names somebody the book does not show (a misheard name does not count) or a proof with another ASIN; each entry once ({kind:item: mark}); the run itself decides as always. An entry for a book that is
+    not here yet, or stands in another folder, waits. The first look only takes down what is there. -> ([keys], {marks of these})"""
+    import difflib, hashlib
+    if time.time() - _quick.get('proof_t', 0) < 3600: return [], {}
+    _quick['proof_t'] = time.time(); p_ = os.path.join(CONFIG_DIR, LOOKS2390); seen = _load_json(p_, None); first = not isinstance(seen, dict); seen = {} if first else seen; wait_ = False
+    f_ = lambda n: re.sub(r'\W', '', str(n or '').lower()); by, keys, marks, quiet = {k.partition('_')[2]: k for k in listed}, [], {}, {}
+    for file, kind in PROOFS2390.items():
+        d = _load_json(f2_ := os.path.join(CONFIG_DIR, file), None); wait_ |= not isinstance(d, dict) and os.path.isfile(f2_)
+        for i, e in (d.items() if isinstance(d, dict) else ()):
+            if not isinstance(e, dict): continue
+            what = [e.get('path'), e.get('duration'), e.get('heard'), e.get('confirmed')] if kind == 's' else [e.get('asin'), e.get('date'), e.get('audio_bytes')]
+            m_, n = hashlib.sha1(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()[:12], f'{kind}:{i}'
+            if seen.get(n) == m_: continue
+            if first: quiet[n] = m_; continue
+            if (k := by.get(i)) is None or k not in hist or str(e.get('path') or '').strip('/') != str(listed[k].get('path') or '').strip('/'): continue
+            media = listed[k].get('media') or {}; md = media.get('metadata') or {}; tags = set(media.get('tags') or [])
+            shown = [f_(x) for x in str(md.get('narratorName') or '').split(',') if f_(x)]; heard = [f_(x) for x in e.get('confirmed') or e.get('heard') or [] if f_(x)] if kind == 's' else []
+            new = any(not any(difflib.SequenceMatcher(None, h, x).ratio() >= 0.6 for x in shown) for h in heard) if kind == 's' else e.get('asin') != md.get('asin')
+            if not new or tags & {'lock_all', 'lock_metadata', 'lock_narrators' if kind == 's' else 'lock_asin'}: quiet[n] = m_; continue
+            marks[n] = m_
+            if k not in keys: keys.append(k)
+    if first and wait_: _quick['proof_t'] = 0; return [], {}  # the chain is writing one of them: taken down at the next poll, else all its old entries would count as new an hour later
+    if quiet or first: _save_json(p_, {**seen, **quiet})
+    return keys, marks
+
+
+def moved2391(lib, its):
+    """F2391: the e-books Audiobookshelf has read again because they were only moved (cache -> array, every night after 2 o'clock): same path and size, another ctime than in the state the last run kept (ebook_meta.snapshot803). -> {(key, ctime)}"""
+    p = os.path.join(CONFIG_DIR, 'ebook_snapshot.json')
+    try: sig = (os.path.getmtime(p), os.path.getsize(p))
+    except OSError: return set()
+    if _quick.get('snap', (None,))[0] != sig: _quick['snap'] = (sig, {k: (e.get('p'), e.get('s'), e.get('c')) for k, e in (_load_json(p, {}) or {}).items() if isinstance(e, dict)})
+    old = _quick['snap'][1]
+    return {(k, it.get('ctimeMs')) for it in its if (o := old.get(k := f"{lib}_{it.get('id')}")) and o[:2] == (it.get('path'), it.get('size')) and o[2] and o[2] != it.get('ctimeMs')}
+
+
 def quick_poll(s):
     """Quick mode: every QUICK_MODE_MINUTES look for books that were never checked and process them at once (1 ABS listing request)."""
     every = int(s.get('QUICK_MODE_MINUTES') or 0)
@@ -1320,15 +1361,20 @@ def quick_poll(s):
         try: embed_due = [] if EN.busy_tasks(abs_get(s, '/api/tasks', timeout=15).json()) else embed_due  # ABS busy: next poll
         except (requests.RequestException, ValueError, AttributeError): embed_due = []
     # F744 (user 2026-12-21: neue E-Books sofort sauber): an e-book item never processed (not in ebook_state.json) - a short e-book run
-    new_eb = 0
+    new_eb, moved = 0, set()
     if s.get('EBOOK_LIBRARY_IDS') and not s.get('DRY_RUN'):
         try:
             est_ = _load_json(os.path.join(CONFIG_DIR, 'ebook_state.json'), {})
             flt_ = _load_json(os.path.join(CONFIG_DIR, 'ebook_faults.json'), {})  # wrong files (chain order list): never 'new'
             for lib in [l.strip() for l in str(s.get('EBOOK_LIBRARY_IDS') or '').replace(';', ',').split(',') if l.strip()]:
-                for it in abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or []:
+                its_ = abs_get(s, f'/api/libraries/{lib}/items', timeout=60).json().get('results') or []; moved |= moved2391(lib, its_)
+                for it in its_:
                     if it.get('id') not in est_ and f"{lib}_{it.get('id')}" not in (flt_ or {}) and 'lock_all' not in ((it.get('media') or {}).get('tags') or []): new_eb += 1
-        except (requests.RequestException, ValueError, AttributeError): new_eb = 0
+        except (requests.RequestException, ValueError, AttributeError): new_eb, moved = 0, set()
+    # F2391: Audiobookshelf is through (the same books as at the last look); a book the run does not get right is not started for more than twice
+    still_, _quick['moved'] = bool(moved) and moved == _quick.get('moved'), moved
+    n2391_ = _quick['moved_n'] = {b_: n_ for b_, n_ in _quick.get('moved_n', {}).items() if b_ in moved}  # per book: one that stays wrong starts nothing again when other books come and go beside it
+    moved = {b_ for b_ in moved if n2391_.get(b_, 0) < 2} if still_ else set()
     new_mg = 0  # F1959: manga volumes the manga step has not seen yet
     if s.get('MANGA_LIBRARY_IDS') and not s.get('DRY_RUN'):
         seen_mg = (_load_json(os.path.join(CONFIG_DIR, 'manga_meta.json'), {}) or {}).get('items') or {}
@@ -1369,9 +1415,10 @@ def quick_poll(s):
             n_, prev_ = (retry.get(k) or {}).get('n'), _quick['cover'].get(k)
             _quick['cover'][k] = (n_, time.time(), (prev_[2] + 1) if prev_ and prev_[0] == n_ else 1)
         RUNNER.start('full', trigger='quick', only_items=cover_due[:int(s.get('BATCH_SIZE') or 300)], label=f'Quick mode: cover retry for {len(cover_due)} book(s)')
-    elif (new_eb or new_mg) and time.time() - _quick.get('eb_t', 0) > 600:  # F744: at most every 10 min (a book the run cannot finish waits)
+    elif (new_eb or new_mg or moved) and time.time() - _quick.get('eb_t', 0) > 600:  # F744: at most every 10 min (a book the run cannot finish waits)
         _quick['eb_t'] = time.time()
-        RUNNER.start('ebook', trigger='quick', label=f'Quick mode: {new_eb + new_mg} new e-book(s)')
+        res_ = RUNNER.start('ebook', trigger='quick', label=f'Quick mode: {new_eb + new_mg} new e-book(s)' if new_eb or new_mg else f'Quick mode: {len(moved)} e-books read again after a move')
+        if moved and not (isinstance(res_, tuple) and len(res_) > 1 and res_[1]): n2391_.update({b_: n2391_.get(b_, 0) + 1 for b_ in moved})
     elif new_ga and (set(new_ga) - _quick.get('ga', set()) or len(new_ga) < len(_quick.get('ga', ())) or time.time() - _quick.get('ga_t', 0) > min(600 * 2 ** _quick.get('ga_n', 0), 21600)):  # F1980: a new import at once, the rest of a large wave as well (100 per run); the same books again (a source was away) after 10, 20, 40 min ... 6 h
         _quick['ga_n'] = _quick.get('ga_n', 0) + 1 if set(new_ga) == _quick.get('ga') else 0
         _quick['ga_t'], _quick['ga'] = time.time(), set(new_ga)
@@ -1379,6 +1426,10 @@ def quick_poll(s):
     elif ga_cov:  # F2260: the waits of the audiobooks; the run takes every book of this library with a failed cover
         for k in ga_cov: n_, prev_ = gst_[k]['cr'].get('n'), _quick['cover'].get(k); _quick['cover'][k] = (n_, time.time(), (prev_[2] + 1) if prev_ and prev_[0] == n_ else 1)
         RUNNER.start('graphic', trigger='quick', label=f'Quick mode: cover retry for {len(ga_cov)} Graphic Audio book(s)')
+    elif not s.get('DRY_RUN') and (pr_ := proofs_due2390(listed, hist))[0]:  # F2390: last of all, nothing new waits for it
+        keys_ = pr_[0][:int(s.get('BATCH_SIZE') or 300)]; res_ = RUNNER.start('full', trigger='quick', only_items=keys_, label=f'Quick mode: new proof from the recording for {len(keys_)} book(s)')
+        if isinstance(res_, tuple) and len(res_) > 1 and res_[1]: _quick['proof_t'] = 0
+        else: p_ = os.path.join(CONFIG_DIR, LOOKS2390); _save_json(p_, {**_load_json(p_, {}), **{n: m for n, m in pr_[1].items() if any(k.endswith('_' + n[2:]) for k in keys_)}})
 
 
 _texts = {'next': 0, 'off': '', 'env': {}, 'open': (None, False)}  # F1290

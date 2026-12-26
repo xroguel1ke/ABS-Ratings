@@ -202,8 +202,14 @@ def page(h):
     p = {'series': txt(re.sub(r'(?s)<div class="episode-name.*', '', f(r'class="series-name"[^>]*>(.*?)</div>'))), 'title': re.sub(r'^(?:Episode number\s*)?(?:[\d.]+)?\s*:\s*|^Episode number\s*', '', txt(ep)), 'date': d,
          'authors': [a for x in re.findall(r'(?s)itemprop="author">(.*?)</div>', h) for a in writers(txt(x))], 'min': 60 * int((re.search(r'(\d+)\s*Hour', rt) or [0, 0])[1]) + int((re.search(r'(\d+)\s*Min', rt) or [0, 0])[1]),
          'isbn': (re.search(r'ISBN #:\s*(97[89]\d{10})', h) or ['', ''])[1], 'genre': txt(f(r'class="product-genre">(.*?)</div>')).partition(':')[2].strip(), 'text': f(r'class="product-description">(.*?)</div>').strip(),
-         'c': (re.search(r'©[^℗]*?\b((?:19|20)\d\d)\b', c) or ['', ''])[1], 'p': (re.search(r'℗[^©]*?\b((?:19|20)\d\d)\b', c) or ['', ''])[1], 'cast': people(cast.get('Starring', '')), 'director': cast.get('Director', ''), 'img': img[0] if img else ''}
+         'c': (re.search(r'©[^℗]*?\b((?:19|20)\d\d)\b', c) or ['', ''])[1], 'p': (re.search(r'℗[^©]*?\b((?:19|20)\d\d)\b', c) or ['', ''])[1], 'cast': people(cast.get('Starring', '')), 'director': cast.get('Director', ''), 'img': img[0] if img else '', 'rate': page_rate(h)}
     return p if p['title'] and (p['cast'] or p['isbn']) else {}
+
+
+def page_rate(h):
+    """F2343: the publisher's own rating of this production: [stars, number of ratings], [] = nobody rated it yet."""
+    b = (re.search(r'(?s)itemprop="aggregateRating"(.{0,1500})', h or '') or ['', ''])[1]; f = lambda n: (re.search(rf'itemprop="{n}"[^>]*>\s*(\d+(?:\.\d+)?)\s*<', b) or ['', '0'])[1]
+    v, n = float(f('ratingValue')), int(float(f('ratingCount'))); return [v, n] if 1 <= v <= 5 and n else []
 
 
 def productions(rows):
@@ -383,13 +389,14 @@ def exact(E, w):
 def work(E, b, hit, idx):
     """The ordinary edition of the same work: the same author AND the same title, or the same series and number with a title that ends alike ('Alcatraz Versus the Dark Talent' - 'The Dark Talent')."""
     l = hit.get('label') or {}; asin = hit['aud'][0]['asin'] if len(hit['aud']) == 1 else ''
-    if asin and (w := [x for x in idx if x['asin'] == asin]): return {**exact(E, w[0]), 'same': True}
+    if asin and (w := [x for x in idx if x['asin'] == asin]): return {**exact(E, w[0]), 'same': True, 'ids': [x['id'] for x in w][:4]}
     ks = {key(x) for t in (l.get('title'), *([] if l.get('title') else [bare(b['title'])[0]])) if t for x in (t, RE_LINE.sub('', t), RE_EDITION.sub('', t))} - {''} | ({hit['key']} if hit.get('key') and not l.get('title') else set()); aus = {name(a) for q in hit['pages'] for a in q['authors']} | {name(a) for a in b['authors']}
     cand = [x for x in idx if {name(a) for a in x['authors']} & aus]; ser = {(key(s), str(q)) for s, q in [*b['series'], (l.get('series') or '', l.get('no') or ''), series_of(hit, b)[:2], *filter(None, [hit['kind'] == 'ga' and place(b)])] if s and q}  # F2204: Audible's or the folder's number too, else the title is found in the second run only (when the series stands in ABS)
     r = [x for x in cand if x['key'] in ks] or [x for x in cand if len(x['key']) > 5 and any(k.endswith(' ' + x['key']) for k in ks) and {(key(s), q) for s, q in x['series']} & ser]
     if not r: return None
     if hit['kind'] == 'other' and len({tuple(x['series']) for x in r if x['audio']}) > 1: r = [x for x in r if set(x['series']) & set(b['series'])]
     r.sort(key=lambda x: (not x['audio'], not x['genres'])); w = exact(E, r[0]) if r else None
+    if w: w['ids'] = [x['id'] for x in r][:4]  # F2343
     if w and (ys := sorted(x['year'] for x in r if x['year'].isdigit())): w['year'] = ys[0]
     return w
 
@@ -500,6 +507,70 @@ def rating(aud):
         out[f] = str(round(sum(a * n for a, n in v) / sum(n for _, n in v), 2))
         if f == 'overall': out['count'] = sum(n for _, n in v)
     return {**out, 'asin': aud[0]['asin'], 'domain': aud[0]['host'].replace('api.', 'www.')} if out.get('count') else {}
+
+
+_RATE_AWAY = []
+
+
+def own_rate(A, st, hit):
+    """F2343: GraphicAudio's own rating of this production, for one Audible does not sell or nobody rated there (Mistborn). All its parts have to be rated, the mean by number, as in `rating`. A page kept from before is read once more. -> (stars, number), None = no rating, False = no answer"""
+    us = {int(n): u for n, u in ((hit.get('label') or {}).get('pages') or {}).items()}; us = [us.get(int(hit['part']))] if hit.get('part') else [us[n] for n in sorted(us)]; v = []
+    if hit.get('kind') != 'ga' or not hit.get('pages') or len(us) != len(hit['pages']): return None
+    for u in us:
+        p = st['pages'].get(u) or {}
+        if not u or p.get('gone'): return None
+        if 'rate' not in p:
+            if 1 in _RATE_AWAY: return False  # one outage is enough for a run
+            try: h = fetch(A, SITE + u)
+            except Outage: h = ''
+            if h == '' or h and 'product-info-main' not in h: _RATE_AWAY.append(1); return False
+            p['rate'] = page_rate(h)
+        if not p.get('rate'): return None
+        v.append(p['rate'])
+    n = sum(x[1] for x in v); return (round(sum(a * c for a, c in v) / n, 2), n)
+
+
+def hc_work(A, E, st, b, hit):
+    """F2343: Hardcover's rating of a work the other libraries do not have. All books of its author with ONE question (E.shelf762), only the very title (or the same series and number with a title that ends alike) by this author, no adaptation, no
+    bundle; of several records of the work the one with the most ratings. What was found is kept for REFRESH_DAYS, 'nothing' as well; no answer = asked again. -> {'val', 'count', 'slug'} or {}"""
+    l = hit.get('label') or {}; aus = [a for a in dict.fromkeys([*(a for q in hit['pages'] for a in q['authors']), *b['authors']]) if not nobody(a)]; t0 = l.get('title') or bare(b['title'])[0]
+    if not aus or not t0: return {}
+    ks = {key(x) for t in (t0, *([] if l.get('title') else [b['title']])) for x in (t, RE_LINE.sub('', t), RE_EDITION.sub('', t))} - {''}; se = l.get('series') or (series_of(hit, b)[0] if hit['kind'] == 'ga' else ''); no = str(l.get('no') or '')
+    if se: ks |= {key(f'{se} {k}') for k in list(ks)} | ({key(se)} if no == '1' and any(re.fullmatch(r'(?:volume|book|part) 1', k) for k in ks) else set())
+    k0 = f'{name(aus[0])}|{key(se)}|{sorted(ks)[0]}'; e = st.setdefault('hc', {}).get(k0)
+    if e and time.time() - e['t'] < A.REFRESH_DAYS * 86400: return e['r']
+    if not A.HARDCOVER_ENABLED or A.HC_STATE.get('disabled') or aus[0] in _RATE_AWAY: return (e or {}).get('r') or {}
+    rows = E.shelf762('a', aus[:1])
+    if ('a', tuple(aus[:1])) not in E._SHELF762: _RATE_AWAY.append(aus[0]); return (e or {}).get('r') or {}
+    def fits(r):
+        t = str(r.get('title') or ''); k = key(t)
+        if r.get('compilation') or re.search(r'\d\s*(?:[-–,&]|to)\s*\d', str(r.get('range') or '')) or RE_DRAMA.search(f"{t} {r.get('subtitle')}") or A.RE_HC_SPECIAL.search(f"{t} {r.get('subtitle')}") or name(aus[0]) not in {name(a) for a in r.get('authors') or []}: return False
+        return k in ks or key(t.split(': ', 1)[-1]) in ks and ': ' in t and any(key(t.split(': ', 1)[0]).startswith(key(s)) for s in (se, *(s for s, _ in r.get('series') or [])) if s)
+    c = [r for r in rows if fits(r) and r.get('val') and r.get('count')]; r = max(c, key=lambda r: r['count'], default=None)
+    st['hc'][k0] = {'t': int(time.time()), 'r': {x: r[x] for x in ('val', 'count', 'slug', 'title')} if r else {}}; return st['hc'][k0]['r']
+
+
+def lines2343(A, E, st, b, hit, live, w, e, own, ra):
+    """F2343 (owner 2026-12-26: dramatized productions show the Goodreads and Hardcover ratings of the ordinary book): both are ratings of the WORK, so the ordinary edition's lines are copied (live: `work` found it in this run; all parts of a book = the one work),
+    letter for letter, never asked for: no question to Goodreads. Without an ordinary edition here Hardcover is asked (hc_work); a Goodreads line from before stays. The Audible line stays that of this very production; without one the publisher's own
+    rating stands there. An edition that is away for a while (w from the state) changes nothing. -> ({source: fresh data}, {source: kept lines}) for build_description"""
+    old, fresh, took, block = {s: x for s, x in own.items() if s in ('Goodreads', 'Hardcover')}, {}, e.get('lines') or {}, False
+    if live:
+        got = {}
+        for i in live.get('ids') or [live['id']]:
+            d = A.parse_rating_block((((E.full(i) or {}).get('media') or {}).get('metadata') or {}).get('description')); block |= bool(d)
+            for s in ('Goodreads', 'Hardcover'):
+                if d.get(s): got.setdefault(s, d[s])
+            if len(got) == 2: break
+        for s in list(old):
+            if s not in got and block and took.get(s) == old[s]: old.pop(s)  # the edition no longer shows it (it was another book's): neither do we
+        old.update(got); e['lines'] = got
+    elif not w and (hit['kind'] == 'ga' or 'Hardcover' not in old) and (h := hc_work(A, E, st, b, hit)): fresh['Hardcover'] = h
+    v = None if ra else own_rate(A, st, hit)
+    if v is False and own.get('GraphicAudio'): old['Audible'] = own['GraphicAudio']
+    if v and v[1] >= (A.RATING_MIN_COUNT or 0):
+        L = A.LABELS.get(A.RATING_LABELS, A.LABELS['en']); old['Audible'] = f"GraphicAudio ({v[1]}):<br>🏆 {A.moon_rating(A.r1(v[0]))} {A.r1(v[0])} / 5 - {L['overall']}"  # in Audible's place, under the publisher's name
+    return fresh, old
 
 
 def years(b, hit, w, wiki=''):
@@ -615,7 +686,7 @@ def cover_of(hit):
 
 def load(A):
     s = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); s = s if isinstance(s, dict) else {}
-    for k, d in (('catalog', {'t': 0, 'rows': []}), ('pages', {}), ('audible', {}), ('books', {}), ('people', {}), ('wiki', {})):
+    for k, d in (('catalog', {'t': 0, 'rows': []}), ('pages', {}), ('audible', {}), ('books', {}), ('people', {}), ('wiki', {}), ('hc', {})):
         if not isinstance(s.get(k), dict): s[k] = d
     return s
 
@@ -654,7 +725,7 @@ def due(e, b, now, refresh):
 def run(A, E, only_new=False, report=None):
     """The step: every book of GRAPHIC_AUDIO_LIBRARY_IDS (quick run: only those never looked at). report: a list that gets one entry per book (preview)."""
     import abs_series as S, brake as BR, new_books as NB
-    READ2262.clear()
+    READ2262.clear(); _RATE_AWAY.clear()
     if getattr(E, 'A', None) is None: E.A = A  # quick mode (GRAPHIC_ONLY): no e-book step ran before that sets it
     libs = [l for l in A.GRAPHIC_AUDIO_LIBRARY_IDS if l not in A.LIBRARY_IDS and l not in A.EBOOK_LIBRARY_IDS]
     if not libs: return {}
@@ -693,14 +764,14 @@ def run(A, E, only_new=False, report=None):
                 try: cat(CATALOG_DAYS if e else 1); hit = find(A, b, st); bad = 0
                 except Outage as x: bad += 1; n['later'] += 1; logging.warning(f"🎭 '{b['title']}': {x} - again in the next run"); continue
                 same = not e.get('hit') or e['hit'].get('key') == hit.get('key')  # still the same production
-                e = {'t': int(now), 'size': b['size'], 'hit': hit, 'kind': hit['kind'], **({'rules': RULES2264} if hit['kind'] == 'none' else {}), 'w': e.get('w') or {}, 'cover': (e.get('cover') or '') if same else '', 'work': e.get('work') if same else None, **({f_: e[f_] for f_ in ('row', 'turn') if e.get(f_)} if same else {}), **({'ch': e['ch']} if e.get('ch') else {})}
+                e = {'t': int(now), 'size': b['size'], 'hit': hit, 'kind': hit['kind'], **({'rules': RULES2264} if hit['kind'] == 'none' else {}), 'w': e.get('w') or {}, 'cover': (e.get('cover') or '') if same else '', 'work': e.get('work') if same else None, **({f_: e[f_] for f_ in ('row', 'turn', 'lines') if e.get(f_)} if same else {}), **({'ch': e['ch']} if e.get('ch') else {})}
             hit = e['hit']
             if hit['kind'] == 'none':
                 n['open'] += 1; said.append(f"{b['title']} ({hit['why']})"); FRESH.extend([k] * (k not in st['books'])); st['books'][k] = e
                 if e.get('ch'): chapters(A, i['id'], k, b, it, hit, e, locks, m.get('asin'), now)  # another file came: the times of the old one go
                 if report is not None: report.append({'id': i['id'], 'b': b, 'm': m, 'hit': hit, 'new': {}, 'src': {}, 'years': {}, 'chg': {}})
                 continue
-            w = work(E, b, hit, idx)
+            w = here_ = work(E, b, hit, idx)
             if w: e['work'] = w
             else: w = e.get('work')  # F1985: the ordinary edition is away (being replaced): its facts stay, else title, series and genres flip there and back
             if hit.get('short'): short.append(f"{b['title']} ({hit['why']})")
@@ -710,9 +781,9 @@ def run(A, E, only_new=False, report=None):
                 for f in ('asin', 'isbn'):
                     if m.get(f) and f not in v and 'lock_' + f not in locks and not mine(b, m, f, e['w'], A): new[f] = ''
             if 'lock_description' not in locks and 'description' not in (A.MANUAL_FIELDS.get(k) or {}):
-                own = '' if not v.get('description') or mine(b, m, 'description', e['w'], A) else v['description']; ra = rating(hit['aud']); old = {s: x for s, x in A.parse_rating_block(m.get('description')).items() if s != 'Audible'}; body = own or A.strip_rating_block(m.get('description') or '')
-                if ra or own:
-                    t = A.build_description(body, {'Audible': ra} if ra else {}, old)  # the lines of Goodreads and Hardcover are about the work: they stay
+                own = '' if not v.get('description') or mine(b, m, 'description', e['w'], A) else v['description']; ra = rating(hit['aud']); fresh_, old = lines2343(A, E, st, b, hit, here_, w, e, {s: x for s, x in A.parse_rating_block(m.get('description')).items() if s != 'Audible'}, ra); body = own or A.strip_rating_block(m.get('description') or '')
+                if ra or own or fresh_ or old:
+                    t = A.build_description(body, {**({'Audible': ra} if ra else {}), **fresh_}, old)  # the lines of Goodreads and Hardcover are about the work: they stay (F2343: the ordinary edition's)
                     if A.normalize_desc(t) != A.normalize_desc(m.get('description') or '') and not A.undone_before(k, 'description', t): new['description'] = t
             if first: BR.RUN.added.setdefault(k, now)  # its first look counts like an import: the brake is for later waves
             done = {}

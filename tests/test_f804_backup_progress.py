@@ -18,4 +18,4 @@ def test_progress_lines(monkeypatch, tmp_path, caplog):
 
 
 def test_failure_still_stops_the_run(monkeypatch, tmp_path, caplog):
-    monkeypatch.setattr(A, 'SCRIPT_DIR', str(tmp_path)); monkeypatch.setattr(A, 'abs_session', _S(code=500)); assert A.create_abs_backup() is False
+    monkeypatch.setattr(A, 'SCRIPT_DIR', str(tmp_path)); monkeypatch.setattr(A, 'abs_session', _S(code=500)); monkeypatch.setattr(A, 'BACKUP_WAITS2393', (0, 0)); assert A.create_abs_backup() is False

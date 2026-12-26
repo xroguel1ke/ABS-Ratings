@@ -481,7 +481,6 @@ jest nie sie oraz przez dla tom autorka powiesci ksiazka dowodcy misji wyprawa
 roky kniha knihy pribeh zgodovina kratka prihodnosti avtor uma dos das nao os seu livro
 och att det som inte ett boken
 '''.split()) - STOP - frozenset('das die der van sur non los las de le per con as os il lo est het tom som ii een par una bestseller sono prix dos les dei'.split())
-FOREIGN_SURE = frozenset('novela romanzo powiesc roman traduit ediciones editorial edizioni edicion wydawnictwo uitgeverij gallimard mondadori einaudi feltrinelli debolsillo planeta minotauro alianza narrativa actessud livredepoche folio tome tomo'.split())
 GERMAN = frozenset('der die das und nicht aus dem eine einer eines ist mit von fur ubersetzt deutsch deutschen spiegel piper'.split()) - {'die'}  # 'A Thriller' / 'an invitation to die for' is English
 
 
@@ -776,7 +775,6 @@ def nameless(x, b):
 
 # ---- F1182: refused pictures
 REFUSED = 'cover_refused.json'
-EVERYWHERE = ''  # an entry without a book: the picture is bad on every book
 LISTED = 'on the list of refused covers (F1182)'
 SAME_DESIGN = ('MARK', 'TECH', 'PROOF', 'PHOTO', 'BARS', 'LABEL', 'FRAME')  # the right cover, a bad picture of it: the same design in a better picture is welcome
 A = E = None

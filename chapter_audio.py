@@ -58,11 +58,6 @@ def cache_path(path):
     return c_ if os.path.isfile(c_) else None
 
 
-def read_path(path):
-    """F671: the path to read / stat for an audio file - the cache copy when there is one, else the ABS path."""
-    return cache_path(path) or path
-
-
 def audio_blocked(item_data, now=None):
     """F671: True when the book's audio may NOT be read now - outside the window (cache_only) and not every playable file is on the
     cache pool. Per file: a book whose files all sit on the cache is read at any time."""

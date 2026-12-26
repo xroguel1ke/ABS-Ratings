@@ -134,9 +134,3 @@ def sync(sess, cal, wanted, today=None, dry=False):
             if r.status_code not in (200, 204, 404, 410): _check(r, f"delete '{e.get('summary')}'")
         n['deleted'] += 1
     return n
-
-
-def check_access(sess, cal):
-    """Reads the calendar's events once: raises CalendarError with a readable reason when access is missing."""
-    r = sess.get(API.format(cal=cal), params={'maxResults': 1}, timeout=30); _check(r, 'calendar')
-    return True

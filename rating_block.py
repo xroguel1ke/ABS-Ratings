@@ -7,7 +7,7 @@ import html, re
 RULE = '─' * 3
 END = '─' * 15  # the closing line
 _BR, _GAP = r'<br\s*/?>', r'(?:\s|<br\s*/?>)'
-_LINE = r'(?:(?:(?:Audible|Goodreads|Hardcover|Apple Books) \(|(?:<a\b[^>]*>\s*)?(?:🏆|🎙️|🎙|📖)(?:\s*</a>)?)[^<\n]*|[^<\n]{0,40}(?:\d(?:\.\d)? / 5\b[^<\n]*|\d\.\d)(?=\s*<br))'  # the last: a rating line without its icon
+_LINE = r'(?:(?:(?:Audible|Goodreads|Hardcover|Apple Books|GraphicAudio) \(|(?:<a\b[^>]*>\s*)?(?:🏆|🎙️|🎙|📖)(?:\s*</a>)?)[^<\n]*|[^<\n]{0,40}(?:\d(?:\.\d)? / 5\b[^<\n]*|\d\.\d)(?=\s*<br))'  # the last: a rating line without its icon
 _CLOSE = rf'{_BR}\s*(?:⭐|─{{3,}})(?=\s*(?:<|$))'
 RE_BLOCK = re.compile(rf'(?:{_BR}\s*)*(?:⭐|─{{3,}})\s*(?:Ratings|Bewertungen)\b[^<\n]*(?:(?:{_BR}\s*{_LINE})+(?:{_CLOSE})?|{_CLOSE}){_GAP}*')  # top or bottom, EN or DE head, also the old '⭐' frame
 RE_HEAD = re.compile(rf'(?:^|>)\s*(?:⭐|─{{3,}})\s*(?:Ratings|Bewertungen) &(?:amp;)? Infos\b')

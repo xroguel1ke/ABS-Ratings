@@ -227,7 +227,7 @@ def rating_removed(key, src):
 
 def refresh_for(key):
     """REFRESH_DAYS, or the short interval for a new release (source_state.refresh_days_for)."""
-    return SST.refresh_days_for(SOURCE_STATE.get(key), REFRESH_DAYS, NEW_RELEASE)
+    return SST.spread2394(key, SST.refresh_days_for(SOURCE_STATE.get(key), REFRESH_DAYS, NEW_RELEASE))  # F2394
 MAX_BATCH_SIZE = int(os.getenv('BATCH_SIZE', 150))
 MAX_FAIL_ATTEMPTS = 5
 MAX_CONSECUTIVE_RL = 3
@@ -362,7 +362,6 @@ AUTHOR_NORMALIZE = os.getenv('AUTHOR_NORMALIZE', 'true').lower() == 'true'  # Un
 SERIES_LOCK_AFTER_MERGE = os.getenv('SERIES_LOCK_AFTER_MERGE', 'false').lower() == 'true'  # Old behaviour: tag lock_series
 NO_RATINGS_RECHECK_DAYS = int(os.getenv('NO_RATINGS_RECHECK_DAYS', 7))  # New releases without ratings yet
 GR_MISSING_RECHECK_DAYS = int(os.getenv('GR_MISSING_RECHECK_DAYS', 30))  # Audible OK, Goodreads not found
-GR_BLOCKED_RECHECK_DAYS = 1  # Goodreads blocked/unreachable during the run
 GR_BLOCK_COOLDOWN = int(os.getenv('GR_BLOCK_COOLDOWN', 900))  # Pause before retrying after a Goodreads block
 GR_MAX_COOLDOWNS = int(os.getenv('GR_MAX_COOLDOWNS', 0))  # Cool-downs per run before Goodreads is skipped (0 = stop at the first block, next batch tries again)
 GOODREADS_SAMPLE = max(1, int(os.getenv('GOODREADS_SAMPLE', 1)))  # Goodreads only for every Nth book (the others are re-checked later); 1 = every book
@@ -745,7 +744,7 @@ RE_ISBN_JSON = re.compile(r'"isbn"\s*:\s*"([0-9]{10,13})"')
 RE_ASIN_JSON = re.compile(r'"asin"\s*:\s*"([A-Z0-9]{10})"')
 RE_URL_ASIN = re.compile(r'(?:creativeASIN|asin)=([A-Z0-9]{10})')
 # Old blocks are searched only inside our rating block. ABS stores '<br />' and '&amp;'.
-RE_BLOCK_HEAD = re.compile(r'^(Audible|Goodreads|Hardcover) \(')  # first line of one source inside the rating block
+RE_BLOCK_HEAD = re.compile(r'^(Audible|Goodreads|Hardcover|GraphicAudio) \(')  # first line of one source inside the rating block
 # Block frame: '─── Ratings & Infos ───' ... '───────────' (user 2026-11-09: the old '⭐' frame looked like a rating with the yellow-star set).
 # The old frame is still recognised; its end is a LINE of its own ('<br>⭐'), so a yellow-star rating line never ends the block early.
 import rating_block as RB  # F1620: where the block stands
@@ -1549,6 +1548,12 @@ def user_year666(key, cur_year, outside=False):
 
 
 HAND2243, HAND2243_FILE = {}, 'hand_years2243.json'  # {book: {'y': year, 'by': the source that gives it, 'why', 'at'}}
+
+
+def folder_title2380(it):
+    """The title in the book's folder name ('03 - The Sundering {Ramón de Ocampo}')."""
+    p = str((it or {}).get('path') or (it or {}).get('relPath') or '').replace('\\', '/').rstrip('/').split('/')[-1]
+    return re.sub(r'^\d+(?:[.-]\d+)*\s+-\s+', '', re.sub(r'\s*\{[^{}]*\}', '', p)).strip()
 
 
 def hand_only2243(key, cur, outside=False):
@@ -2381,7 +2386,7 @@ USER_DROPS = {}  # never added again (Audible's categories, Hardcover's votes, t
 
 def user_dropped(key, kind):
     e = USER_DROPS.get(key) if isinstance(USER_DROPS.get(key), dict) else {}
-    return {str(x).lower() for x in (e.get(kind) or [])}
+    return {str(x).lower() for x in (e.get(kind) or [])} | (set(GENRE_SERIES_DROPS.get(f'single2345|{key}') or ()) if kind == 'genres' else set())  # F2345: a genre only this volume carried is not put back by any step
 
 def without_user_dropped_series(key, new_series, cur_series):
     """F636: the planned series list without the series you removed from this book (user_drops 'series'); a series the book
@@ -2596,7 +2601,8 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
         n = x['name']
         if x.get('sequence') and map_language(book_lang) == 'English' and clash_seq(lib, n, x['sequence'], book_lang) \
                 and not any(same(n, a['name']) and _seq_num(a.get('sequence')) == _seq_num(x['sequence']) for a in aud_series) \
-                and not (fm and folder and same(n, folder) and strip_lead0(fm.group(1)) == strip_lead0(str(x['sequence']))):
+                and not (fm and folder and same(n, folder) and strip_lead0(fm.group(1)) == strip_lead0(str(x['sequence']))) \
+                and not proven2384(f"{lib}_{item_data.get('id')}", n, x['sequence']):
             # audit 2026-11-28 ('His Dark Materials Part 1: Northern Lights' {Full Cast} and 'The Golden Compass (Book 1)' {Ruth Wilson}:
             # two recordings of ONE work under its two titles; the folder 'His Dark Materials/01 - ...' confirms #1): the book's folder of
             # this series with the same number keeps it
@@ -2705,6 +2711,8 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
                 else:
                     x['name'], x['sequence'] = canon, x.get('sequence') or a.get('sequence')
                     notes.append(f"'{n}' -> '{canon}' (Audible's spelling of the same series)")
+            elif not a.get('sequence') and any(y.get('sequence') and __import__('franchise_place').inside(y['name'], canon) and proven2384(f"{lib}_{item_data.get('id')}", y['name'], y['sequence']) for y in out):
+                pass  # review of F2383 ('The Last Guardian' = 'Warcraft' #3): Audible's 'World of Warcraft', without a number, came back beside it at the book's next turn, and with two series nothing took it off again
             elif not any(same(y['name'], canon) for y in out) and not (__import__("abs_series").covered_by_series(canon, a.get('sequence'), out) and not ((SERIES_FACTS.get((lib, canon.strip().lower())) or {}).get('n', 0) and re.fullmatch(r'\d+(?:\.\d+)?', str(a.get('sequence') or '').strip()))):  # ADD: 'Chains of the Fallen' is a real sub-series of Audible's 'Soul Force Saga'; F497 (round 48): not when the book step's rule says the book's series already name it (Warbreaker / The Cosmere)
                 out.append({'name': canon, 'sequence': a.get('sequence')})
                 notes.append(f"'{canon}' #{a.get('sequence') or '-'} added (Audible's series; '{n}' stays)")
@@ -2997,6 +3005,14 @@ SEQ_WORKS = {}  # (lib, series name lower, number, language) -> normalized title
 def strip_lead0(q):
     """'08' -> '8', '0.5' stays '0.5' (lstrip('0') made it '.5'), '0' stays '0'."""
     return re.sub(r'^0+(?=\d)', '', str(q))
+
+def proven2384(key, name, seq):
+    """F2384 ('Rise of the Horde' = World of Warcraft #2 would have lost its number because 'The Demon Soul' stood there with the #2 of a sub-series): two works on one number, Audible silent. Hardcover's matched record of this very book has exactly
+    this number of exactly this series - it keeps it, only the other one gives way."""
+    E = __import__('ebook_meta'); h = hc_facts(key); sp = h.get('sp') or (None, None)
+    if E.A is None: E.A = sys.modules[__name__]
+    return bool(sp[0]) and len(sp) > 1 and _seq_num(sp[1]) is not None and _seq_num(sp[1]) == _seq_num(seq) and E.same_counting915(sp[0], name)
+
 
 def clash_seq(lib, name, seq, lang):
     """Two or more different WORKS of the same language hold this number in this series ('First Law World' #1 = The Blade Itself and
@@ -4043,7 +4059,7 @@ def guard867(key, updates, old_meta, title=None, source=''):
             and not (y_.get('adv') and source in ('year_wikidata', 'year_origin851')) \
             and not (y_.get('weak') and source in ('year_wikidata', 'year_hc_ol', 'year_hc_ed840', 'year_ol697', 'book_year')): up.pop('publishedYear')  # F898 stands only as long as Wikidata does not know the book, F912's e-book year until a source names one
     if isinstance(e_, dict) and fold(old_meta.get('title') or title) == fold(e_.get('t')):
-        if 'title' in up and fold(up['title']) in (fold(e_.get('b')), fold(e_.get('t'))): up.pop('title')
+        if 'title' in up and up['title'] != e_.get('t') and fold(up['title']) in (fold(e_.get('b')), fold(e_.get('t'))): up.pop('title')  # F2391: the settled title itself may always come back ('The Time of the Transference' after a move: the two differ in 'the' alone)
         # also 'Birth of an Empire (Conqueror, Book 1)'; an empty one (the cleanup) is written
         if 'title' not in up and (su_ := fold(up.get('subtitle'))) and (f" {fold(e_.get('s'))} " in f' {su_} ' or f' {su_} ' in f" {fold(e_.get('t'))} "): up.pop('subtitle')
     if 'title' in up and (c_ := CLEAN_TITLE879.get(key)) and fold(old_meta.get('title') or title) == fold(c_['t']):
@@ -4150,6 +4166,10 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if FR.whole1398(t_, updates['title'], n_, h_.get('t'), h_.get('slug'), max(len(car_), CARRY1398.get(key, 0)), vol_, any(re.fullmatch(r'\d+(?:\.0)?', q_ := str(s_.get('sequence') or '')) and float(q_) > 1 for s_ in [*((old_meta or {}).get('series') or []), *(updates.get('series') or [])] if isinstance(s_, dict))):
             x_ = FR._k(updates.get('subtitle')); updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'title' and not (k_ == 'subtitle' and x_ and x_ == FR._k(t_.partition(': ')[2]))}
             if not updates and tags is None: return True
+    if key and 'title' in updates and not str(source).startswith(('applied:', 'manual', 'review', 'book_page', 'same_title867', 'title_spelling875', 'ebook_twin725', 'ebook_moved803', 'undo')) \
+            and umbrella_title2388(key, (old_meta or {}).get('title') or title, updates['title'], updates.get('subtitle', (old_meta or {}).get('subtitle')), None, next((str(a_.get('name') if isinstance(a_, dict) else a_) for a_ in (old_meta or {}).get('authors') or []), ''), (old_meta or {}).get('series')):
+        updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'title'}  # F2388
+        if not updates and tags is None: return True
     if key in SN.SET and ('narrators' in updates or 'asin' in updates) and not str(source).startswith(('applied:', 'manual', 'review', 'book_page')):  # F957: also for main_fields924
         asin1280_ = 'asin' in updates; updates = SN.guard(sys.modules[__name__], key, updates, old_meta or {}, title, str(source))
         if not updates and tags is None: return not asin1280_  # F184: a refused ASIN is not written, nothing may be taken from its product
@@ -6075,6 +6095,29 @@ def normalize_isbn(v):
     if re.fullmatch(r'\d{13}', c) and c.startswith(('978', '979')): return c
     if re.fullmatch(r'\d{9}[\dX]', c): return c
     return None
+
+def umbrella_title2388(key, old, new, sub=None, aud_title=None, author='', series=()):
+    """F2388 for every write of a title: a fault in here must never stop a write (review)."""
+    try: return bool(_umbrella2388(key, old, new, sub, aud_title, author, series))
+    except Exception as e: logging.debug(f"Title against the umbrella not checked ({type(e).__name__}: {e})"); return False
+
+
+def _umbrella2388(key, old, new, sub=None, aud_title=None, author='', series=()):
+    """F2388: is the new title only the name of a series, cut off a title that says more ('World of Warcraft: Dawn of the Aspects' -> 'World of Warcraft')? What went to the subtitle is not lost, a title Audible or Hardcover has in this short form is right.
+    One place for every step: the book step before it writes, abs_update for the others. franchise_place.bare2388 with the books of this library."""
+    P = __import__('franchise_place'); o = re.sub(r'\s+', ' ', str(old or '')).strip(); w = P._W(new)
+    if w and ': ' in o and P._W(o)[:len(w)] != w and __import__('abs_series').franchise_series692(o.split(': ')[0]): o = o.split(': ', 1)[1]  # 'Star Wars: Padmé: Queen's Peril' -> 'Padmé'
+    m = re.match(r'(?s)^(.{2,}?)\s*(?::|\s[-–—])\s+(.+)$', o)
+    if not m or not w or not key: return False
+    while m and len(P._W(m[1])) < len(w): m = re.match(r'(?s)^(.{' + str(len(m[1]) + 1) + r',}?)\s*(?::|\s[-–—])\s+(.+)$', o)
+    if not m or P._W(m[1]) != w or sub and set(P._W(m[2])) <= set(P._W(sub)) or P._W(hc_facts(key).get('t')) == w: return False
+    a2_ = (SOURCE_STATE.get(key) or {}).get('aud') or {}; lib = str(key).split('_', 1)[0]; aud_title = aud_title or a2_.get('title_raw'); sn_ = __import__('ebook_meta').surname
+    here = lambda n, a='': any(b_.get('key') != key and normalize_title_text(b_.get('title')) != normalize_title_text(old) and (not a or not b_.get('author_name') or sn_(b_['author_name']) == sn_(a)) for x_ in (SERIES_BOOKS, SIB849) for b_ in list(x_.get((lib, str(n).strip().lower())) or []))
+    fr_ = lambda n: bool(__import__('abs_series').franchise_series692(n)); as_ = (a2_.get('meta_raw') or {}).get('series'); said_ = [P._W(x_.get('name')) for x_ in (as_ if isinstance(as_, list) else [as_]) if isinstance(x_, dict)]
+    if P._W(m[2]) in said_ and not fr_(m[1]) and not here(m[1], author): return False  # review: '<title>: <series>', the series Audible names ('Songs of the Dead: Strata Wars', the first volume here)
+    silent = 'meta_raw' in a2_ and not said_  # Audible names no series: only then is the rest, called like the book's series, its title
+    return P.bare2388(m[1], m[2], aud_title, lambda n: here(n, author), lambda: w in (own_ := [P._W(x_.get('name') if isinstance(x_, dict) else x_) for x_ in series or ()]) or silent and P._W(m[2]) in own_ and not here(m[2]) and not fr_(m[2]), fr_)
+
 
 def isbn_checksum_ok(c):
     """True for a valid ISBN-10 or ISBN-13 (cleaned string)."""
@@ -13425,7 +13468,6 @@ def marks940(d):
 _PRESS942 = r'Amazon\.com Review|From (?:Publishers Weekly|(?:School )?Library Journal|Booklist|Kirkus Reviews|Bookmarks Magazine|AudioFile|The New Yorker|The Washington Post)'
 _BLURB942 = r'Product Description|From the (?:Inside Flap|Back Cover|Publisher)'
 # a header is a line of its own, stands behind the end of a sentence, or is glued to the text ('From Publishers WeeklyMurders on ...'); 'Great fun. -From Booklist' is a source line
-_OPEN942 = r'(?:<(?:b|strong|i|em|br\s*/?|p)>\s*)*'
 RE_HEAD942 = re.compile(
     rf'(?P<h>{_PRESS942}|(?<![a-z,] )From Amazon\.com(?=: )|{_BLURB942})(?::(?=\s+[<"“”\'‘A-Z\d])|(?=\s*(?:</(?:b|strong|i|em|p)>|<br)|\s*["“”\'‘]|\s*[A-Z]))'  # F1372: 'From Library Journal: It is 1537' is our own form of a kept review ('Carrie' has one of Amazon)
     r'|(?:(?<=[.!?…"”’)] )|(?<=[.!?…"”’)])|(?<=<br>)|(?<=<br />)|(?<=<p>)|(?<=</p>)|(?<=<b>)|(?<=<strong>)|^)\s*(?P<r>Editorial Reviews?(?:Review)?|Reviews?)(?=["“‘\'][A-Z“\w]|[A-Z][a-z]|\s*(?:</(?:b|strong)>\s*)?<br)'
@@ -19766,6 +19808,8 @@ def process_queue(work_queue, history, failed, recheck):
                         log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]
                         if ot810_ == title: abs_updates.pop('title')
                         else: abs_updates['title'] = ot810_; log_updates.append(f"Title: '{title}' -> '{ot810_}' (Audible's title without the own series name)")
+                    if 'title' in abs_updates and umbrella_title2388(key, title, abs_updates['title'], abs_updates.get('subtitle', meta.get('subtitle')), aud_title, (authors or [''])[0], [*(meta.get('series') or []), *(abs_updates.get('series') or [])]):
+                        abs_updates.pop('title'); log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]  # F2388
                     if abs_updates:
                         logging.info(f"        🛠️ Meta Updates{' (DRY_RUN, not saved)' if DRY_RUN else ''}:")
                         for upd in log_updates: logging.info(f"          -> {upd}")
@@ -20870,6 +20914,17 @@ def process_queue(work_queue, history, failed, recheck):
                         and abs_update(iid, key, title, {'title': ot810_}, meta, 'own_title810'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{ot810_}' (own series name){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['title'] = ot810_
+                if cln810_:  # F2380 - F2382: the publisher's line of books, the number of a sub-series on the umbrella ('World of Warcraft' #2 on 'The Demon Soul')
+                    try:
+                        import audio_rules as AR2380
+                        b2380_ = AR2380.Book(sys.modules[__name__], lib_id, item, meta, list(tags)); ok2380_ = bool(aud_data and not aud_data.get('related_edition') and aud_data.get('title_raw') and (aud_data.get('asin') or asin) == meta.get('asin'))
+                        b2380_.aud = {k_: aud_data.get(k_) for k_ in ('title_raw', 'subtitle_raw', 'meta_raw')} if ok2380_ else {}; b2380_.recent = bool(recent_)
+                        n2380_, w2380_ = AR2380.place(b2380_); n2380_ = {f_: v_ for f_, v_ in n2380_.items() if v_ != b2380_.m[f_] and not b2380_.held(f_)}
+                        if n2380_.get('subtitle') == '' and file_tag_subtitle(item_data) and not embed_clears_subtitle(key, item_data, asin): n2380_.pop('subtitle')
+                        n2380_ = {f_: AR2380.value(f_, v_) for f_, v_ in n2380_.items()}
+                        if n2380_ and abs_update(iid, key, title, n2380_, meta, 'place2380'):
+                            logging.info(f"        🛠️ {', '.join(f'{f_}: {meta.get(f_)!r} -> {v_!r}' for f_, v_ in n2380_.items())} ({w2380_}){' (DRY_RUN, not saved)' if DRY_RUN else ''}"); meta.update(n2380_)
+                    except Exception as e2380_: logging.warning(f"        ⚠️ Place in the franchise: not judged ({type(e2380_).__name__}: {e2380_})")
                 if cln810_ and recent_ and 'subtitle' not in (MANUAL_FIELDS.get(key) or {}) and (fr810_.label_sub810(meta.get('subtitle'), meta.get('series')) or fr810_.tail_label2234(meta.get('subtitle'), meta.get('series'), meta.get('title')) or fr810_.imprint_sub2011(meta.get('subtitle'), meta.get('series'), meta.get('publisher'))) \
                         and (not file_tag_subtitle(item_data) or embed_clears_subtitle(key, item_data, asin)) and abs_update(iid, key, title, {'subtitle': ''}, meta, 'label_sub810'):
                     logging.info(f"        🛠️ Subtitle '{meta.get('subtitle')}' removed (only the own series label){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
@@ -21051,6 +21106,7 @@ def log_run_summary(start_time, series_result):
     logging.debug(f"Raw stats: {stats}")
 
 BACKUP_STEP804 = 15.0
+BACKUP_WAITS2393, BACKUP_CUT2393 = (60, 240), 30  # F2393: seconds before the second and third try; a connection lost later than this was lost during a backup
 def backup_progress804(stop, size, rate):
     """F804 (user 2026-12-22: during ABS's backup, 5 minutes for 5.6 GB, the live log looked dead): a line at the start and every 15 s.
     ABS reports no progress of its own: the percentage is an estimate from the size of the last backup and the measured speed (99 % at most)."""
@@ -21086,9 +21142,22 @@ def create_abs_backup():
         except Exception as e: logging.debug(f"backup list not read ({e}): creating one")
         try: rate804_ = float((rw_json(bt804_, track=False) or {}).get('rate') or 0) or 18e6  # bytes / s, measured 2026-12-22: 5.6 GB in 5 min
         except Exception: rate804_ = 18e6
-        stop804_, t804_ = threading.Event(), time.time()
+        stop804_, t804_ = threading.Event(), time.time(); start804_ = t804_
         th804_ = threading.Thread(target=backup_progress804, args=(stop804_, size804_, rate804_), daemon=True); th804_.start()
-        try: r = abs_session.post(f"{ABS_URL}/api/backups", timeout=1800)
+        try:
+            for n_, w_ in enumerate((*BACKUP_WAITS2393, None)):  # F2393 (three runs of 2026-12-20: 'HTTP 500'): ABS answers with an error or not at all. Not after a timeout: that backup may still be running
+                t804_ = time.time()  # the try that counts for the measured speed
+                try:
+                    r = abs_session.post(f"{ABS_URL}/api/backups", timeout=1800)
+                    if r.status_code < 500 or r.status_code == 504 or w_ is None: break  # 504: a proxy gave up waiting, the backup goes on
+                    why_ = f'HTTP {r.status_code}'
+                except requests.exceptions.ConnectionError as e:
+                    if w_ is None or isinstance(e, requests.exceptions.Timeout) or time.time() - t804_ > BACKUP_CUT2393: raise  # cut off in the middle: it may still be running, too
+                    why_ = type(e).__name__
+                logging.warning(f"💾 ABS backup failed ({why_}) - try {n_ + 2} in {w_} s"); time.sleep(w_)
+                try: done_ = max((float(b_.get('createdAt') or 0) for b_ in abs_session.get(f"{ABS_URL}/api/backups", timeout=30).json().get('backups') or []), default=0) / 1000 >= start804_
+                except Exception: done_ = False
+                if done_: logging.info('💾 The ABS backup is there after all.'); return True  # no second one beside it
         finally: stop804_.set(); th804_.join(5)
         if r.status_code == 200:
             el804_ = time.time() - t804_

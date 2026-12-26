@@ -3605,7 +3605,6 @@ RE_NAMED674 = re.compile(rf"(?:^|[.!?…|]\s+)(?!{_NAME_STOP674}\b)[A-Z][a-z]+(?
 RE_FOLLOWS674 = re.compile(r"(?i)\bfollows\s+(?:the\s+)?(?:[\w'’-]+\s+){0,3}?(?:of\s+)?[A-Z][a-z]+\s+[A-Z][a-z]+|\bthe\s+last\s+thing\s+[A-Z][a-z]+\s+ever\b")
 RE_SERNOTE674 = re.compile(r"(?i)\b(?:prequel|sequel)\s+to\b|\bseries\s+fans\b|\bbook\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\b"
                            r"|\b(?:volume|vol\.)\s*\d+\b|\b(?:drama|saga)\b")
-_THEME_FIC674 = frozenset({'Literature & Fiction', 'Christian Fiction'})
 
 
 def theme_shelf674(l_):
@@ -4623,6 +4622,63 @@ def classics_own681(lads, r, ctx):
     return bool(re.match(r'\d{4}', y_)) and not modern_book(y_)
 
 
+WAS2345_PREFIX = 'was2345|'  # what F2345 took off a book and gave back: the book still counts as a carrier
+SINGLE2345_PREFIX = 'single2345|'  # F2345: genre_series_drops entry, audiobooks and e-books (abs_ratings.user_dropped reads it: no step brings such a genre back)
+_CRIME2345 = r'myster|thrill|crim|detect|polic|sleuth|espion|suspens|noir|hardboil|investigat|legal|serialkill|heist|terroris|forensic'
+_SINGLE2345 = {  # genre -> (genres of one kind with it: such a one on another volume, or on this book as well, keeps it; the words of Hardcover's readers for it)
+    'literaryfiction': (r'litera|classics', r'literary|classic'), 'humorous': (r'humo|satir|absurd|comed|parod', r'humo|comed|comic|satir|funn|parod'), 'romance': (r'roman', r'roman|love|liebe'),
+    'mystery': (_CRIME2345, r'myster|crim|detect|murder|whodun|krimi'), 'thriller': (_CRIME2345, r'thrill|suspens|crim|espion|spy|spies'), 'crimefiction': (_CRIME2345, r'myster|thrill|crim|detect|krimi'), 'horror': (r'horror|gothic|occult|darkfantasy|supernatural|ghost|vampir', r'horror|goth|ghost|dark|creep'),
+    'war': (r'war(?!lock)|milit', r'\bwar|milit|battle'), 'adventure': (r'adventur', r'adventur|action'), 'historicalfiction': (r'histor|mediev|renaiss|ancient|sagas|war(?!lock)', r'histor'),
+    'dystopian': (r'dystop|apocal|cyberpunk', r'dystop|apocal'), 'postapocalyptic': (r'dystop|apocal', r'dystop|apocal')}
+_NAME2345 = {genre_key(n): n for n in ('Literary Fiction', 'Humorous', 'Romance', 'Mystery', 'Thriller', 'Crime Fiction', 'Horror', 'War', 'Adventure', 'Historical Fiction', 'Dystopian', 'Post Apocalyptic')}
+RE_VARIED2345 = re.compile(r'(?i)universe|\bworlds?\b|verse\b|collection|projects?\b|\b(?:tales|stories|novels|novellas|romane|short|standalones?|anthology|saga of|library of)\b')  # their volumes are different books
+
+
+def single_genres2345(vols):
+    """F2345 (owner 2026-12-26: 'Literary Fiction' on one volume of a fantasy series): a genre that exactly ONE volume of a series carries goes, also when Audible names it for the product (F626 yields here; children's / young adult genres have their own
+    rules). vols: [{'k': book, 'series': [(name, number)], 'authors': set of keys, 'genres': set of genre keys, 'votes': readers' votes, 'free': may be changed}]; 'genres' holds what the book carries AND what this rule took off it before: so every run
+    judges the same, and when a later volume brings the genre there are two carriers: both keep it, the first one gets it back (settle2345). Needed: four numbered volumes with genres, all by one author, three quarters of them sharing a genre with this one; no shared universe, collection or
+    author's 'series'; a whole volume (no novella 2.5, no prequel 0). Kept: a genre of the same kind on another volume or on the book itself ('Mystery' beside 'Police Procedurals'), one Hardcover's readers name for this volume ('Red Country': Westerns) or its own description speaks of ('Leviathan Wakes': 'Detective Miller is looking for a girl');
+    apart from 'Literary Fiction' readers must have spoken at all (three votes). Only the genres of _SINGLE2345: a missing LitRPG, Classics or Slice of Life on the other volumes is no proof against this one. Never the last genre. -> {book: genre keys}"""
+    ser, out = defaultdict(list), {}
+    for v in vols:
+        for n, q in v['series']:
+            if n and not umbrella_series692(n) and not RE_PUB_COLLECTION659.match(n): ser[series_key(n)].append((v, str(q or '').strip(), n))
+    num = lambda q: bool(re.fullmatch(r'\d+(?:\.\d+)?', q)); proven = {}
+    for sk, rows in ser.items():
+        with_ = [(v, q) for v, q, _ in rows if v['genres']]; vs_ = {float(q) for _, q in with_ if num(q)}
+        if len(vs_) < 4 or RE_VARIED2345.search(' | '.join({n for *_, n in rows})) or not (one := set.intersection(*(v['authors'] for v, _ in with_))) or any(series_key(a) == sk for a in one): continue
+        for v, q in with_:
+            if not v['free'] or not re.fullmatch(r'0*[1-9]\d*(?:\.0)?', q): continue
+            sib = [(w, p) for w, p in with_ if w['k'] != v['k'] and not (num(p) and float(p) == float(q))]; ns_ = {float(p) for w, p in sib if num(p) and w['genres'] & v['genres']}
+            if len(ns_) * 4 < (len(vs_) - 1) * 3: continue
+            proven.setdefault(v['k'], (v, set()))[1].update(g for g in v['genres'] & set(_SINGLE2345) if not any(re.search(_SINGLE2345[g][0], x) for w, _ in sib for x in w['genres']))
+    for k, (v, gs) in proven.items():
+        if any(RE_VARIED2345.search(n or '') for n, q in v['series'] if q and not umbrella_series692(n)): continue
+        near = [w for n, q in v['series'] if n and q for w, p, _ in ser.get(series_key(n)) or () if w['k'] != k and w['authors'] & v['authors'] and p != str(q)]; votes = [x for x in v.get('votes') or [] if isinstance(x, (list, tuple)) and len(x) > 1]
+        try: said = sum(int(x[1] or 0) for x in votes)
+        except (TypeError, ValueError): said = 0
+        for g in sorted(gs):
+            kind, word = _SINGLE2345[g]
+            if any(re.search(kind, x) for w in near for x in w['genres']) or any(x != g and re.search(kind, x) for x in v['genres']) or g != 'literaryfiction' and said < 3 or any(re.search('(?i)' + word, str(x[0])) for x in votes) or g != 'literaryfiction' and re.search('(?i)' + word, v.get('text') or ''): continue
+            out.setdefault(k, set()).add(g)
+        if k in out and not any(x not in out[k] and x not in AUDIENCE_GENRES | KIDS845 | GENERIC_GENRES | FORMAT_GENRES and x not in PLACEHOLDER_GENRES643 for x in v['genres']): del out[k]
+    return out
+
+
+def single_row2345(k, series, authors, genres, drops, votes, free, text=''):
+    """One book for single_genres2345, with the marks this rule set before (drops: genre_series_drops)."""
+    return {'k': k, 'series': [(str(n or ''), q) for n, q in series], 'authors': {author_key(a) for a in authors if isinstance(a, str) and a.strip()}, 'votes': votes, 'free': free, 'text': re.sub(r'<[^>]+>', ' ', str(text or '')),
+            'genres': {genre_key(canonical_genre(g) or g) for g in genres or [] if isinstance(g, str)} | {str(x) for p_ in (SINGLE2345_PREFIX, WAS2345_PREFIX) for x in (drops or {}).get(p_ + k) or ()}}
+
+
+def settle2345(drops, k, off):
+    """The entries of one book after the judgement (off: genre keys that go) -> ({entry: keys}, names of the genres that come back now). Given back once, in the run that lifts the mark; the note that the book had it stays, else the later volume would be
+    the only carrier in the next run and lose it."""
+    old, was = ({str(x) for x in (drops or {}).get(p + k) or ()} for p in (SINGLE2345_PREFIX, WAS2345_PREFIX)); back = old - set(off); was = (was | back) - set(off)
+    return {p + k: sorted(v) for p, v in ((SINGLE2345_PREFIX, set(off)), (WAS2345_PREFIX, was)) if v}, [_NAME2345[g] for g in sorted(back) if g in _NAME2345]
+
+
 def series_genre_fill(ctx, records):
     """Fewer than GENRE_MAX genres -> the genres most books of the same series have (user 2026-11-16: volumes of one series share their
     genres; Hardcover's votes are too thin). Never a generic genre, a main genre only for a book without one, no Manga / Graphic Novel next
@@ -4721,6 +4777,25 @@ def series_genre_fill(ctx, records):
     for r in records if lad984_ else ():  # F1167
         if not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} or not any(isinstance(g, str) and genre_key(g) not in ('shortstories', 'anthologiesshortstories') and canonical_genre(g) for g in r['genres']): continue
         if no_shorts1167(r, lad984_.get(key_(r)), (ctx.get('genre_votes1167') or ctx['genre_votes984']).get(key_(r))): lone984_[key_(r)] = lone984_.get(key_(r), set()) | {'shortstories', 'anthologiesshortstories'}
+    # F2345: a genre only one volume carries
+    s2345_, mod_, gd_, e2345_ = {}, ctx.get('mod'), dict(ctx.get('genre_series_drops') or {}), {}; ks_ = {key_(r) for r in records}; judged_ = bool(ctx.get('genre_votes1167'))
+    try:
+        no_ = lambda r: r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'} or 'genres' in ((getattr(mod_, 'MANUAL_FIELDS', None) or {}).get(key_(r)) or {}) or mod_ and callable(getattr(mod_, 'yours981', None)) and mod_.yours981(key_(r), 'genres', r['genres'])
+        for l_ in {r['lib'] for r in records} if judged_ else ():
+            if mod_ and callable(getattr(mod_, 'library_fiction756', None)) and not mod_.library_fiction756(l_): continue  # volumes of a non-fiction series have different subjects
+            s2345_.update(single_genres2345([single_row2345(key_(r), [(x.get('name'), x.get('sequence')) for x in r['series']], r.get('authors') or [], r['genres'], gd_, ctx['genre_votes1167'].get(key_(r)), not no_(r), r.get('description')) for r in records if r['lib'] == l_ and isinstance(r.get('genres'), list)]))
+    except Exception as e: logging.warning(f"   🏷️ Genres of single volumes: failed ({type(e).__name__}: {e})"); judged_ = False
+    e2345_.update({k_: v_ for k_, v_ in gd_.items() if str(k_).startswith((SINGLE2345_PREFIX, WAS2345_PREFIX)) and (not judged_ or k_.split('|', 1)[1] not in ks_)})  # the e-books' entries (ebook_meta.genre_pass985); a run without Hardcover's votes judges nothing
+    for r in records:
+        gone_, back_ = s2345_.get(key_(r)) or set(), []
+        if judged_:
+            new_, back_ = settle2345(gd_, key_(r), gone_); e2345_.update(new_)
+        else: gone_ = set(gd_.get(SINGLE2345_PREFIX + key_(r)) or ())
+        if gone_: sdrops.setdefault(key_(r), set()).update(gone_)
+        if not (gone_ or back_) or not isinstance(r.get('genres'), list) or r['tags'] & {'lock_genres', 'lock_all', 'lock_metadata'}: continue
+        have_ = {genre_key(g) for g in r['genres'] if isinstance(g, str)}; left_ = [g for g in r['genres'] if not (isinstance(g, str) and genre_key(g) in gone_)]
+        left_ += [n for n in back_ if genre_key(n) not in have_ | sdrops.get(key_(r), set())][:max(0, gmax - len(left_))]
+        if left_: r['genres'] = left_
     for r in records:
         if gone_ := lone984_.get(key_(r)):
             sdrops.setdefault(key_(r), set()).update(gone_)
@@ -4792,6 +4867,7 @@ def series_genre_fill(ctx, records):
             ctx['genre_series_drops'].update({XL688_PREFIX + k: sorted(v) for k, v in xl688_.items()})  # F688: the marks stay
             ctx['genre_series_drops'].update({LONE984_PREFIX + k: sorted(v) for k, v in lone984_.items()})  # F984
             ctx['genre_series_drops'].update({AUD1450_PREFIX + k: sorted(v) for k, v in aud1450_.items()})  # F1450
+            ctx['genre_series_drops'].update(e2345_)  # F2345
         return moved_
 
     series_check()
@@ -6226,6 +6302,9 @@ def fill_folder_numbers(ctx, records):
             if not s.get('sequence') and series_key(s['name']) == series_key(parts[-2]) and num not in held.get((r['lib'], series_key(s['name'])), set()) \
                     and not umbrella_series692(s['name']) \
                     and numbered >= 2 and numbered >= 0.75 * tot:
+                top = max((float(x) for x in held.get((r['lib'], series_key(s['name'])), ()) if re.fullmatch(r'\d+(\.\d+)?', str(x))), default=0)
+                if float(num) > top + max(10, top) and not re.search(rf'(?<![\d.]){re.escape(num)}(?![\d.])', r.get('title') or ''):  # F2392 ('Butter Cookies and Demon Claws': #33 of 'The Demon Cycle', whose volumes end at 5.5): the folder alone is no proof there
+                    logging.info(f"   🔢 '{r['title']}': '{s['name']}' #{num} not taken from the folder (the volumes here end at {_n(top)}; a second source has to name it)"); new.append(s); continue
                 s = dict(s, sequence=num); did = s['name']
             new.append(s)
         if did and (got_ := put_series1900(ctx, r, new, 'folder_number')) is not None:

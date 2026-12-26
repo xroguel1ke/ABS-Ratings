@@ -126,7 +126,15 @@ def series(b):
     return {'series': [('Very Short Introductions', '')]}, 'the subtitle names the collection'
 
 
-RULES = (publisher, title, nobody, authors, narrators, series, subtitle)  # the order of the book step; each sees what the ones before it have made
+def place(b):
+    """F2380 - F2382: the publisher's line of books in title and subtitle, and the number of a sub-series that stands on the umbrella."""
+    A, E = b.A, __import__('ebook_meta'); E.A = A; au = b.aud and (b.aud.get('title_raw'), b.aud.get('subtitle_raw'), [x.get('name') for x in (b.aud.get('meta_raw') or {}).get('series') or [] if x.get('name')]); h = A.hc_facts(b.key)
+    up = __import__('franchise_place').judge(b.m['title'], b.m['subtitle'], b.m['series'], b.m['publisher'] or b.pub, au or None, h.get('sp'), lambda n, q: E.place_taken2384(b.lib, b.key, b.m['title'], n, q, ((b.it.get('media') or {}).get('metadata') or {}).get('language')), [A.folder_title2380(b.it), h.get('t')], b.recent)
+    if 'series' in up and (b.held('series') or not A.without_user_dropped_series(b.key, value('series', up['series']), b.ser())): up.pop('series'); up.pop('title', None); up.pop('subtitle', None)
+    return up, "the publisher's line / the place in the franchise"
+
+
+RULES = (publisher, title, nobody, authors, narrators, series, place, subtitle)  # the order of the book step; each sees what the ones before it have made
 
 
 def judge(b):
@@ -179,6 +187,25 @@ def due(A, rows, state, history):
 BACK2289 = 'series_back2289.json'  # {library_item: 1}: Hardcover was asked how many volumes the lost series has
 
 
+def year2385(A, lib, it):
+    """F2385: a year protected only by an old 'manual' line of the journal (F2243) was weighed only when the finished book was due again, up to REFRESH_DAYS away. Here once per program version from the kept answers, nobody is asked: do our sources give the same
+    year, it is noted and the book is one like any other. The year itself is never changed here. Where the kept Hardcover record does not say who translated the book, both cases have to give this year. -> noted?"""
+    E, K = __import__('ebook_meta'), __import__('kept_answers'); E.A = A; k = f"{lib}_{it['id']}"; f = K.listed(E, lib, it); em = f['media']['metadata']; cur = str(em.get('publishedYear') or '').strip()
+    if not cur or (A.HAND2243.get(k) or {}).get('y') == cur or not A.hand_only2243(k, cur): return False
+    b = Book(A, lib, it, it['media']['metadata']); t = str(em.get('title') or ''); hc = K.record(E, k, em); au = [*b.m['authors'], *(b.aud.get('authors_raw') or [])]
+    if {'lock_year', 'lock_publishedYear', 'lock_metadata', 'lock_all'} & b.tags or A.hc_facts(k).get('id') and not K.fits(E, k, em, hc, it.get('path')): return False
+    said = []
+    with K.quiet(A):
+        for who in [hc['contributions']] if hc and hc['known'] else [[], [{'contribution': 'Translator', 'author': {'name': '?'}}]] if hc else [None]:
+            n, a, unc = A.HC_STATE.get('unasked1660', 0), {}, k in A.UNCLEAR840
+            A.year690(it['id'], k, t, dict(em), b.tags, A.year690_titles(t, t.split(':')[0].strip(), b.aud.get('title_raw')), list(dict.fromkeys(au)), A.parse_release_year((b.aud.get('meta_raw') or {}).get('releaseDate')), (hc or {}).get('year'), True,
+                      hc_weak=A.hc_weak697(hc, em.get('language')) if hc else None, contributions=who, live=False, _ask=a)
+            (A.UNCLEAR840.add if unc else A.UNCLEAR840.discard)(k)
+            if a.get('y') != cur or A.HC_STATE.get('unasked1660', 0) > n: return False
+            said.append(a)
+    A.hand_given2243(k, t, cur, said[0].get('src'), said[0].get('why')); return True
+
+
 def back2289(A, rows):
     """F2289 ('Freakonomics' #1, taken off on 2026-12-23 as "named like the book, its only book" before F2211 knew better): F2211 needs the number of main volumes at Hardcover ('sn'), which came only when the book was due again. The finished books without a
     series whose last own write took a series called like their title off, and whose Hardcover entry has no 'sn': asked for in one question per 100, once per book, from the stock's share of the day. The row comes back when F2211 says it is one
@@ -229,6 +256,7 @@ def run(A, history, seconds=None):
         n += 1; k = f"{l}_{i['id']}"
         if n % 200 == 0: save()  # a stopped container does not begin again
         try:
+            year2385(A, l, i)
             if full1585(A, up := judge(Book(A, l, i, i['media']['metadata']))[0]) or (w := up and write(A, l, i)) is None: continue
             hit += bool(w)
         except Exception as e:
