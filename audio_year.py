@@ -16,6 +16,8 @@ F1995 `switch` = 'Change now': only the years, only from the store, only ABS, bo
       field only) and 'year_audio' (counted by it).
 F1996 undo: abs_undo.py puts 'year_shown' back in ABS and in the store; a single book undone keeps the refused audio year for good, a whole run undone does not.
 F1998 (review): a year that came with the tags of a REPLACED recording (another length) is not taken for one you typed; after the switch such a book, and one whose proof comes later, follows it by itself.
+F2317 a recording no source has a date for ('Orphans of the Sky', gone from Audible, showed the 1963 of the book): its own closing credits, heard by spoken_narrators.py: 'audio recording copyright 2009 by Audible'. Checked 2026-12-26 on
+      95 books: 74 times Audible's year, 16 times an earlier one, never a later one. Only when nothing else is known.
 The year is no reason to write a file again (embed_new.AGAIN_FIELDS)."""
 import json, logging, os, re, threading, time
 
@@ -23,12 +25,16 @@ FILE, FIELD, SWITCH, SOURCE = 'year_both.json', 'year_shown', 'year_switch', 'ye
 FIRST_SHOP, FIRST_REC = 1995, 1930  # Audible sells since 1997: an older 'release' there is a placeholder; no recording of a book is older than the second one
 LOCKS = {'lock_all', 'lock_year', 'lock_publishedYear', 'lock_metadata'}
 HAND = ('manual', 'review', 'series_page', 'book_page')
-SOURCES = {'audible': "Audible's release date", 'recording': 'the (P) year of the recording in the text', 'given': 'given by its own source'}
+SOURCES = {'audible': "Audible's release date", 'recording': 'the (P) year of the recording in the text', 'given': 'given by its own source', 'spoken': 'the closing credits name the year of the recording'}
 WHY = {'none': 'no source names the release of this recording', 'before': 'the audio year lies before the first publication', 'future': 'its release date is still to come', 'edition': 'not proven to be this recording',
        'refused': 'you undid the audio year', 'hand': 'you set the year by hand after the switch', 'locked': 'the whole book is locked'}
 RE_P = re.compile(r'(?i)(?:\(\s*p\s*\)|℗|&#8471;|&#x2117;)\s*(?:copyright\s*)?((?:19|20)\d\d)(?!\d)')
 RE_MADE = re.compile(r'\bProduktion:\s*[^.<>\d]{3,60}\b((?:19|20)\d\d)(?!\d)')  # 'Produktion: Hessischer Rundfunk 2005'
 RE_READER = re.compile(r'(?i:\b(?:read|narrated|performed) by|\bgelesen von)\s+((?:[^\W\d_a-z][\w.\'’-]*\s+){1,3}[^\W\d_a-z][\w\'’-]+)')
+_Y2317 = r'((?:19|20)\d\d)(?![\d-])'  # not '2020-6' (misheard 2026)
+RE_SPOKEN2317 = [re.compile(r'(?i)(?<!music master )\b(?:audio|sound|production|recording|audiobook)(?:\s+(?:recording|production|edition))?,?\s+(?:is\s+|was\s+)?copyright(?:ed)?,?\s+' + _Y2317),
+                 re.compile(r'(?i)\bcopyright,?\s+(?:by\s+)?(?:[a-z][\w.&\'’-]*\s+){0,3}(?:audio|audiobooks|recorded books)(?:\s+(?:inc\w*|llc|ltd|limited|publishing))?[.,]?\s+' + _Y2317)]
+_HEARD2317 = {}  # file -> (stamp, transcripts)
 _LOCK = threading.RLock()
 PLANNED = set()  # a test run: (key, year) it would have written itself
 _S = {}  # folder -> {'d': store, 'mt': stamp of the file, 'at': last look, 'ids': {item id: key}}
@@ -220,7 +226,23 @@ def proof(A, it, rec, b=''):
     if len(years) == 1 and why != 'edition':
         p = next(iter(years)); said = RE_READER.search(text)  # 'Read by William Dufris (p) 2006': the text of another recording
         if FIRST_REC <= int(p) <= int(shop or today[:4]) and not (said and names and not A.narr_keys([said[1]]) & A.narr_keys(names)) and not (year4(b) and int(p) < int(b)): return p, 'recording', asin, ''
+    if not shop and why == 'none' and (y := spoken2317(A, it, b)): return y, 'spoken', asin, ''
     return (shop, 'audible', rec['asin'], '') if shop else ('', '', '', why)
+
+
+def spoken2317(A, it, b=''):
+    """F2317: the year of the recording its reader names in the credits, or ''. Not from the transcript of another recording (length), not a year before the first publication, not two different years."""
+    p = os.path.join(A.SCRIPT_DIR, 'spoken_narrators.json')
+    try: at = os.stat(p).st_mtime_ns
+    except OSError: return ''
+    if (_HEARD2317.get(p) or ('',))[0] != at:
+        try:
+            with open(p, encoding='utf-8') as f: _HEARD2317[p] = (at, json.load(f))
+        except (OSError, ValueError): return ''
+    d = _HEARD2317[p][1]; h = (d.get(it.get('id')) if isinstance(d, dict) else None) or {}; dur, was = _length(it) or 0, h.get('duration') or 0
+    if not h or not dur or not was or abs(dur - was) > 0.01 * was: return ''
+    t = re.sub(r'\s+', ' ', f"{h.get('intro') or ''} . {h.get('credits') or ''}"); ys = {y for r in RE_SPOKEN2317 for y in r.findall(t)}; y = next(iter(ys), '')
+    return y if len(ys) == 1 and FIRST_REC <= int(y) <= time.localtime().tm_year and not (year4(b) and int(y) < int(b)) else ''
 
 
 def target(e, audio):

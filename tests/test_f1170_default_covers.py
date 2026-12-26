@@ -99,7 +99,7 @@ def test_f1171_square_first_and_silence(world):
 def test_f1171_old_state_is_due_once(world):
     W = world; c = jpg(art(462, 722)); W['add']('a', 'Stalingrad', c); W['add']('b', 'Berlin', jpg(art(462, 722, 2))); good = twin(W); W['add']('c', 'Kreta', jpg(art(462, 722, 3))); twin(W, 'f', 'Kreta', jpg(art(1000, 1500, 5)), '/data/ebooks/Antony Beevor/Kreta'); W['run'](); W['cov']['a'] = c; W['posts'].clear()
     now = int(time.time()); st = W['state']()
-    for i in 'abc': st[i] = {'h': E.md5_1032(W['cov'][i]), 'v': 'portrait', 'sig': 'x', 'w': 2, 'cp': 1, 't': now - 86400, 'n': 2, 'ts': now, 'lm': None}
+    for i in 'abc': st[i] = {'h': E.md5_1032(W['cov'][i]), 'v': 'portrait', 'sig': 'x', 'w': 2, 'cp': 1, 't': now - 86400, 'n': 2, 'ts': now, 'lm': None, 'sr': E.SOURCES2276}
     json.dump(st, open(W['tmp'] / E.STATE853, 'w')); json.dump({}, open(W['tmp'] / 'changes.jsonl', 'w'))
     W['lm']['a'] = W['items'][0]['addedAt'] / 1000 + 60
     assert W['run']() == {'set': 1} and W['cov']['a'] == good and W['state']()['b']['n'] == W['state']()['c']['n'] == 2   # without an e-book, or with another design, the wait goes on and nobody is asked

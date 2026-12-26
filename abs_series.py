@@ -7910,7 +7910,9 @@ def best_spelling790(counts):
 # 'Crown' / 'Crown Publishing Group', 'Orion' / 'Orion Publishing Group'), so do the audio label and the print house ('Aethon Audio', 'Podium Audio'), two countries ('HarperCollins UK') and every doubtful pair:
 # 'Tor' (Audible: Pan Macmillan's), 'Random House AudioBooks' (the British house?), 'Tantor Audio' / 'Tantor Media' and 'Blackstone Audio' / 'Blackstone Publishing' (Audible names both), 'Penguin' / 'Penguin Books'.
 _HOUSES980 = {
-    'Ace': ['Ace Books', 'Ace Hardcover'], 'Aethon Books': ['AETHON'], 'Aetherworld Productions Inc.': ['Ætherworld Productions'], 'Allen & Unwin': ['Allen & Unwin Australia'],
+    'Ace': ['Ace Books', 'Ace Hardcover'], 'Aethon Books': ['AETHON', 'Aethon Books, LLC', 'Aethon Books, LLC / Blackstone Publishing', 'Blackstone Publishing & Aethon Books'], 'Aethon Audio': ['Aethon Audio, Soundbooth Theater'],
+    'Avid Reader Press': ['Avid Reader Press / Simon & Schuster'], 'Black Library': ['Black Library, Games Workshop Ltd'], 'Reagan Arthur Books': ['Reagan Arthur Books/Little, Brown and Company'],
+    'Royal Guard Publishing': ['Royal Guard Publishing LLC, Mango Media', 'Royal Guard Publishing LLC and Timeless Wind Publishing LLC'], 'Aetherworld Productions Inc.': ['Ætherworld Productions'], 'Allen & Unwin': ['Allen & Unwin Australia'],
     'Amazon Original Stories': ['AOS'], 'Anchor': ['Anchor Books'], 'Argon Verlag': ['argon'], 'Atria Books': ['Atria'], 'Baen Books': ['Baen'], 'Ballantine Books': [], 'Bantam Books': ['Bantam'],
     'Bastei Lübbe': ['Bastei Lübbe AG'], 'Berkley': ['Berkley Books'], 'Berkley Publishing Group': ['Berkley Publishing'], 'Bloomsbury Publishing': ['Bloomsbury', 'Bloomsbury Publishing Plc', 'Bloomsbury_UK'],
     'Broadway Books': ['Broadway'], 'Carlsen': ['Carlsen Verlag'], 'CreateSpace Independent Publishing Platform': ['CreateSpace', 'Createspace Independent Pub', 'On Demand Publishing, LLC-Create Space'],
@@ -7932,12 +7934,13 @@ _HOUSES980 = {
     'Pocket Books': ['Pocket'], 'Pottermore Publishing': ['Pottermore'], 'Profile Books': ['Profile'], 'Puffin': ['Puffin Books', 'Puffin / Penguin Books'],
     "Random House Children's Books": ["Random House Children's"], 'ReadyMan Publishing, LLC': ['ReadyMan', 'ReadyMan Series'], 'Roc': ['ROC Hardcover', 'Penguin ROC', 'Penguin (ROC imprint)', 'Roc Books'],
     'Rowohlt': ['Rowohlt Verlag'], 'Saga Press': ['S&S/Saga Press', 'Gallery / Saga Press'], 'Sand Hill Publishing': ['Sand Hill Publising'], 'Scholastic': ['Scholastic Books'],
-    'Scholastic Audio': ['Scholastic Audio Books'], 'Scribner': ['Scribner Book Company'], 'Seven Seas Entertainment': ['Seven Seas'], 'Shadow Mountain': ['Shadow Mountain Publishing'],
+    'Scholastic Audio': ['Scholastic Audio Books'], 'Scribner': ['Scribner Book Company'], 'Seven Seas Entertainment': ['Seven Seas', 'Seven Seas Entertainment, Seven Seas Siren'], 'Shadow Mountain': ['Shadow Mountain Publishing'],
     'Signet': ['Signet Books'], 'Simon & Schuster': [], 'Sky Pony Press': ['Sky Pony'], 'Spectra': ['Spectra Books', 'Bantam Spectra'], "St. Martin's Press": ["St. Martin's"], 'Sterling': ['Sterling Publishing Company'], 'Subterranean Press': ['Subterranean Pr'],
     'Titan Books': ['Titan'], 'Tor Books': ['Tor; Tom Doherty Associates'], 'Tor UK': ['Tor; Pan Macmillan'], 'Tordotcom': ['Tor.com'], 'Tom Doherty Associates': ['A Tom Doherty Associates Book'],
     'Transworld': ['Transworld Publishers', 'Transworld Publishers Limited'], 'TSR': ['TSR, Incorporated'], 'Ullstein Buchverlage': ['Ullstein Buchverlage GmbH, Berlin'], 'Viking': ['Viking Adult', 'Viking Books'],
     'W. W. Norton & Company': ['W. W. Norton', 'W. W. Norton Company', 'W.W. Norton & Co.', 'Norton'], 'Wizards of the Coast': ['Wizards of the Coast Publishing'],
 }
+# F2315: two houses in one field ('Aethon Audio, Soundbooth Theater', 47 x 'Seven Seas Entertainment, Seven Seas Siren'): the first, under which its other books stand here - on the lists above
 HOUSES980 = {spell_key790(v): n for n, vs in _HOUSES980.items() for v in (n, *vs)}
 # F982: the print imprint on a recording - Audible names the audio label on every one of them (snapshot 2026-11-15: 8 of 8 Yen, 2 of 2 Podium)
 AUDIO_HOUSES982 = {'yenon': 'Yen Audio', 'yenpress': 'Yen Audio', 'podiumpublishing': 'Podium Audio'}

@@ -259,6 +259,29 @@ def novelized1270(yr, cur, hc, c, aud):
     return (h, "the novelization's year (imprint and Hardcover), the earlier one is the play's or the film's") if page and min(page) in (h - 1, h) and cur and max(cur) < h - 1 and c[h] >= 3 and 2 * c[h] >= sum(c.values()) and not (aud and h > aud) else None
 
 
+def agreed2300(yr, y, grade, cur, wd, ol, hc, c):
+    """F2300 ('The Secret of Our Success': © 2016, on sale since October 2015; 'Of Sea and Shadow': © 2015, out on 30 December 2014): publishers print the year to come into a book of the autumn. A mere copyright line one year
+    after a year that Hardcover's dated editions carry twice and more, while not one of them carries the line's own year, is that: the earlier year is the first publication. With one edition of the line's year ('Neanderthal
+    Man' © 2014: 2013, 2014) the earlier one is the announcement, as before. Not against Wikidata, not when Open Library names a year behind the line (its own year is often copied from it), and not needed where Wikidata says the earlier year itself.
+    F2301 ('Inferno' of Max Hastings: "first published 2010", © 2011, four of five editions of 2011): nobody publishes a year before his own copyright; most editions carry the copyright's year, so the line is a misprint.
+    'The Radium Girls' (first published 2016, © 2017 of the American edition) has the most editions in the earlier year and stays. -> (year, why) or None"""
+    x = y - 1
+    if grade in ('c', 'p') and y not in wd and x in cur | hc and c[x] >= 2 and not c[y] and x not in wd and not any(v > y for v in ol) and not any(v < x for v in cur | wd | ol | hc): return x, f"Hardcover's {c[x]} editions of {x}, none of {y}: the copyright line is that of the year to come"
+    C = {int(v) for q in 'cp' for v in yr.get(q) or ()}; x = y + 1
+    if grade == 'first' and not yr.get('t') and not yr.get('o') and y not in wd and min(C, default=0) == x and x in cur | hc and c[x] >= 3 and c[x] >= 3 * max(1, c[y]): return x, f"the copyright of the imprint and {c[x]} of Hardcover's editions; 'first published {y}' lies before it"
+    return None
+
+
+def gone2302(yr, rows):
+    """F2302 ('Slayer', Darkblade 3: 2018 from an earlier file's page, the new one says © 2021, the volume before it is of 2021): the order of a series only chooses among the years a page names. When the file was replaced and its page
+    does not have that year any more, the year from before is back ('back': kept, it is no witness against itself). rows: [(what was decided, the year now)] of all editions. -> (year, why) or None"""
+    if not rows or not all(e.get('y') and e['y'] == now for e, now in rows): return None
+    if all(e.get('back') for e, _ in rows): return int(rows[0][0]['y']), rows[0][0].get('why') or ''
+    page = {str(v) for k in KINDS for v in (yr or {}).get(k) or ()}; bad = {str(e.get('bad') or '') for e, _ in rows}
+    if not page or len(bad) != 1 or not re.fullmatch(r'\d{4}', b := next(iter(bad))) or any(not e.get('ord') or 'the imprint and the order' not in str(e.get('why')) or e['y'] in page for e, _ in rows): return None
+    return int(b), 'the page of the present file does not name the year any more, the one from before is back'
+
+
 def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=False, asked=True, novelized=False, before=0):
     """The first publication when the imprint can choose between the years the sources name -> (year, why) or None. cur: the years of the editions here (0 = empty), wd / ol / hc: years Wikidata, Open Library
     and Hardcover state, ey: Hardcover's edition years, aud: Audible's release of the recording.
@@ -283,6 +306,7 @@ def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=Fa
         if y in S: return (y, 'the imprint and a source') if not wd - {y} and main in (0, y) and (y in wd | ol | hc or grade in ('first', 'print')) else None
         return (y, 'the imprint, no source has a year') if not S and y >= 1950 and grade in ('first', 'print', 'both', 'c') else None
     if asked and (w := later1270(y, grade, cur, wd, ol, hc, c, int(aud or 0))): return y, w
+    if (w := agreed2300(yr, y, grade, cur, wd, ol, hc, c)) and not (aud and w[0] > int(aud)): return w
     # F1241 ("Merlin's Tour of the Universe", 'Revised and Updated', 2024 everywhere, "first published 1989" in the file): the sources know only the revised edition - its own page names the first one
     if only1840(yr, S := cur | wd | ol | hc | set(c), before) and asked and not wd & cur: return y, 'the imprint: first published and copyright, the sources know later editions'
     if y not in S and not (revised and grade == 'first' and y < min(S)): return None

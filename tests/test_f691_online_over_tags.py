@@ -128,7 +128,7 @@ def test_narrators_publisher_language(run):
     meta = {'title': 'T', 'publishedYear': '2026', 'publisher': 'Podium Publishing', 'language': 'German', 'authors': [{'name': 'Arthur Inverse'}],
             'narrators': ['Christopher Boucher', 'Arthur Inverse', 'Full Cast']}
     out, _ = run(meta, DUAL3)
-    assert out == {'publisher': 'Royal Guard Publishing LLC', 'language': 'English', 'narrators': ['Christopher Boucher', 'Full Cast']}
+    assert out == {'publisher': 'Royal Guard Publishing', 'language': 'English', 'narrators': ['Christopher Boucher', 'Full Cast']}  # F2315: as the 52 other books here have it
     # the same publisher in another spelling / a respelled narrator: confirmed
     meta = dict(meta, publisher='Royal Guard Publishing, LLC', language='eng', narrators=['Christopher Boucher', 'Jessica Threet'])
     assert run(meta, DUAL3)[0] == {}

@@ -2364,6 +2364,8 @@ import series_proofs as SP  # F1610-F1616: series and numbers every source repea
 import first_credits as FC  # F1640 - F1645
 import main_fields as MF  # F924-F937: title, authors, series, narrators, ASIN against the stored answers
 import spoken_narrators as SN  # F957: narrators named in the recording (the chain's transcripts)
+import recording_isbns as RI  # F2310
+import stray_records as SR  # F2304
 import proven_editions as PE  # F1250: files the chain has proven to be a certain Audible edition
 CLEAN_TITLE879 = {}  # F879: {library_item: {'t': title, 'b': the title with the label}}
 PAGE_YEARS2072 = {}  # F2072: {book: {'y': year, 'g': grade, 't': title, 'own': 1 = the e-book itself, a witness only}} - the copyright page of the e-book in its folder (page_years2072.json)
@@ -4671,6 +4673,13 @@ def abs_set_cover(iid, key, title, url, source, replace=False, fallback=False):
             # from url' while the same Amazon URL loaded fine from here): the image is fetched here and uploaded as a file
             logging.info(f"        ℹ️ ABS could not load the cover ({err}): fetched it here and uploaded the file")
             err = None
+        elif not err and cover_cut2277(iid) and not cover_upload_self640(iid, url):  # F2277: ABS took half a picture
+            err = 'the lower part of the picture is missing'
+            try:
+                if old:
+                    with open(old, 'rb') as f: abs_session.post(f"{ABS_URL}/api/items/{iid}/cover", files={'cover': (os.path.basename(old), f.read(), 'image/jpeg')}, headers={'Content-Type': None}, timeout=120)
+                else: abs_session.delete(f"{ABS_URL}/api/items/{iid}/cover", timeout=60)
+            except (OSError, requests.exceptions.RequestException): pass  # the next look at the covers finds it (verdict 'broken')
         if err:
             if fallback: logging.info(f"        ℹ️ ABS could not load the original-size cover ({err}): trying the smaller one")
             else: logging.error(f"        ❌ Cover upload failed for '{title}' ({err})")
@@ -4680,12 +4689,24 @@ def abs_set_cover(iid, key, title, url, source, replace=False, fallback=False):
     with IO_LOCK: COVERS_SET.add(iid)
     return True
 
+def cover_cut2277(iid=None, data=None):
+    """F2277: the picture ABS has just stored (or data) breaks off: its lower part is grey. No answer, no Pillow = nothing said."""
+    try:
+        if data is None:
+            r = abs_session.get(f"{ABS_URL}/api/items/{iid}/cover", params={'raw': 1}, timeout=60)
+            data = r.content if r.status_code == 200 else b''
+        import ebook_meta
+        im = ebook_meta._img750(data) if isinstance(data, bytes) and data else None
+        return im is not None and ebook_meta.cut_off2277(im)
+    except Exception: return False
+
 def cover_upload_self640(iid, url):
     """F640: the cover image fetched here (Amazon) and uploaded to ABS as a file - only a real jpg / png / webp of 5 kB+. True = ABS took it."""
     try:
         rd = requests.get(url, headers={'User-Agent': FIXED_USER_AGENT}, timeout=60)
         data = rd.content if rd.status_code == 200 else b''
         if len(data) < 5000 or not (data[:3] == b'\xff\xd8\xff' or data[:8] == b'\x89PNG\r\n\x1a\n' or (data[:4] == b'RIFF' and data[8:12] == b'WEBP')): return False
+        if cover_cut2277(data=data): return False
         ext = image_ext(data)
         mime = 'image/png' if ext == 'png' else 'image/webp' if ext == 'webp' else 'image/jpeg'
         r = abs_session.post(f"{ABS_URL}/api/items/{iid}/cover", files={'cover': (f"cover.{ext}", data, mime)}, headers={'Content-Type': None}, timeout=120)
@@ -8425,6 +8446,11 @@ NARR_PLACEHOLDERS = frozenset({'fullcast', 'afullcast', 'thefullcastfamily', 'va
 # A book folder '{Full Cast}' names a cast of more than 3 people (folder rename 2026-11-17)
 NARR_CAST_PH = frozenset({'fullcast', 'afullcast', 'thefullcastfamily', 'various', 'variousnarrators', 'multiplenarrators', 'variousreaders'})
 
+def reader2318(k):
+    """F2318 ('The Guns of August', file: Nadia May; Audible's same recording: Wanda McCaddon): readers with several working names (spoken_check.PSEUDONYMS) are one person when names are COMPARED; no name shown is changed by it."""
+    return __import__('spoken_check').READERS.get(k, k)
+
+
 def narr_keys(names):
     """Comparable narrator keys; a joint credit counts per person too: 'Bridget & Jake Bordeaux' (Audible) = 'Bridget' + 'Jake Bordeaux'
     (book folder 'Bridget & Jake Bordeaux' split at '&', batch 93) - the full name AND its parts."""
@@ -8435,9 +8461,9 @@ def narr_keys(names):
         # F297 (parallel review round 6): 'Full Cast' / 'Various' are no person - as narrator 'evidence' they vetoed the right product
         # (Sea of Tranquility, Gemina, Exhalation ... ABS 'Full Cast', Audible the cast's names) and matched two GraphicAudio products
         if k in NARR_PLACEHOLDERS: continue
-        if k: out.add(k)
+        if k: out.add(reader2318(k))
         parts = re.split(r'\s+(?:&|and|und)\s+', n)
-        if len(parts) > 1: out |= {name_key(x) for x in parts if len(x.strip()) >= 3}
+        if len(parts) > 1: out |= {reader2318(name_key(x)) for x in parts if len(x.strip()) >= 3}
     return out
 
 _FOLD_EXTRA = str.maketrans({'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'ß': 'ss', 'æ': 'ae', 'Æ': 'Ae', 'œ': 'oe', 'Œ': 'Oe', 'đ': 'd', 'Đ': 'D', 'þ': 'th', 'Þ': 'Th'})  # F208 (parallel review round 2): 'Jo Nesbo' != 'Jo Nesbø' before
@@ -10494,6 +10520,14 @@ def gr_page_matches(d, title, authors):
     if gr_volume_conflict(title, d.get('name') or d.get('page_title')) or gr_other2112(title, d.get('name') or d.get('page_title'), True): return False, t, a_ok  # F303, F2112
     return t >= 0.8 and a_ok is not False, t, a_ok
 
+def gr_stray2304(url, name, count):
+    """F2304: a record that is not this book's (stray_records.why); your own link is never judged."""
+    if (m_ := GR_CTX.get('manual')) and (a_ := RE_GR_BOOK_ID.search(str(m_))) and (b_ := RE_GR_BOOK_ID.search(str(url or ''))) and a_[1] == b_[1]: return ''
+    w_ = SR.why(url, re.sub(r'\s*\([^()]*\)\s*$', '', str(name or '')), count, GR_CTX.get('work2304'))
+    if w_: logging.info(f"        ⛔ Goodreads record '{name}' not used: {w_}")
+    return w_
+
+
 def _gr_budget_left():
     """Search budget of this run (book pages have their own, GOODREADS_PAGES_PER_RUN)."""
     if GOODREADS_MAX_PER_RUN and GR_STATE['searches'] >= GOODREADS_MAX_PER_RUN:
@@ -10526,6 +10560,7 @@ def _gr_book_pages(isbn, title, authors, hc_ids, cached_url):
         d = scrape_gr_details(url, require_book_page=True)
         if not d: continue
         ok, t, a_ok = gr_page_matches(d, title, authors)
+        if ok and gr_stray2304(d.get('url') or url, d.get('name') or d.get('page_title'), d.get('count')): ok = False  # F2304
         if src == 'Cache' and not ok: GR_CTX['cache_rejected'] = True  # F304: the only proof for dropping the cached link
         logging.info(f"        🔗 Goodreads page via {src}: '{d.get('name') or d.get('page_title')}' title {t:.2f}, author {'?' if a_ok is None else '✓' if a_ok else '✗'}")
         if ok and d.get('count'):
@@ -10706,7 +10741,7 @@ def _search_goodreads(isbn, title, authors, prim_auth, known_ids=None, list_only
             if LOOKUP_HITS['goodreads'] is not None: LOOKUP_HITS['goodreads'] += 1
             if list_only:  # redirected to a book page: read it (it is loaded anyway), but this is what Goodreads blocks
                 logging.info(f"        ↪️ GR search '{q}' redirected to a book page")
-            if (d := scrape_gr_details(r.url)) and gr_page_matches(d, title, authors)[0] and d.get('count'):  # F275: a redirect is checked like any page
+            if (d := scrape_gr_details(r.url)) and gr_page_matches(d, title, authors)[0] and d.get('count') and not gr_stray2304(d.get('url') or r.url, d.get('name') or d.get('page_title'), d['count']):  # F275: a redirect is checked like any page
                 d['source'] = 'Text Search (Direct Hit)'
                 logging.info(f"        ✅ Found via Text Search (Direct) (Count: {d.get('count')}, Rating: {round(safe_float(d.get('val')), 2)})")
                 return d
@@ -10720,6 +10755,7 @@ def _search_goodreads(isbn, title, authors, prim_auth, known_ids=None, list_only
                 if len(r.text) > 50000: save_gr_sample(r.text, q)
             ours = GR_CTX.get('series') or []
             for found_title, found_url, found_auth, found_rating in results:
+                if match_author(authors, found_auth) and gr_stray2304(found_url, found_title, (found_rating or (0, 0))[1]): continue  # F2304
                 if ours and match_author(authors, found_auth):
                     for sname, splace, surl in GR_ROW_SERIES.get(found_url) or []:
                         if gr_series_match(sname, splace, ours):
@@ -10755,7 +10791,7 @@ def _search_goodreads(isbn, title, authors, prim_auth, known_ids=None, list_only
     for surl, sname in list(series_pages.items())[:1]:  # one series page at most
         num = next((n for nm, n in (GR_CTX.get('series') or []) if title_similarity(nm, sname) >= 0.9 and n), None)
         if num is None: break
-        if h := gr_series_page(surl, num, authors):
+        if (h := gr_series_page(surl, num, authors)) and not gr_stray2304(h[1], h[0], h[2][1]):
             d = {'url': h[1], 'val': h[2][0], 'count': h[2][1], 'source': 'Series page'}
             logging.info(f"        ✅ Found via series page '{sname}' #{num}: '{h[0]}' (Count: {d['count']}, Rating: {round(safe_float(d['val']), 2)})")
             return d
@@ -12440,7 +12476,7 @@ def hc_replacement_isbn(hc, asin, abs_dur, abs_lang="English"):
         if e.get('reading_format_id') in (2, 4): return False  # F442 review: Hardcover's format 2 = audiobook, 4 = ebook (1 = physical)
         return not a_ or bool(re.fullmatch(r'\d{9}[\dX]', a_) and a_ != own_ and not ASIN_OWNERS.get(a_))
     eds = [(normalize_isbn(e.get('isbn_13')), e) for e in ((data or {}).get('editions') or []) if isinstance(e, dict)]
-    eds = [(i, e) for i, e in eds if i and isbn_checksum_ok(i) and print_(e)]
+    eds = [(i, e) for i, e in eds if i and isbn_checksum_ok(i) and print_(e) and not RI.other(i, {'title': hc.get('title')}) and not RI.block(i)]  # F2310, F2311
     eds.sort(key=lambda x: (bool(x[1].get('asin')), -int(x[1].get('users_count') or 0)))  # an edition without any ASIN first (surely print)
     lang_ = lambda e: str(((e.get('language') or {}).get('language')) or '').strip().lower()
     same_lang = [(i, e) for i, e in eds if lang_(e) == str(abs_lang or '').lower()
@@ -12740,6 +12776,7 @@ def hc_title_tail(hc_title, title, series=None, lang=None):
     if re.search(r'(?i)\b(?:light novel|unabridged|ungek(?:ü|ue)rzt|audiobook|h(?:ö|oe)rbuch|edition)\b', tail) or _ffb_(tail, lang): return None
     if re.match(r'(?i)^an?\s', tail) and re.search(r'(?i)\b(?:litrpg|gamelit|progression|cultivation|xianxia|wuxia|isekai|dungeon[- ]core)\b', tail): return None  # genre tagline
     if normalize_title_text(tail) in {normalize_title_text(x.get('name') or '') for x in series or []}: return None
+    if RI.RE_ACTS.search(tail) and not RI.stage({'title': title}): return None  # F2311
     if hc_sub_bad674(tail, lang) or hc_sub_bad681(tail, title, lang): return None  # F674, F681
     if foreign_sub692(tail, title, lang): return None  # F692: the title in another language ('Third Girl: Tercera Muchacha')
     own = set()
@@ -12783,6 +12820,8 @@ def description_stub(own):
     A real summary may replace it; without one it stays (it is no junk)."""
     t = _plain_text(own)
     if not t or len(t) >= DESC_MIN_LEN: return False
+    # F2313 ('Lies of the Beholder': '"The third and final entry in the series"--Jacket.')
+    if re.fullmatch(rf"(?i)\W*(?:the\s+)?{_STUB_ORD}(?:\s+(?:and|&)\s+(?:final|last|concluding))?\s+(?:entry|book|volume|installment|instalment|novel)\s+(?:in|of)\s+(?:the|this|a)\s+(?:[\w'’ -]{{1,60}}\s+)?(?:series|saga|trilogy|cycle|sequence)\W*(?:(?:--|—|–)?\s*(?:jacket|publisher|provided by publisher|back cover)\.?)?\W*", t): return True
     return bool(re.fullmatch(rf"(?i)(?:.{{2,80}}?\s+presents\s+)?(?:the\s+)?(?:{_STUB_ORD}\s+(?:book|volume|installment|novel|instalment)|"
                              rf"(?:book|volume|vol\.?|part|novel)\s+(?:#\s*)?{_STUB_NUM})\s+(?:in|of)\s+(?:the\s+)?.{{1,80}}?\s+"
                              rf"(?:series|saga|trilogy|cycle|chronicles?|sequence)\s*(?:\.{{1,3}}|…|!)?", t))
@@ -16216,6 +16255,30 @@ def hc_confirmed_genres666b(genres, votes):
         if m_: ok_.add(_gk(_cg(m_) or m_))
     return [g_ for g_ in genres or [] if isinstance(g_, str) and (_gk(g_) in ok_ or _gk(_cg(g_) or g_) in ok_)]
 
+def life2319(key, votes):
+    """F2319 (Elie Wiesel's 'Night', 'The Hare with Amber Eyes'): Audible names 'Biographies & Memoirs' only as a bare root, which the ladder steps drop as a cross-listing (rightly so for 'Entangled Life') and
+    F688 marks as none of the book's genres. In a non-fiction library Hardcover's readers are the second witness: two and more votes for a life's story, at least half as many as their top genre has."""
+    if not library_nonfiction1103(str(key).split('_', 1)[0]): return False
+    from ebook_meta import _BIO985; from abs_series import genre_key as _gk
+    n, top = 0, 0
+    for v in votes or []:
+        if not isinstance(v, (list, tuple)) or len(v) < 2 or not str(v[1] or 0).isdigit(): continue
+        c = int(v[1] or 0); top = max(top, c); n += c if _gk(str(v[0])) in _BIO985 | {'biographiesmemoirs'} else 0
+    return n >= 2 and 2 * n >= top
+
+
+def life_marks2319():
+    """Before the series & library task: such a mark goes, the genre is one of the book's ladders again and that task writes it (new books: in their first run, Hardcover has answered by then)."""
+    from abs_series import XL688_PREFIX as x_
+    for k in [k[len(x_):] for k, v in list(GENRE_SERIES_DROPS.items()) if str(k).startswith(x_) and 'biographiesmemoirs' in v]:
+        if not GENRE_LADDERS.get(k) or not life2319(k, (HC_CACHE.get(k) or {}).get('gva')): continue
+        with IO_LOCK:
+            for q in (x_ + k, k):
+                if rest_ := [g for g in GENRE_SERIES_DROPS.get(q) or [] if g != 'biographiesmemoirs']: GENRE_SERIES_DROPS[q] = rest_
+                else: GENRE_SERIES_DROPS.pop(q, None)
+            if ['Biographies & Memoirs'] not in GENRE_LADDERS[k]: GENRE_LADDERS[k] = [*GENRE_LADDERS[k], ['Biographies & Memoirs']]
+
+
 def hc_ebook1095(key, item):
     """F1095: the Hardcover book of this audiobook's e-book is to be looked at now although Hardcover itself is not due (item['_hc_eb'] = its id, for the bulk request)."""
     try: p_ = __import__('ebook_match').plan(key, (item.get('media') or {}).get('metadata'), item.get('path'), (SOURCE_STATE.get(key) or {}).get('aud'), due=False)
@@ -16286,7 +16349,7 @@ def rating_only_pass(item, key, idx, total):
         if hc_data and hc_data.get('id') and not DRY_RUN: HC_CACHE[key] = hc_cache_entry(key, hc_data)
     if 'goodreads' in due:
         hc_gids = (hc_data or {}).get('gr_ids') or (hc_fetch_gr_ids(hc_data['id']) if hc_data and hc_data.get('id') and not GR_STATE['blocked'] else [])
-        GR_CTX['series'] = gr_book_series(meta, aud); GR_CTX['manual'] = ov.get('goodreads')  # F356
+        GR_CTX['series'] = gr_book_series(meta, aud); GR_CTX['manual'] = ov.get('goodreads'); GR_CTX['work2304'] = SR.of_book(sys.modules[__name__], meta, audio=True, hc=hc_data)  # F356, F2304
         gr_data, gr_status = get_goodreads_data(meta.get('isbn'), aud.get('title_raw') or title, authors, authors[0] if authors else "",
                                                 ov.get('goodreads') or GR_CACHE.get(key), hc_gids)
         if not gr_data and gr_status not in ('deferred', 'blocked', 'disabled'): stats['gr_missing'] += 1
@@ -18348,6 +18411,8 @@ def process_queue(work_queue, history, failed, recheck):
                         new_genres_list = [g for g in dict.fromkeys(_cg(x) if x else None for x in (map_genre(c.get('name'), aud_data.get('domain'))
                                                                                                     for c in (md_raw.get('categories') or []) if c.get('name'))) if g]
                         from abs_series import genre_key as _gk, rebuild_genres as _rg, genres_from_audible as _gfa, genre_hints as _ghints
+                        if 'biographiesmemoirs' in (md_raw.get('xl688') or ()) and life2319(key, (HC_CACHE.get(key) or {}).get('gva')):  # F2319
+                            md_raw.update(ladders=[*(md_raw.get('ladders') or []), ['Biographies & Memoirs']], xl688=[x_ for x_ in md_raw['xl688'] if x_ != 'biographiesmemoirs'])
                         lads_ = md_raw.get('ladders') or []
                         # F420 (user 2026-12-03: ABS stops reading the file tags - LitRPG / Light Novel came only from them on most books): from
                         # Audible's title, subtitle, series names, summary and publisher and from Hardcover's votes of an earlier run ('gv')
@@ -20538,7 +20603,7 @@ def process_queue(work_queue, history, failed, recheck):
                 gr_title = (aud_data or {}).get('title_raw') or search_title  # Audible's clean title searches best
                 cached_url = ov.get('goodreads') or (None if item.get('_manual_trigger') else GR_CACHE.get(key))
                 hc_gids = (hc_data or {}).get('gr_ids') or (hc_fetch_gr_ids(hc_data['id']) if hc_data and hc_data.get('id') and GOODREADS_ENABLED and not GR_STATE['blocked'] and 'goodreads' in src_due else [])
-                GR_CTX['series'] = gr_book_series(meta, aud_data); GR_CTX['manual'] = ov.get('goodreads')  # F356 / F358: ov (test values in a dry run)
+                GR_CTX['series'] = gr_book_series(meta, aud_data); GR_CTX['manual'] = ov.get('goodreads'); GR_CTX['work2304'] = SR.of_book(sys.modules[__name__], meta, audio=True, hc=hc_data)  # F2304, F356 / F358: ov (test values in a dry run)
                 if 'goodreads' in src_due or not GOODREADS_ENABLED:
                     gr_data, gr_status = get_goodreads_data(meta.get('isbn'), gr_title, authors, authors[0] if authors else "", cached_url, hc_gids,
                                                             force=bool(item.get('_manual_trigger') or ONLY_ITEMS))
@@ -21424,6 +21489,7 @@ def main():
         try:
             import abs_series
             wait_for_abs_scan('the series & library task')
+            life_marks2319()
             series_result = abs_series.run({
                 'session': abs_session, 'abs_url': ABS_URL, 'library_ids': LIBRARY_IDS, 'dry_run': DRY_RUN,
                 'abs_update': lib_update, 'written': True, 'report_dir': REPORT_DIR, 'folder_gone': folder_gone2150, 'merge': SERIES_MERGE, 'report': LIBRARY_REPORT,

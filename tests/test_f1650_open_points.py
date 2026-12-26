@@ -152,7 +152,7 @@ def test_audibles_own_cover_is_opened_once_more_and_stays_dark(world, monkeypatc
     A.COVER_STATE.update(i1=A.cover_token('B0742K1G4Q'), i2=A.cover_token('B000000002')); f = os.path.join(A.SCRIPT_DIR, E.STATE853)
     with open(f, 'w') as h: json.dump({i: {'a': A.COVER_STATE[i], 'w': 2, 'ts': 1} for i in ('i1', 'i2')}, h)
     run = lambda: E.audio_covers853(A, [LIB], [EB]); run(); assert world['posts'] == ['i1'] and E.cover_verdict896(world['cov']['i1']) == '' and A.COVER_STATE['i1'] == A.cover_token('B0742K1G4Q')
-    st = json.load(open(f)); assert st['i2']['tb'] == 1; run(); run(); assert world['posts'] == ['i1']
+    st = json.load(open(f)); assert st['i2']['tb'] == E.TB2270; run(); run(); assert world['posts'] == ['i1']
 
 
 # ---------------------------------------------------------------------------------------------- second review
@@ -192,7 +192,7 @@ def test_f1653_a_known_fault_keeps_its_searches(world, monkeypatch):
     """'another reader' (no fault of the picture itself) was forgotten when the cover was opened once more; 66 'side bars' would have been opened for nothing."""
     world['add']('i1', 'Dune', jpg(cover(0, 0)), author='Frank Herbert', asin='B000000002', narratorName='X Y'); tok = A.COVER_STATE['i1'] = A.cover_token('B000000002')
     state_file({'i1': {'a': tok, 'w': 2, 'v': 'another reader', 'h': 'x', 't': int(time.time()), 'n': 1, 'ts': 1}}); E.audio_covers853(A, [LIB], [EB])
-    s = world['state']()['i1'] if 'state' in world else json.load(open(os.path.join(A.SCRIPT_DIR, E.STATE853)))['i1']; assert s['v'] == 'another reader' and s['n'] == 1 and s['tb'] == 1 and not world['posts']
+    s = world['state']()['i1'] if 'state' in world else json.load(open(os.path.join(A.SCRIPT_DIR, E.STATE853)))['i1']; assert s['v'] == 'another reader' and s['n'] == 1 and s['tb'] == E.TB2270 and not world['posts']
 
 
 @pytest.mark.parametrize('hand', [False, True])
@@ -206,5 +206,5 @@ def test_f1653_a_cover_that_is_not_audibles_is_seen_too_but_not_yours(world, han
 
 def test_f1653_a_new_cover_never_waits_behind_the_second_look(world, monkeypatch):
     for i in ('i1', 'i2'): world['add'](i, 'Dune ' + i, jpg(cover(0, 0)), author='Frank Herbert', asin='B00000000' + i[1], narratorName='X Y'); A.COVER_STATE[i] = A.cover_token('B00000000' + i[1])
-    state_file({'i1': {'a': A.COVER_STATE['i1'], 'w': 2, 'ts': 1}, 'i2': {'a': 'B0OLDOLD00@orig', 'w': 2, 'tb': 1, 'ts': 5}}); monkeypatch.setattr(E, 'BROKEN853', 1); E.audio_covers853(A, [LIB], [EB])
+    state_file({'i1': {'a': A.COVER_STATE['i1'], 'w': 2, 'ts': 1}, 'i2': {'a': 'B0OLDOLD00@orig', 'w': 2, 'tb': E.TB2270, 'ts': 5}}); monkeypatch.setattr(E, 'BROKEN853', 1); E.audio_covers853(A, [LIB], [EB])
     st = json.load(open(os.path.join(A.SCRIPT_DIR, E.STATE853))); assert st['i2']['a'] == A.COVER_STATE['i2'] and 'tb' not in st['i1']

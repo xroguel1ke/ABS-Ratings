@@ -69,10 +69,10 @@ def test_a_square_one_stays_until_there_is_another(lettered):
     assert W['run']()['set'] == 1 and W['cov']['m'] == c and W['run']() == {} and not W['posts']
 
 
-def test_never_without_a_cover(lettered):
+def test_another_readers_cover_is_never_taken(lettered):
     W = lettered; W['add']('m', 'Stalingrad', None, narratorName='Grover Gardner'); a = W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 7)); W['said'][CT.md5(a)] = THEIRS
-    assert W['run']()['set'] == 1 and W['cov']['m'] == a and W['state']()['m']['v'] == 'another reader'
-    for _ in range(3): W['run'](); assert not W['posts'] and W['cov']['m'] == a
+    assert 'set' not in W['run']() and W['cov'].get('m') != a  # F2278
+    for _ in range(3): W['run'](); assert not W['posts'] and W['cov'].get('m') != a
     b = W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 9)); W['said'][CT.md5(b)] = PLAIN; W['age']('m', 95); W['run']()
     assert W['cov']['m'] == b
 
@@ -149,11 +149,11 @@ def test_audible_proves_our_reader(states):
     assert p() and not p(asin='B000000002') and not p(n=['Joe Holt']) and not p(dur=30000) and not p(asin=None)
 
 
-def test_a_default_picture_is_worse_than_another_readers(states, monkeypatch):
+def test_not_even_instead_of_a_default_picture(states, monkeypatch):
     W = states; real = E.cover_verdict853; old = jpg(art(1000, 1000)); W['said'][CT.md5(old)] = PLAIN
     monkeypatch.setattr(E, 'cover_verdict853', lambda d, *a: 'default picture' if d == old else real(d, *a))
     add(W, old, narratorName='Grover Gardner'); a = W['shop']('audiobook', 'Stalingrad', art(1000, 1000, 7)); W['said'][CT.md5(a)] = THEIRS
-    assert W['run']()['set'] == 1 and W['cov']['m'] == a and W['state']()['m']['v'] == 'another reader'
+    assert 'set' not in W['run']() and W['cov']['m'] == old  # F2278
     for _ in range(3): W['run'](); assert not W['posts']
 
 
@@ -162,3 +162,10 @@ def test_ebooks_are_not_judged_again(states):
     W = states; CT.begin(A, E, [(l, i) for l, x in (('AUD', W['items']), ('EBK', W['ebooks'])) for i in x]); im = jpg(art(600, 900)); W['said'][CT.md5(im)] = PLAIN
     W['add']('e', 'Stalingrad', im, lib='ebooks'); CT.look([('EBK', W['ebooks'][-1])], {}); sig = CT.store()['i']['e'][0]
     assert sig.split('|')[2] == str(CT.RULES); W['add']('b', 'Stalingrad', im); CT.look([('AUD', W['items'][-1])], {}, audio=True); assert CT.store()['i']['b'][0].split('|')[2] == str(CT.RULES + CT.RULES_AUDIO)
+
+
+@pytest.mark.parametrize('heard, own, given', [(True, False, True), (False, False, False), (True, True, False)])
+def test_f2278_the_book_cover_when_our_reader_is_proven(lettered, monkeypatch, heard, own, given):
+    W = lettered; old = jpg(art(1000, 1000)); W['said'][CT.md5(old)] = THEIRS; W['add']('m', 'Stalingrad', old, narratorName='Grover Gardner', asin='B1'); monkeypatch.setattr(E, 'heard2278', lambda k, n: heard)
+    if own: A.COVER_STATE['m'] = 'B1@orig'  # Audible itself shows it for our recording
+    b = W['shop']('ebook', 'Stalingrad', art(1000, 1500, 3)); W['said'][CT.md5(b)] = PLAIN; W['run'](); assert (W['cov']['m'] == b) is given and (W['cov']['m'] == old) is not given

@@ -411,7 +411,8 @@ def ebook(world, monkeypatch):
     return W
 
 
-def test_f1030_ebook_first_run_and_the_twins_placeholder(ebook):
+def test_f1030_ebook_first_run_and_the_twins_placeholder(ebook, monkeypatch):
+    monkeypatch.setattr(E.CT, 'sound2279', lambda d, m, narr=(): '')  # F2279 has its own tests; without the reader's packages (gate, GitHub) no audiobook picture is used
     W = ebook; W['add']('a', 'I, Claudius', jpg(old_calibre()), author='Robert Graves', path='/data/audiobooks/Robert Graves/I, Claudius')
     E._AUDIO_BY750[('__folder__', E.folder_key739(W['it']['path']))] = (LIB, W['items'][0]); W['found'] = [W['cov']['e']]   # the same drawing is no candidate
     assert E.cover_step742(EB, W['it'], False, {}) is False and not W['posts']

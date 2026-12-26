@@ -290,13 +290,28 @@ def box1694(im):
     hull = _hull(p); return bool(len(ys) >= 0.965 * hull and hull <= 0.94 * (ys.max() - ys.min() + 1) * (xs.max() - xs.min() + 1))
 
 
+def page2290(im):
+    """F2290 ('Do No Harm': the title page, 'The Third Chimpanzee': the copyright page): a white page with nothing but a little dark print on it, a coloured edge aside. 10,750 covers: these two; the whitest real portrait cover
+    ('Unterleuten') has 0.87 white with a bird on it, the whitest square ones ('Bonk', 'Behave') 0.91 / 0.89."""
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2: return False
+    p = list(im.convert('RGB').resize((120, 180), 4).crop((12, 12, 108, 168)).getdata()); n = len(p); colour = sum(max(q) - min(q) >= 60 for q in p) / n
+    white = sum(min(q) >= 232 and max(q) - min(q) <= 14 for q in p) / n; ink = [k for k in range(156) if any(max(q) <= 200 for q in p[k * 96:k * 96 + 96])]
+    return colour <= 0.008 and (white >= 0.93 or white >= 0.87 and bool(ink) and ink[-1] < 80)  # the print ends in the upper half: a page, no design
+
+
 def frame1695(im):
+    """F1695 and F2291 ('Die Gefährten': a cover on light paper, 248, in a frame of pure white, 255; the only one of 5,600 e-books): with the strictest white, too."""
+    return _frame1695(im, 228) or _frame1695(im, 252)
+
+
+def _frame1695(im, least):
     """F1695 ('Lord Hornblower', 'The Treason of Isengard', 'UR'): a cover pasted on white -> (left, top, right, bottom) of the cover, else None. White to 98.5 % outside of it; right behind, all along each edge, and a little deeper no white: a
     design with a white margin has white behind its frame, too ('Who Ate the First Oyster?', the Diogenes covers). Or white at both sides alone, equally wide, on a picture too wide for a book that has a book's shape without them
     ('Die Akte Vaterland': the white corner of its label touches the edge). What is left must have a book's shape."""
     w, h = im.size
     if not 1.15 < h / max(w, 1) < 2.2: return None
-    W, H = 300, round(300 * h / w); p = im.convert('RGB').resize((W, H), 4).load(); white = lambda x, y: min(p[x, y]) >= 228 and max(p[x, y]) - min(p[x, y]) <= 12
+    W, H = 300, round(300 * h / w); p = im.convert('RGB').resize((W, H), 4).load(); white = lambda x, y: min(p[x, y]) >= least and max(p[x, y]) - min(p[x, y]) <= 12
     if not all(white(x, y) for x in (0, W - 1) for y in (0, H - 1)): return None
     col = lambda x, a=0, b=H: sum(white(x, y) for y in range(a, b)) / (b - a); row = lambda y, a=0, b=W: sum(white(x, y) for x in range(a, b)) / (b - a)
     l, r = (next((i for i in range(W // 4) if col(k(i)) < 0.985), None) for k in (lambda i: i, lambda i: W - 1 - i)); t, b = (next((i for i in range(H // 5) if row(k(i)) < 0.985), None) for k in (lambda i: i, lambda i: H - 1 - i))
@@ -632,6 +647,34 @@ LONG_FOREIGN = ('przedmowa', 'wydawnictwo', 'dadori', 'feltrinelli', 'debolsillo
 PUB_GERMAN = frozenset('heyne goldmann knaur blanvalet lubbe rowohlt suhrkamp ullstein droemer klettcotta lyx ubersetzt'.split())  # not alone: Piper (a name), Deutsch (Andre Deutsch, London)
 
 
+RE_ISSN2272, RE_ISSUE2272 = re.compile(r'issn\|?:?\|?\d{4}-?\d{3}[\dx]'), re.compile(r'(?:^|\|)(?:issue|heft|ausgabe)(?:no\.?|nr\.?|#)?\|?\d{1,3}(?:\||$)')
+RE_BESIDE2273 = re.compile(r'(?:introduction|foreword|afterword|preface|illustrat\w*|starring|translated|edited|vorwort|nachwort|with|and|mit|und|by|von|for|from)\|?$')
+
+
+def magazine2272(T, own):
+    """F2272 ('The Lady of Crows', a story, showed 'Grimdark Magazine' issue 10, where it was first printed): the cover of a magazine. Its number for periodicals (ISSN) stands on no book; 'Issue 10' as a line of its own only when no
+    word of the title can be read (a comic's volume has its title there). Praise 'O, The Oprah Magazine' says nothing (11 covers)."""
+    if m := RE_ISSN2272.search(T.plain): return m.group(0)
+    return m.group(0).strip('|') if (m := RE_ISSUE2272.search(T.plain)) and own and not any(T.near(w) >= 0.8 for w in own) else None
+
+
+def stranger2273(T, b):
+    """F2273 ('Lord of the Clans' by Christie Golden: 'DON PERRIN', the author it was announced with): our title stands there, our author nowhere, and a line of its own is exactly a first name (somebody of the library has it) and a
+    last one. The right book in a picture that was never printed: only a better one takes its place. Not: a name with a mark, a bracket or a comma ('- JEREMY'), a line behind 'with an introduction by' / 'starring', a cut-off or
+    initialled form of ours, a name of the title, series, reader or publisher. E-books only: Audible's yellow corner cuts the authors' names off. 10,000 stored letterings: this one."""
+    names = [fold(a).split() for a in b.get('a') or [] if len(fold(a).split()) >= 2]
+    if not names or len(names) != len(b.get('a') or []) or any(len(n[-1]) < 4 for n in names): return None
+    if any(_near(_k(w), _k(T.flat)) >= 0.6 for n in names for w in (n[0], n[-1]) if len(w) >= 3) or any(CJK.search(r[0]) for r in T.x): return None
+    words = content(b['t']); rows = sorted(T.x, key=lambda r: (r[3], r[2]))
+    if not words or not all(T.near(w) >= 0.8 for w in words): return None
+    ours = set(fold(' '.join([b['t'], b.get('sub') or '', b.get('pub') or '', *(b.get('n') or []), *(n for n, _ in b.get('s') or [])])).split())
+    for i, r in enumerate(rows):
+        w = fold(r[0]).split()
+        if r[1] < 90 or r[4] < 30 or len(w) != 2 or not re.fullmatch(r"[^\W\d_]{2,} [^\W\d_][\w'’-]+", r[0].strip()) or ours & set(w) or r in T.praise: continue
+        if w[0] in (_S.get('given') or ()) and not (i and RE_BESIDE2273.search(_plain(rows[i - 1][0]))): return r[0]
+    return None
+
+
 def cut1231(T, b):
     """F1231 ('What Stalks the Deep': 'WHA' / 'STA' at the right edge, nothing else - a picture cut off in the e-book file): all large lettering but the author's name are beginnings of the title's words, two or
     more, in the title's order, each reaching the right edge; none of these words nor its missing end stands anywhere. One such line is no proof: a misread or drawn last letter ('INKSPEL', 'UPROOT ED', 'FACT / FUL / NESS')
@@ -647,7 +690,10 @@ def cut1231(T, b):
     return ' / '.join(r[0] for r in big) if lost >= 2 else None  # one letter off each line: misread, not cut off (20 of 230 right covers whose title fills the width would look like that)
 
 
-RE_BY1260 = re.compile(r'^(?:complete(?:and)?|an?)?(?:unabridged)?[il]?(?:read|narrated|performed)by(.*)$')
+# F2278: German covers, too ('Ungekürzte Lesung mit | Peter Simonischek', 'Simon Jäger | liest')
+RE_BY1260 = re.compile(r'^(?:complete(?:and)?|an?)?(?:unabridged)?[il]?(?:(?:read|narrated|performed)by|(?:(?:un)?gekurzte|autorisierte|vollstandige)*(?:lesung(?:mit|von)|(?:vor)?gelesenvon|gesprochenvon)|es(?:liest|lesen))(.*)$')
+RE_SAID1260 = re.compile(r'(?i)^.*?(?:(?:read|narrated|performed)\s*by|lesung\s*(?:mit|von)|gelesen\s*von|gesprochen\s*von|es\s*(?:liest|lesen))\W*')
+RE_READS2278 = re.compile(r'^liest[a-z]{0,2}$|^(.{6,})liest$')
 RE_NOBODY1260 = re.compile(r'nominee|winner|award|author|bestsell|cast$|various|others|ensemble|onlyfrom|audible|^(?:the|an?|your|his|her)[a-z]*$')
 RE_PART1260 = re.compile(r'introduction|foreword|afterword|preface|epilogue|prologue|excerpt|interview|bonus|essay|witha?note|vorwort|nachwort')
 
@@ -666,10 +712,16 @@ def reader1260(x, b, first=None):
         s = _k(s); n = max((n for n in range(3, len(s) + 1) if s[:n] in known or n >= 7 and any(abs(len(k) - n) <= 1 and k[0] == s[0] and _near(k, s[:n]) >= 0.85 for k in known)), default=0)
         return s[n:] if n else None
     for r in rows:
-        if r[1] < 85 or not (m := RE_BY1260.match(_plain(r[0]))): continue
-        said = [re.sub(r'(?i)\W*[I|l]?\W*(?:an\s*)?unabridged.*$', '', re.sub(r'(?i)^.*?(?:read|narrated|performed)\s*by\W*', '', r[0]))] if m[1] else []; last = r
+        m = RE_BY1260.match(_plain(r[0])); n_ = None if m or r[1] < 85 else RE_READS2278.match(_plain(r[0]))
+        if r[1] < 85 or not m and not n_: continue
+        if n_:  # F2278: 'X liest': the name stands before the word, or right above it
+            up = [q for q in rows if q is not r and q[1] >= 85 and 0 < r[3] - q[3] <= 2 * max(r[4], q[4]) and abs(q[2] - r[2]) <= 150 and 0.5 * r[4] <= q[4] <= 2 * r[4]]
+            said = [re.sub(r'(?i)\s*liest\W*$', '', r[0])] if n_[1] else [up[-1][0]] if up else []
+            if not said: continue
+        else: said = [re.sub(r'(?i)\W*[I|l]?\W*(?:an\s*)?unabridged.*$', '', RE_SAID1260.sub('', r[0]))] if m[1] else []
+        last = r
         for q in rows:  # below it, as long as only a first name stands there
-            if said and person(''.join(said)) != '' or len(said) > 1: break
+            if n_ or said and person(''.join(said)) != '' or len(said) > 1: break
             if q is r or not 0 < q[3] - last[3] <= 2.4 * max(q[4], last[4]) or abs(q[2] - r[2]) > 150 or not 0.5 * r[4] <= q[4] <= 2.5 * r[4]: continue
             if q[1] < 85: break
             said.append(q[0]); last = q
@@ -698,16 +750,19 @@ def judge(x, b, others=(), titles=()):
     if not b.get('audio') and (m := next((r for r in T.sure if RE_FILM.search(_plain(r[0]))), None)) and (ours := [_k(w) for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]) and max(_near(w, _k(T.flat)) for w in ours) < 0.7:
         return 'adaptation', f'a film poster: {m[0]}'  # F1221: 'RED CLARK PRESENTS / GRAY MATTER' without our author; with him it may be the novel to the film
     if (m := RE_YOUNG1691.search(T.flat)) and not RE_YOUNG1691.search(own): return 'adaptation', m.group(0)
+    if not re.search(r'foryoung(?:er)?(?:people|readers)', own) and any(re.fullmatch(r'foryoung(?:er)?(?:people|readers)', _plain(r[0])) for r in T.sure): return 'adaptation', 'for young people'  # F2292 ('The Third Chimpanzee'): a line of its own, no praise
     if w := manga1692(T, own): return 'adaptation', f'a manga: {w}'
     if w := shop1560(T, own) or parts1693(T): return 'shop', w
     if m := re.search(r'animprintof|isbn.*(?:newyork\d{5}|copyright|allrightsreserved)|(?:newyork\d{5}|copyright|allrightsreserved).*isbn', T.flat): return 'page', m.group(0)
     if not b.get('audio') and T.tall <= BLANK_TALL and (m := RE_BLANK.search(T.flat)): return 'page', m.group(0)
+    if not b.get('audio') and (w := magazine2272(T, content(b['t']))): return 'other book', f'a magazine: {w}'
     if w := cut1231(T, b): return 'cut', w
     if w := foreign(T, b, titles): return 'foreign', w
     if w := other_book(T, b, others) or title1562(T, b, others): return 'other book', w
     if not b.get('audio') and (m := RE_READ.search(T.plain) or RE_AUDIO.search(T.flat)) and not RE_READ.search(own) and not RE_AUDIO.search(own): return 'audio', m.group(0)
     if w := reader1260(x, b): return 'reader', w
     if w := label1561(T, own): return 'label', w
+    if not b.get('audio') and (w := stranger2273(T, b)): return 'stranger', w
     return None
 
 
@@ -777,8 +832,8 @@ def refused(data, books):
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 8  # 8: F1930. 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
-RULES_AUDIO = -4  # -4 since F1930 (e-books only). -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
+RULES = 9  # 9: F2272, F2273. 8: F1930. 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
+RULES_AUDIO = -4  # 9 - 4 = 5: F2278, the audiobooks are judged once more (nothing is read again). -4 since F1930 (e-books only). -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
@@ -829,7 +884,7 @@ def begin(mod, em, rows=()):
             for k, (_, v) in (E.answers1044() if E._KEEP855['path'] else {}).items():
                 if k.startswith('aut871:') and (b := json.loads(zlib.decompress(v)).get('b')): add(b[1], b[0], k.rsplit(':', 1)[1])
         except Exception as e: logging.info(f"   🖼️ Titles of other works: Hardcover's kept answers could not be read ({type(e).__name__}: {e})")
-        _S['works'], _S['own'], _S['first'] = w, mine, {k for k, v in first.items() if len(v) > 1}
+        _S['works'], _S['own'], _S['first'] = w, mine, {k for k, v in first.items() if len(v) > 1}; _S['given'] = set(first)
         live = {i.get('id') for _, i in rows}; gone = [k for k in store()['i'] if k not in live]
         if len(gone) <= max(20, len(store()['i']) // 50):  # books that are gone; many at once = a library did not answer or was not asked: they would all be looked at again
             for k in gone: store()['i'].pop(k); _S['gone'].add(k)
@@ -891,7 +946,7 @@ def book_of(m, hid, audio):
     return {'t': str(m.get('title') or ''), 'sub': m.get('subtitle'), 'a': au, 's': [(n, q) for n, q in se], 'n': na, 'lang': E.lang_of(m.get('language')), 'pub': m.get('publisher'), 'hid': str(hid or ''), 'audio': audio}
 
 
-CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK', 'cut': 'TECH', 'reader': 'READER', 'shop': 'REPRINT', 'label': 'LABEL'}
+CODE = {'other book': 'WRONG', 'adaptation': 'WRONG', 'program': 'DEFAULT', 'page': 'DEFAULT', 'foreign': 'LANGUAGE', 'audio': 'AUDIO', 'proof': 'PROOF', 'mark': 'MARK', 'cut': 'TECH', 'reader': 'READER', 'shop': 'REPRINT', 'label': 'LABEL', 'stranger': 'TECH'}
 
 
 def verdict(data, b, im=None):
@@ -1026,13 +1081,35 @@ def look(rows, listed, state=None, audio=False, dry=False, only=(), skip=lambda 
 def _list_sig(): return hashlib.md5(json.dumps([[e.get('f'), e.get('c'), e.get('b')] for e in refused_list()]).encode()).hexdigest()[:6]
 
 
+RE_SOUND2279 = re.compile(r'(?<!well)(?<![bdp])(?<!th)read\|?by|[mn]?rr?ated\|?by|narrat(?:or|ion)|perf.r..d\|?by|unabridged|audible|audiobook|livereading|gelesen|gesprochenvon|lesungmit|autorenlesung|ungekurzt|h(?:o|oe)rbuch|h(?:o|oe)rverlag|\|liest|liest\|'
+                          r'|audiocassette|fullcast|audioworks|recordedbooks|tantor|blackstonepub|podiumaudio|brillianceaudio|graphicaudio|[a-z]{3}audio(?:\||$)|\|audio\||compactdisc')
+
+
+def sound2279(data, m, narr=()):
+    """F2279 (14 e-books showed the audiobook's picture between blurred bars, 12 of them with 'read by', 'live reading' or a badge): does the picture say that it is an audiobook's - reader, publisher, 'unabridged'? narr: the readers
+    of the audiobook it comes from; an author who reads his own book is no sign. -> what tells it, '' = nothing, None = it could not be read here (then it is not used either)."""
+    _bind(); r = lettering(data)
+    if r is None: return None
+    b = book_of(m, '', False); own = _k(f"{b['t']} {b['sub'] or ''}"); T = Text(r['x'], b['a']); flat = '|' + T.plain + '|'
+    if (h := RE_SOUND2279.search(flat)) and not RE_SOUND2279.search('|' + _plain(f"{b['t']} {b['sub'] or ''}") + '|'): return h.group(0).strip('|')
+    au = {w for n in b['a'] for w in fold(n).split()}
+    for n in narr:
+        w = [q for q in fold(n).split() if len(q) >= 3]
+        if len(w) > 1 and not set(w) & au and _k(w[-1]) not in own and any(_near(_k(w[0] + w[-1]), _k(q[0])) >= 0.85 for q in T.x): return n
+    return ''
+
+
 def one(key, it, data, listed, audio, state=None):
     """The entry for the list, or None: nothing wrong, or it stands there already."""
     ent = listed.get(key)
     if ent and not ent.get('by'): return None  # somebody's own entry
-    v = verdict(data, book_of(it['media']['metadata'], (A.HC_CACHE.get(key) or {}).get('id'), audio))
+    v = verdict(data, book_of(it['media']['metadata'], (A.HC_CACHE.get(key) or {}).get('id'), audio)); stop_ = len(((state or {}).get(it['id']) or {}).get('cv') or ()) > 2
+    if not v and not audio and stop_ and (w := sound2279(data, it['media']['metadata'], E.readers2279(it))): v = 'AUDIO', f'audio: {w}'  # F2279: also what the lettering alone does not tell ('RRATEDBYNANCY', the reader's name)
+    if not v and not audio and (im := E._img750(data)) is not None:
+        if page2290(im): v = 'DEFAULT', 'page: a white page with a little print'
+        elif frame1695(im): v = 'FRAME', 'white all round it'
     if not v or v[0] == 'AUDIO' and audio: return None
-    if len(((state or {}).get(it['id']) or {}).get('cv') or ()) > 2 and (v[0] == 'AUDIO' or v[1] != LISTED): return None  # a stopgap of the tool's own, searched again anyway (F765): the audiobook's artwork, the volume a story stands in (F1174: 'Four Past Midnight' on 'The Library Policeman' - judged 'other book', it was taken off and set again)
+    if len(((state or {}).get(it['id']) or {}).get('cv') or ()) > 2 and v[0] != 'AUDIO' and v[1] != LISTED: return None  # F2279: not the one that names a reader. A stopgap of the tool's own, searched again anyway (F765): the audiobook's artwork, the volume a story stands in (F1174: 'Four Past Midnight' on 'The Library Policeman' - judged 'other book', it was taken off and set again)
     if ent and ent.get('h') == md5(data): return None
     if v[0] == 'READER':  # the cover may be right and OUR reader wrong: that must stay visible, on the list and in every line of the search
         md = it['media']; n = book_of(md['metadata'], '', audio)['n']

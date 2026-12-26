@@ -28,6 +28,7 @@ OTHER_S, OTHER_SHARE, HOUSE_S = 300, 0.03, 180  # HOUSE_S: beside a maker and a 
 # one reader under several names, as the makers' own credits have them: never 'somebody else'
 PSEUDONYMS = [{'nadiamay', 'wandamccaddon', 'donadapeters'}, {'grovergardner', 'tomparker', 'alexanderadams'}, {'fredericdavidson', 'frederickdavidson', 'davidcase'}, {'simonvance', 'robertwhitfield', 'richardmatthews'},
               {'ralphcosham', 'geoffreyhoward'}, {'katefleming', 'annafields'}, {'seanpratt', 'lloydjames'}, {'bernadettedunne', 'susanomalley'}, {'katereading', 'jennifermendenhall'}]
+READERS = {n: min(g) for g in PSEUDONYMS for n in g}  # F2318: every working name -> the one that stands for the person when names are compared (abs_ratings.narr_keys)
 CAST = 3  # so many shown (or listed by Audible) names are a cast: one voice of it may be the one that is named
 OWNER = ('locked', 'you gave this ASIN', 'you set this value', 'you undid a change here')  # your decision: not even a question
 YOURS = ('applied:', 'manual', 'review', 'book_page')

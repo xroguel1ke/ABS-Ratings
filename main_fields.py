@@ -829,6 +829,7 @@ def run(A, E, ebooks, audio, dry, st, only=None):
             cmp_ = ((A.RESULTS.get(k) or {}).get('compare') or {}).get('Titel') or []; hc = A.hc_facts(k)
             if (x := clean_title(t, [*cmp_[1:], hc.get('t'), re.sub(r'-', ' ', str(hc.get('slug') or ''))], [n for n, _ in ser], m.get('language'))) and not (E.fold(x) != E.fold(t) and editions[(l_, E.fold(x))] > 1): up['title'] = x; why.append('title as the sources have it')
             if (x := no_credit1089(up.get('title', t), False)) != up.get('title', t): up['title'] = x; why.append('without the credit of the file')  # F1089
+            if k in aud and 'isbn' not in up and (w2311 := A.RI.other(E.isbn13_755(m.get('isbn')), m)) and 'cassette' not in w2311: up['isbn'] = ''; why.append(f'the ISBN is the number of {w2311}')  # F2311
             sub = str(m.get('subtitle') or ''); p, more = p1082.get(k) or {}, {}
             if p:  # F1082 - F1087
                 if p.get('title') and 'title' not in up:
@@ -847,12 +848,13 @@ def run(A, E, ebooks, audio, dry, st, only=None):
             if not sub and 'subtitle' not in up:
                 if x := v1828.get(k) if up.get('title', t) == t else None: up['subtitle'] = x; why.append('the name of the volume, as the other volumes have theirs')  # F1828
                 elif ok and nf1243(it) and (x := audible_sub1827(A, a, it, m, ser, next((sub1827[q] for q in ed994(it, m) if q in sub1827 and not E.lecture1823(it)), ''))) and not A.sub_dropped672(k, x): up['subtitle'] = x; why.append("Audible's own for this recording")  # F1827
+            if sub and 'subtitle' not in up and A.RI.RE_ACTS.search(sub) and not A.RI.stage(m): up['subtitle'] = ''; why.append('the subtitle of the play')  # F2311
             if w972 := bool(sub) and 'subtitle' not in up and wrong_sub972(A, E, k, it, m, aud, *p972): up['subtitle'] = ''; why.append("Hardcover's subtitle of another book")
             if up and put(A, E, Q, k, it, m, up, '; '.join(why), new, {**(one.get(k) or {}), **d994} if k in aud else None, alone.get(k) or p.get('so1'), dry, st, {n.lower(): q for n, q in no991.get(k, ()) if (n, q) not in ser0}, more) and w972 and k in aud:
                 for q in p972[0](k, it, m): p972[2].setdefault(q, set()).add(E.fold(sub))  # the e-books come behind the audiobooks: the copy goes in the same run
-            g = next((u for u in link(k, m) if other_volume(u, t, ser, firsts)), ''); g_ = g and re.search(r'/show/(\d+)', g)[1]
+            g = next((u for u in link(k, m) if other_volume(u, t, ser, firsts)), ''); w2304 = '' if g else A.SR.line(A, m, k in aud); g = g or w2304 and A.SR.link(m.get('description')); g_ = g and re.search(r'/show/(\d+)', g)[1]
             # once per page: when the search brings the same one back the pages' own check has let it pass - no search and no two writes in every run
-            if g and (new.get(k) or {}).get('gr') != g_ and not held_(A, Q, k, it, 'description') and E.goodreads_step779(k, it, {}, {}, st, other=g.rsplit('/', 1)[-1]): new[k] = {**new.get(k, {}), 't': new.get(k, {}).get('t', t), 'gr': g_}
+            if g and (new.get(k) or {}).get('gr') != g_ and not held_(A, Q, k, it, 'description') and E.goodreads_step779(k, it, {}, {}, st, other=g.rsplit('/', 1)[-1] + (f' ({w2304})' if w2304 else '')): new[k] = {**new.get(k, {}), 't': new.get(k, {}).get('t', t), 'gr': g_}
         except Exception as e: logging.warning(f"   📚 '{t}': main fields failed ({type(e).__name__}: {e})")
     if new != STATE and not dry and not A.DRY_RUN: A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), new)
     STATE.clear(); STATE.update(new)

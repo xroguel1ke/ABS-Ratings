@@ -235,7 +235,7 @@ def test_covers_in_the_book_folders_are_read_again_only_at_night(monkeypatch):
 
 @pytest.mark.parametrize('audible', [True, False])
 def test_a_barred_cover_seen_before_the_rule_is_looked_at_once_more(audio, monkeypatch, audible):
-    W = audio; cur = png(barred('mirror')); W['add']('m', 'Stalingrad', cur); it = W['items'][0]; s = {'w': 2, 'ts': 1, 'cp': 2, 'tb': 1}  # tb: F1653 has seen it, too
+    W = audio; cur = png(barred('mirror')); W['add']('m', 'Stalingrad', cur); it = W['items'][0]; s = {'w': 2, 'ts': 1, 'cp': 2, 'tb': E.TB2270}  # tb: F1653 has seen it, too
     if audible: it['media']['metadata']['asin'] = 'B1'; monkeypatch.setattr(A, 'COVER_STATE', {'m': 'B1@orig'}); s['a'] = 'B1@orig'
     else: s.update(v='', h=CT.md5(cur), sig=f"{it['updatedAt']}|{it['media']['coverPath']}")
     json.dump({'m': s}, open(W['tmp'] / E.STATE853, 'w')); W['shop']('audiobook', 'Stalingrad', barred((250, 250, 250)).resize((2000, 2000)))
