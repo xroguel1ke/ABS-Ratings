@@ -36,6 +36,9 @@ RE_AD = re.compile(r"(?i)^(?:adapted from the (?:novel|book|novella|graphic nove
 class Outage(Exception): pass
 
 
+FRESH = []  # F2124: the books this run looked at for the first time (their authors get photo and biography in the same run)
+
+
 # ---------------------------------------------------------------- names
 def key(s):
     """One form of a title: 'Bastille vs Evil Librarians' = 'Bastille Versus the Evil Librarians', 'Year 1' = 'Year One'."""
@@ -345,6 +348,45 @@ def work(E, b, hit, idx):
     return w
 
 
+TURN2195 = 86400
+
+
+def row_name(st, k, e):
+    """F2195 ('Child of a Mad God' = 'A Tale of the Coven' #1 by the publisher, 'Reckoning of Fallen Gods' = 'The Coven' #2 by the e-book here): the volumes of one publisher's series by one author carry ONE name. The library's name comes from the volumes
+    whose ordinary edition is here and has the publisher's number in a series of its own ('The Mistborn Saga' #5, not 'Era 2' #2); most volumes win, a tie decides only for the publisher's own name. Once taken it stays (e['row'], or that of a sister volume) until the editions say another one.
+    Review: an edition numbered otherwise only (Era 2 #1 = the publisher's #4) or beside the publisher's own series shows that the names here are part series: no vote at all; another name than the one taken has to stand for a day (`turn`): a passing fault in one edition does not drag the row."""
+    l = lambda x: (x.get('hit') or {}).get('label') or {}; au = lambda x: {name(a) for q in (x.get('hit') or {}).get('pages') or [] for a in q['authors']}; me, votes = l(e), {}
+    if not me.get('series') or not me.get('no'): return ''
+    sis = [x for k2, x in st['books'].items() if k2 != k and x.get('kind') == 'ga' and l(x).get('no') and key(l(x).get('series')) == key(me['series']) and au(x) & au(e)]; part = False
+    for x in sis:
+        no, ns = str(l(x)['no']), [(s, str(q)) for s, q in (x.get('work') or {}).get('series') or []]
+        part |= any(q for _, q in ns) and no not in [q for _, q in ns] or any(key(s) == key(me['series']) and q != no for s, q in ns)
+        for s, q in ns:
+            if q == no: votes.setdefault(s, set()).add(q)
+    if part: votes = {}
+    top = [s for s, v in votes.items() if len(v) == max(map(len, votes.values()))]; rows = {x['row'] for x in sis if x.get('row')}
+    old = e.get('row') or (rows.pop() if len(rows) == 1 else ''); new = top[0] if len(top) == 1 else next((s for s in sorted(top) if key(s) == key(me['series'])), '')
+    if not new or not old or new == old: e.pop('turn', None); return new or old
+    if (e.get('turn') or [''])[0] != new: e['turn'] = [new, int(time.time())]
+    return new if time.time() - e['turn'][1] >= TURN2195 else old
+
+
+def rows_follow(A, E, S, st, libs):
+    """F2196: a volume read earlier in this run, or one a quick run does not look at, takes the name of its row as soon as another volume has it. Only the series, only over this step's own value. -> books changed"""
+    n = 0
+    for k, e in st['books'].items():
+        l = (e.get('hit') or {}).get('label') or {}; lib, iid = next(((x, k[len(x) + 1:]) for x in libs if k.startswith(x + '_')), ('', ''))
+        if not lib or e.get('kind') != 'ga' or e.get('work') or not e.get('w') or not (r := row_name(st, k, e)): continue
+        e['row'] = r; new = [{'name': r, 'sequence': l['no']}]
+        if A.listing_value('series', new) == e['w'].get('series') or (A.OVERRIDES.get(k) or {}).get('ignore'): continue
+        try:
+            it = E.full(iid); b, m = facts(it), it['media']['metadata']; locks = S.expand_locks({t.strip() for t in it['media'].get('tags') or [] if isinstance(t, str)}); done = {}
+            if it.get('isMissing') or 'lock_all' in locks or not (c := changes(A, b, m, locks, {'series': new}, e['w'], A.MANUAL_FIELDS.get(k) or {})): continue
+            if A.abs_update(iid, k, b['title'], c, m, SRC, written=done) and done.get('series'): n += 1; e['w']['series'] = A.listing_value('series', done['series'])
+        except Exception as x: logging.warning(f"🎭 series of '{iid}': not taken over ({type(x).__name__}: {x}) - again in the next run")
+    return n
+
+
 # ---------------------------------------------------------------- the values
 def text(A, t, lang='English'):
     """The publisher's text without its advertising -> HTML."""
@@ -425,7 +467,8 @@ def spelled(st, ns):
     aud = collections.Counter(a['name'] for e in st['audible'].values() for p in e['p'] for a in p['narrators'] if RE_GA.search(str(p.get('publisher_name')))); n = collections.Counter(x for p in st['pages'].values() for x in p.get('cast') or []) + aud
     turn = lambda x: ' '.join(x.split()[1:] + x.split()[:1])  # 'Gabriel Rayner' once, 'Rayner Gabriel' 33 times
     ns = [t if len(x.split()) == 2 and n[t := turn(x)] >= 10 * max(n[x], 1) else x for x in ns]
-    return [max([y for y in n if y[:1] == x[:1] and (n[y] >= 3 * max(n[x], 1) or aud[y] and not aud[x] and name(x) != name(y)) and difflib.SequenceMatcher(None, name(x), name(y)).ratio() >= 0.92] or [x], key=n.get) for x in ns]
+    out = [max([y for y in n if y[:1] == x[:1] and (n[y] >= 3 * max(n[x], 1) or aud[y] and not aud[x] and name(x) != name(y)) and difflib.SequenceMatcher(None, name(x), name(y)).ratio() >= 0.92] or [x], key=n.get) for x in ns]
+    return [__import__('abs_series').accents2134(y, n, 10) for y in out]  # F2134: a tenth of the publisher's pages, two at least, have the accent (one cast, one company); a single page may be a slip
 
 
 def cast(names_):
@@ -433,7 +476,7 @@ def cast(names_):
     return ns[:CAST_MAX] + (['Full Cast'] if len(ns) > CAST_MAX or len(ns) < len(names_) else [])
 
 
-def want(A, S, b, hit, w, ys, st):
+def want(A, S, b, hit, w, ys, st, row=''):
     """-> ({field: value}, {field: where from}); only what is proven."""
     v, src = {}, {}; ps, au = hit['pages'], hit['aud']; ga = hit['kind'] == 'ga'; l = hit.get('label') or {}
     def put(f, x, s):
@@ -454,7 +497,7 @@ def want(A, S, b, hit, w, ys, st):
         if None not in art: put('authors', [a for a, x in zip(ps[0]['authors'], art) if not x], 'publisher')
     if w: put('series', [{'name': s, 'sequence': q or None} for s, q in w['series']], lib)
     elif l.get('series') and l.get('no'):
-        n = next((s for s, _ in b['series'] if key(s) == key(l['series'])), l['series']); put('series', [{'name': n, 'sequence': l['no']}], 'publisher')
+        n = row or next((s for s, _ in b['series'] if key(s) == key(l['series'])), l['series']); put('series', [{'name': n, 'sequence': l['no']}], 'publisher')  # row: F2195
     elif ga and not b['series'] and (s := next((s for p in au for s in p.get('series') or [] if s.get('title') and s.get('sequence')), None)): put('series', [{'name': bare(s['title'])[0], 'sequence': str(s['sequence'])}], 'Audible')
     c = spelled(st, [x for q in ps for x in q['cast']]); c = [x for i, x in enumerate(c) if name(x) not in {name(y) for y in c[:i]}]
     if ga: put('narrators', cast(c), 'publisher'); put('narrators', cast([n['name'] for p in au for n in p['narrators']]), 'Audible')
@@ -587,17 +630,17 @@ def run(A, E, only_new=False, report=None):
                 try: cat(CATALOG_DAYS if e else 1); hit = find(A, b, st); bad = 0
                 except Outage as x: bad += 1; n['later'] += 1; logging.warning(f"🎭 '{b['title']}': {x} - again in the next run"); continue
                 same = not e.get('hit') or e['hit'].get('key') == hit.get('key')  # still the same production
-                e = {'t': int(now), 'size': b['size'], 'hit': hit, 'kind': hit['kind'], 'w': e.get('w') or {}, 'cover': (e.get('cover') or '') if same else '', 'work': e.get('work') if same else None}
+                e = {'t': int(now), 'size': b['size'], 'hit': hit, 'kind': hit['kind'], 'w': e.get('w') or {}, 'cover': (e.get('cover') or '') if same else '', 'work': e.get('work') if same else None, **({f_: e[f_] for f_ in ('row', 'turn') if e.get(f_)} if same else {})}
             hit = e['hit']
             if hit['kind'] == 'none':
-                n['open'] += 1; said.append(f"{b['title']} ({hit['why']})"); st['books'][k] = e
+                n['open'] += 1; said.append(f"{b['title']} ({hit['why']})"); FRESH.extend([k] * (k not in st['books'])); st['books'][k] = e
                 if report is not None: report.append({'id': i['id'], 'b': b, 'm': m, 'hit': hit, 'new': {}, 'src': {}, 'years': {}, 'chg': {}})
                 continue
             w = work(E, b, hit, idx)
             if w: e['work'] = w
             else: w = e.get('work')  # F1985: the ordinary edition is away (being replaced): its facts stay, else title, series and genres flip there and back
             if hit.get('short'): short.append(f"{b['title']} ({hit['why']})")
-            y = years(b, hit, w, first_year(A, st, b, hit) if not w else ''); v, src = want(A, S, b, hit, w, y, st); e['years'], e['src'] = y, src
+            y = years(b, hit, w, first_year(A, st, b, hit) if not w else ''); v, src = want(A, S, b, hit, w, y, st, '' if w else row_name(st, k, e)); e['years'], e['src'] = y, src
             new = changes(A, b, m, locks, v, e['w'], A.MANUAL_FIELDS.get(k) or {})
             if hit['kind'] == 'ga':  # values of another recording: the ordinary edition's ASIN / ISBN on a file of several parts
                 for f in ('asin', 'isbn'):
@@ -618,10 +661,11 @@ def run(A, E, only_new=False, report=None):
                 src_, u_ = cov.get(k, ('', ''))
                 if src_ == SRC or src_.startswith(HAND): e['cover'] = u_ or 'yours'
             cv = put_cover(A, E, i['id'], k, b, it, hit, e, locks, bool(new.get('asin') == '' or new.get('isbn') == '')) if d else ''
-            st['books'][k] = e
+            FRESH.extend([k] * (k not in st['books'])); st['books'][k] = e
             if report is not None: report.append({'id': i['id'], 'b': b, 'm': m, 'hit': hit, 'new': v, 'src': src, 'years': e['years'], 'chg': new, 'done': done, 'cover': cv, 'w': bool(w)})
         except Exception as x: logging.warning(f"🎭 '{((i.get('media') or {}).get('metadata') or {}).get('title')}': not processed ({type(x).__name__}: {x})")  # one book never stops the others
     if short: logging.warning(f"🎭 GraphicAudio: {len(short)} files are shorter than the production, a part may be missing: {'; '.join(short[:20])}")
+    n['changed'] += rows_follow(A, E, S, st, libs)
     st['audible'] = {q: x for q, x in st['audible'].items() if now - x['t'] < 2 * max(A.REFRESH_DAYS, 30) * 86400}
     save()
     logging.info(f"🎭 GraphicAudio: {n['books']} books, {n['changed']} changed, {n['open']} without proof, {n['later']} later (source away, or more than one run takes)" + (f": {'; '.join(said[:20])}" if said else ''))

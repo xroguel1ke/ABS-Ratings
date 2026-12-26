@@ -711,7 +711,7 @@ add({
     'No source had it so far. Add it in ABS if you know it; the entry goes by itself as soon as it is filled.': 'Bisher hatte es keine Quelle. Trag es in ABS ein, wenn du es weißt; der Eintrag verschwindet von selbst, sobald es ausgefüllt ist.',
     # F1670: authors
     'Photos and biographies of the authors': 'Fotos und Biografien der Autoren',
-    'Filled automatically for new authors and those without one, only for people your books prove (Audible, Hardcover, Wikipedia, the e-book itself). Yours are never replaced': 'Werden für neue Autoren und solche ohne Foto oder Biografie automatisch ergänzt, nur für Personen, die deine Bücher belegen (Audible, Hardcover, Wikipedia, das E-Book selbst). Deine eigenen werden nie ersetzt',
+    'Filled automatically for new authors and those without one, in the manga and Graphic Audio libraries too, only for people your books prove (Audible, Hardcover, Wikipedia, the e-book itself). Yours are never replaced': 'Werden für neue Autoren und solche ohne Foto oder Biografie automatisch ergänzt, auch in den Manga- und Graphic-Audio-Bibliotheken, nur für Personen, die deine Bücher belegen (Audible, Hardcover, Wikipedia, das E-Book selbst). Deine eigenen werden nie ersetzt',
     'Photos and biographies of the authors are switched off. Switch them on and save first.': 'Fotos und Biografien der Autoren sind ausgeschaltet. Schalte sie ein und speichere zuerst.',
     'Look up every author without a photo or biography now? Takes up to an hour; scans wait that long. Can be undone.': 'Jetzt alle Autoren ohne Foto oder Biografie nachschlagen? Dauert bis zu einer Stunde, so lange warten die Scans. Rückgängig machbar.',
     'Fill now': 'Jetzt ergänzen',

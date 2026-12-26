@@ -90,7 +90,7 @@ FIELDS = [
     ('SERIES_MERGE', 'Merge series automatically', 'bool', True, 'Only safe cases; uncertain ones go to the review list', 'Series & authors'),
     ('AUTHOR_NORMALIZE', 'Unify author spellings', 'bool', True, '', 'Series & authors'),
     ('REMOVE_ROLE_CREDITS', 'Keep only real authors', 'bool', True, 'Removes illustrators, translators etc. from the author field if a real author remains', 'Series & authors'),
-    ('AUTHOR_META', 'Photos and biographies of the authors', 'bool', True, 'Filled automatically for new authors and those without one, only for people your books prove (Audible, Hardcover, Wikipedia, the e-book itself). Yours are never replaced', 'Series & authors'),  # F1670
+    ('AUTHOR_META', 'Photos and biographies of the authors', 'bool', True, 'Filled automatically for new authors and those without one, in the manga and Graphic Audio libraries too, only for people your books prove (Audible, Hardcover, Wikipedia, the e-book itself). Yours are never replaced', 'Series & authors'),  # F1670
     ('MISSING_SERIES', 'List missing volumes of your series', 'bool', True, 'Compares your series with Audible after every scan', 'Series & authors'),
     ('SERIES_LIST_DAYS', 'Missing volumes: refresh Audible series lists after (days)', 'int', 1, 'New volumes on Audible show up at the latest after this time (1 = daily)', 'Series & authors'),
     ('MISSING_NOVELLAS', 'Missing volumes: include novellas (0.5, 2.5 ...)', 'bool', False, '', 'Series & authors'),

@@ -458,3 +458,7 @@ def test_f1974_the_spelling_audible_never_uses():
     assert G.spelled(st, ['Zeke Altonn', 'Kay El\u00favian', 'Eva Wilhelm']) == ['Zeke Alton', 'Kay El\u00favian', 'Eva Wilhelm']  # an accent is no slip
     st['audible'] = aud('Zeke Alton', 'Zeke Altonn'); assert G.spelled(st, ['Zeke Altonn']) == ['Zeke Altonn']  # Audible knows both: only the count decides
     st['audible'] = {}; assert G.spelled(st, ['Zeke Altonn']) == ['Zeke Altonn']
+
+
+def test_f2124_the_run_names_the_books_it_saw_for_the_first_time(w):
+    soul(w); G.FRESH.clear(); w.run(only_new=True); assert [k.split('_')[1] for k in G.FRESH] == ['a']; G.FRESH.clear(); w.run(); assert not G.FRESH

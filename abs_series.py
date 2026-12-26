@@ -119,8 +119,24 @@ RE_SUB_JUNK640 = re.compile(r"(?i)^\s*(?:(?:penguin|oxford\s+world'?s|vintage|wo
                             r"|(?:ein\s+)?(?:roman|kriminalroman))\s*[.!]?\s*$")
 
 
+# F2168 ('Der Schnee begräbt alles. Nur die Lügen nicht.', 'Traue niemandem. Opfere alles.', 'A hidden past. A deadly secret.'): two or more short sentences, each with its stop, are the line of the cover, no subtitle (none in the library;
+# 'Roman, Abenteuer': kinds of books in a row). A line that says what the book is stays ('A Memoir on Activism. A Manual for Progress.', '5 Märchen mit kurzen Musikeinleitungen. ...', '7 Years. 28,000 Miles.')
+_SAYS2168 = re.compile(r"(?i)\d|[&:;|()\[\]]|\b(?:memoirs?|manual|guide|handbook|handbuch|ratgeber|history|geschichten?|story|stories|biograph\w*|biografie|lessons?|lektionen|essays?|poems?|gedichte|letters|briefe|how|why|wie|warum|what|was|learn|discover|improve|"
+                       r"techniques?|tips|recipes|rezepte|book|buch|bücher|band|volume|teil|part|series|reihe|roman|novel|mystery|western|romance|thriller|krimi|märchen|sagen|study|practice|course|kurs|interviews?|essential|principles?|your|dein\w*|ihre?|reportagen|auszüge|tagebuch|diary|jokes?|witze|\w*anleitung|\w*ratgeber|\w*versuch|science|primer|systeme?|method\w*|sequel|fortsetzung|heilmittel|\w*mittel)\b")
+_KINDS2168 = re.compile(r"(?i)(?:roman|krimi|kriminalroman|thriller|abenteuer|fantasy|liebesroman|science[ -]fiction|horror|novelle|erzählung|humor|historischer roman)")
+
+
+def slogan2168(sub, ladders):
+    """ladders: Audible's categories - only a novel's; in non-fiction 'Do Good. Live Better. Save the Planet.' is the subtitle."""
+    if not ladders or not all(fiction_ladder646(x) for x in ladders): return False
+    s = re.sub(r'\s+', ' ', str(sub or '')).strip()
+    p = re.findall(r"[^.!?…]+[.!?…]+", s)
+    return len(p) > 1 and ''.join(p) == s and not _SAYS2168.search(s) and all(1 < len(x.split()) <= 8 for x in p) and len(p) <= 5 and not re.search(r'(?:^|\s)\S{1,3}\.\s(?=\S)', s.replace('nie. ', '').replace('dir. ', ''))
+
+
 def sub_junk640(sub):
     """F640: every part of the subtitle (split at ' | ' / ' - ') is such a shop line."""
+    if len(ks_ := [x.strip(' .') for x in str(sub or '').split(',')]) > 1 and all(_KINDS2168.fullmatch(x) for x in ks_) or re.fullmatch(r'(?i)\w+ische\s+spannung', str(sub or '').strip()): return True  # F2168
     parts = [p for p in re.split(r'\s*\|\s*|\s+[-–]\s+', str(sub or '').strip()) if p.strip()]
     return bool(parts) and all(RE_SUB_JUNK640.match(p) for p in parts)
 
@@ -1419,6 +1435,25 @@ def _desc_cache1041(f):
 def fold_accents(s):
     """'Kurmaić' -> 'Kurmaic' (F668: an escaped byte '\\xed' first decoded - both spellings of a name fold alike)"""
     return "".join(c for c in unicodedata.normalize("NFKD", unesc668(s).translate(_FOLD_EXTRA)) if not unicodedata.combining(c))
+
+
+def marks2134(n):
+    """F2134: the letters with an accent ('Kay Elúvian' 1); a broken text ('Renã©e', 'Ã©') has none that count."""
+    n = str(n or '')
+    if re.search(r'[ÃÂ�]|ã[^\W\d_]*[©¨³¼¶]', n): return 0
+    return sum(c in 'øØłŁđĐ' or any(map(unicodedata.combining, unicodedata.normalize('NFKD', c))) for c in unicodedata.normalize('NFC', n) if c.isalpha())
+
+
+def accents2134(name, forms=(), part=None):
+    """F2134 ('Kay Elúvian' on the publisher's page of 'Super Powereds: Year One', 'Kay Eluvian' 58 times on others: the majority took the accent off): an accent is information, leaving it out is habit. Of the forms that differ from
+    the name ONLY by accents (every other letter, word and stop the same) the one with the most accents wins, however often the plain one is used; on a tie the most used one. The authors have had this since find_author_fixes.
+    part (review): one source's accent must not go over the library ('Sean Barrett', the English reader of 12 books here, is 'Seán Barrett' on 9 of Audible's 77 pages and 'Seån' on 2): it needs a <part>-th of the plain form's books, and two books against two or more.
+    forms: {spelling: books} or names. A form without letters lost says nothing. -> name or the richer form"""
+    plain = lambda x: fold_accents(x).lower(); n = plain(name); c = forms if hasattr(forms, 'get') else dict.fromkeys(forms, 1)
+    same = [x for x in c if isinstance(x, str) and plain(x) == n and marks2134(x) > marks2134(name)]
+    if part:
+        top = lambda x: max([c[y] for y in c if isinstance(y, str) and plain(y) == n and marks2134(y) < marks2134(x)] or [0]); same = [x for x in same if c[x] * part >= top(x) and c[x] >= min(2, top(x))]
+    return max(same, key=lambda x: (marks2134(x), c[x], x)) if same else name
 
 
 def name_key(x):
@@ -6091,6 +6126,20 @@ def put_series1900(ctx, r, new, source):
     return w.get('series') if kw else new
 
 
+def folder_numbers_gone2150(ctx, records):
+    """F2150: a number that came from the folder's name goes with it (ebook_meta.folder_gone2150 says which). Before fill_folder_numbers: a folder with another number now gives that one by its ordinary rules."""
+    if not ctx.get('folder_gone'): return 0
+    try: gone = ctx['folder_gone'](records)
+    except Exception as e: logging.warning(f"   Numbers from renamed folders not checked ({type(e).__name__}: {e}) - again next run"); return 0
+    changed = 0; k = lambda n: __import__('ebook_meta').fold(n)
+    for r in records:
+        if not (c := gone.get((r['lib'], r['id']))): continue
+        new = [dict(s, sequence=None) if k(s['name']) in c else s for s in r['series']]; was = ', '.join(f"{s['name']} #{s['sequence']}" for s in r['series'] if k(s['name']) in c)
+        if (got := put_series1900(ctx, r, new, 'folder_number_gone')) is None: continue
+        r['series'] = got; changed += 1; logging.info(f"   🔢 NUMBER{' (DRY_RUN)' if ctx['dry_run'] else ''}: '{r['title']}': '{was}' taken back - it came from the book's folder, which has been renamed, and no other source has it")
+    return changed
+
+
 def fill_folder_numbers(ctx, records):
     """A book sits in series S without a number, and its folder is 'Author/S/N - Title' (the series folder IS the series): the folder
     number N becomes the series number - only in a series that is otherwise numbered (>= 75 %), only when N is unique in that folder (Elfhame/1 holds The Cruel Prince AND The Stolen Heir:
@@ -6536,7 +6585,7 @@ _STAFF649 = re.compile(r'(?i)^\s*(?:the\s+)?(?:team|staff|editors|editorial\s+(?
 # F650 (corpus batch 5, review300_g2 #246 'Judy Corcoran; Julie A. Ross; MA'): an academic degree listed as an author of its own
 _DEGREE650 = re.compile(r"(?:M\.?\s?A|M\.?\s?S|M\.?\s?D|Ph\.?\s?D|Psy\.?\s?D|M\.?\s?B\.?\s?A|B\.?\s?A|B\.?\s?S|R\.?\s?N|M\.?\s?Ed|Ed\.?\s?D|D\.?\s?O|DDS|DVM|J\.?\s?D|"
                         r"MSW|LCSW|LMFT|LPC|M\.?\s?Sc|B\.?\s?Sc|M\.?\s?Phil|D\.?\s?Phil|MPH|CPA|RD|LD|NP|PA-C)\.?")
-def nonperson_credit(name, publisher=None, series_names=(), noasin=()):
+def nonperson_credit(name, publisher=None, series_names=(), noasin=(), brand=True):
     """F645 (corpus test 2026-12-11: 'Carol Symes; The Great Courses', 'Neville Goddard; The Neville Collection', 'Stephen Floyd; Greater
     Than a Tourist', 'K.F. Breene; von Morgen Verlag'): an author credit that is no person - (1) a placeholder ('N.N.', 'Various'),
     (2) the book's PUBLISHER spelled the same and not person-like (a self-publisher's own name 'Wolfe Locke' stays), (3) the book's SERIES
@@ -6550,7 +6599,7 @@ def nonperson_credit(name, publisher=None, series_names=(), noasin=()):
     # F651 (corpus batch 6, review300_g3 #58 'Erin Hunter; Warrior Cats'): EXACTLY the book's own series name, credited without an Audible
     # author page (no ASIN) - a series name that looks like a person ('Warrior Cats') is no author either; 2+ words like below
     if noasin and name_key(name) in {name_key(x) for x in noasin} and ' ' in str(name).strip() \
-            and any(plain_key(name) == plain_key(s_) for s_ in series_names or [] if s_): return True
+            and any(plain_key(name) in (plain_key(s_), plain_key(re.split(r'\s[-–—]\s|:\s', str(s_))[0]) if brand else None) for s_ in series_names or [] if s_): return True  # F2166: or the brand in front ('Warrior Cats - Vision von Schatten'); brand: not an author this library knows ('Karl May - Die Hörspiele')
     # F652 (corpus batch 7, review300_g4: 'Crystal Lake Audio' on Crystal Lake Publishing): the publisher's audio label (its leading words +
     # Audio / Audiobooks / Studios) - names nobody, like narr_label651 for narrators
     if publisher and (m652 := re.fullmatch(r'(?i)\s*(.+?)\s+(?:audio|audiobooks?|audio\s+books|studios?)\s*', str(name))) \
@@ -7596,6 +7645,7 @@ def run(ctx):
         ctx['folder_only_series'] = drop_folder_only_series(ctx, records)
         if 'products' in ctx: ctx['first_series'] = first_series1323(ctx, records)  # the audiobooks; the e-books beside them: ebook_meta.first_series_pass1323
         ctx['folder_series'] = fill_folder_series(ctx, records)
+        ctx['folder_numbers_gone'] = folder_numbers_gone2150(ctx, records)
         ctx['folder_numbers'] = fill_folder_numbers(ctx, records)
         ctx['subseries_numbers'] = fill_from_subseries(ctx, records)
         ctx['shared_titles'] = number_shared_titles(ctx, records)
@@ -7927,7 +7977,9 @@ def spellings790(values, old=None):
         for k, vs in by.items():
             if len(vs) > 1 and f == 'publisher' and k in HOUSES980: m[k] = HOUSES980[k]
             elif len(vs) > 1 and m.get(k) not in vs: m[k] = best_spelling790(vs)
-        if f == 'narrators': m.update(name_typos909(cnt))
+        if f == 'narrators':
+            for k in m: m[k] = accents2134(m[k], by.get(k) or {}, 4)  # F2134
+            m.update(name_typos909(cnt))
         out[f] = m
     return out
 
@@ -7941,7 +7993,7 @@ def apply_spellings790(updates, m, audio=False):
         if n != p: updates = dict(updates, publisher=n)
     ns = updates.get('narrators')
     if isinstance(ns, list) and ns:
-        nn = list(dict.fromkeys((m.get('narrators') or {}).get(spell_key790(x), x) if isinstance(x, str) else x for x in ns))
+        nn = list(dict.fromkeys(accents2134((m.get('narrators') or {}).get(spell_key790(x), x), () if audio else [x]) if isinstance(x, str) else x for x in ns))  # F2134: the dramas' own step (graphic_audio.spelled) decides from the publisher's pages, this map does not see them; an audiobook follows the map
         if nn != ns: updates = dict(updates, narrators=nn)
     return updates
 
@@ -8017,6 +8069,17 @@ def hc_prefix2010(title, series, proofs=()):
     return ': '.join(ps)
 
 
+def brand2190(title, series, world=None, stands=()):
+    """F2190 ("World of Warcraft: Vol'jin: Shadows of the Horde", 2026-12-26, the audiobook beside 'War Crimes', 'Illidan', 'Jaina Proudmoore: Tides of War'): F2088 for audiobooks, only what the rules before it leave: F574 cuts a rest of one part,
+    F2010 one that Hardcover (or the title standing here) calls the book; here Hardcover has the long title, too, and three or more volumes of the series do without the franchise's name. A franchise only (`_FRANCH810`: 'Mission: Impossible to Resist'
+    is a title), a rest of exactly two parts, not the name of a series of its own ('World of Warcraft: Traveler: ...'). world: (series key -> titles of the other volumes without the name, all series keys here); None = nothing.
+    stands (review): the title standing here; when it is the short one already, the count is not asked again (a volume being replaced made it 2, and the long title came back). -> the new title or None"""
+    t = re.sub(r'\s+', ' ', str(title or '')).strip(); h, _, r = t.partition(': '); ps = re.split(r'\s+[-–—]\s+|:\s+', r)
+    if not world or _ser_key810(h) not in _FRANCH810 or len(ps) != 2 or _ser_key810(f'{h}: {ps[0]}') in world[1]: return None
+    x = __import__('ebook_meta').brand2088(t, series, r if any(' '.join(str(p or '').split()).lower() == r.lower() for p in stands) else None, world[0], world[1])
+    return ': '.join(ps) if x else None
+
+
 _LINE2011 = {'legends', 'classics', 'classic', 'library', 'books', 'book', 'collection', 'audio', 'audiobooks', 'originals', 'original', 'presents', 'press', 'publishing', 'edition', 'editions', 'novels', 'the', 'a', 'an', 'and'}
 
 
@@ -8050,7 +8113,7 @@ def label_tail2020(title, series, proofs=()):
     return None
 
 
-def own_title810(title, series, lang=None, aud_title=None, proofs=()):
+def own_title810(title, series, lang=None, aud_title=None, proofs=(), world=None):
     """F810 (new imports 2026-12-22, user: 'bad titles'): the own series name in front of or behind the title goes - 'Die Phileasson-Saga - Nordwärts'
     (series Phileasson), 'Invincible: The Lost Fleet', 'The Fourth Realm: The Ten Realms, Book 4'; a small article at the start is written
     large ('the Bacta War'). Not when the rest is no title: a continued sentence ('Die drei ??? - und der Super-Papagei'), a tagline ('Phantasm -
@@ -8067,7 +8130,7 @@ def own_title810(title, series, lang=None, aud_title=None, proofs=()):
         ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names and {str(s_.get('sequence') or '').strip() for s_ in series if isinstance(s_, dict) and _ser_key810(s_.get('name')) == _ser_key810(r_)} != {'1'}  # its OWN number: 'The Force Unleashed: Star Wars Legends'
         # ('Nova Terra: Titan' #1 of 'The Titan': the series has the first book's name)
         if ok_ and _real_title810(h_) and _ser_key810(h_) not in names | {_ser_key810(x) for x in _FRANCH810} and _ser_key810(re.sub(r'\s+(?:\d+|[IVXL]+)$', '', h_)) not in names: t = h_
-    if t == t0: t = hc_prefix2010(t, series, proofs) or label_tail2020(t, series, proofs) or t  # F2010, F2020
+    if t == t0: t = hc_prefix2010(t, series, proofs) or label_tail2020(t, series, proofs) or brand2190(t, series, world, tuple(proofs or ())[1:]) or t  # F2010, F2020, F2190
     if lang == 'English' and re.match(r'(?:the|a|an) [A-Z]', t): t = t[0].upper() + t[1:]
     return t if t != t0 else None
 

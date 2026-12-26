@@ -332,6 +332,12 @@ def other_book2110(titles, title, series=(), subtitle='', alts=(), more=(), lib=
 
 
 # ------------------------------------------------------------------------------------------------ series beside the other volumes
+def bare2161(n):
+    """F2161: the name without its article in front and the shop's word behind it, for comparing only."""
+    x = re.sub(r'(?i),\s*(?:the|an?)$', '', re.sub(r'\s+', ' ', str(n or '')).strip()); y = re.sub(r'(?i)^(?:the|an?)\s+|\s+(?:mystery|mysteries|novels?|thrillers?|series)$', '', x)
+    return re.sub(r'[\W_]+', '', y).casefold()
+
+
 def folder_named1860(r, ser, carry, key, umbrella, held, counted, book=lambda: None):
     """F1860 (set frisch9, 3 of 175 new e-books: 'Dragonheart' with the file's 'Pern Pass 3' #4 in 'Pern/20 - ...', 'Sailing to Sarantium' with 'Kay Historical' #4 in 'Sarantine Mosaic/01 - ...', 'The Measure of the Magic' with
     'Shannara' #10 in 'Legends of Shannara/02 - ...'): the file has the numbering of the person who made it. The folder of the import chain and Hardcover's series of this very book name the same
@@ -344,6 +350,8 @@ def folder_named1860(r, ser, carry, key, umbrella, held, counted, book=lambda: N
     sp, no, fs = r.get('hc'), _q(r['no']), str(r['fs'] or '').strip()
     if not r.get('fresh') or not isinstance(sp, (list, tuple)) or len(sp) < 2 or sp[1] is None or not no or not _f(no) or not key(fs) or umbrella(fs) or r.get('omni') or _q(f'{float(sp[1]):g}') != no: return None
     if any(key(n) == key(fs) for n, _ in ser): return None
+    # F2161 ('Haunted Guesthouse' #2 of the file beside 'A Haunted Guesthouse Mystery' #2 of the folder): the shop's frame around the name makes no second series
+    if any(bare2161(n) == bare2161(fs) != '' for n, _ in ser): return None
     names, alien, nos = {}, set(), {}
     for v in carry.values():
         for w, bs in v.items():
@@ -364,6 +372,7 @@ def folder_named1860(r, ser, carry, key, umbrella, held, counted, book=lambda: N
         yes, bad = counted(y.lower(), str(sp[0]).lower()); yes, bad = yes - {r['w']}, bad - {r['w']}
         if len(yes) < 4 or 10 * len(bad) > len(yes) + len(bad): return None
     if not y:
+        if (m_ := re.fullmatch(r'(?i)(.+\w)\s+\(light novels?\)', fs)) and fs.lower() == str(sp[0]).lower(): fs = m_[1]; sp = [fs, *sp[1:]]  # F2167 ('Secrets of the Silent Witch (Light Novel)' at both): the label is no part of a name here
         if re.search(r'[_\[\](){}]', fs): return None  # a folder's way of writing it, no name
         y = fs.replace(' - ', ': ') if ': ' in str(sp[0]) else fs  # review: a folder cannot have the colon ('Star Wars - Thrawn Ascendancy')
         if y.lower() != str(sp[0]).lower() and re.search(r'[:?*"<>|/\\]| - |\.$', f'{sp[0]} {y}'): return None  # other signs it had to leave out: the name is not known

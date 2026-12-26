@@ -557,7 +557,7 @@ def foreign_pictures(plans, cache):
         for r in b.get('a') or []:
             if s := sha(r.get('image')): by[s].append((r['name'], '', False))
     for p, pl in plans:
-        if s := sha(pl['image']): by[s] += [(p['names'][0], pl['asin'], p['split'])]
+        if s := sha(pl['image']): by[s] += [(p['names'][0], pl['asin'], p['split'] or bool(p.get('apart')))]
     return {s for s, v in by.items() if any(same_name(a[0], b[0]) and a[2] and b[2] or not same_name(a[0], b[0]) and not (a[1] and a[1] == b[1]) for i, a in enumerate(v) for b in v[i + 1:])}
 
 
@@ -601,7 +601,7 @@ def plan_person(p, links, cache, block):
     if any(two_people([r for r in o['hc']]) for o in p['objs']):
         out['why_bio'] = out['why_image'] = 'two different people with this name wrote our books'; return out
     phrases = owned_phrases(p['books'], names)
-    prod = [] if p['split'] else sorted({i for n in names for i in links.get(key_of(n), ())})
+    prod = [] if p['split'] or p.get('apart') else sorted({i for n in names for i in links.get(key_of(n), ())})
     hc_ids = [i for r in p['hc'] for i in r['asins']]
     if not prod:  # F1670: also beside an ID only Hardcover knows ('Chris Harris': Hardcover names a Canadian's page, the product the right one)
         for b in [b for b in p['books'] if b.get('asin')][:2]:
@@ -1003,7 +1003,8 @@ def due(a, s, now, proven=()):
 def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False):
     """Photo + biography for the due authors of these libraries. State per ABS author id, answers cached: a stopped run goes on where it was.
     only (F1105): the keys of the new books of a quick run - only their authors, the others wait for the full run.
-    now_all (F1672, the web UI's 'Fill now'): every author who lacks something, whatever its next day is; empty answers older than a day are asked again."""
+    now_all (F1672, the web UI's 'Fill now'): every author who lacks something, whatever its next day is; empty answers older than a day are asked again.
+    F2120: the libraries with a step of their own (manga, Graphic Audio) come behind the others: see beside()."""
     global A, E
     import ebook_meta
     A, E = mod, ebook_meta
@@ -1012,66 +1013,52 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False
     _DAYS[0] = 1 if now_all else CACHE_DAYS
     state, block = A.rw_json(_file(STATE)) or {}, A.rw_json(_file(BLOCK)) or {}
     cache = {k: {} for k in ('aud', 'book', 'hc', 'img')}; cache.update(A.rw_json(_file(CACHE)) or {})
-    libs = {}
-    for l in lib_ids:
-        try: libs[l] = A.abs_session.get(f'{A.ABS_URL}/api/libraries/{l}/authors', timeout=120).json()['authors']
+    every = {}
+    for l in dict.fromkeys(lib_ids):
+        try: every[l] = A.abs_session.get(f'{A.ABS_URL}/api/libraries/{l}/authors', timeout=120).json()['authors']
         except Exception as e: logging.warning(f'   👤 Authors of library {l} not listed ({type(e).__name__}) - skipped')
+    side = {l: x for l, x in every.items() if kind_of(l)}; libs = {l: x for l, x in every.items() if l not in side}
     count_words(cache); _WROTE.clear(); WM_STOP.clear(); REFUSED.clear(); FAILED.clear()
     links = defaultdict(set)
     for n, s in list(A.AUTHOR_LINKS.items()): links[key_of(n)] |= set(s)
     old_rules = lambda a, s: bool(s) and 'v' not in s and not s.get('done') and bool(missing(a))  # F1678: left open before there were rules with a number
-    todo = {a['id'] for as_ in libs.values() for a in as_ if a.get('numBooks') and not RE_NOT_PERSON.search(a['name']) and (
-        due(a, state.get(a['id']), now, links.get(key_of(a['name']), ())) or old_rules(a, state.get(a['id'])) or now_all and missing(a) or restored(a))}
-    if todo and only is not None:
-        here = {key_of(n) for l in libs for it in E.items(l) if f"{l}_{it['id']}" in only for n in re.split(r',\s+', it['media']['metadata'].get('authorName') or '')}
-        todo = {a['id'] for as_ in libs.values() for a in as_ if a['id'] in todo and key_of(a['name']) in here}
+    def waiting(of, among):
+        """The due authors of these libraries; a quick run: only the names at its new books in the libraries among."""
+        out = {a["id"] for as_ in of.values() for a in as_ if a.get('numBooks') and not RE_NOT_PERSON.search(a['name']) and (
+            due(a, state.get(a['id']), now, links.get(key_of(a['name']), ())) or old_rules(a, state.get(a['id'])) or now_all and missing(a) or restored(a))}
+        if only is not None and out:
+            here = names_at(among, only); out = {a["id"] for as_ in of.values() for a in as_ if a["id"] in out and key_of(a["name"]) in here}
+        return out
+    todo = waiting(libs, libs)
     st['due'] = len(todo)
     keep = not dry or _dir() != A.SCRIPT_DIR  # a dry run in the live folder leaves no trace
-    ids_ = {a['id']: a for as_ in libs.values() for a in as_}
+    ids_ = {a['id']: a for as_ in every.values() for a in as_}
     def still_open():
         """The list without authors that are gone, without what has been filled since (15 entries of 2026-12-21 said 'photo: not written' beside a photo)."""
         out = {}
         for k, v in (A.rw_json(_file(OPEN)) or {}).items():
-            if k not in ids_: out.update({k: v} if v.get('lib') not in libs else {}); continue  # a library ABS did not list says nothing
+            if k not in ids_: out.update({k: v} if v.get('lib') not in every else {}); continue  # a library ABS did not list says nothing
             if why := ' | '.join(x for x in str(v.get('why') or '').split(' | ') if x.split(':')[0] not in ('photo', 'biography') or x.split(':')[0] in missing(ids_[k])): out[k] = {**v, 'why': why}
         return out
-    def count(open_): keep and libs and not (len(libs) < len(lib_ids)) and A.rw_json(_file(TOTALS), totals(libs, state, open_, now))  # half a listing would show half the authors
+    def count(open_): keep and every and not (len(every) < len(set(lib_ids))) and A.rw_json(_file(TOTALS), totals(every, state, open_, now))  # half a listing would show half the authors
     if only is None: todo |= tidy(libs, cache, st, todo); todo |= revise(libs, cache, block, st, todo)
-    if not todo: count(still_open()); return dict(st)
-    keys = {key_of(a['name']) for as_ in libs.values() for a in as_ if a['id'] in todo}
-    objs, books = [], defaultdict(list)
-    for l in libs:
-        for it in E.items(l):
-            m = it['media']['metadata']
-            for n in re.split(r',\s+', m.get('authorName') or ''):
-                if key_of(n) in keys:
-                    books[l, key_of(n)].append({'id': it['id'], 'title': m.get('title') or '', 'series': m.get('seriesName') or '', 'asin': m.get('asin') if l in A.LIBRARY_IDS else '',
-                                                'key': f"{l}_{it['id']}", 'added': it.get('addedAt') or 0, 'size': it.get('size') or 0, 'au': re.split(r',\s+', m.get('authorName') or ''),
-                                                'epub': l not in A.LIBRARY_IDS and not it.get('isMissing') and str((it.get('media') or {}).get('ebookFormat') or 'epub').lower() == 'epub',
-                                                'lang': m.get('language'), 'genres': m.get('genres') or [], 'nf': not A.library_fiction756(l), 'hc': A.hc_facts(f"{l}_{it['id']}").get('id')})
-    for l, as_ in libs.items():
-        for a in as_:
-            if key_of(a['name']) in keys and a.get('numBooks'): objs.append({'lib': l, 'a': a, 'books': books[l, key_of(a['name'])]})
-    pick = lambda o: spread([b['hc'] for b in o['books'] if b['hc']], 4)
-    st['due'] = len(todo)
-    logging.info(f"👤 Authors: {len(todo)} new / without photo or biography due ({len(keys)} people)")
     save = lambda: keep and (A.rw_json(_file(CACHE), cache), not dry and A.rw_json(_file(STATE), state))
-    hc_ok = hc_load([i for o in objs for i in pick(o)], cache, save)
-    save()
-    for o in objs: o['hc'] = hc_records(o['a']['name'], pick(o), cache)
-    people = [p for p in group_people(objs) if any(o['a']['id'] in todo for o in p['objs'])]
-    open_, plans = {k: v for k, v in still_open().items() if k not in todo}, []
-    for n, p in enumerate(people, 1):
-        if time.monotonic() - t0 > max_seconds: logging.info(f'👤 Authors: time budget used - {len(people) - n + 1} people follow next run'); st['left'] = len(people) - n + 1; break
-        try: pl = plan_person(p, links, cache, block)
-        except Exception as e: logging.warning(f"   👤 '{p['names'][0]}': failed ({type(e).__name__}: {e}) - again next run"); st['failed'] += 1; continue
-        plans.append((p, pl))
-        if n % 50 == 0: save(); logging.info(f'   👤 {n}/{len(people)} people looked up')
-    more_sources(plans, todo, links, cache, block, st, only is None, save); save()
-    shared = foreign_pictures(plans, cache)
-    for p, pl in plans:
-        if pl['image'] and (cache['img'].get(pl['image']) or {}).get('sha') in shared: pl.update(image='', why_image='the same picture belongs to several authors')
-        write_person(p, pl, todo, state, open_, st, now, hc_ok)
+    run = Run(links, cache, block, state, st, now, t0, max_seconds, only is None, save)
+    open_, plans = None, []
+    if todo:
+        keys = {key_of(a['name']) for as_ in libs.values() for a in as_ if a['id'] in todo}
+        objs = shelf(libs, keys)
+        st['due'] = len(todo)
+        logging.info(f"👤 Authors: {len(todo)} new / without photo or biography due ({len(keys)} people)")
+        hc_ok = with_hc(objs, run)
+        people = [p for p in group_people(objs) if any(o['a']['id'] in todo for o in p['objs'])]
+        open_ = {k: v for k, v in still_open().items() if k not in todo}
+        plans = look_up(people, todo, open_, run, hc_ok)
+    if side:
+        if open_ is None: open_ = still_open()
+        try: plans = plans + beside(every, side, waiting, open_, run, names_at(every, only) if only is not None else None)
+        except Exception as e: logging.warning(f'   👤 Authors of the manga / Graphic Audio libraries not finished ({type(e).__name__}: {e}) - again next run'); st['failed'] += 1
+    if not run.busy: count(still_open()); return dict(st)
     for u in REFUSED: e = cache.setdefault('noabs', {}).get(u) or {}; cache['noabs'][u] = {'t': now, 'n': e.get('n', 0) + 1}
     REFUSED.clear()
     if A.HC_USAGE.get('requests'): st['hc_requests'] = A.HC_STATE.get('requests', 0)
@@ -1081,6 +1068,177 @@ def run_task(mod, lib_ids, dry=False, max_seconds=2400, only=None, now_all=False
     logging.info(f"👤 Authors done{' (DRY_RUN)' if A.DRY_RUN else ''}: {json.dumps(dict(st))}")
     run_task.plans = plans  # for reports / tests
     return dict(st)
+
+
+class Run:
+    """What one run of the author task shares between its steps."""
+    def __init__(self, links, cache, block, state, st, now, t0, max_seconds, stock, save):
+        self.links, self.cache, self.block, self.state, self.st, self.now, self.t0, self.max_seconds, self.stock, self.save, self.busy = links, cache, block, state, st, now, t0, max_seconds, stock, save, False
+
+
+def names_at(libs, only):
+    """The keys of the authors at these books."""
+    return {key_of(n) for l in libs for it in E.items(l) if f"{l}_{it['id']}" in only for n in re.split(r',\s+', it['media']['metadata'].get('authorName') or '')}
+
+
+def shelf(libs, keys):
+    """[{'lib', 'a', 'books'}] - the author objects with these names and their books."""
+    objs, books = [], defaultdict(list)
+    for l in libs:
+        ga = kind_of(l) == 'ga'
+        for it in E.items(l):
+            m = it['media']['metadata']
+            for n in re.split(r',\s+', m.get('authorName') or ''):
+                if key_of(n) in keys:
+                    books[l, key_of(n)].append({'id': it['id'], 'title': m.get('title') or '', 'series': m.get('seriesName') or '', 'asin': m.get('asin') if l in A.LIBRARY_IDS or ga else '',
+                                                'key': f"{l}_{it['id']}", 'added': it.get('addedAt') or 0, 'size': it.get('size') or 0, 'au': re.split(r',\s+', m.get('authorName') or ''),
+                                                'epub': l not in A.LIBRARY_IDS and not ga and not it.get('isMissing') and str((it.get('media') or {}).get('ebookFormat') or 'epub').lower() == 'epub',
+                                                'lang': m.get('language'), 'genres': m.get('genres') or [], 'nf': not A.library_fiction756(l), 'hc': A.hc_facts(f"{l}_{it['id']}").get('id')})
+    for l, as_ in libs.items():
+        for a in as_:
+            if key_of(a['name']) in keys and a.get('numBooks'): objs.append({'lib': l, 'a': a, 'books': books[l, key_of(a['name'])]})
+    return objs
+
+
+def pick(o): return spread([b['hc'] for b in o['books'] if b['hc']], 4)
+
+
+def with_hc(objs, run):
+    """Hardcover's records to every object. -> False when it did not answer"""
+    ok = hc_load([i for o in objs for i in pick(o)], run.cache, run.save); run.save(); run.busy = True
+    for o in objs: o['hc'] = hc_records(o['a']['name'], pick(o), run.cache)
+    return ok
+
+
+def look_up(people, todo, open_, run, hc_ok):
+    """Plans and writes these people. -> [(person, plan)]"""
+    cache, st, plans = run.cache, run.st, []; run.busy = True
+    for n, p in enumerate(people, 1):
+        if time.monotonic() - run.t0 > run.max_seconds: logging.info(f'👤 Authors: time budget used - {len(people) - n + 1} people follow next run'); st['left'] += len(people) - n + 1; break
+        try: pl = plan_person(p, run.links, cache, run.block)
+        except Exception as e: logging.warning(f"   👤 '{p['names'][0]}': failed ({type(e).__name__}: {e}) - again next run"); st['failed'] += 1; continue
+        plans.append((p, pl))
+        if n % 50 == 0: run.save(); logging.info(f'   👤 {n}/{len(people)} people looked up')
+    more_sources(plans, todo, run.links, cache, run.block, st, run.stock, run.save); run.save()
+    shared = foreign_pictures(plans, cache)
+    for p, pl in plans:
+        if pl['image'] and (cache['img'].get(pl['image']) or {}).get('sha') in shared: pl.update(image='', why_image='the same picture belongs to several authors')
+        for f, (v, w) in {'author_image': ('image', 'why_image'), 'author_description': ('bio', 'why_bio')}.items():
+            if f in p.get('no', ()): pl.update({v: '', w: 'refused by hand (taken away in another library)'})  # F2122
+        if pl['image'] and pl['image'] in p.get('bar', ()): pl.update(image='', why_image='replaced by hand in another library')
+        write_person(p, pl, todo, run.state, open_, st, run.now, hc_ok)
+    return plans
+
+
+# ------------------------------------------------------------------------------------- F2120: the manga and Graphic Audio libraries
+def kind_of(lib):
+    """'manga' / 'ga' for a library with a step of its own, '' for the four others."""
+    if lib in A.LIBRARY_IDS or lib in A.EBOOK_LIBRARY_IDS: return ''
+    return 'manga' if lib in getattr(A, 'MANGA_LIBRARY_IDS', ()) else 'ga' if lib in getattr(A, 'GRAPHIC_AUDIO_LIBRARY_IDS', ()) else ''
+
+
+GENERIC_ = {'', 'audiobook', 'audiobooks', 'fiction', 'general', 'literature fiction', 'literature and fiction', 'novel', 'novels', 'dramatized', 'full cast', 'audio drama'}
+
+
+def second_witness(o, main, run):
+    """Review of F2121: one name and 'he writes' are not enough for a photo. The author ID of our own product (Audible, by Audnexus) is the one proven there; another ID = another person. The shop names no ID (GraphicAudio's parts: 'Drew Hayes'):
+    a genre both have. No answer = not in this run."""
+    name, ids = o['a']['name'], set()
+    his = set(run.links.get(key_of(name), ())) | {i for x in main for h in x['hc'] for i in h['asins']} | {i for x in main if (i := wrote(x['a']['id'], 'author_asin'))}
+    for b in [b for b in o['books'] if b.get('asin')][:2]:
+        run.busy |= not _fresh(run.cache['book'].get(b['asin']))   # the answer is kept, else it would be asked for in every run
+        ids |= {i for n, i in book_author_asins(b['asin'], b.get('lang'), run.cache) if same_name(n, name)}
+        if b['asin'] not in run.cache['book']: return False
+        if ids & his: return True
+    kinds = lambda bs: {_phrase(g) for b in bs for g in b.get('genres') or []} - GENERIC_
+    return not ids and bool(kinds(o['books']) & kinds([b for x in main for b in x['books']]))
+
+
+def same_person(o, others, run):
+    """F2121: which of the author objects with the same name in other libraries are the author of o's books. A shared title or series proves it. Without one: a name that belongs to ONE person there, whose text speaks of a writer
+    and who has a second witness (Graphic Audio: second_witness), or names one of our volumes (manga: whoever draws has another trade than a novelist of that name). Two people of one name there, or a name of one word: only the shared work counts."""
+    all_ = others; others = [x for x in all_ if not two_people(x.setdefault('hc', hc_records(x['a']['name'], pick(x), run.cache)))]
+    series = lambda x: {p for b in x['books'] for s in re.split(r',\s+', b.get('series') or '') if len(p := '=' + _phrase(re.sub(r'\s*#[\d.,–-]+$', '', s))) > 4}
+    mine = owned_phrases(o['books'], [o['a']['name']]); own = set(mine) | series(o)
+    shared = [x for x in others if own & (set(owned_phrases(x['books'], [x['a']['name']])) | series(x))]
+    def clash(xs):
+        s = [people_ids(x["hc"]) for x in xs if people_ids(x["hc"])]; return any(not (p & q) for i, p in enumerate(s) for q in s[i + 1:])
+    main = [x for x in others if not kind_of(x['lib'])]
+    if clash(others) or len(others) < len(all_): return [] if clash(shared) else shared   # review: an object with the books of two people is no 'one person of that name' either
+    if shared: return list({id(x): x for x in shared + main}.values())
+    if len(_toks(o['a']['name'])) < 2: return []
+    texts = [x['a'].get('description') or '' for x in main]
+    if any(names_our_book(t, mine) if kind_of(o['lib']) == 'manga' else supported(t, o['books'], mine, not any(b.get('nf') for b in o['books'] + [b for x in main for b in x['books']])) for t in texts if t): return main if kind_of(o['lib']) == 'manga' or second_witness(o, main, run) else []
+    return []
+
+
+def proven_page(a, run):
+    """The author ID ABS holds there is the one of a verified product of ours, or we wrote it."""
+    i = a.get('asin'); return i if i and (i in run.links.get(key_of(a['name']), ()) or wrote(a['id'], 'author_asin') == i) and not blocked(run.block, [a['name']], 'asin', i) else ''
+
+
+def kept_text(o, x, run):
+    """The proven text of x as today's rules write it (a text the next run would write differently is none), else ''."""
+    a, d = x['a'], x['a'].get('description') or ''; name = o['a']['name']
+    if not d or not (_norm(wrote(a['id'], 'author_description')) == _norm(d) or proven_page(a, run) or names_our_book(d, owned_phrases(x['books'] + o['books'], [name]))): return ''
+    raws = shop_raws({'name': name, 'asin': o['a'].get('asin') or proven_page(a, run)}, run.cache); c = mend(raws and shop_page(a, run.cache) and shop_clean(d, name, raws) or d, name, raws)
+    c = c if c and _norm(mend(c, name, raws)) == _norm(c) else ''
+    return '' if not c or bio_fault(c[:MAX_BIO], [name]) or blocked(run.block, [name], 'bio', c) else c
+
+
+def kept_photo(o, x, run):
+    """The address of the proven photo of x (ABS loads pictures from the web only), else ''."""
+    a = x['a']; u = wrote(a['id'], 'author_image')
+    if not a.get('imagePath'): return ''
+    if u and not still_ours(a, u, run.cache): o.setdefault('bar', set()).add(u); return ''   # review: you put another one there: ours is not good enough here either (yours has no address to load it from)
+    if not u:
+        u = next((e['image'] for r in ('us', 'uk', 'de') if (e := run.cache['aud'].get(f'{proven_page(a, run)}|{r}')) and e.get('image')), '')
+        if not u or (run.cache['img'].get(u) or {'why': '?'})['why']: return ''   # never looked at, or refused: the ordinary way
+    return '' if blocked(run.block, [o['a']['name']], 'image', u) or refused_by_abs(run.cache, u) else u
+
+
+def beside(every, side, waiting, open_, run, here=None):
+    """F2120 - F2122 (owner 2026-12-26: 'authors of Manga and Graphic Audio, too'): these libraries never change what the four others get: their books are no witness there, their objects are looked at last.
+    F2121 first what another library already has of the same person is taken over, no source is asked (in every run: what is found there later comes here by itself); F2122 what was taken away there by hand does not come here either.
+    The rest goes the ordinary way when it is due, with the books of the same person in all libraries. here: the names of a quick run."""
+    st, cache = run.st, run.cache; own, n = Counter(), Counter()
+    todo = waiting(side, every)
+    if run.stock:
+        todo |= tidy(side, cache, own, todo); todo |= revise(side, cache, run.block, own, todo)   # their own count: a faulty value here never stops the work on the others
+        for k, v in own.items(): st[k] += v
+    lack = [(l, a) for l, as_ in side.items() for a in as_ if a.get('numBooks') and not RE_NOT_PERSON.search(a['name']) and (a['id'] in todo or missing(a)) and (here is None or key_of(a['name']) in here)]
+    if not lack: return []
+    names = Counter(key_of(a['name']) for as_ in every.values() for a in as_ if a.get('numBooks'))
+    lack = [(l, a) for l, a in lack if a['id'] in todo or names[key_of(a['name'])] > 1]   # nobody else has this name and nothing is due
+    if not lack: return []
+    objs = shelf(every, {key_of(a['name']) for _, a in lack}); of = {o["a"]["id"]: o for o in objs}; same = {}
+    for _, a in lack:
+        o = of[a['id']]; xs = same[a['id']] = same_person(o, [x for x in objs if x is not o and key_of(x['a']['name']) == key_of(a['name'])], run); o['no'] = {f for f in ('author_image', 'author_description') for x in xs if taken(x['a'], f) or undone(x['a']['id'], f)}
+        if any(k in a for k in ('_bad_text', '_bad_image', '_rest')): continue   # asked for anew: the ordinary way
+        got = {}
+        for f, k, w, val in (('author_description', 'description', 'bio', kept_text), ('author_image', 'imagePath', 'photo', kept_photo)):
+            if a.get(k) or f in o['no'] or undone(a['id'], f) or taken(a, f) or not (x := next(((v, x) for x in xs if (v := val(o, x, run))), None)): continue
+            if write_author(o['lib'], a, f, x[0], 'authors773: the same author in another library', None): got[k] = x[0]; st[w] += 1; n[w] += 1
+            if k in got and not a.get('asin') and (i := proven_page(x[1]['a'], run)) and 'asin' not in got and write_author(o['lib'], a, 'author_asin', i, 'authors773', None): got['asin'] = i; st['asin'] += 1
+        if got and not [m for m in missing({**a, **got})]:
+            todo.discard(a['id']); st['complete'] += 1; open_.pop(a['id'], None)
+            run.state[a['id']] = {'t': run.now, 'v': RULES, 'name': a['name'], 'n': 1, 'books': a.get('numBooks') or 0, 'done': 1}
+        elif got and a['id'] in open_: open_[a['id']] = {**open_[a['id']], 'why': ' | '.join(x for x in open_[a['id']]['why'].split(' | ') if x.split(':')[0] in missing({**a, **got}))}
+        if not A.DRY_RUN: a.update(got)
+        else: o['a'] = {**a, **got}   # a test run plans only what is left
+    run.busy |= bool(n or REFUSED)
+    if n: logging.info(f"   👤 Manga / Graphic Audio: {n['bio']} biographies and {n['photo']} photos taken over from the other libraries, no source asked")
+    todo = {i for i in todo if i in same}; st['due'] += len(todo)
+    if not todo: return []
+    logging.info(f'👤 Authors of the manga / Graphic Audio libraries: {len(todo)} due')
+    for i in todo:
+        for b in of[i]['books']: b['same'] = 1   # author_sources.works_of: the entry of the manga series stands for these books
+    group = [o for i in todo for o in (of[i], *same[i])]
+    hc_ok = with_hc(list({id(o): o for o in group}.values()), run); people = []
+    for i in sorted(todo, key=lambda i: of[i]['a']['name']):
+        os_ = [of[i], *same[i]]; open_.pop(i, None)
+        people.append({'objs': os_, 'names': list(dict.fromkeys(o['a']['name'] for o in os_)), 'books': [b for o in os_ for b in o['books']], 'hc': list({r['id']: r for o in os_ for r in o['hc']}.values()), 'split': False, 'apart': any(all(x is not y for y in os_) and key_of(x['a']['name']) == key_of(of[i]['a']['name']) for x in objs), 'no': of[i]['no'], 'bar': of[i].get('bar', ())})
+    return look_up(people, todo, open_, run, hc_ok)
 
 
 def more_sources(plans, todo, links, cache, block, st, stock, save=lambda: None):
@@ -1098,7 +1256,7 @@ def more_sources(plans, todo, links, cache, block, st, stock, save=lambda: None)
         p['wiki'], p['own'] = S.person(p, cache) if asked else {}, S.own_pages(p, cache)
         try: new = plan_person(p, links, cache, block)
         except Exception as e: logging.warning(f"   👤 '{p['names'][0]}': failed ({type(e).__name__}: {e}) - again next run"); st['failed'] += 1; pl['again'] = 1; continue
-        if asked and not S.works_of(p['books']): new['soon'] = 1
+        if asked and not S.works_of(p['books']) and not any(b['id'] in cache.get('wdb', ()) for b in p['books']): new['soon'] = 1
         if new.get('weak') and p['wiki'] is None:  # review: only the shop's link speaks for the page and the witness has not answered: nothing is written before it has
             for f, w in (('bio', 'biography'), ('image', 'photo')):
                 if new[f + '_src'].startswith('product'): new.update({f: '', f + '_src': '', 'why_' + f: 'Wikidata gave no answer, the Audible author page alone is not enough'})

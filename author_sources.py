@@ -6,7 +6,7 @@ F1680 Wikidata: the entry of the book year_source.py has already found (year_cac
       en.wikipedia.org / de.wikipedia.org/w/api.php (20 introductions); the chosen picture itself from upload.wikimedia.org. Pacing and stop after an error: year_source._get(free) - 3 s apart.
 F1682 the e-book's own 'About the author' page. Read through ABS like the text check (ebook_content.fetch), only the pages that can hold it. New e-books at once, the stock 02:00-05:00.
       F1884 - F1887: pages without a heading of their own, several people on one page, the cover flap.
-No answer is never 'no': only an answer is kept (author_meta_cache.json: 'wdw' works, 'wdp' people, 'eb' e-books), anything else is asked again."""
+No answer is never 'no': only an answer is kept (author_meta_cache.json: 'wdw' works, 'wdp' people, 'eb' e-books, 'wdb' entries found by title), anything else is asked again."""
 import html, logging, os, re, time, zipfile
 
 M = YS = None   # authors_meta / year_source, set by bind()
@@ -39,10 +39,26 @@ def works_of(books):
     """The Wikidata works year_source.py has accepted for these books (no series, film, other volume: 'x'; the title is a label of the entry: 'l')."""
     out = []
     for b in books:
-        for w in YS.cached(b.get('key') or '').get('wd') or []:
+        for w in b.get("wd") or YS.cached(b.get("key") or "").get("wd") or []:
             if isinstance(w, dict) and re.fullmatch(r'Q\d+', str(w.get('q'))) and w.get('l') and not w.get('x') and w['q'] not in out: out.append(w['q'])
-        if all(str(x.get('key') or '').split('_', 1)[0] in getattr(M.A, 'MANGA_LIBRARY_IDS', ()) for x in books): out += [q for q in __import__('manga_meta').works1958(M.A, b['key']) if q not in out]  # F1958: a volume has no entry of its own, its series has
+        if b.get('same') or all(str(x.get('key') or '').split('_', 1)[0] in getattr(M.A, 'MANGA_LIBRARY_IDS', ()) for x in books): out += [q for q in __import__('manga_meta').works1958(M.A, b['key']) if q not in out]  # F1958: a volume has no entry of its own, its series has; same (F2121): the author at the other books is proven to be this one
     return out
+
+
+def by_title(people, cache):
+    """F2123 ('Hideyuki Kikuchi'): a book of the Graphic Audio library that no other library has was never looked up at Wikidata by the years. Its entry, or that of its series, is asked for by title AND author (year_source's own query; no search for a name):
+    at most 3 books a person, one request each, kept in the author cache ('wdb'); year_cache.json stays the four libraries'."""
+    W = cache.setdefault("wdb", {})
+    for p in people:
+        if "apart" not in p or works_of(p["books"]): continue
+        for b in M.spread([b["id"] for b in p["books"] if b.get("same") and M.kind_of(b["key"].split("_", 1)[0]) == "ga"], 3):
+            b = next(x for x in p["books"] if x["id"] == b); s = re.sub(r"\s*#[\d.,–-]+$", "", re.split(r",\s+", b.get("series") or "")[0]); t = b["title"]
+            if not M._fresh(W.get(b["id"])):
+                d = YS._get(YS.WD_URL, {"query": YS.wd_query(list(dict.fromkeys(x for x in (t, s and f"{s}: {t}", s) if x))), "format": "json"}, "application/sparql-results+json")
+                if d is None: return
+                W[b["id"]] = {"t": int(time.time()), "wd": YS.wd_parse(d, p["names"])}
+            b["wd"] = W[b["id"]]["wd"]
+            if works_of([b]): break
 
 
 def _entities(ids, props, languages='en|de|mul|en-gb|en-us'):
@@ -56,6 +72,7 @@ def _batches(ids, n): return [ids[i:i + n] for i in range(0, len(ids), n)]
 def load(people, cache):
     """Fills the cache for these people ([{'names', 'books', ...}]). -> False when a request had no answer (what is missing is asked again next run)."""
     if not YS.ENABLED or YS.SIMULATED: return False
+    by_title(people, cache)
     W, P, ok = cache.setdefault('wdw', {}), cache.setdefault('wdp', {}), True
     now = lambda: int(time.time())
     for ids in _batches(sorted({q for p in people for q in works_of(p['books'])[:12] if not M._fresh(W.get(q))}), 50):

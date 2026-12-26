@@ -196,3 +196,51 @@ def more1820(title, ours, text, named, same):
         d = i + (m.start() > len(l)); pre = F(z[:m.start()]) if d == i else ''; above = [x for x in b[max(0, d - 5):d] if line_(x) not in own_]
         if any(F(x).startswith(T) for x in ([pre] if pre else above[-2:] if re.match(r'(?i)\W*as\s+told', b[d]) and i < shelf else above[-1:])): out.append(m[1].strip(" .,'’"))
     return out[:3]
+
+
+# ------------------------------------------------------------------------------------------------ F2130 - F2132 (2026-12-26): the further author who is missing, the picture maker who is none
+def alone2130(names, x, same):
+    """F2130 ('World of Warcraft: Beyond the Dark Portal' in the folder 'Christie Golden': the file's own record names Aaron Rosenberg and nobody else, Hardcover's record of this book credits both; the title page is a picture, so F889 read
+    'no'): a file whose ONLY author is x. A translator or illustrator stands in such a record beside the author, never instead of him. names: the authors of the file's record -> bool"""
+    n = [str(a).strip() for a in names or () if str(a or '').strip()]
+    return len(n) == 1 and len(_flat(x).split()) > 1 and not re.search(r'[&;/]|\b(?:and|und)\b', n[0]) and same(n[0], x)
+
+
+def joined2131(desc, ours, x):
+    """F2131 ('Altered Traits' by Daniel Goleman alone; Hardcover credits Richard J. Davidson as author, too, and the book's own text says 'two friends and collaborators at Harvard, Daniel Goleman and Richard Davidson'): the description names
+    one of ours and him side by side, both with their full names (a middle name may be missing). Stock: 94 books whose text joins two of Hardcover's authors, all 94 have both. 'Translated by A and B', 'for fans of A and B', 'A and B's Other
+    Book' (a series of names behind it) prove nothing. -> bool"""
+    d = _flat(html.unescape(re.sub(r'<[^>]+>', ' ¶ ', re.sub(r'(?i)</?(?:b|i|em|strong|span|a|u)\b[^>]*>', '', str(desc or '').partition('─── Ratings')[0]))).replace('&', ' and ')); d = re.sub(r'\s+', ' ', re.sub(r"[^\w¶,;:()' ]+", ' ', d))
+    def rx(n):
+        w = re.findall(r"[\w']+", _flat(n)); return rf'{re.escape(w[0])}(?: \w+){{0,2}}? {re.escape(w[-1])}' if len(w) > 1 and len(w[0]) > 1 and len(w[-1]) > 1 else None
+    b = rx(x)
+    for a in map(rx, ours or ()):
+        if not a or not b: continue
+        for m in re.finditer(rf"(?<!\w)(?:{a} (?:and|und) {b}|{b} (?:and|und) {a})(?![\w'])", d):
+            if not _DEED2131.search(d[max(0, m.start() - 70):m.start()]): return True
+    return False
+
+
+_DEED2131 = re.compile(r'(?:\b(?:translat|introduc|edit|illustrat|narrat|voic|starr|read|perform|abridg|foreword|preface|afterword|adapt|ubersetz|ubertrag|vorwort|nachwort|einleit|herausgegeben|illustriert|gelesen|gesprochen|photo|pictures|drawings|art|praise|blurb|recommend)\w*(?: \w+){0,3} (?:by|from|von)|\b(?:short stories|stories|tales|poems|essays|anthology|collection|anthologie|kurzgeschichten)\b[^¶]*|\b(?:fans|readers|tradition|vein|works|books|novels|stories|likes) (?:of|von|by)|\b(?:like|wie|about|characters))\W*(?:[\w\']+[ ,]+){0,6}$')
+
+
+def no_author2132(names, lead, hc, genres, no_roles, key=lambda n: _flat(n), desc=''):
+    """F2132 ('The Eminence in Shadow, Vol. 2' by 'Daisuke Aizawa, Touzai', Audible names both without a role; Touzai draws): who stands beside the author of an AUDIOBOOK and is none. Only with a proof:
+    (a) Hardcover's record of this very book (hc: its contributions) credits him with nothing but pictures, translation, foreword (no_roles), somebody else of ours as author: F783, which only the e-books had. A comic's artist stays.
+    (b) the book's own text says it: 'illustrated by X', 'translated by X' and nothing that lets him write (deed1640); the artist of a comic, picture or children's book stays.
+    Hardcover's silence alone proves nothing: 'Factfulness' without Ola Rosling, 'The Coming Wave' without Michael Bhaskar, 'What Do You Care What Other People Think?' without Ralph Leighton, and 'World of Warcraft: Traveler' without its
+    illustrator Samwise Didier look the same, and so does the second writer, or the real name beside the pen name, of a light novel (review: such a part was cut). Never the author of the folder (lead). -> [(name, why)]"""
+    r = {}
+    for c in hc or ():
+        if isinstance(c, dict) and (n := (c.get('author') or {}).get('name')) and 'contribution' in c: r.setdefault(key(n), set()).add(str(c.get('contribution') or 'Author').strip().lower())
+    au = {k for k, v in r.items() if v & {'author', 'writer', 'co-author'}}
+    if len(names) < 2 or not any(key(n) in au for n in names): return []
+    g_ = [str(g).strip() for g in genres or ()]; light = any(re.fullmatch(r'(?i)light novels?', g) for g in g_); comic = any(re.search(r'(?i)\b(?:comics?|manga|graphic)\b', g) for g in g_) and not light; out = []  # a light novel is prose: its artist drew
+    text = str(desc or '')
+    for i, n in enumerate(names):
+        k = key(n)
+        if not k or k in au or k == key(lead) or not i and not lead: continue
+        d = deed1640('<p>' + text + '</p>', n) if len(_flat(n).split()) > 1 else ''
+        if r.get(k) and r[k] <= set(no_roles) and not (comic and 'translator' not in r[k]): out.append((n, f"Hardcover credits him here only as {', '.join(sorted(r[k]))}"))
+        elif 'editor' not in r.get(k, ()) and (d == 'translator' or d and not any(RE_PICTURES1640.search(g) for g in g_ if not light)): out.append((n, f"the book's own text knows him as {d}"))
+    return out if len(out) < len(names) else []

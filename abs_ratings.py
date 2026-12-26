@@ -1354,6 +1354,9 @@ def coauthor_again917(name, key, narrators, aud_asin=None, hc=None):
     a book of her own here or an 'Author' credit at Hardcover lets her in."""
     k = name_key(name)
     if not k or k not in authors_off917(key): return None
+    if ('F2132', k) in authors_off917(key):  # proven illustrator / translator: his own page at Audible and the kind of source this run has do not bring him back, only Hardcover's credit as author here
+        r_ = {str(c_.get('contribution') or 'Author') for c_ in (hc or {}).get('contributions') or [] if isinstance(c_, dict) and name_key((c_.get('author') or {}).get('name') or '') == k} if (hc or {}).get('_cc_ok') else set()
+        return None if 'Author' in r_ else 'he drew, translated or wrote the foreword here (F2132)'
     if w_ := narrator_coauthor665(name, narrators, aud_asin, hc): return w_
     if k in {name_key(x.get('name')) for x in aud_asin or [] if isinstance(x, dict) and x.get('asin')} or SOLO_AUTHORS.get(k, 0) >= 1: return None
     if (hc or {}).get('_cc_ok') and any(isinstance(c_, dict) and 'contribution' in c_ for c_ in hc.get('contributions') or []): return None  # Hardcover answered and credits the name
@@ -1422,6 +1425,14 @@ def hc_own910(hc):
     """Hardcover's own title for hc_series_verified665 - not of a bundle ('Seventh Son and Red Prophet: The First Two Volumes of The Tales of Alvin Maker', #1 with
     the range 1-2): its number is not the book's."""
     return '' if re.search(r'\d\s*(?:[-–,&+]|to|and)\s*\d', str((hc or {}).get('range') or '')) else str((hc or {}).get('title') or '')
+
+
+def world2190(lib_id, key, title):
+    """F2190: what abs_series.brand2190 wants to know about the library (the listing of the run): (series key -> how many titles of the other volumes do without the series' name, all series keys). None = no franchise's name in front, or a non-fiction library."""
+    if ': ' not in str(title or '') or __import__('abs_series')._ser_key810(str(title).split(': ')[0]) not in __import__('abs_series')._FRANCH810 or library_nonfiction1103(lib_id): return None
+    import ebook_meta as E, abs_series as S
+    return (lambda k: len({E.fold(b_.get('title')) for (l_, n_), v_ in list(SERIES_BOOKS.items()) if l_ == lib_id and E.series_key732(n_) == k for b_ in v_ if b_.get('key') != key and b_.get('title') and k not in E.series_key732(b_['title'])}),
+            {S._ser_key810(n_) for l_, n_ in list(SERIES_BOOKS) if l_ == lib_id} - {''})
 
 
 def hc_counting915(name, lib_id, key):
@@ -4004,7 +4015,7 @@ def guard867(key, updates, old_meta, title=None, source=''):
         # also a form in between ('Arcane Kingdom Online: The Fallen City'); only the spelling was wrong ('the Bacta War'): exactly that one
         u_, t_, b_ = fold(up['title']), fold(c_['t']), fold(c_['b'])
         if str(up['title']) == c_['b'] or u_ == b_ != t_ or u_ != t_ and f' {t_} ' in f' {u_} ' and set(u_.split()) <= set(b_.split()): up.pop('title')
-    if (c_ := CO_AUTHORS889.get(key)) and isinstance(up.get('authors'), list) and source != 'ebook_roles783':  # that one: this book's own Hardcover entry names him illustrator
+    if (c_ := CO_AUTHORS889.get(key)) and isinstance(up.get('authors'), list) and source not in ('ebook_roles783', 'no_author2132'):  # that one: this book's own Hardcover entry names him illustrator
         # another book in this entry now (a swapped file): its own authors count
         n_ = lambda x: str((x.get('name') if isinstance(x, dict) else x) or ''); old_, new_, add_ = [n_(x) for x in old_meta.get('authors') or []], [n_(x) for x in up['authors']], {name_key(x) for x in c_['a']}
         cur_ = old_meta.get('title') or title; same_ = not (c_.get('t') and cur_ and not _related846(c_['t'], cur_) or cur_ and up.get('title') and not _related846(cur_, up['title']))
@@ -5005,7 +5016,9 @@ def real_author_filter(names, publisher=None, series_names=(), noasin=()):
     names = author_names667(names)  # F667 (5): escaped bytes, stray ' .' tokens, AI tools
     # F654 (corpus batch 9): the same name twice is credited once (first place kept)
     names = dedup_names654(names, name_key)
-    np_ = [n for n in names if nonperson_credit(n, publisher, series_names, noasin)]
+    # F2166 review: the brand rule needs somebody else WITH an author page (an answer without any page numbers says nothing), and never takes a writer of this library
+    na_ = {name_key(x) for x in noasin or ()}; paged_ = any(isinstance(n, str) and name_key(n) not in na_ for n in names)
+    np_ = [n for n in names if nonperson_credit(n, publisher, series_names, noasin, brand=paged_ and not SOLO_AUTHORS.get(name_key(n), 0))]
     # F653: a brand credit ('Who HQ', 'Audible Sleep', '<X> Studios') goes after that, when a credit that is no brand remains
     br653 = lambda L: [n for n in L if not brand_credit653(n)] if any(brand_credit653(n) for n in L) and any(not brand_credit653(n) for n in L) else L
     if not np_: return br653(names)
@@ -13890,13 +13903,16 @@ def narr_list_fix(names, aud_narr=None, authors=None, same_rec=False, publisher=
 def narrator_canonical(n):
     """The library's most used spelling of this narrator (ties: the one with accents / initials with periods)."""
     c = NARR_SPELL.get(narr_fold(n))
-    if not c or len(c) < 2: return n
+    from abs_series import accents2134
+    if not c: return n
+    if len(c) < 2:  # F2134: only the accents differ - one book's accent does not stand against two and more without it (the spelling pass would take it off again)
+        o_, k_ = next(iter(dict(c).items())); return accents2134(o_, {o_: k_, n: 1}, 4) if fold_accents(o_).lower() == fold_accents(n).lower() else n
     c = dict(c)  # one snapshot (another worker may count a spelling meanwhile)
     # F372: a spelling WITHOUT a doubled word wins a tie ('Patricia Rodriguez' over 'Patricia Rodriguez Rodriguez')
     # F650 (corpus batch 5, review300_g2 #268 'Gill Mills' -> 'GillMills'): a form with words glued together never wins, however often it is used
     # F656 (review300_g8 #206 outside the sample): a form with a glued contributor id ('Fajer Al-Kaisi 123760218') never wins either
-    return max(c.items(), key=lambda kv: (not _narr_squashed650(kv[0], c), not RE_CREDIT_ID656.search(kv[0]), kv[1], re.sub(r'(?i)\b(\w+)(?:\s+\1\b)+', r'\1', kv[0]) == kv[0],
-                                          kv[0] != fold_accents(kv[0]), kv[0].count('.'), kv[0]))[0]
+    return accents2134(max(c.items(), key=lambda kv: (not _narr_squashed650(kv[0], c), not RE_CREDIT_ID656.search(kv[0]), kv[1], re.sub(r'(?i)\b(\w+)(?:\s+\1\b)+', r'\1', kv[0]) == kv[0],
+                                          kv[0] != fold_accents(kv[0]), kv[0].count('.'), kv[0]))[0], c, 4)  # F2134
 
 def _narr_squashed650(s, others):
     """F650: s is another spelling with two or more words glued into one ('GillMills' of 'Gill Mills'); glued parts of 3+ letters only
@@ -15606,8 +15622,9 @@ def journal_last(key, field):
                         _LINE1440[e.get('key')] = str(e['old'])
                     if e.get('field') == 'authors' and isinstance(e.get('new'), list) and e['new'] and not off1044_:  # F917
                         nk_, off_ = (lambda v_: {name_key(x_.get('name') if isinstance(x_, dict) else x_) for x_ in v_ or [] if x_} - {''}), _AUTHORS_OFF917.setdefault(e.get('key'), set())
-                        if e.get('source') == 'audible_meta': off_ |= nk_(e['old'] if isinstance(e.get('old'), list) else []) - nk_(e['new'])
-                        else: off_ -= nk_(e['new']) - nk_(e['old'] if isinstance(e.get('old'), list) else [])  # you / the co-author rule put the name back
+                        gone_, back_ = nk_(e['old'] if isinstance(e.get('old'), list) else []) - nk_(e['new']), nk_(e['new']) - nk_(e['old'] if isinstance(e.get('old'), list) else [])
+                        if e.get('source') in ('audible_meta', 'no_author2132'): off_ |= gone_ | ({('F2132', x_) for x_ in gone_} if e['source'] == 'no_author2132' else set())
+                        else: off_ -= back_ | {('F2132', x_) for x_ in back_}  # you / the co-author rule put the name back
                     if e.get('field') == 'genres' and not off1044_:  # F1092; the library's own steps (series, cleanup, LitRPG) are no source
                         _genre_source1092(e)
                         if e.get('source') == 'ebook_fill812': _GENRES_EB1092.add(e.get('key'))
@@ -17238,6 +17255,7 @@ def process_queue(work_queue, history, failed, recheck):
                         np647_ = (md_raw.get('publisher') or {}).get('name') if isinstance(md_raw.get('publisher'), dict) else md_raw.get('publisher')
                         nb_s_ = new_book_subtitle(aud_sub, meta.get('series') or [], md_raw.get('series'), lang679_, new_t or title,
                                                   authors=list(authors or []) + list(aud_data.get('authors_raw') or []), publisher=np647_)
+                        if nb_s_ and __import__('abs_series').slogan2168(nb_s_, md_raw.get('ladders')): nb_s_ = ''  # F2168: the line of a novel's cover
                         # F678 (review300_g54 B0CXGYSSVT 'Vol. 4'): without any series a bare volume / '<Name> Series' label stays (RE_KEEPSUB678)
                         if aud_sub and not nb_s_ and RE_KEEPSUB678.fullmatch(str(aud_sub).strip()) and not (meta.get('series') or []) and not abs_updates.get('series') \
                                 and not any(isinstance(x, dict) and (x.get('name') or '').strip() for x in md_raw.get('series') or []): nb_s_ = str(aud_sub).strip()
@@ -17353,7 +17371,7 @@ def process_queue(work_queue, history, failed, recheck):
                         elif no_ser644_ and not ({'lock_title', 'lock_series', 'lock_all'} & set(tags)) \
                                 and (vb656_ := nosers_vol_bracket656(abs_updates.get('title', title))):
                             old656_ = abs_updates.get('title', title)
-                            abs_updates['title'] = vb656_[0]
+                            abs_updates['title'] = lbl651_t = vb656_[0]  # F2171: 'The Dragon Girl’s Ascension (Volume 1)' - the clean-up saw the old state and took the series off again
                             abs_updates['series'] = [{'name': vb656_[1], 'sequence': vb656_[2]}]
                             no_ser644_ = False
                             log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]
@@ -17964,7 +17982,7 @@ def process_queue(work_queue, history, failed, recheck):
                         cur_s = a565
                     elif lib_ok_ and not cur_s and (a565 := (aud_sub or '').strip()) and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
                             and len(a565) <= 70 and not re.search(r'\d|[()\[\]]', a565) and not re.match(r'(?i)^an?\s', a565) \
-                            and _csl(a565, ser_now, lang679_) == a565 and not _sbl(a565, ser_now) and not RE_SERIES_LABEL_SUB.fullmatch(a565) \
+                            and _csl(a565, ser_now, lang679_) == a565 and not _sbl(a565, ser_now) and not RE_SERIES_LABEL_SUB.fullmatch(a565) and not __import__('abs_series').slogan2168(a565, md_raw.get('ladders')) \
                             and not RE_GENERIC_SUBTITLE.fullmatch(a565) and not _mk565.search(a565) \
                             and normalize_title_text(a565) not in normalize_title_text(abs_updates.get('title', title) or '') \
                             and same_recording(abs_dur, meta.get('narrators'), aud_data) and subtitle_siblings565(lib_id, key, ser_now):
@@ -19544,7 +19562,7 @@ def process_queue(work_queue, history, failed, recheck):
                     # F810 review: the same form as the step after this one (own_title810) - Audible's 'Die Phileasson-Saga - Nordwärts' (F466: the other volumes
                     # carry the prefix too) was written for a new book and cut again right after, in every run
                     if 'title' in abs_updates and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := __import__('abs_series').own_title810(
-                            abs_updates['title'], abs_updates.get('series') or meta.get('series'), map_language(abs_updates.get('language') or meta.get('language') or ''), aud_data.get('title_raw'), ((HC_CACHE.get(key) or {}).get('t'), title))):
+                            abs_updates['title'], abs_updates.get('series') or meta.get('series'), map_language(abs_updates.get('language') or meta.get('language') or ''), aud_data.get('title_raw'), ((HC_CACHE.get(key) or {}).get('t'), title), world2190(lib_id, key, abs_updates['title']))):
                         log_updates[:] = [x for x in log_updates if not x.startswith('Title:')]
                         if ot810_ == title: abs_updates.pop('title')
                         else: abs_updates['title'] = ot810_; log_updates.append(f"Title: '{title}' -> '{ot810_}' (Audible's title without the own series name)")
@@ -20242,6 +20260,14 @@ def process_queue(work_queue, history, failed, recheck):
                             and abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in new1911_]}, {'authors': [{'name': n_} for n_ in base1911_]}, 'first_people1430'):
                         auth_wr_ = True
                         logging.info(f"        👥 Authors: {base1911_} -> {new1911_} (the reader; Hardcover's record names the others only){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
+                if not auth_wr_ and hc_data and hc_data.get('_cc_ok') and not item.get('_manual_trigger') and not held1430(key, 'authors', tags, meta.get('authors')):
+                    # F2132: who only drew, translated or wrote the foreword, proven by Hardcover's role or the book's own text; Hardcover's silence alone is no proof ('Factfulness' knows Hans Rosling alone)
+                    base2132_ = [x.get('name') if isinstance(x, dict) else x for x in (meta.get('authors') or [])]; dir2132_ = str((item_data or {}).get('relPath') or '').replace('\\', '/').strip('/').split('/')[0]
+                    off2132_ = FC.no_author2132(base2132_, dir2132_, hc_data.get('contributions'), [*(meta.get('genres') or []), *(abs_updates.get('genres') or [])], __import__('ebook_meta').NO_AUTHOR783, name_key,
+                                                strip_rating_block(meta.get('description') or '') + ' ¶ ' + str((aud_data or {}).get('summary') or ''))
+                    if off2132_ and abs_update(iid, key, title, {'authors': [{'name': n_} for n_ in base2132_ if n_ not in dict(off2132_)]}, {'authors': [{'name': n_} for n_ in base2132_]}, 'no_author2132'):
+                        auth_wr_ = True
+                        logging.info(f"        👥 Authors: {base2132_} -> {[n_ for n_ in base2132_ if n_ not in dict(off2132_)]} ({'; '.join(f'{n_}: {w_}' for n_, w_ in off2132_)}){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                 if not auth_wr_ and hc_data and hc_data.get('_cc_ok') and 'lock_authors' not in tags and (new_book and not item.get('_manual_trigger') or authors_off917(key)):
                     # F688: a narrator / producer our earlier run added as co-author goes again (stale_coauthor688; F665 refuses it now)
                     base688_ = [x.get('name') if isinstance(x, dict) else x for x in (meta.get('authors') or [])]
@@ -20640,7 +20666,7 @@ def process_queue(work_queue, history, failed, recheck):
                         and abs_update(iid, key, title, {'title': fn810_[0], **({'subtitle': fn810_[1]} if fn810_[1] else {})}, meta, 'folder_name810'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{fn810_[0]}'{' + subtitle ' + repr(fn810_[1]) if fn810_[1] else ''} (no Audible number: the folder's title){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['title'] = fn810_[0]; meta['subtitle'] = fn810_[1] or meta.get('subtitle')
-                if cln810_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := fr810_.own_title810(meta.get('title'), meta.get('series'), map_language(meta.get('language')) if meta.get('language') else None, (aud_data or {}).get('title_raw'), ((HC_CACHE.get(key) or {}).get('t'),))) \
+                if cln810_ and 'title' not in (MANUAL_FIELDS.get(key) or {}) and (ot810_ := fr810_.own_title810(meta.get('title'), meta.get('series'), map_language(meta.get('language')) if meta.get('language') else None, (aud_data or {}).get('title_raw'), ((HC_CACHE.get(key) or {}).get('t'),), world2190(lib_id, key, meta.get('title')))) \
                         and abs_update(iid, key, title, {'title': ot810_}, meta, 'own_title810'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{ot810_}' (own series name){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['title'] = ot810_
@@ -20955,13 +20981,20 @@ def tune_process1042():
     if isinstance(getattr(re, '_MAXCACHE', None), int): re._MAXCACHE = max(re._MAXCACHE, 16384)
 
 
+def folder_gone2150(records):
+    """F2150: see ebook_meta."""
+    import ebook_meta
+    if ebook_meta.A is None: ebook_meta.A = sys.modules[__name__]
+    return ebook_meta.folder_gone2150(records)
+
+
 def ebook_series_task754(update, kinds):
     """F754: the series & author library task on the e-book libraries (update: the write function; kinds: F1081, None = the audiobooks could not be read)."""
     import abs_series
     wait_for_abs_scan('the e-book series & author task')
     eb_res_ = abs_series.run({
         'session': abs_session, 'abs_url': ABS_URL, 'library_ids': EBOOK_LIBRARY_IDS, 'ebooks': True, 'dry_run': DRY_RUN,
-        'abs_update': update, 'written': True, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': False,
+        'abs_update': update, 'written': True, 'report_dir': REPORT_DIR, 'folder_gone': folder_gone2150, 'merge': SERIES_MERGE, 'report': False,
         'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
         'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': os.path.join(SCRIPT_DIR, 'ebook_series_index.json'),
         'decisions_file': os.path.join(SCRIPT_DIR, 'ebook_merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'ebook_merges.json'),
@@ -21009,8 +21042,23 @@ def manga_step1950(new_only=False):
     try:
         import manga_meta
         wait_for_abs_scan('the manga step')
-        manga_meta.run(sys.modules[__name__], MANGA_LIBRARY_IDS, DRY_RUN, new_only)
+        manga_meta.FRESH.clear(); manga_meta.run(sys.modules[__name__], MANGA_LIBRARY_IDS, DRY_RUN, new_only)
+        return list(manga_meta.FRESH)
     except Exception as e: logging.exception(f"Manga step failed: {e}"); TASK_FAILED.add('manga step failed')
+
+
+def author_libs2120():
+    """F2120: whose authors get a photo and a biography: the four book libraries, manga (F1958) and Graphic Audio."""
+    return [*dict.fromkeys([*LIBRARY_IDS, *EBOOK_LIBRARY_IDS, *MANGA_LIBRARY_IDS, *GRAPHIC_AUDIO_LIBRARY_IDS])]
+
+
+def new_authors2124(keys):
+    """F773 / F1105 / F2124: a quick run gives the authors of its new books (keys) their photo and biography, whatever library they came to."""
+    if not AUTHOR_META or not keys: return
+    try:
+        import authors_meta
+        authors_meta.run_task(sys.modules[__name__], author_libs2120(), DRY_RUN, only=list(dict.fromkeys(keys)))
+    except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
 
 
 def graphic_step1970(only_new=False):
@@ -21019,7 +21067,9 @@ def graphic_step1970(only_new=False):
     try:
         import ebook_meta, graphic_audio
         wait_for_abs_scan('the library Graphic Audio')
+        graphic_audio.FRESH.clear()
         keep_own_writes(lambda: graphic_audio.run(sys.modules[__name__], ebook_meta, only_new))
+        return list(graphic_audio.FRESH)
     except Exception as e: logging.exception(f"Graphic Audio failed: {e}"); TASK_FAILED.add('Graphic Audio failed')
 
 
@@ -21123,8 +21173,8 @@ def main():
     BR.begin(sys_.modules[__name__])  # F922
     if EBOOK_ONLY:  # F744: quick mode, new e-books (the chain wrote their metadata.json from the audiobook): the e-book task, with the closing steps for these books (F1105)
         second_look1360()
+        eb_st_ = {}
         if EBOOK_LIBRARY_IDS:
-            eb_st_ = {}
             try:
                 import ebook_meta
                 wait_for_abs_scan('the e-book task')
@@ -21133,18 +21183,14 @@ def main():
                 save_source_caches(force=True); YS.save()
             except Exception as e: logging.exception(f"E-book task failed: {e}"); TASK_FAILED.add('e-book task failed')
             keep_own_writes(genres_late1332)  # F1332: an audiobook of the stock whose gaps this run has filled from its new e-book
-        manga_step1950(new_only=True)  # F1950: before the author task
+        fresh_ = manga_step1950(new_only=True) or []  # F1950: before the author task
+        new_authors2124([*((eb_st_ or {}).get('keys1105') or []), *fresh_])
         if EBOOK_LIBRARY_IDS:
-            if AUTHOR_META and (eb_st_ or {}).get('keys1105'):  # F773 / F1105: photo + biography of their authors
-                try:
-                    import authors_meta
-                    authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS), DRY_RUN, only=eb_st_['keys1105'])
-                except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
             NB.finish(sys_.modules[__name__], NB.processed(sys_.modules[__name__], history, failed))  # F900: after the last step that writes metadata
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
     if os.getenv('GRAPHIC_ONLY', 'false').lower() == 'true':  # F1980: quick mode, new books of the library Graphic Audio
-        graphic_step1970(True)  # no NB.finish: this run processed no book of the other libraries, their self-check must not count them
+        new_authors2124(graphic_step1970(True))  # no NB.finish: this run processed no book of the other libraries, their self-check must not count them
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
     if ABS_BACKUP and not DRY_RUN and not create_abs_backup():
@@ -21169,7 +21215,7 @@ def main():
             try:
                 import authors_meta, sys as sys_
                 wait_for_abs_scan('the author task')
-                authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS) + list(MANGA_LIBRARY_IDS), DRY_RUN, max_seconds=3 * 3600, now_all=True)
+                authors_meta.run_task(sys_.modules[__name__], author_libs2120(), DRY_RUN, max_seconds=3 * 3600, now_all=True)
             except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
         log_run_summary(start_time, {}); write_env_file(log_file, start_time); write_debug_bundle(log_file)
         return
@@ -21243,7 +21289,7 @@ def main():
             wait_for_abs_scan('the series & library task')
             series_result = abs_series.run({
                 'session': abs_session, 'abs_url': ABS_URL, 'library_ids': LIBRARY_IDS, 'dry_run': DRY_RUN,
-                'abs_update': lib_update, 'written': True, 'report_dir': REPORT_DIR, 'merge': SERIES_MERGE, 'report': LIBRARY_REPORT,
+                'abs_update': lib_update, 'written': True, 'report_dir': REPORT_DIR, 'folder_gone': folder_gone2150, 'merge': SERIES_MERGE, 'report': LIBRARY_REPORT,
                 'lock_after_merge': SERIES_LOCK_AFTER_MERGE, 'author_normalize': AUTHOR_NORMALIZE,
                 'user_series': user_series_names901(), 'aliases': SERIES_ALIASES, 'aliases_file': SERIES_ALIASES_FILE, 'index_file': SERIES_INDEX_FILE,
                 'decisions_file': os.path.join(SCRIPT_DIR, 'merge_decisions.json'), 'merges_file': os.path.join(SCRIPT_DIR, 'merges.json'),
@@ -21344,11 +21390,12 @@ def main():
         try: keep_own_writes(lambda: AY.run(sys_.modules[__name__], ONLY_ITEMS))  # F1994: after the last step that touches a year, before the file gets it
         except Exception as e: logging.exception(f"Years of the audiobooks failed: {e}"); TASK_FAILED.add('years of the audiobooks failed')
     embed_step1330(not series_due_ or series_done_)  # F1330: the last step that touches a book; the author task below writes to no book and may take long
+    if not ONLY_ITEMS or FOLLOW_UP_TASKS: graphic_step1970(bool(ONLY_ITEMS))  # F1970 (a quick run: its new books only): after the four other libraries, whose finished book data it reads; F2124: before the author task, which then sees its authors
     if AUTHOR_META and (not ONLY_ITEMS or FOLLOW_UP_TASKS) and not SERIES_ONLY:  # F773: photo + biography of new authors (after every author merge)
         try:
             import authors_meta, sys as sys_
             wait_for_abs_scan('the author task')
-            authors_meta.run_task(sys_.modules[__name__], list(LIBRARY_IDS) + list(EBOOK_LIBRARY_IDS) + list(MANGA_LIBRARY_IDS), DRY_RUN)  # F1958: the manga authors, too
+            authors_meta.run_task(sys_.modules[__name__], author_libs2120(), DRY_RUN)  # F2120
         except Exception as e: logging.exception(f"Author task failed: {e}"); TASK_FAILED.add('author task failed')
     if not ONLY_ITEMS:  # source traffic light for the web UI overview (user 2026-11-09)
         st_ = lambda s_, on: ({'status': 'off', 'why': SOURCE_DOWN[s_]} if s_ in SOURCE_DOWN else {'status': 'ok' if on else 'disabled'})
@@ -21357,7 +21404,6 @@ def main():
                                  **({'status': 'off', 'why': HC_STATE['disabled']} if HARDCOVER_ENABLED and HC_STATE.get('disabled') and 'hardcover' not in SOURCE_DOWN else {})),
                'goodreads': {'status': 'blocked' if GR_STATE['blocked'] else ('ok' if GOODREADS_ENABLED else 'disabled')}}
         rw_json(os.path.join(SCRIPT_DIR, 'source_health.json'), sh_)
-    if not ONLY_ITEMS or FOLLOW_UP_TASKS: graphic_step1970(bool(ONLY_ITEMS))  # F1970 (a quick run: its new books only): after the four other libraries, whose finished book data it reads
     NB.finish(sys_.modules[__name__], NB.processed(sys_.modules[__name__], history, failed), not series_due_ or series_done_)  # F900: after the last step that writes metadata
     write_env_file(log_file, start_time)
     log_run_summary(start_time, series_result)

@@ -348,3 +348,7 @@ def test_manga_in_brackets_is_the_series(): assert [*M.apple_rows([track('Overlo
 
 
 def test_the_isbns_name_the_house_first(): assert M.wanted({'name': 'X', 'pub': 'Yen Press', 'vols': {'1': {'isbn': '9781632365064'}}}, '1', 2, {}, A)['publisher'] == 'Kodansha Comics'
+
+
+def test_f2124_the_run_names_the_volumes_it_saw_for_the_first_time(world):
+    net, abs_, _ = world(three()); M.FRESH.clear(); M.run(A, [LIB], new_only=True); assert sorted(M.FRESH) == [f'{LIB}_i1', f'{LIB}_i2', f'{LIB}_i3']; M.FRESH.clear(); M.run(A, [LIB]); assert not M.FRESH

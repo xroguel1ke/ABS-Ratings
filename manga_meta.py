@@ -26,6 +26,7 @@ ORDER = ('Fantasy', 'Science Fiction', 'Horror', 'Mystery', 'Thriller', 'Romance
 LOCK = {'title': 'lock_title', 'subtitle': 'lock_subtitle', 'series': 'lock_series', 'authors': 'lock_authors', 'publishedYear': 'lock_year', 'publisher': 'lock_publisher', 'isbn': 'lock_isbn', 'language': 'lock_language',
         'genres': 'lock_genres', 'description': 'lock_description'}
 _LAST, _WORKS = {}, {}
+FRESH = []  # F2124: the volumes this run saw for the first time (their authors get photo and biography in the same run)
 fold = YO.fold
 
 
@@ -481,7 +482,7 @@ def report(name, vols, st):
 
 def one_series(A, E, BR, lib, key, vols, s, notes, st, dry, live, t0, save):
     """All held volumes of one series."""
-    held = {n for n, *_ in vols}
+    held = {n for n, *_ in vols}; FRESH.extend(f"{lib}_{it['id']}" for _, it, *_ in vols if not (notes.get(it['id']) or {}).get('s'))
     for _, it, *_ in vols: notes.setdefault(it['id'], {'lib': lib})['s'] = key  # seen: the quick mode starts no run for it any more
     names = list(dict.fromkeys(x for _, _, ns, _ in vols for x in ns)); au = list(dict.fromkeys(x for *_, aus in vols for x in aus))
     if A.map_language(next((l for _, it, *_ in vols if (l := it['media']['metadata'].get('language'))), 'English')) != 'English': st['other_language'] += len(vols); return  # the sources speak of the English edition
