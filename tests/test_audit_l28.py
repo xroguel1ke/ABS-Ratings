@@ -1650,14 +1650,14 @@ def test_marketing_tail_subtitle_is_dropped():
 
 
 def test_parallel_review_batch1_helpers():
-    """F172 word-boundary author match, F173 two-digit pre-order year, F179 '(Abridged)' stays, F178 decisions in both directions."""
+    """F172 word-boundary author match, F173 two-digit pre-order year, F179 '(Abridged)' goes since F2242, F178 decisions in both directions."""
     import abs_ratings as A, abs_series as S
     from datetime import datetime
     assert not A.match_author(['Ian Banks'], 'Brian Banks') and not A.match_author(['Dan Brown'], 'Jordan Brown')
     assert A.match_author(['Iain M. Banks'], 'Iain Banks') and A.match_author(['Tolkien'], 'J.R.R. Tolkien') and A.match_author(['J. R. R. Tolkien'], 'J.R.R. Tolkien')
     yy = (datetime.now().year + 1) % 100
     assert A.parse_release_year(f'01-15-{yy:02d}') == str(datetime.now().year + 1)
-    assert S.strip_series_format('Dune (Abridged)') == 'Dune (Abridged)' and S.strip_series_format('Dune (Unabridged)') == 'Dune'
+    assert S.strip_series_format('Dune (Abridged)') == 'Dune' and S.strip_series_format('Dune (Unabridged)') == 'Dune'
     d = {S.merge_id('series', 'L', 'Bar Series', 'Bar'): {'action': 'undone'}}
     assert S.kept_apart(d, 'series', 'L', 'Bar', 'Bar Series') and S.kept_apart(d, 'series', 'L', 'Bar Series', 'Bar')
     assert not S.kept_apart(d, 'series', 'L', 'Bar', 'Other')

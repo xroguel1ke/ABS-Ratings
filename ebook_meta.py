@@ -1792,6 +1792,16 @@ def hc_sub_fill1411(lid, key, hc, em, authors, path):
     return hs if hs and not RE_AUDIO_SUB.search(hs) and not A.sub_repeats667(hs, title, em.get('series')) else ''
 
 
+def series_title2240(title, em, it):
+    """F2240 ('Black Veil University' in 'Black Veil University/01 - Knight Ascending'): the title is only the name of the series the folder names, and the folder has a number and another title: the title to ask Hardcover for, else ''. The proof is
+    Hardcover's book of that title by this author (hc_step). It is asked only when Hardcover has no book called like the series: a first volume that is really called so has one."""
+    fs, no = folder_series736(it); ref = folder_ref733(it); k_ = series_key732(title); t_ = ref[1] if ref else ''
+    if not fs or no in (None, '') or len(k_) < 4 or k_ not in (series_key732(fs), series_key732(clean_series818(fs))): return ''
+    if not __import__('abs_series')._real_title810(t_) or len(fold(t_)) < 4 or {series_key732(t_), series_key732(core_title(t_))} & {k_, ''} or f' {fold(title)} ' in f' {fold(t_)} ' or re.search(r'(?i)\b(?:book|vol(?:ume)?|band|part|teil|omnibus|box ?set|collection)\b', t_): return ''
+    if any(series_key732(s.get('name')) == k_ and num(s.get('sequence')) not in ('', num(no)) for s in em.get('series') or []): return ''  # two counts: not sure which volume it is
+    return t_
+
+
 def hc_step(lid, iid, st):
     """Stage 2 for one e-book (fresh metadata). -> 'pending' when the year step waits for Wikidata, else None."""
     f_ = full(iid); em = f_['media']['metadata']; key = f"{lid}_{iid}"
@@ -1809,6 +1819,10 @@ def hc_step(lid, iid, st):
     _HCF760['failed'] = False
     had_ = (A.HC_CACHE.get(key) or {}).get('id')
     hc, ok, why = got89_ or hc_match762(key, em, f_.get('path'), targets, clean_)
+    if not ok and not _HCF760['failed'] and not {'lock_title', 'lock_metadata'} & tags and (t40_ := series_title2240(title, em, f_)) and not yours1565(key, em, ('title',)):
+        b40_, ok40_, w40_ = hc_match762(key, dict(em, title=t40_), f_.get('path'), [t40_], clean_search_title(t40_))
+        if ok40_ and b40_ and fold(str(b40_.get('title')).split(':')[0]) == fold(t40_.split(':')[0]) and A.abs_update(iid, key, title, {'title': t40_}, em, 'series_title2240'):
+            logging.info(f"   📕 '{title}': title -> '{t40_}' (only the series' name; the folder and Hardcover's book by this author say so)"); em = dict(em, title=t40_); title = t40_; clean_ = clean_search_title(title); hc, ok, why = b40_, True, w40_
     if not ok and not _HCF760['failed'] and (na_ := folder_author1431(key, em, f_, tags)) and A.abs_update(iid, key, title, {'authors': [{'name': na_}]}, em, 'first_people1430'):
         logging.info(f"   📚 '{title}': authors {', '.join(authors)} -> {na_} (F1431: the folder's author, and so says Hardcover for this title)")
         st['people'] = st.get('people', 0) + 1; em = dict(em, authors=[{'name': na_}]); authors = [na_]; hc, ok, why = hc_match762(key, em, f_.get('path'), targets, clean_)
@@ -3536,6 +3550,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
                 import stock_check
                 if stock_check.due(A, os.path.join(A.SCRIPT_DIR, stock_check.FILE)): stock_check.run(A, sys.modules[__name__], [(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)], set(A.LIBRARY_IDS), os.path.join(A.SCRIPT_DIR, stock_check.FILE))
             except Exception as e: logging.warning(f"🔎 Full check failed ({type(e).__name__}: {e})")
+            try: __import__('weekly_check').due(A.SCRIPT_DIR) and __import__('weekly_check').run(A, [(l_, i_) for l_ in dict.fromkeys(list(A.LIBRARY_IDS) + list(lib_ids)) for i_ in items(l_)])  # F2244 / F2245
+            except Exception as e: logging.warning(f"📋 Weekly check failed ({type(e).__name__}: {e})")
     if not dry and not A.DRY_RUN:
         # F803: the state after this run is kept for a move of the files. The spelling passes write after a book was marked done - without this
         # every one of these books was due again (with Hardcover requests) in the next run
@@ -4681,7 +4697,7 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
         if not twin_series and not folder and house_row2213(name, seq): why.append(f"'{name}' removed - a publisher's row, no series"); continue  # F2213
         if q2028_ := getattr(A, 'seq_fmt653', lambda q: None)(seq): why.append(f"'{name}' #{seq} -> #{q2028_} (words behind the number)"); seq = q2028_  # F2028 review ('Heroes Road' #'Volume 1, Part 1'): the e-books, too
         # F2023 ('Drachenbrut-Trilogie (Dracwyn Teil 1) [German Edition]' #1-3): the edition's language in brackets is no part of the name; the square bracket made the whole entry junk
-        if (n2023_ := re.sub(r'(?i)\s*[\[(](?:german|deutsche|english|englische)[ -](?:edition|ausgabe|version)[\])]$', '', name).strip()) and n2023_ != name: why.append(f"'{name}' -> '{n2023_}' (the edition is no part of it)"); name = n2023_
+        if (n2023_ := __import__('abs_series').RE_REMARK2242.sub('', name).strip()) and n2023_ != name: why.append(f"'{name}' -> '{n2023_}' (the edition is no part of it)"); name = n2023_
         # F858: a name the author's audiobooks (or the twin) really carry is no junk - 'Woolsey-Ferriday [chronological order]': the twin step wrote it, this one took it off again, every run
         own858_ = any(name in (idx.get(s_) or {}) for s_ in surs) or any(name == n_ for n_, _ in twin_series or [])
         # F1448 ('The Hundred Thousand Kingdoms', 'Inheritance Trilogy [Jemisin]' #1): the author in a bracket tells two series of one name apart, it is no junk; the whole entry with its number was thrown away
@@ -4795,6 +4811,7 @@ def clean_series818(name, titles=()):
     Mystery', 'A Jack Ryan Novel (chronological order)', 'Last Kingdom (formerly Saxon Tales)', '86--EIGHTY-SIX'. 'The Stormheart Series' ->
     'Stormheart', but 'The House Witch' when a book is called that. Editions ('Harry Potter (Full-Cast Editions)') and umbrellas stay."""
     n = str(name or '').strip()
+    n = __import__('abs_series').RE_REMARK2242.sub('', n)  # F2242
     if not n or re.search(r'[(\[][^()\[\]]*(?:cast|narrated|gesprochen|gelesen|dramati|abridged|edition)', n, re.I): return n
     x = re.sub(r'(?i)\s*\(formerly [^()]*\)$', '', RE_ORDER818.sub('', n)).strip()
     # F1913: 'The Immortal Dracula series'; 'Zombie Road Book Series' - two words before 'Book' ('Big Book Series' is a name)
@@ -8497,6 +8514,12 @@ def folder_ref733(it):
     return (au, t) if au and t else None
 
 
+def tail_code2241(title, ft, number):
+    """F2241 ('Silent Night tpt-5.5' in 'Lady Julia Grey/5.5 - Silent Night'): a short code of small letters with THIS volume's number behind the title. Whole numbers went before (F733), 5.5 did not. The folder has the title without it. -> title or ''"""
+    m = re.match(r'^(.*\S)\s+[a-z]{2,5}[-_ ]?0*(\d+(?:\.\d+)?)$', str(title or '').strip())
+    return m[1] if m and ft and num(number) and num(m[2]) == num(number) and fold(m[1]) == fold(ft) and not re.search(r'(?i)\s(?:part|book|vol|band|teil|buch|no|nr)[-_ ]?[\d.]+$', title) else ''
+
+
 def clean_title733(t):
     t = str(t or '')
     t = re.sub(r'(?i)\s*\((?:v\d[\d.]*|retail|mobi|epub|\d{10,13})\)', '', t)
@@ -8789,6 +8812,7 @@ def _fields_all733(title, authors, year, series, it, language=False, genres=None
     p_ = FR.people1396(authors, ref[0]) if ref else None  # F1396
     n_ = None if p_ or not ref else FR.people1430(authors, (), ref[0], (au_ := audio_people1430(it))[0], title or '', [n for n, _ in series or [] if n], au_[1], ref[1])  # F1430 / F1431
     up, why = fields_fix733(title, p_ or n_ and n_[0] or authors, ref)
+    if ref and 'title' not in up and (t41_ := tail_code2241(title, ref[1], folder_series736(it)[1])): up['title'] = t41_; why = why + [f"title '{title}' -> '{t41_}' (a file code behind it)"]  # F2241
     if n_ and n_[0]: up.setdefault('authors', n_[0]); why = why + n_[2]
     if p_ and 'authors' not in up: up['authors'] = p_; why = why + [f"author {list(authors)} -> {p_} (the folder's '{ref[0]}' among them)"]
     if ref and (a_ := FR.typo1383(up.get('authors') or authors, ref[0], lambda n: len(_AUTH1383.get(str(n).lower(), set()) - {core_title(title)}))): up['authors'] = a_; why = why + [f"authors {list(authors)} -> {a_} (a letter wrong in the file; the folder and the other books)"]  # F1383

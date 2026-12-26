@@ -129,7 +129,7 @@ def test_series_name_marks():
     assert f('Die Heavenly Bodies - Reihe') == 'Die Heavenly Bodies'
     assert f('Nightingales-Reihe') == 'Nightingales-Reihe'
     assert f('Catch-22') == 'Catch-22'
-    assert f('Andrea Schnidt (gekürzt)') == 'Andrea Schnidt (gekürzt)'  # F179: an edition, it stays
+    assert f('Andrea Schnidt (gekürzt)') == 'Andrea Schnidt'  # F179 let it stay; F2242: a remark about the edition is no part of the name
     lg = S.series_name_lang644
     assert lg('Weiße Nächte [White Nights]', 'German') == 'Weiße Nächte'
     assert lg('Die Interstellare Bräute Programm [The Interstellar Brides Program]', 'German') == 'Die Interstellare Bräute Programm'

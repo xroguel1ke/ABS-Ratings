@@ -50,6 +50,7 @@ KNOWN = {
     'EMBED_MOVED1795',  # F1795: run-wide keys of books whose file fields this run wrote (added by journal_change, one operation; read at the run's end)
     'EMBED_JOBS',  # 2026-12-06: run-wide 'subtitle cleared for the embed' marks, written under IO_LOCK, read at the run's end
     'PENDING_MANUAL', 'MANUAL_QUEUED', 'BOOK_DONE',  # F519: run-wide manual-update bookkeeping (IO_LOCK), pending_manual.json
+    'HAND2243',  # F2243: hand_years2243.json, written under IO_LOCK (a book belongs to one thread)
     'LISTING690', 'DONE690',  # F690: run-wide listing facts for the library year pass / keys the per-book year step did (IO_LOCK)
     '_LISTS951',  # F951: the library listings of this process (own lock _LISTS951_LOCK, forgotten at every write)
     '_STALE1045', '_KNOWN1044', '_DOWN1049',  # F1049: ABS did not come back (a run's own state) / F1045: the listings our own writes made old (same lock) / F1044: the genre keys of AUD_GENRES as it was (IO_LOCK, compared at every call)

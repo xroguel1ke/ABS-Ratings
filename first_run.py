@@ -217,6 +217,19 @@ def label_tail(t, ser, folder=''):
 RE_PLACE2217 = re.compile(r'(?i)\s*(?::|\.|\s[-–—/])\s+ein(?:e)?\s+(?:[a-zäöüß-]+(?:er|es|e)\s+|[A-ZÄÖÜ][\wäöüß]+\s+){0,2}(?:[\wäöüß-]*(?:krimi|thriller)|co[sz]y[ -]crime)(?:\s+(?:aus|von|in)\s+(?:der\s+|dem\s+)?[\wäöüß-]+)?\s*$')
 
 
+# F2246 ('Das Geheimnis des Toten: Ein historischer Cosy Krimi mit typisch britischem Humor', 'Das Klassentreffen: Ein Psychothriller voller nervenaufreibender Spannung'): the kind of book with praise in front of it or behind it. What says something about
+# the book stays: 'Ein Roman über Prozessoptimierung', 'Ein Politthriller über Sabotage', 'Ein Krimi für Kinder', 'Ein historischer Roman um ein Familiengeheimnis', 'Ein Schwedenkrimi mit August Strindberg'; and 'Ein LitRPG-Roman' (like 'A LitRPG Adventure')
+_KIND2246 = r"(?:[\wäöüß-]*(?:krimi|thriller|roman|romanze)|co[sz]y[ -](?:krimi|crime))"
+_PRAISE2246 = r"(?:hoch)?(?:packend|fesselnd|mitreißend|mitreissend|spannend|wendungsreich|nervenaufreibend|atemberaubend|actionreich|bewegend|berührend|humorvoll|sinnlich|prickelnd|gefühlvoll|herzerwärmend|rasant)e[rs]?"
+RE_PRAISE2246 = re.compile(r"(?i)\s*(?::|\.|\s[-–—/|])\s+(?=(?P<l>.+)$)(?:eine?\s+)(?:(?:[\wäöüß-]+(?:er|es|e)|" + _PRAISE2246 + r"),?\s+(?:und\s+)?){0,3}" + _KIND2246 + r"(?P<z>\s+voller\s.+|\s+mit\s+(?:viel|einem\s+twist|typisch|überraschend|unerwartet|jeder\s+menge)\S*.*|\s+(?:der|von)\s+(?:sonder|extra)klasse|,\s+(?:der|die|das)\s+(?:dich|sie|den\s+atem|einen|unter)\b.*)?\s*$")
+
+
+def praise2246(t):
+    m = RE_PRAISE2246.search(str(t or ''))
+    if not m or re.search(r'(?i)litrpg|gamelit|progression|\büber\b|\bum\b', m['l']) or (n_ := re.search(r'\s*\((?=[^()]*\d)[^()]+\)', m['l'])) and re.search(r'\d', m['l'].replace(n_[0], '')) or not n_ and re.search(r'\d', m['l']) or not (m['z'] or re.search(rf'(?i)\b{_PRAISE2246}\b', m['l'])): return ''
+    return t[:m.start()].strip() + (n_[0] if n_ else '') if _real(t[:m.start()]) else ''  # the series and its number in brackets stay for the rules that know them: '... voller Twists (Die Frau des Arztes 3)'
+
+
 def light2218(t):
     """F2218 ('Berserk of Gluttony (Light Novel) Vol. 4', 'The Eminence in Shadow, (Light Novel), Vol. 2'): the format inside a title goes, as it goes from the audiobooks' titles; the volume stays."""
     x = re.sub(r'(?i)\s*,?\s*[(\[]light novels?[)\]]\s*,?\s*(?=(?:vol(?:ume|\.)?|band)\s*\d)', ', ', str(t or ''))
@@ -230,6 +243,7 @@ def genre_tail(t, ser):
     if (m := re.match(r'(?i)^(.+\bvol(?:ume|\.)?\s*\d+)\s*\((?:light |web )?novel\)$', t)): return m[1], ''
     # F2217 ('Mord in schottischer Gesellschaft. Ein schottischer Cosy Crime', 'Einsame Entscheidung. Ein Portugal-Krimi'; 155 titles of 53 authors at Audible, all read): the kind with its place or colour. 'Ein Roman über Prozessoptimierung' says more and stays
     if (m := RE_PLACE2217.search(t)) and _real(t[:m.start()]): return t[:m.start()].strip(), ''
+    if x := praise2246(t): return x, ''  # F2246
     if (m := RE_GENRE_DE.search(t)) and len(_w(m[0])) + m[0].count('-') + (_w(m[0])[-1] not in ('roman', 'thriller', 'krimi')) > 1 and _real(t[:m.start()]) and not re.search(r'(?i)\b(?:der|die|das|the|a)$', t[:m.start()]): return t[:m.start()].strip(), ''
     m = re.match(r"^(.+?[^\s:,.–-])\s+(An?\s+[A-Z][\w'-]*(?:\s+[\w'-]+){1,4})$", t)
     if m:

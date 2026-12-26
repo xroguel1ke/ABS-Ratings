@@ -5003,12 +5003,44 @@ RE_MARKET_EDITION643 = re.compile(r"(?i)\s*[(\[]\s*(?:german|deutsche|english|da
                                   r"|(?<=\S)\s*(?<![\w-])german\s+editi?on\s*$")  # F653 (review300_g5 #255 'A Study in Drowning (German)'): the bare language note at the end
 
 
+# F2242 ('Firstborn (abridged)', 'Meant to Be (Various)' from Audible and Hardcover): what stands in brackets behind a name about the edition, the reading or "several authors" is no part of it - one series was two. Only these words, at the end:
+# 'Harry Potter (Full-Cast Editions)', '(Narrated by Stephen Fry)', 'Night Angel (Deutsch)', 'The Wandering Inn (Web)', '(Graceffa)', '(Zahn)' and every reading order tell two series apart and stay
+RE_REMARK2242 = re.compile(r'(?i)(?<=[\w)\]!?.’])[\s,;:–-]*[(\[]\s*(?:abridged|ge(?:kü|kue)rzt(?:e (?:ausgabe|fassung|lesung))?|various(?: authors?)?|diverse(?: autoren)?|verschiedene(?: autoren)?|(?:kindle|audible|audio(?:book)?|e-?book|paperback|hardcover|international|uk|us|'
+                           r'(?:german|english|french|spanish|italian|dutch|danish|swedish|norwegian|polish|portuguese|brazilian|finnish|czech|japanese|russian|turkish|hungarian|greek)(?: language)?|deutsche|englische)[ -]?(?:edition|editon|ausgabe|version)s?)\s*[)\]]\s*$')
+
+
+RE_SHELF2248 = re.compile(r"(?i)\s+(?:book ?shots|universe|series|(?:cos|coz)y (?:mystery|mysteries|crime)|mystery thriller|mystery|mysteries|thrillers?)")
+
+
+def one_row2248(rows):
+    """F2248 ('11th Hour': Audible lists 'Women's Murder Club BookShots' #11 in front of 'Women's Murder Club' #11; 'Armstrong and Oscar Cozy Mysteries', 'Ivy Bishop Mystery Thriller', 'The Elite Series'): two rows of one book with the SAME number, the
+    longer name is the other one and a shelf word: one series, the plain name stays. Also the same name twice, once its remark is off (F2242). Rows of different numbers, orders and franchises ('Discworld: Rincewind') stay. rows [{'name', 'part', ...}]"""
+    k = lambda n: re.sub(r"[\W_]+", ' ', str(n or '')).strip().casefold(); out = []
+    for r in rows:
+        if any(k(x['name']) == k(r['name']) and x.get('part') == r.get('part') for x in out): continue
+        out.append(r)
+    longer = lambda r: any(x is not r and r.get('part') and x.get('part') == r.get('part') and len(str(x['name'])) < len(str(r['name'])) and str(r['name']).casefold().startswith(str(x['name']).casefold() + ' ') and RE_SHELF2248.fullmatch(str(r['name'])[len(str(x['name'])):]) for x in out)
+    return [r for r in out if not longer(r)]
+
+
+def plain_name2248(rows, listed):
+    """F2248, a new book whose folder or tag already carries the longer name ('Women's Murder Club BookShots' #11): Audible lists its number under the plain name -> [(name, sequence)] rows with the plain name, else None. Two rows that become one are one."""
+    k = lambda n: re.sub(r"[\W_]+", ' ', str(n or '')).strip().casefold(); out = []; num = lambda q: re.sub(r'^0+(?=\d)', '', str(q or '').strip())
+    for r in rows or []:
+        n, q = str(r.get('name') or ''), num(r.get('sequence'))
+        hit = next((str(x['name']).strip() for x in listed or [] if q and num(x.get('part')) == q and x.get('name') and n.casefold().startswith(str(x['name']).strip().casefold() + ' ') and RE_SHELF2248.fullmatch(n[len(str(x['name']).strip()):])), None)
+        r = dict(r, name=hit) if hit else r
+        if not any(k(o['name']) == k(r['name']) for o in out): out.append(r)
+    return out if len(out) != len(rows or []) or any(a['name'] != b['name'] for a, b in zip(out, rows)) else None
+
+
 def strip_series_format(name):
     """'Spice and Wolf (Light Novel)' / 'How a Realist Hero Rebuilt the Kingdom Light Novel' / 'The Sword of Shannara (Unabridged)' ->
     the name without the format label (user 2026-11-15: '(Light Novel)' out of series names too)."""
     if isinstance(name, str) and '&' in name and re.search(r'&(?:#\d{1,6}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]{2,8});', name):
         name = html.unescape(name)  # F662B: 'Rock &amp; Roll' - an HTML entity in a series name (0 in the library)
-    n = re.sub(r'(?i)\s*\((?:light\s*novels?|unabridged|ungek(?:ü|ue)rzt)\)', '', name or '')  # F179: '(Abridged)' is an edition (VARIANT_MARKERS) - it stays
+    n = re.sub(r'(?i)\s*\((?:light\s*novels?|unabridged|ungek(?:ü|ue)rzt)\)', '', name or '')  # F179 kept '(Abridged)' as an edition; F2242 takes it off
+    n = RE_REMARK2242.sub('', n)
     n = re.sub(r'(?i)\s+light\s*novels?\s*$', '', n)
     # F663 (corpus g23: 'Sherlock Holmes - Die galaktischen Fälle (Gelesen von Rupert Pichler)', 13 books): a German reader credit is no part of
     # the name ('Harry Potter (Narrated by Stephen Fry)' stays - an edition, F580)

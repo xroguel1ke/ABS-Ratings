@@ -1547,6 +1547,29 @@ def user_year666(key, cur_year, outside=False):
     return bool(ws_) and max(ws_, key=lambda w: w[0])[2]
 
 
+HAND2243, HAND2243_FILE = {}, 'hand_years2243.json'  # {book: {'y': year, 'by': the source that gives it, 'why', 'at'}}
+
+
+def hand_only2243(key, cur, outside=False):
+    """F2243: the year is protected by a 'manual' line of the journal alone - no lock, not set on the web page, not changed in Audiobookshelf.
+    The 'manual' line must be the last one of all: is another value written after it and this one stands there again, somebody put it back in Audiobookshelf."""
+    ws_ = year_writes666().get(str(key or '').split('_')[-1]) or []
+    if ws_ and max(ws_, key=lambda w: w[0])[1] != str(cur or '').strip(): return False
+    return not outside and 'publishedYear' not in (MANUAL_FIELDS.get(key) or {}) and not (AUDIOBOOK_YEAR == 'audio' and AY.blocked(SCRIPT_DIR, key, str(cur or '').strip())) and user_year666(key, cur, False)
+
+
+def hand_given2243(key, title, year, src, why):
+    """F2243 (user 2026-12-25: no values set by hand where the tool is as good): our own year step gives the year that was once set by hand: noted, from then on the sources decide this book like any other. The value does not change. Only the
+    year step itself (year690) is free; the older Hardcover steps, which once had it wrong, still find it protected - a lost proof changes nothing."""
+    e_ = HAND2243.get(key) or {}
+    if e_.get('y') == str(year): return
+    logging.info(f"        🔓 Year {year}: once set by hand, now given by our own proof ({why}) - it needs no protection any more")
+    if DRY_RUN: return
+    with IO_LOCK:
+        HAND2243[key] = {'y': str(year), 't': str(title or '')[:80], 'by': src, 'why': str(why)[:160], 'at': datetime.now().strftime('%Y-%m-%d')}
+        rw_json(os.path.join(SCRIPT_DIR, HAND2243_FILE), dict(HAND2243))
+
+
 def hc_year_backed666(hy, cur_year, aud_year, edition_years, new_book):
     """F666 B/C: F665's edition backing (hc_early_year665) for EVERY Hardcover year more than a year before Audible's release of the recording
     (2005+), not only on a new book whose year is still Audible's. Returns None (rule does not apply / backed: taken as before),
@@ -1933,11 +1956,20 @@ def hc_subtitle_fill666(hc, title, series=None, lang=None):
     if RE_KINDS1706.fullmatch(hs_):
         logging.info(f"        ⏭️ Hardcover's subtitle '{hs_}' not taken: only the names of genres")
         return None
+    if RE_PRINT2247.fullmatch(hs_):
+        logging.info(f"        ⏭️ Hardcover's subtitle '{hs_}' not taken: the line of an edition")
+        return None
     return hc_title_tail(f"{title}: {hs_}", title, series, lang)
 
 
 # F1706 ('The Last Colony': 'Military Science Fiction Adventure'): two or more genre words without an article are a shelf label of Hardcover's edition; 'A LitRPG Adventure' is printed on the book
 RE_KINDS1706 = re.compile(r"(?i)(?:(?:military|space|epic|dark|high|urban|cozy|historical|contemporary|paranormal|post-?apocalyptic|apocalyptic|dystopian|science|speculative|crime|young adult|fantasy|fiction|sci-?fi|litrpg|gamelit|progression|opera|adventure|thriller|mystery|romance|horror|suspense|action|novel|series)(?:[\s,/&-]+|$)){2,}")
+
+
+# F2247 ('Paradise Lost': 'An Authoritative Text, Backgrounds and Sources, Criticism'; 'Julius Caesar': 'Original Text & Modern Verse'; 'The Sword in the Stone': 'Essential Modern Classics'): what a school or classics edition prints below the title. It is the
+# edition's, not the book's. 'The Classic Text on Value Investing', 'Frankenstein: The 1818 Text', 'Penguin's classic tale of ...' say something and pass
+RE_PRINT2247 = re.compile(r"(?i)(?:an?\s+|the\s+)?(?:authoritative text\b.*|(?:(?:original|full|complete)\s+)?texts?,?\s*(?:and|&|,)\s*(?:modern verse|criticism|notes|backgrounds?|contexts?)\b.*|(?:fully\s+)?annotated(?:\s+(?:and|&)\s+illustrated)?|"
+                          r"(?:original|hardcover|paperback|kindle|e-?book|modern)\s+version|(?:essential|vintage|must[ -]read|penguin|oxford(?: world'?s)?|norton|harper|signet|bantam|wordsworth|vook|puffin|collins|virago|kaplan|everyman'?s)\s+(?:[\w-]+\s+){0,3}classics?|classic literature)")
 
 
 RE_FUNC_CAP689 = re.compile(r"(?<![:(\[`'\"‘“\-–—.!?])\s(?:And|The|Of|In|On|At|To|For|By|With|From|An|A|Or|Nor)\s")
@@ -8884,8 +8916,8 @@ def audible_result(p, asin, domain):
         # genre rework 2026-11-16: the whole ladders (English names) - the leaf alone lost its context ('Fantasy > Epic' -> 'Epic')
         'ladders': [[(map_genre(x.get('name'), domain) or '') for x in lad if isinstance(x, dict)] for lad in ladders],
         # series loop 2026-11-15: Audible's 'The Sword of Shannara (Unabridged)' series - the format label is no part of a series name
-        'series': [{'name': __import__('abs_series').strip_series_format(s.get('title')), 'part': aud_part(s.get('sequence')), 'asin': s.get('asin')}
-                   for s in (p.get('series') or []) if s.get('title')],
+        'series': __import__('abs_series').one_row2248([{'name': __import__('abs_series').strip_series_format(s.get('title')), 'part': aud_part(s.get('sequence')), 'asin': s.get('asin')}
+                   for s in (p.get('series') or []) if s.get('title')]),  # F2248
     }
     raw674_ = [list(l_) for l_ in res['meta_raw']['ladders']]  # F674: Audible's ladders before the steps below
     # F677 (review300_g51 B00MQ5XO2S / B006ZC8MQ6 / B015TALQ30): 'Erotica > Sex Instruction' on an advice book becomes the advice shelf
@@ -12116,13 +12148,13 @@ def eds840(key, title, genres, language, contributions=None):
             **({'pg': pg_} if (pg_ := (PAGE_YEARS2072.get(key) or {}).get('y')) else {})}  # F2070 review: the copyright page, for the audiobook and the e-book alike
 
 
-def imprint_year1107(key, title, cur=None):
+def imprint_year1107(key, title, cur=None, hand=False):
     """F1107: the first publication the imprint of the e-book decided (year_imprint.py, ebook_meta.imprint_plan1107), or None. Like origin_year851: bound to the title, your own year,
     a value you undid and a year changed in ABS after the rule had written win; the original's volume (F851) goes before."""
     e_ = YEAR_IMPRINT1107.get(key) if key else None
-    if not e_ or YO.fold(title) != e_.get('t') or origin_year851(key, title, cur): return None
+    if not e_ or YO.fold(title) != e_.get('t') or (origin_year851(key, title, cur, True) if hand else origin_year851(key, title, cur)): return None
     j_, cur_, y_ = journal_last(key, 'publishedYear') or {}, str(cur or '').strip(), str(e_.get('y') or '')
-    if 'publishedYear' in (MANUAL_FIELDS.get(key) or {}) or user_year666(key, cur, False): return None
+    if 'publishedYear' in (MANUAL_FIELDS.get(key) or {}) or not hand and user_year666(key, cur, False): return None
     if cur_ and cur_ != y_:
         src_, new_, old_ = str(j_.get('source') or ''), str(j_.get('new') or '').strip(), str(j_.get('old') or '').strip()
         # neither the year the rule replaced nor the one before our last write (ABS read an old file again): somebody changed it in ABS - also where the right year stood already and nothing was written
@@ -12145,12 +12177,12 @@ def imprint_late1230(key, year, new):
     return imprint_open1230(key, year) and str(new or '').strip().isdigit() and int(new) > int(YEAR_IMPRINT1107[key].get('top') or 9999)
 
 
-def origin_year851(key, title, cur=None):
+def origin_year851(key, title, cur=None, hand=False):
     """F851: the original's proven year of this translated volume (year_origin.py, decided over the whole stock by ebook_meta.origin_task851), or
     None. Bound to the title it was decided for; your own year and a value you undid win."""
     e_ = (YO.DATA.get('years') or {}).get(key) if key and YO.ENABLED else None
     if not e_ or YO.fold(title) != e_.get('t'): return None
-    if 'publishedYear' in (MANUAL_FIELDS.get(key) or {}) or user_year666(key, cur, False): return None
+    if 'publishedYear' in (MANUAL_FIELDS.get(key) or {}) or not hand and user_year666(key, cur, False): return None
     j_, cur_ = journal_last(key, 'publishedYear') or {}, str(cur or '').strip()
     if cur_ and cur_ != e_['y']:
         # review: your year from the web UI's book page ('applied:book-...'), or a year changed in ABS after this rule had written its own (a value back
@@ -12160,21 +12192,31 @@ def origin_year851(key, title, cur=None):
     return None if listing_value('publishedYear', e_['y']) in _UNDONE_VAL.get((key, 'publishedYear'), ()) else e_['y']
 
 
-def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None, hc_weak=None, contributions=None, live=True):
+def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, write_ok, outside=False, update=None, hc_weak=None, contributions=None, live=True, _ask=None):
     """F690: the first-publication year step. True = decided (written, or already that year, or refused by your undo): the Hardcover year
     steps leave the year alone. False = no answer (or a library book while YEAR_WD_LIBRARY is off): the existing logic decides."""
     with IO_LOCK: DONE690.add(key); UNCLEAR840.discard(key)
+    log_ = logging.info if _ask is None else (lambda *a: None)
     if not YS.ENABLED or 'lock_year' in (tags or ()): return False
     cur_ = str((meta or {}).get('publishedYear') or '').strip()
-    if user_year666(key, cur_, outside): return False  # F666 C: a year set by hand (the Hardcover steps log it)
-    if o851_ := origin_year851(key, (meta or {}).get('title') or title, cur_):  # F851: before every other source (they know the translation's year)
-        if cur_ == o851_: logging.info(f"        ✓ Year {o851_} = the first publication (the original's volume)")
+    hand_ = _ask is None and hand_only2243(key, cur_, outside)
+    if _ask is None and user_year666(key, cur_, outside) and not hand_: return False  # F666 C: a year set by hand (the Hardcover steps log it)
+    if hand_ and (HAND2243.get(key) or {}).get('y') != cur_:  # F2243: what would the sources say? Nothing is written, another answer changes nothing
+        ans_ = {}; m_ = dict(meta or {}); unc_ = key in UNCLEAR840
+        year690(iid, key, title, m_, tags, titles, authors, aud_year, hc_year, True, False, None, hc_weak, contributions, live, _ask=ans_)
+        with IO_LOCK: (UNCLEAR840.add if unc_ else UNCLEAR840.discard)(key)
+        if ans_.get('y') != cur_: return False
+        hand_given2243(key, title, cur_, ans_.get('src'), ans_.get('why')); return True
+    if o851_ := origin_year851(key, (meta or {}).get('title') or title, cur_, *([True] if _ask is not None or hand_ else [])):  # F851: before every other source (they know the translation's year)
+        if _ask is not None: _ask.update(y=o851_, src='year_origin851', why="the original's volume")
+        elif cur_ == o851_: logging.info(f"        ✓ Year {o851_} = the first publication (the original's volume)")
         elif write_ok and (update or abs_update)(iid, key, title, {'publishedYear': o851_}, meta, 'year_origin851'):
             logging.info(f"        📅 Year: '{cur_}' -> '{o851_}' (first publication; the original's volume){' (DRY_RUN, not saved)' if DRY_RUN else ''}"); meta['publishedYear'] = o851_
         return True
     e_, _ = YS.lookup(key, titles, authors, **({} if live else {'live': False}))  # asked all the same: the next decision weighs the answer
-    if i1107_ := imprint_year1107(key, (meta or {}).get('title') or title, cur_):
-        if cur_ == i1107_: logging.info(f"        ✓ Year {i1107_} = the first publication (the imprint of the e-book)")
+    if i1107_ := imprint_year1107(key, (meta or {}).get('title') or title, cur_, *([True] if _ask is not None or hand_ else [])):
+        if _ask is not None: _ask.update(y=i1107_, src='year_imprint1107', why='the imprint of the e-book')
+        elif cur_ == i1107_: logging.info(f"        ✓ Year {i1107_} = the first publication (the imprint of the e-book)")
         elif write_ok and (update or abs_update)(iid, key, title, {'publishedYear': i1107_}, meta, 'year_imprint1107'):
             logging.info(f"        📅 Year: '{cur_}' -> '{i1107_}' (first publication; the imprint of the e-book){' (DRY_RUN, not saved)' if DRY_RUN else ''}"); meta['publishedYear'] = i1107_
         return True
@@ -12183,21 +12225,24 @@ def year690(iid, key, title, meta, tags, titles, authors, aud_year, hc_year, wri
         # F698 (rerun47A Path of Destruction: the weak match 'Darth Bane, Path of Destruction: A Novel of the Old Republic', 2 ratings, has
         # no year - Open Library was never asked, F697 had nothing to compare): a weak Hardcover match always gets the Open Library answer
         e_, _ = YS.lookup(key, titles, authors, want_ol=True, **({} if live else {'live': False}))
-    y_, src_, why_ = YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year, hc_weak=hc_weak, eds=eds840(key, title, (meta or {}).get('genres'), (meta or {}).get('language'), contributions), cur=cur_)  # F697: a weak Hardcover match yields to an earlier Open Library year
+    dec_ = lambda c_: YS.decide(e_.get('wd'), hc_year, e_.get('ol'), aud_year, hc_weak=hc_weak, eds=eds840(key, title, (meta or {}).get('genres'), (meta or {}).get('language'), contributions), cur=c_)
+    y_, src_, why_ = dec_(cur_)  # F697: a weak Hardcover match yields to an earlier Open Library year
+    if _ask is not None and y_ and dec_(None)[0] != y_: return False  # F2243: a year that is right only because it stands there (F1211, F2070) proves nothing about itself
     if src_ == 'unclear840' and cur_:
         with IO_LOCK: UNCLEAR840.add(key)
-        logging.info(f"        ℹ️ First publication unclear ({why_}) - the year {cur_} stays"); return False
+        log_(f"        ℹ️ First publication unclear ({why_}) - the year {cur_} stays"); return False
     if not y_ and str(hc_year or '').strip().isdigit():  # F2072 / F2073: what the e-book's copyright page and the order of the series say about Hardcover's year alone
         a2072_ = (int(hc_year), (e_.get('ol') or {}).get('y'), eds840(key, title, (meta or {}).get('genres'), (meta or {}).get('language'), contributions)); p2072_ = page_of2072(key, (meta or {}).get('title') or title)
         if y_ := FK.page_year2072(*a2072_, p2072_, aud_year): src_, why_ = 'year_hc_ed840', f"the copyright page of the e-book says {y_}; Hardcover's {hc_year} is an early entry"
         elif FK.before_series2073(a2072_[0], cur_, *a2072_[1:], p2072_, aud_year, series_neighbour_years(key.split('_', 1)[0], key, (meta or {}).get('series'))[0]):
             with IO_LOCK: UNCLEAR840.add(key)
-            logging.info(f"        ℹ️ First publication unclear (Hardcover's {hc_year} lies before the volume in front of it, one or two editions are all it has) - the year {cur_} stays"); return False
+            log_(f"        ℹ️ First publication unclear (Hardcover's {hc_year} lies before the volume in front of it, one or two editions are all it has) - the year {cur_} stays"); return False
     if not y_:
-        if 'wd' in e_: logging.info(f"        ℹ️ First publication: {why_} - Hardcover / Audible decide")
+        if 'wd' in e_: log_(f"        ℹ️ First publication: {why_} - Hardcover / Audible decide")
         return False
     if (r_ := __import__('ebook_meta').recorded1404(key)) and int(y_) > r_:
-        logging.info(f"        ℹ️ First publication: {why_} - not taken, the recording of this book is from {r_}"); return False  # F1404
+        log_(f"        ℹ️ First publication: {why_} - not taken, the recording of this book is from {r_}"); return False  # F1404
+    if _ask is not None: _ask.update(y=str(y_), src=src_, why=why_); return True
     if cur_ == str(y_):
         logging.info(f"        ✓ Year {y_} = the first publication ({why_})"); return True
     if w1573_ := year_later1573(key, cur_, y_, src_, meta):  # abs_update writes nothing, but the log and the entry the run goes on with had the other year
@@ -14588,7 +14633,26 @@ def subtitle_series_name689(sub, folder_series, aud_series):
     return any(normalize_title_text(str(a_.get('name') or '')) == nk_ for a_ in aud_series or [] if isinstance(a_, dict))
 
 
+RE_AUTHOR_PITCH2249 = re.compile(r"(?i)^[\s,.:–-]*(?:from|by)\s+.*\b(?:authors?|winners?|bestsell\w+)\b")
+RE_PITCH_WORD2249 = re.compile(r"(?i)\b(?:heart-?\s?warming|heart-?\s?breaking|delightful(?:ly)?|feel-?good|laugh-out-loud|fun|funny|powerful|relatable|sizzling|spicy|steamy|red[- ]hot|hottest|pulse-?pounding|astonishing|incredibl[ey]|utterly|entertaining|intoxicating|brilliant|unmissable|electrifying|"
+                               r"addictive|gripping|unforgettable|thrilling|stunning|joyous|captivating|enticing|compelling|dazzling|gorgeous|explosive|chilling|breathtaking|unputdownable|billionaire|enemies-to-lovers|why-choose)\b")
+RE_KIND_WORD2249 = re.compile(r"(?i)\b(?:thrillers?|romance|romantasy|rom-?com|comedy|myster(?:y|ies)|novel|saga|stor(?:y|ies)|read|fantasy|fiction|adventure|sequel|series)\b")
+
+
+def author_pitch2249(sub, rest):
+    """F2249 ('King of Sloth': 'addictive billionaire romance from the bestselling author of the Twisted series'): the line praises the book and its author; without 'from the ... author' a half advert was left. True = nothing of it is a subtitle: the rest was cut in front
+    of such a credit and holds a word of praise AND a kind word. 'A Novel of Pagan Terror', 'A retelling of the classic Greek myth', 'Collected short stories' stay."""
+    s, r = [re.sub(r'\s+', ' ', str(x or '')).strip() for x in (sub, rest)]
+    return bool(r and s != r and s.startswith(r) and RE_AUTHOR_PITCH2249.match(s[len(r):]) and RE_PITCH_WORD2249.search(r) and RE_KIND_WORD2249.search(r))
+
+
 def new_book_subtitle(sub, folder_series, aud_series, lang=None, title=None, _cut642=True, authors=None, publisher=None):
+    """The subtitle a new book takes (_new_subtitle450), without what is left of a publisher's pitch (F2249)."""
+    s = _new_subtitle450(sub, folder_series, aud_series, lang, title, _cut642, authors, publisher)
+    return '' if s and author_pitch2249(sub, s) else s
+
+
+def _new_subtitle450(sub, folder_series, aud_series, lang=None, title=None, _cut642=True, authors=None, publisher=None):
     """F450 (shadow test 2026-12-03 P5): the subtitle a NEW book takes from Audible, judged with the folder series AND Audible's series of
     the verified recording. The label checks knew only the folder series: Mort / Hogfather in the folder series 'Death' got 'Discworld,
     Book 4' / '(Discworld Novel 26)', the German Harry Potter (folder 'Harry Potter (Rufus Beck)') 'Harry Potter 4', Casual Farming
@@ -18803,6 +18867,8 @@ def process_queue(work_queue, history, failed, recheck):
                             if ver and junk and any(x not in base_list for x in new_list):
                                 logging.info(f"        🔁 Series {', '.join(repr(x['name']) + ' #' + str(x['sequence']) for x in junk)} removed (number shared by 3+ different books; Audible's series added)")
                                 new_list = [x for x in new_list if x not in junk]
+                            if new_book and same_rec_rt and (pl2248_ := __import__('abs_series').plain_name2248(new_list, series_list)):  # F2248
+                                logging.info(f"        🔁 Series {', '.join(repr(x['name']) for x in new_list)} -> {', '.join(repr(x['name']) for x in pl2248_)} (Audible lists this number under the plain name)"); new_list = pl2248_
                             _sk = lambda L: sorted((x['name'], str(x.get('sequence') or '')) for x in L)
                             if _sk(new_list) != _sk(cur_list):  # only a real change, never a mere re-ordering
                                 abs_updates['series'] = new_list
@@ -21118,6 +21184,7 @@ def main():
     reports['isbn'] = {x['key']: x for x in rw_json(os.path.join(REPORT_DIR, "missing_isbn.json"))}  # wrong ISBN, no verified replacement
     
     logging.info("--- Start ---")
+    __import__('weekly_check').restore(SCRIPT_DIR, DRY_RUN)  # F2245
     history, failed, recheck = rw_json(HISTORY_FILE), rw_json(FAILED_FILE), rw_json(RECHECK_FILE)
     GR_CACHE.update(rw_json(GR_CACHE_FILE))
     HC_CACHE.update(rw_json(HC_CACHE_FILE)); HC_WRONG849.update(rw_json(HC_WRONG849_FILE))
@@ -21131,6 +21198,7 @@ def main():
     SERIES_TEXT1210.update(rw_json(os.path.join(SCRIPT_DIR, 'series_text1210.json'), track=False) or {})
     YEAR_PAIR877.update(rw_json(os.path.join(SCRIPT_DIR, 'year_pair877.json'), track=False) or {})
     YEAR_IMPRINT1107.update(rw_json(os.path.join(SCRIPT_DIR, 'year_imprint1107.json'), track=False) or {})
+    HAND2243.update(rw_json(os.path.join(SCRIPT_DIR, HAND2243_FILE), track=False) or {})
     PAGE_YEARS2072.update(rw_json(os.path.join(SCRIPT_DIR, 'page_years2072.json'), track=False) or {})
     SAME_TITLE867.update(rw_json(os.path.join(SCRIPT_DIR, 'same_title867.json'), track=False) or {}); SIDE_CREDIT868.update(rw_json(os.path.join(SCRIPT_DIR, 'side_credit868.json'), track=False) or {})
     SERIES_INDEX.update(rw_json(SERIES_INDEX_FILE))
