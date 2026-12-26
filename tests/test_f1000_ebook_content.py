@@ -217,7 +217,7 @@ def _stock1132(w, n, secs=0):
     for i in range(n): x = {**w.its['old'], 'id': f's{i:03}', 'path': f'/data/s{i:03}'}; its.append(('L', x))
     c = C.Check(A, E, its, [], False); clock = [NOW / 1000]; w.mp.setattr(C, 'MODE', 'all'); w.mp.setattr(C, 'PER_NIGHT', 1500); w.mp.setattr(C.time, 'time', lambda: clock[0])
     def look(k):
-        clock[0] += secs; c.books[k] = {'s': c.sig(c.items[k][1]), 'ver': C.VERSION, 'yv': C.YI.VERSION, 'mv': C.SEVERAL, 'o': 1, 'nw': 1, 'v': 'wrong' if k.endswith('7') else 'right'}; c.changed = True
+        clock[0] += secs; c.books[k] = {'s': c.sig(c.items[k][1]), 'ver': C.VERSION, 'yv': C.YI.VERSION, 'mv': C.SEVERAL, 'nv': C.YI.NAMES, 'o': 1, 'nw': 1, 'v': 'wrong' if k.endswith('7') else 'right'}; c.changed = True
         if k == getattr(c, 'dies', None): raise KeyboardInterrupt
     c.look = look; return c, clock
 

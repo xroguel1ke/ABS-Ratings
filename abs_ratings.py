@@ -16019,9 +16019,9 @@ def journal_last(key, field):
                         _genre_source1092(e)
                         if e.get('source') == 'ebook_fill812': _GENRES_EB1092.add(e.get('key'))
                         elif str(e.get('source') or '').startswith(('audible_meta', 'hardcover_meta', *_TOOL_SRC_DENY689)): _GENRES_EB1092.discard(e.get('key'))
-                    if e.get('field') not in REAPPLY_FIELDS + ('asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language', 'isbn'): continue  # F689: + subtitle (own_write_refused689); F691: + year / publisher / language (tag_origin691)  # genres / chapters: who decided them last (F59)
+                    if e.get('field') not in REAPPLY_FIELDS + ('cover', 'asin', 'genres', 'chapters', 'subtitle', 'publishedYear', 'publisher', 'language', 'isbn'): continue  # F2568: + cover (cover_done1121, a cover you chose, before2562: until now the answer was always None); F689: + subtitle (own_write_refused689); F691: + year / publisher / language (tag_origin691)  # genres / chapters: who decided them last (F59)
                     if 'undo' in str(e.get('source') or ''): _JOURNAL_LAST.pop((e.get('key'), e['field']), None); continue
-                    if off1044_: continue  # F226: an undone write does not count
+                    if off1044_ or e.get('cover_move'): continue  # F226: an undone write does not count; review of F2568: nor the same picture copied out of the book folder: the one before it is still yours (as in cover_writes853)
                     _JOURNAL_LAST[(e.get('key'), e['field'])] = e
             except OSError: pass
         return _JOURNAL_LAST.get((key, field))

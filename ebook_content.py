@@ -217,6 +217,7 @@ def read(f):
         if not pages: raise Unreadable('no text pages in the file')
         d = dict(titles=Counter(), start=[], heads=[], isbn=set(), firsts=set(), words=Counter(), caps=Counter(), n=0, docs=len(pages), pics=sum(bool(re.search(r'(?i)\.(?:jpe?g|png|gif|webp)$', n)) for n in info), key='', cut=False, imp=[], inside={},
                  opf=re.sub(r'\s+', ' ', html.unescape(RE_TAG.sub('', html.unescape(m[1])))).strip()[:300] if (m := re.search(r'(?is)<dc:title\b[^<>]*>(.{0,2000}?)</dc:title', opf)) else '',
+                 ids=[re.sub(r'(?i)^\s*(?:urn:)?\s*isbn\s*[:\s]\s*', '', html.unescape(v)).strip()[:30] for v in re.findall(r'(?is)<dc:(?:identifier|source)\b[^<>]*>([^<>]{9,60})</dc:', opf)[:20]],   # F2530
                  opf_au=[x for v in re.findall(r'(?is)<dc:creator\b[^<>]*>([^<>]{0,300})</dc:creator', opf)[:20] if (x := re.sub(r'\s+', ' ', html.unescape(html.unescape(v))).strip())])
         got, bad, keys, front = 0, 0, [], 0; edge, page_heads = [], []; many_ = len(set(pages))
         said, prints = [], []   # F1630
@@ -1274,7 +1275,7 @@ def book_of(A, E, lid, it, twin=None):
 def meta_sig(b): return hashlib.md5('|'.join(str(b[k]) for k in ('t', 'sub', 'ser', 'au', 'd', 'tw', 'lang', 'isbn', 'folder')).encode()).hexdigest()[:10] + f':{VERSION}.{JUDGE}'
 
 
-def work_sig(): return f'{VERSION}.{SEVERAL}.{YI.VERSION}.{JUDGE}.{WORDS}'   # F1494: a repaired rule: the night job looks once for what has no digest (due())
+def work_sig(): return f'{VERSION}.{SEVERAL}.{YI.VERSION}.{JUDGE}.{WORDS}.{YI.NAMES}'   # F1494: a repaired rule: the night job looks once for what has no digest (due())
 
 
 def open_work(st):
@@ -1433,6 +1434,12 @@ class Check:
         try: yr = YI.years(d['imp'], b['au'])
         except Exception as x: yr = {}; logging.warning(f"   📕 '{b['t']}': imprint not understood ({type(x).__name__}: {x})")
         if yr: e['yr'] = yr
+        e['nv'] = YI.NAMES   # F2530: the houses and numbers the page names
+        for x in ('np', 'ni', 'hf', 'hw'): e.pop(x, None)
+        try:
+            h, n = YI.names(d['imp']); n += [[y, 'r'] for x in d.get('ids') or [] if (y := _isbn13(x))]
+            e.update({x: v for x, v in (('np', h), ('ni', n)) if v})
+        except Exception as x: logging.warning(f"   📕 '{b['t']}': copyright page not understood ({type(x).__name__}: {x})")
 
     @staticmethod
     def fan(e, d):
@@ -1483,8 +1490,9 @@ class Check:
     def look(self, k):
         """Reads one file. A file ABS did not deliver is asked again after a day, three times."""
         l_, it = self.items[k]; old = self.books.get(k) or {}; p = self.file(it)
-        if p and old.get('p') == p and 'v' in old and (old.get('ver') == VERSION and old.get('o') or old['v'] in ('right', 'unreadable')) and self.due(k) not in ('years', 'several', 'words'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
+        if p and old.get('p') == p and 'v' in old and (old.get('ver') == VERSION and old.get('o') or old['v'] in ('right', 'unreadable')) and self.due(k) not in ('years', 'several', 'names', 'words'): old['s'] = self.sig(it); self.changed = True; return   # only the folder was touched
         if self.due(k) == 'words': return self.words(k, it, old, p)
+        if self.due(k) == 'names': return self.names(k, it, old, p)
         if self.due(k) in ('years', 'several'): return self.look_again(k, it, old, p, self.due(k) == 'years')
         e = self.books[k] = {'s': self.sig(it), 'p': p, 'ver': VERSION}; self.changed = True; self.count['read'] += 1
         try:
@@ -1507,6 +1515,13 @@ class Check:
             self.fails += not (d or isinstance(x, Unreadable))
             if d: self.imprint(e, d, self.book(k)); f, w = 'mf', 'mw'   # read, only the verdict failed
             e.update({f: e.get(f, 0) + 1, w: int(time.time())}); logging.info(f"   📕 '{((it.get('media') or {}).get('metadata') or {}).get('title')}': file not read once more ({type(x).__name__}: {x})")
+
+    def names(self, k, it, e, p):
+        """F2530: an old e-book without a publisher or an ISBN: its copyright page is read once more, at night. The verdict stays as it is."""
+        self.changed = True; self.count['read'] += 1
+        try: d = read(fetch(self.A, it['id'], (p or [it.get('size') or 0])[0])); self.fails = 0; self.imprint(e, d, self.book(k))
+        except Exception as x:
+            self.fails += not isinstance(x, Unreadable); e.update(hf=e.get('hf', 0) + 1, hw=int(time.time())); logging.info(f"   📕 '{((it.get('media') or {}).get('metadata') or {}).get('title')}': copyright page not read ({type(x).__name__}: {x})")
 
     def words(self, k, it, e, p):
         """F1850: a book that was 'right' before F1632 counted words: its number of words ('nw') and, as a note only ('size', reports/FINDINGS), an odd length against its audiobook or what the rules of today would
@@ -1534,7 +1549,7 @@ class Check:
         if note: e['size'] = note[:200]; logging.info(f"   📕 '{b['t']}': stays right, but {note} (noted, no download)")
 
     def due(self, k):
-        """'new' (never read), 'changed', 'again' (ABS did not deliver it), 'years' (read before F1107) and 'several' (before F1290 / F1154): the night's work, last; behind them 'words' (F1850); '' ."""
+        """'names' (F2530: no publisher or ISBN and the copyright page not asked for them), 'new' (never read), 'changed', 'again' (ABS did not deliver it), 'years' (read before F1107) and 'several' (before F1290 / F1154): the night's work, last; behind them 'words' (F1850); '' ."""
         e = self.books.get(k)
         if e is None: return 'new'
         if e.get('s') != self.sig(self.items[k][1]): return 'changed'
@@ -1542,7 +1557,21 @@ class Check:
         if (e.get('ver') != VERSION or not e.get('o')) and e['v'] not in ('right', 'unreadable'): return 'again'   # 'o': judged without the file's own record (before F1133), read once more
         if e['v'] in ('right', 'unclear') and e.get('yv') != YI.VERSION: return 'years' if e.get('yf', 0) < 3 and time.time() - e.get('yw', 0) > 86400 else ''   # F1107: only its imprint was never read (that pass looks for F1290, too)
         if e['v'] in ('right', 'unclear') and (e.get('mv') != SEVERAL or e.get('many') and e.get('mj') != JUDGE and 'dg' not in e): return 'several' if e.get('mf', 0) < 3 and time.time() - e.get('mw', 0) > 86400 else ''
+        if e['v'] in ('right', 'unclear') and e.get('nv') != YI.NAMES and e.get('hf', 0) < 3 and time.time() - e.get('hw', 0) > 86400:   # F2530: only where something is missing
+            m = (self.items[k][1].get('media') or {}).get('metadata') or {}; A_ = __import__('main_fields')
+            if not str(m.get('publisher') or '').strip() or not str(m.get('isbn') or '').strip() or A_.RE_MARK2531.search(str(m['publisher'])) or self.contested(k, m['isbn']): return 'names'
         return 'words' if e['v'] == 'right' and 'nw' not in e and e.get('wf', 0) < 3 and time.time() - e.get('ww', 0) > 86400 else ''
+
+    def contested(self, k, isbn):
+        """F2532: the file of another e-book prints this book's number. Only this book's own file can tell whose it is."""
+        n = sum(1 for e in self.books.values() if e.get('ni'))
+        if getattr(self, 'printed_', (None, {}))[0] != n:
+            d = {}
+            for k2, e in self.books.items():
+                for x, q in e.get('ni') or ():
+                    if q in ('', 'e'): d.setdefault(_isbn13(x), set()).add(k2)
+            self.printed_ = (n, d)
+        return bool(self.printed_[1].get(_isbn13(str(isbn or '')) or '-', set()) - {k})
 
     def loop(self, keys, limit, until, tick=None):
         n = 0
@@ -1559,7 +1588,7 @@ class Check:
         if MODE not in ('auto', 'all', 'new'): return
         for k in [k for k in self.books if k not in self.items]:
             if k.split('_', 1)[0] in self.A.EBOOK_LIBRARY_IDS: del self.books[k]; self.changed = True
-        keys = [k for k, (_, it) in self.items.items() if self.due(k) not in ('', 'years', 'several', 'words') and (self.recent(it) or (self.books.get(k) or {}).get('v') in ('wrong', 'unreadable'))]
+        keys = [k for k, (_, it) in self.items.items() if self.due(k) not in ('', 'years', 'several', 'names', 'words') and (self.recent(it) or (self.books.get(k) or {}).get('v') in ('wrong', 'unreadable'))]
         swapped = {k for k in keys if (self.books.get(k) or {}).get('v') in ('right', 'unclear') and self.due(k) == 'changed'}   # a new VERSION touched no file
         if len(swapped) > 10: keys = [k for k in keys if k not in swapped]   # not swapped but written to, all of them (metadata put into the files): the night's work
         if len(keys) > 2: logging.info(f"   📕 Reading the text of {min(len(keys), NEW_MAX)} of {len(keys)} new or changed e-book files, each file once (up to {NEW_SEC} s)")  # F1048
@@ -1704,7 +1733,7 @@ class Check:
         if self.dry or getattr(self.A, 'ONLY_ITEMS', None) or not (MODE == 'all' or MODE == 'auto' and night()): return
         day = time.strftime('%Y-%m-%d'); t = self.st.get('night') or {}; t = t if t.get('d') == day else {}; done, gone, counted = t.get('n', 0), t.get('m', 0), t.get('w', 0); t0 = time.time(); job = getattr(self.A, 'EBOOK_TEXT_ONLY', False)
         end = float(os.getenv('EBOOK_TEXT_UNTIL') or t0 + 600) if job else t0 + RUN_SEC
-        due = {k: q for k in self.items if (q := self.due(k))}; once = {k for k in due if due[k] in ('years', 'several')}; words = {k for k in due if due[k] == 'words'}
+        due = {k: q for k in self.items if (q := self.due(k))}; once = {k for k in due if due[k] in ('years', 'several', 'names')}; words = {k for k in due if due[k] == 'words'}
         first = sorted(due.keys() - once - words, key=lambda k: str(self.items[k][1].get('path')))[:max(0, PER_NIGHT - (done if MODE == 'all' else done - gone - counted))]   # folder by folder
         more = sorted(once, key=lambda k: -(self.items[k][1].get('addedAt') or 0))[:max(0, min(SEVERAL_NIGHT - gone, PER_NIGHT - done - len(first)) if MODE == 'all' else (SEVERAL_NIGHT - gone) * bool(PER_NIGHT))]   # behind them, the newest books first
         if words := sorted(words, key=self.heard_first)[:n] if (n := max(0, PER_NIGHT - len(first) - (done + len(more) if MODE == 'all' else done - gone))) else []: logging.info(f"   📕 F1850: the words of {len(words)} e-books are counted, last of all")

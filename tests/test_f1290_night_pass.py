@@ -29,7 +29,7 @@ def _old(w, count, wrong=(), prefix='o'):
     s = w.state(); s.setdefault('books', {}); s['night'] = {}
     for i in range(count):
         k = f'{prefix}{i:02}'; x = json.loads(json.dumps(w.its['old'])); x.update(id=k, path=f'/data/media/books/ebooks/{AU}/{k}/{EAGLE["t"]}', addedAt=NOW - (100 + i) * DAY); x['media']['metadata'].update(title=EAGLE['t'], authorName=AU, description='')
-        w.its[k] = x; w.abs.files[k] = BOX if i in wrong else GOOD; s['books'][f'L_{k}'] = {'s': C.Check.sig(x), 'p': [1, 1], 'ver': C.VERSION, 'v': 'right', 'yv': C.YI.VERSION, 'm': 'x:2'}
+        w.its[k] = x; w.abs.files[k] = BOX if i in wrong else GOOD; s['books'][f'L_{k}'] = {'s': C.Check.sig(x), 'p': [1, 1], 'ver': C.VERSION, 'v': 'right', 'yv': C.YI.VERSION, 'nv': C.YI.NAMES, 'm': 'x:2'}
     A.rw_json(str(w.tmp / C.FILE), s); st = w.json('state.json'); st.update({k: dict(st['old']) for k in w.its if k not in st}); A.rw_json(str(w.tmp / 'state.json'), st)
 
 

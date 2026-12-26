@@ -1381,11 +1381,120 @@ def self_house1785(E, m, isbn, book, blocks):
     return block_family1164(isbn, book, blocks)
 
 
+SRC_PAGE2530 = 'copyright_page2530'
+RE_POD2530 = re.compile(r'(?i)independently published|self[- ]?publi|createspace|\bkdp\b|kindle|amazon|smashwords|draft2digital|lulu|ingram|lightning source|book ?baby|publishdrive|streetlib|books on demand|\bepubli\b|tredition|calibre|vellum|atticus|epub')
+RE_MARK2531 = re.compile(r'(?i)independently published|self[- ]?publish|createspace|\bkdp\b|kindle direct|amazon digital services|smashwords|draft2digital|\blulu\b|books on demand|\bepubli\b|tredition')  # who printed it, not who published it. 'Amazon Original Stories', 'AmazonClassics' are houses
+PLAIN2530 = {'e': 0, 'p': 1, 'u': 2, 'l': 3, 'c': 4, 'f': 5, 'k': 6, 'a': 7}
+
+
+def page_house2530(np, md, spell, none, known=bool):
+    """F2530: the publisher an e-book's own copyright page names -> name or ''. The plainest statement counts ('this e-book edition published by' before 'published by' before the copyright holder before a line of its own);
+    two different houses of the same rank say nothing, unless one is named a second time elsewhere on the page. Never a print shop, a distributor, a converter's program, an audiobook house, the original of a translation; a line of its own only when books
+    here have that house ('Pixel Perfect Publishing' made the layout); the author himself only where the page says 'published by <author>'."""
+    from abs_series import spell_key790 as sk
+    au = {sk(a) for a in md['authors']}; rows = {}
+    for k, h in np or ():
+        if '/' in h and (z := [x.strip() for x in h.split('/') if x.strip() and sk(x) not in au]) and len(z) < len(h.split('/')): h = z[0]   # 'S.M. Gaither/ Yellow Door Publishing'
+        h = spell(re.sub(r'(?i)^the\s+(?=\w+ group|wildside)', '', h))
+        if k == 'o' or not h or h[0].islower() or k == 'a' and not known(h) or RE_POD2530.search(h) or none(h) or sk(h) in au and k not in 'epuf' or any(len(a) > 5 and a in sk(h) and a != sk(h) and ('&' in h or ' and ' in h) for a in au): continue
+        rows.setdefault(PLAIN2530[k], []).append(h)
+    if not rows or min(rows) >= PLAIN2530['f'] and len({sk(h) for q in (PLAIN2530['f'], PLAIN2530['k']) for h in rows.get(q, ())}) > 1: return ''   # review: 'first published by' one house and 'published in Britain by' another, nothing plainer: two editions ('The Royal Ranger')
+    all_ = [h for v in rows.values() for h in v]; near = lambda h: next((g for g in all_ if sk(g) != sk(h) and len(sk(h)) > 7 and __import__('difflib').SequenceMatcher(None, sk(g), sk(h)).ratio() > 0.92), '')
+    if any(near(h) for h in all_): return ''   # one house in two spellings: a scan's misreading ('The Eallantine Publishing Group')
+    best = rows[min(rows)]; keys = list(dict.fromkeys(map(sk, best)))
+    if len(keys) > 1:
+        rest = {sk(h) for q, v in rows.items() if q != min(rows) for h in v}; keys = [k for k in keys if k in rest]
+        if len(keys) != 1: return ''
+    return next(h for h in best if sk(h) == keys[0])
+
+
+def page_isbn2530(ni, clean, bad, own_block):
+    """F2530: the ISBN of the file's own pages -> ISBN-13 or ''. The e-book's before one without a word before the print edition's; of several alike the first, but not when two say nothing about themselves. The number of the file's record
+    ('r') is a loader's word: only when it lies in the block of numbers of the book's own publisher. Never a recording's."""
+    got = {}
+    for x, k in ni or ():
+        i, s = clean(x)
+        if s == 'ok' and k != 'a' and not bad(i): got.setdefault(k, []); i in got[k] or got[k].append(i)
+    if got.get('e'): return got['e'][0]
+    if len(q := got.get('', [])) == 1: return q[0]
+    if got.get('p') and not q: return got['p'][0]
+    r_ = [i for i in got.get('r', []) if own_block(i)]
+    return r_[0] if len(r_) == 1 and not q else next((i for i in q if i in got.get('r', ())), '')
+
+
+def page_names2530(A, E, ebooks, dry, st, only=None):
+    """F2530 (2026-12-26: 503 e-books without a publisher, 628 without an ISBN): what the file's own copyright page says ('np' / 'ni' of ebook_content.json, read in the pass that reads the file anyway) goes into EMPTY fields.
+    F2531: a print shop's mark ('Independently published', CreateSpace, KDP) counts as empty when the page names a house, else it stays ('Mark of the Fool 2': Aethon Books). F2532: a number another book's file prints (RI.printed_elsewhere) goes.
+    No file; one question to Open Library for 50 new numbers (kept). Most of the rest has nothing to find: the author publishes himself and the page names nobody, a Kindle book has no ISBN."""
+    Q = __import__('abs_series'); md = lambda it: (it.get('media') or {}).get('metadata') or {}; todo = [(l_, it) for l_, it in ebooks if (only is None or it['id'] in only) ]
+    if not todo: return
+    read_ = (A.rw_json(os.path.join(A.SCRIPT_DIR, 'ebook_content.json'), track=False) or {}).get('books') or {}; E.RI.pages(A, E, ebooks, read_)
+    pub_ = lambda k, m: '' if RE_MARK2531.search(p := str(m.get('publisher') or '').strip()) and not A.yours981(k, 'publisher', p) else p
+    stray = {it['id']: w for l_, it in todo if (i := E.isbn13_755(md(it).get('isbn'))) and i in E.RI._PAGES['own'] and (w := E.RI.printed_elsewhere(A, E, i, md(it))) and not A.yours981(f"{l_}_{it['id']}", 'isbn', md(it).get('isbn')) and not held_(A, Q, f"{l_}_{it['id']}", it, 'isbn')}
+    todo = [(l_, it) for l_, it in todo if it['id'] in stray or not (pub_(f"{l_}_{it['id']}", md(it)) and str(md(it).get('isbn') or '').strip())]; todo = [(l_, it, e) for l_, it in todo if (e := read_.get(f"{l_}_{it['id']}") or {}).get('v') in ('right', 'unclear') and (e.get('np') or e.get('ni') or it['id'] in stray) and not e.get('many')]
+    if not todo: return
+    names_, taken = {}, {}
+    for l_, it in ebooks:
+        if p := str(md(it).get('publisher') or '').strip(): names_.setdefault(Q.spell_key790(Q.house980(p)), {}).setdefault(p, []).append(1)
+        if (i := E.isbn13_755(md(it).get('isbn'))) and it['id'] not in stray: taken.setdefault(i, set()).add(it['id'])
+    uses_ = {k: sum(map(len, v.values())) for k, v in names_.items()}; names_ = {k: max(v, key=lambda p: len(v[p])) for k, v in names_.items() if k}
+    for l_, it, e in todo:   # a number two files claim is neither's
+        for x in (x for x, q in e.get('ni') or () if q != 'x'): taken.setdefault(E.isbn13_755(x), set()).add(it['id'])
+    blocks = owner = None; gone_ = {E.isbn13_755(md(it).get('isbn')) for _, it, _ in todo if it['id'] in stray}
+    def others_(i, title):
+        """Hardcover's kept lists have the number on a book of another title only ('The Chosen Ones' printed the number of 'Seven Heroes')."""
+        nonlocal owner
+        if owner is None:
+            owner = {}
+            for h, e_ in E.kept_editions1011():
+                for v in (e_.get('isbn_13'), e_.get('isbn_10')):
+                    if e_.get('title') and (j := E.isbn13_755(v)): owner.setdefault(j, set()).add(e_['title'])
+        w = lambda t: {x for x in E.fold(t).replace('colour', 'color').split() if x not in ('the', 'a', 'an')}; me = w(title); o = [w(t) for t in owner.get(i, ())]
+        return bool(o) and not any(x <= me or me <= x for x in o) and i not in gone_
+    cut_ = lambda t: E.fold(re.split(r'\s*[(\[]|:\s', str(t or ''))[0]); ours_ = {}
+    for _, it in ebooks: ours_.setdefault((cut_(md(it).get('title')), E.surname((E.author_list732(md(it).get('authorName')) or [''])[0])), set()).add(it['id'])
+    ask_ = [i for l_, it, e in todo if not str(md(it).get('isbn') or '').strip() or it['id'] in stray for x, q in e.get('ni') or () if q not in ('a', 'x') and (i := E.isbn13_755(x))]
+    if ask_: E.RI.ask_owners(A, E, ask_)
+    wait_ = not dry and not A.DRY_RUN and not A.recorder.REPLAY_DIR
+    def volume_(i, it):
+        """Review ('Dark Abyss', vol. 5, prints the number of 'Rebel World', vol. 4, whose own file prints none): Open Library has the number on another book of this author that stands here. Not answered yet: the next run."""
+        if not E.RI.owner_known(A, i): return wait_
+        v = E.RI.owners(A).get(i) or ['', []]; m = md(it)
+        return bool(v[0]) and E.other_title761(v[0], m.get('title')) and bool(ours_.get((cut_(v[0]), E.surname((E.author_list732(m.get('authorName')) or [''])[0])), set()) - {it['id']})
+    more_ = {}
+    for k_, n_ in names_.items(): more_.setdefault(house_key1011(n_) or k_, []).append((uses_[k_], n_))
+    def known(c):
+        c = re.sub(r'\s*[•·]\s*', '-', c); return names_.get(Q.spell_key790(Q.house980(c))) or max([(u_, n_) for u_, n_ in more_.get(house_key1011(c)) or () if (w_ := set(E.fold(n_).split())) <= (v_ := set(E.fold(c).split())) or v_ <= w_] or [(0, '')])[1] or (known(re.split(r'\s+(?:&|and)\s+', c)[-1]) if re.search(r'\s(?:&|and)\s', c) else '')
+    def spell(h): c, s = E.publisher_clean755(h); return '' if s != 'ok' else known(c) or Q.house980(c.title() if c.isupper() and len(c) > 5 else c)
+    for l_, it, e in todo:
+        k, m = f"{l_}_{it['id']}", md(it); au = E.author_list732(m.get('authorName')); up = {}
+        gone = lambda f, v: A.listing_value(f, v) in A._UNDONE_VAL.get((k, f), ()) or (j := A.journal_last(k, f) or {}).get('old') == v and not str(j.get('new') or '').strip()
+        info = {'title': m.get('title'), 'series': [{'name': n} for n, _ in A.split_series_name(m.get('seriesName') or '', E.lib_series_names732(l_))], 'authors': au, 'publishedYear': m.get('publishedYear')}
+        if not pub_(k, m) and not held_(A, Q, k, it, 'publisher'):
+            p = page_house2530(e.get('np'), info, spell, lambda h: A.publisher_none981(h, {**info, 'authors': []}), known)
+            if p and not E.foreign_pub824(p, m.get('isbn')) and not gone('publisher', p): up['publisher'] = p
+        if it['id'] in stray and not held_(A, Q, k, it, 'isbn'): up['isbn'] = ''
+        if (not str(m.get('isbn') or '').strip() or 'isbn' in up) and e.get('ni') and not held_(A, Q, k, it, 'isbn'):
+            tw = E._AUDIO_BY750.get(('__folder__', E.folder_key739(it.get('path')))); twm = md(tw[1]) if tw else {}; pub = str(up.get('publisher') or m.get('publisher') or '')
+            bad = lambda i: len(taken.get(i, set()) | {it['id']}) > 1 or volume_(i, it) or E.other_market830(i, m.get('language')) or gone('isbn', i) or others_(i, m.get('title')) or bool(E.RI.why(A, E, i, pub, twm, {'title': m.get('title'), 'authors': [{'name': a} for a in au]}))
+            def own_block(i):
+                nonlocal blocks
+                if blocks is None: blocks = isbn_blocks1011([(j, md(x)['publisher'], x['id']) for _, x in ebooks if md(x).get('publisher') and (j := E.isbn13_755(md(x).get('isbn')))])
+                b = next((y for n in range(12, 8, -1) for y in [blocks.get(i[:n], [])] if len({x[2] for x in y}) >= 2), []); return bool(b) and {x[0] for x in b} == {house_key1011(pub)}
+            if i := page_isbn2530(e['ni'], E.isbn_clean755, bad, own_block): up['isbn'] = i
+        if not up: continue
+        f_ = E.full(it['id']); em = f_['media']['metadata']; up = {f: v for f, v in up.items() if str(em.get(f) or '').strip() == str(m.get(f) or '').strip() != v and not held_(A, Q, k, it, f, f_['media'].get('tags'))}
+        if em.get('title') != m.get('title') or not up or not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), up, em, SRC_PAGE2530)): continue
+        m_ = m.get('isbn'); m.update(up); st['page2530'] = st.get('page2530', 0) + 1; logging.info(f"   📕 '{em.get('title')}': {', '.join(f'{f} {v!r}' for f, v in up.items())} (its own copyright page" + (f"; {m_} is the number of '{stray[it['id']]}'" if 'isbn' in up and it['id'] in stray else '') + ")")
+
+
 def publishers(A, E, ebooks, audio, dry, st, only=None):
     """F1010 - F1014 over the listing, only for books whose publisher (e-book: year) is empty; replaced is only an e-book's publisher of another group than its ISBN (F1164). First what is stored: Audible's record of the recording, the blocks of numbers.
     What is left asks Hardcover: 25 audiobooks or 100 ISBNs per request, 300 books per run, again after 30 / 90 / 180 days. only: the new books of a quick run (item ids)."""
     import time
     from collections import Counter
+    try: page_names2530(A, E, ebooks, dry, st, only)
+    except Exception as e: logging.warning(f"   📕 Publishers and ISBNs from the copyright pages: failed ({type(e).__name__}: {e})")
     Q = __import__('abs_series'); md = lambda it: (it.get('media') or {}).get('metadata') or {}; sk = Q.spell_key790; now = time.time()
     names = lambda m: {sk(n) for n in str(m.get('narratorName') or '').split(', ') if n} - {''}; ser = lambda l_, m: [E.series_key732(n) for n, _ in A.split_series_name(m.get('seriesName') or '', E.lib_series_names732(l_)) if n]
     empty = lambda m, f='publisher': not str(m.get(f) or '').strip(); none = lambda m: lambda p: A.publisher_none981(p, {**m, 'series': [{'name': n} for n, _ in A.split_series_name(m.get('seriesName') or '')], 'authors': E.author_list732(m.get('authorName')), 'narrators': str(m.get('narratorName') or '').split(', ')})

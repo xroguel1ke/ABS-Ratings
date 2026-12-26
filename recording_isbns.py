@@ -118,6 +118,45 @@ def stranger(A, E, i13, m):
     return f"'{v[0]}' by {v[1][0]}"
 
 
+_PAGES = {'own': {}, 'read': {}}  # F2532: number -> [the book whose file prints it as its own]; book -> the numbers its file names
+
+
+def book2532(E, m): m = m or {}; a = m.get('authors'); return E.fold(m.get("title")), E.fold((a[0].get('name') if isinstance(a[0], dict) else a[0]) if a else str(m.get('authorName') or '').split(',')[0])
+
+
+def pages(A, E, ebooks, content):
+    """F2532 ('The General of Izril' had the number that the file of 'The Witch of Webs' prints): what the files themselves say about the numbers, once per run. A number is a file's own when the page calls it the e-book's or it is the only one
+    without a word, the file holds one book, and the number does not belong to another language area."""
+    own, read = {}, {}
+    for l_, it in ebooks:
+        e = content.get(f"{l_}_{it['id']}") or {}; m = (it.get('media') or {}).get('metadata') or {}
+        if e.get('v') not in ('right', 'unclear') or 'nv' not in e: continue
+        b = book2532(E, m); n = [(E.isbn13_755(x), q) for x, q in e.get('ni') or ()]; read.setdefault(b, set()).update(i for i, _ in n)
+        mine = {i for i, q in n if q == 'e'} or {i for i, q in n if q == ''}
+        if len({i for i, q in n if q in ('e', 'p', '')} - {None}) > 4 and len(mine) == 1 and (rec_ := {i for i, q in n if q == 'r'} & {i for i, q in n if q == ''}) - mine - {i for i, q in n if q == 'p'} and not rec_ & mine:
+            continue   # F2534: 'Firefight' lists the numbers of the whole series, one of them as an e-book's: that of 'Calamity'; the file's record names another printed one. Review: 16 more books print as many, one for each format ('Six of Crows', 'Der Schwarm'): those keep theirs
+        if len(mine) == 1 and not e.get('many') and not E.other_market830(i := mine.pop(), m.get('language')): own.setdefault(i, []).append((b, m.get('title'), A.map_language(m.get('language')) or '', (i, 'r') in n))
+    _PAGES.update(own=own, read=read)
+
+
+def not_a_recording(E, e, m):
+    """F2533 ('Monster Hunter Siege': Hardcover calls Baen's hardcover 9781481482554 an audio edition, so the ISBN step took it off again after the file's own page had given it): a number this book's own file prints as its own is no recording's
+    because of the word 'audio' alone. With a length or an audiobook publisher the edition stays a recording. -> the edition, as a print one."""
+    if e.get('reading_format_id') != 2 or not E.edition_audio755(e) or E.edition_audio755(p := {**e, 'reading_format_id': 1}): return e
+    return p if any(b == book2532(E, m) for i in (e.get('isbn_13'), e.get('isbn_10')) if i for b, *_ in _PAGES['own'].get(E.isbn13_755(i), ())) else e
+
+
+def printed_elsewhere(A, E, i13, m):
+    """F2532: the title of the book whose own file prints this number while this book's file, read for it, does not name it, or ''. One slip of a page is possible ('Death and Glory' prints the number of 'Sand and Steel'), so when Hardcover or Open Library
+    has the number on this very book, the record inside the other file has to agree with its page."""
+    rows = _PAGES['own'].get(i13 or '')
+    if not rows or not (m or {}).get('title') or (b := book2532(E, m)) not in _PAGES['read'] or i13 in _PAGES['read'][b] or len({x[0] for x in rows}) > 1 or rows[0][0] == b: return ''
+    _, t, lang, rec = rows[0]
+    if (A.map_language(m.get('language')) or '') != lang: return ''
+    if not rec and ((v := owners(A).get(i13)) and v[0] and not E.other_title761(v[0], m['title']) or any(i13 in (E.isbn13_755(e.get('isbn_13')), E.isbn13_755(e.get('isbn_10'))) and not E.other_title761(e.get('title'), m['title']) for _, e in E.kept_editions1011())): return ''
+    return t
+
+
 def block(i13):
     import ebook_meta as E
     return bool(E.RE_ISBN_REC1165.match(i13) or i13.startswith('978') and E.RE_ISBN_REC832.match(i13))
@@ -130,6 +169,7 @@ def why(A, E, i13, pub, twin, m=None):
     """Why the number is a recording's, or ''. twin: the audiobook's metadata, m: the book's own. 'strong ...': against Hardcover's e-book edition, too. Asks nobody."""
     if not i13: return ''
     if o := other(i13, m) or stranger(A, E, i13, m): return f'strong: the number of {o}'
+    if t := printed_elsewhere(A, E, i13, m): return f"strong: the number of '{t}', whose file prints it"
     if sure(E, i13): return 'strong: only recordings have such a number'
     if (v := kept(A).get(str((twin or {}).get('asin') or '').upper())) and v[0] and E.isbn13_755(v[0]) == i13: return 'Audible has it on the recording'
     if RE_BLACKSTONE.match(i13) and E.publisher_clean755(pub)[1] == 'ok' and not RE_OWN.search(str(pub)): return f"weak: a number of Blackstone, the book is from '{pub}'"

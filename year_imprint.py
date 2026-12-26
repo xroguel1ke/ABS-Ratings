@@ -328,3 +328,60 @@ def settle(yr, cur, wd=(), ol=(), hc=(), ey=(), aud=0, omnibus=False, revised=Fa
         else: ok = y == x + 1 and x not in ol and c[x] <= 2 and (c[y] > c[x] or y in ol)   # an advance entry; more years apart: published by the author first
         if not ok: return None
     return y, {'first': "the imprint: first published", 'print': 'the imprint: copyright and first edition', 'both': "the imprint: this edition's copyright and the older one"}.get(grade, 'the copyright line of the imprint')
+
+
+# ---------------------------------------------------------------- F2530: whose book it is and which numbers it has, by its own copyright page
+NAMES = 1   # version of what is read here: kept beside the years, 'np' = [[kind, house as printed]], 'ni' = [[ISBN-13, kind]]
+_HOUSE = r"(?:press|books?|publish\w*|publications?|verlag\w*|media|house|editions?|entertainment|library|studios?|comics|group)"
+RE_HOUSE = re.compile(rf'(?i)\b{_HOUSE}\b|\w+verlag\b')
+_AREA = r"(?:the\s+)?(?:United States(?:\s+of\s+America)?|U\.?\s?S\.?(?:\s?A\.?)?|America|North America|Canada|(?:Great )?Britain|United Kingdom|U\.?\s?K\.?|England|Ireland|Australia|New Zealand|Germany|Deutschland|India|Japan|Korea)"
+_WHEN = r"(?:(?:in\s+)?(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+)?\d{4})"
+RE_BY = re.compile(rf"(?i)(?P<w>[^.;|]{{0,70}}?)\bpublished(?:\s+(?:simultaneously|in\s+(?:hardback|hardcover|paperback|e-?book)|digitally))?(?P<a>(?:\s*,?\s*(?:in\s+)?{_AREA}(?:\s+(?:and|&)\s+{_AREA})?|\s*,?\s*{_WHEN})*)\s*,?\s+by:?\s+(?P<x>\S.{{1,140}})")
+RE_LABEL = re.compile(r'(?i)^\W*(?:publisher|verlag|imprint)\s*:\s*(\S.{1,80})$')
+RE_ARM = re.compile(r"^\W*(?P<x>[A-Z][\w&'’. ®-]{2,40}?)\s+is an? (?:\w+ )?imprint of\b")
+RE_HOLDER = re.compile(r'(?i)^\W*(?:text\s+)?(?:copyright|©|\(c\))[\s©:]*(?:\(c\)\s*)?(?:19|20)\d\d\W+(?:by\s+)?(\S.{2,60})$')
+RE_BYEND = re.compile(rf"(?i)\s*(?:[(\[]|,?\s+an? (?:\w+ )?(?:imprint|division|registered|trademark|part|member|subsidiary|department|series)\b|,\s*(?!(?:inc|llc|l\.l\.c|ltd|limited|ulc|co|corp|gmbh)\b)|\s+(?:in|at|for|under|with|as|and distributed|all rights|copyright|isbn|visit|cover|www\S*|https?\S*)\b|[;|©®™]|(?<!\b[A-Z])\.\s|\s/\s|\s\d{{2,5}}\s+(?!{_HOUSE}\b)(?=[^\W\d_]{{3}})|\b(?:19|20)\d\d\b).*$")
+RE_FIRM = re.compile(r"(?i)[\s,]*\b(?:l\.?l\.?c|inc|ltd|limited|ulc|co|corp(?:oration)?|gmbh|s\.?r\.?o|plc)\b\.?\s*$")
+RE_ISBN = re.compile(r'(?<![\d-])(97[89][-–‐\s]?(?:\d[-–‐\s]?){9}\d|(?:\d[-–‐\s]?){9}[\dXx])(?![\d-])')
+_FORM = (('a', r'audio|\bcd\b|\bmp3|download'), ('e', r'e-?\s?-?book|epub|electronic|digital|kindle|mobi|\bpdf\b|online|\be-?\s?isbn'), ('p', r'paper\s?-?back|hard\s?-?(?:cover|back)|\bprint|\btpb?\b|\bhc\b|\bpbk?\b|\bhb\b|trade|cloth|softcover|mass|alk\. paper|gebunden|taschenbuch|limited|signed'))
+
+
+def _tidy(x):
+    """'Aethon Books LLC. ...' -> 'Aethon Books'; '' when nothing that can be a name is left."""
+    x = str(x or '').strip().strip('*“”"')
+    if re.match(r'(?i)an? (?:\w+ )?(?:imprint|division|registered|trademark|part|member|subsidiary|department|series)\b', x): return ''   # 'A Division of Random House'
+    x = RE_BYEND.sub('', x).strip(' .,:;-–*'); y = RE_FIRM.sub('', x).strip(' .,'); return y if 2 <= len(y) <= 50 and re.search(r'[^\W\d_]{2}', y) and len(y.split()) <= 7 else ''
+
+
+def names(imp):
+    """The pages collect() kept -> ([[kind, house]], [[ISBN-13 as printed, digits only, kind]]). Nothing is decided here. Kinds of a house: e 'this e-book edition published by', u in the USA, p without a country, k elsewhere, f first published by,
+    o the original / a translation's source, l 'Publisher: ...' or an imprint, c the copyright holder who is called a house, a a line of its own that is called a house. Of a number: e e-book, p print, a recording, '' not said,
+    x on a page with an excerpt in its first lines: whose number it is nobody knows, only that the file names it."""
+    H, I, X = [], [], []
+    for sc, i, L in sorted(imp, key=lambda x: (-x[0], x[1])):
+        t = '\n'.join(L)
+        if any(RE_EXCERPT.search(x) for x in L[:4]): X += [[re.sub(r'[^0-9Xx]', '', r[1]).upper(), 'x'] for m in re.finditer(r'(?i)isbn', t) for r in RE_ISBN.finditer(t[m.start():m.start() + 95]) if r.start() <= 60]; continue   # 'Calamity': "Excerpt from Skyward copyright ..." above its own numbers
+        if not re.search(r'(?i)©|\(c\)|copyright|all rights|alle rechte|isbn', t): continue
+        for n, x in enumerate(L):
+            if len(x) < 14 and re.search(r'(?i)published by:?$', x) and n + 1 < len(L): x = f'{x} {L[n + 1]}'
+            for m in RE_BY.finditer(x[:500]):
+                w, a = m['w'].lower(), (m['a'] or '').lower(); h = _tidy(m['x'])
+                if not h: continue
+                k = 'o' if re.search(r'original|japan|korea|\bkadokawa', w + a + m['x'][:60].lower()) else 'e' if re.search(r'e-?book|digital|electronic', w) else 'f' if 'first' in w else ''
+                k = k or ('u' if re.search(r'united states|\bu\.?\s?s\b|america', a) else 'k' if re.search(r'brit|kingdom|\bu\.?\s?k\b|england|austral|zealand|ireland|india|canada|german', a) else 'p')
+                H.append([k, h])
+            if m := RE_LABEL.match(x) or RE_ARM.match(x): H.append(['l', _tidy(m[m.lastindex])])
+            elif (m := RE_HOLDER.match(x)) and RE_HOUSE.search(m[1]): H.append(['c', _tidy(m[1])])
+            elif len(x) <= 45 and RE_HOUSE.search(x) and not re.search(r'(?i)\b(?:by|also|other|more|book\s*(?:\d+|[a-z]+)|my|your|the author|contents?|page|series|cover|edition|imprint|note|club|since|works?|library|group\s+\w+|an? .* (?:books?|publications?))\b|[?!:“”"#]', x) and re.search(rf'(?i)\w\W+{_HOUSE}\b\W*(?:l\.?l\.?c|inc|ltd|limited|ulc|co|corp|gmbh|ag)?\W*$|\w{{3}}verlag\W*$', x) and (x.isupper() or RE_FIRM.search(x) or x.istitle()): H.append(['a', _tidy(x)])
+        q = [m for m in re.finditer(r'(?i)isbn', t)]; got = []
+        for m in q:
+            z = t[m.start():m.start() + 95]; nl = t.rfind('\n', 0, m.start()) + 1
+            for r in RE_ISBN.finditer(z):
+                if r.start() > 60: break
+                d = re.sub(r'[^0-9Xx]', '', r[1]).upper(); e_ = t.find('\n', m.start() + r.end()); back = t[m.start() + r.end():e_ if e_ > 0 else None][:30]; back = re.split(r'\d{3}|(?i:isbn)', back)[0]; near = t[max(nl, m.start() - 40):m.start() + r.start()]
+                near = re.split(r'\d{6,}|[\d-]{12,}', near)[-1]; f_ = lambda z: next((k for k, y in _FORM if re.search(y, z, re.I)), '')
+                if re.match(r'(?i)\W*\((?:v|vol|volume|bk|book|bd)\b\.?\s*\d|[^\w\n]*(?:v|vol)\.?\s*\d', t[m.start() + r.end():][:20]): continue   # a catalogue record of the whole series: '9780316412896 (v. 1 : pbk.)'; the file's version on the next line ('v1.1015') is none
+                got.append([d, (f_(back) if re.match(r'\W*[(\[,:–-]', back) else '') or f_(near) or f_(back)])
+        if len({x[0] for x in got}) <= 12: I += got
+    u = lambda R: [x for n, x in enumerate(R) if x[0] and x[1 if R is H else 0] and x not in R[:n]]
+    I = u(I)[:12]; return u(H)[:10], I + [x for x in u(X) if x[0] not in {y[0] for y in I}][:8]

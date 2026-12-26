@@ -575,7 +575,7 @@ def _plain(t): return re.sub(r'\s+', '', fold(t))
 def content(t): return [w for w in dict.fromkeys(fold(t).split()) if w not in STOP and (len(w) > 2 or w.isdigit())]
 
 
-RE_READ = re.compile(r'(?<!well)(?<![bdp])(?<!th)read\|?by(?!(?:the|over|more|many|\d|\|)*(?:million|thousand|everyone))')  # with the ends of the lines: 'THE ROAD | READ BY', not 'A TIME OF DREAD | BY'
+RE_READ = re.compile(r'(?<!well)(?<![bdp])(?<!th)read\|?[be8h]y(?!(?:the|over|more|many|\d|\|)*(?:million|thousand|everyone))')  # with the ends of the lines: 'THE ROAD | READ BY', not 'A TIME OF DREAD | BY'
 RE_AUDIO = re.compile(r'(?:narrated|perf.r..d|perfor.e.)by|(?<!complete)(?<!completeand)unabridged(?!(?:edition|text|classic|original|republication))|audiobook|onlyfromaudible|gelesenvon|ungekurzt|horbuch|audiocassette|livereading')
 RE_PROOF = re.compile(r'uncorrected(?:proof|manuscript|page|text)|advance(?:d)?(?:reading|reader|readers|review|uncorrected)(?:copy|copies|edition|proof)|temporarycover|(?:isnot|not)theactual(?:book)?cover|covernotfinal|finalcovertocome|placeholdercover|covertocome')
 RE_STAGE = re.compile(r'adaptedforthestage|basedon(?:the|a|an)?(?:novel|story|book|shortstory|novella)by|basedona(?:short)?story|methuendrama|criticalscripts|teachingactivities|stageadaptation|playscript|abgcnotes|(?<!with)(?<!witha)(?<!includes)(?<!includesa)(?<!includinga)studyguide|sparknotes|cliffsnotes')
@@ -756,7 +756,7 @@ def foreign(T, b, titles=()):
 
 ENGLISH = frozenset('the and of by from with author bestselling novel'.split())  # not 'New York Times': it stands on German covers
 PUB_FOREIGN = frozenset('ediciones edizioni wydawnictwo uitgeverij gallimard mondadori einaudi feltrinelli debolsillo planeta minotauro novela romanzo powiesc traduit narrativa bragelonne calmann rowling'.split()) - {'rowling'}
-LONG_FOREIGN = ('przedmowa', 'wydawnictwo', 'dadori', 'feltrinelli', 'debolsillo', 'uitgeverij', 'wyprawa', 'ksiazka', 'powiesc', 'zgodovina', 'dowodcy')
+LONG_FOREIGN = ('przedmowa', 'wydawnictwo', 'dadori', 'feltrinelli', 'debolsillo', 'uitgeverij', 'wyprawa', 'ksiazka', 'powiesc', 'zgodovina', 'dowodcy', 'swiatowy')  # F2561: 'Shantaram', 'SWIATOWY BESTSELLER'
 PUB_GERMAN = frozenset('heyne goldmann knaur blanvalet lubbe rowohlt suhrkamp ullstein droemer klettcotta lyx ubersetzt'.split())  # not alone: Piper (a name), Deutsch (Andre Deutsch, London)
 
 
@@ -862,6 +862,8 @@ def judge(x, b, others=(), titles=()):
         if not m.group(0).startswith('basedon') or any(0 <= by.find(w) <= 2 for w in ours): return 'adaptation', m.group(0)  # 'based on a story by Haden Blackman': a novel to a game
     if not b.get('audio') and (m := next((r for r in T.sure if RE_FILM.search(_plain(r[0]))), None)) and (ours := [_k(w) for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]) and max(_near(w, _k(T.flat)) for w in ours) < 0.7:
         return 'adaptation', f'a film poster: {m[0]}'  # F1221: 'RED CLARK PRESENTS / GRAY MATTER' without our author; with him it may be the novel to the film
+    if not b.get('audio') and (m := re.search(r'adaptedby', T.flat)) and 'adaptedby' not in own: return 'adaptation', m.group(0)  # F2561 ('La Belle Sauvage': the book of the stage play, 'adapted by Bryony Lavery')
+    if not b.get('audio') and 'copyrightedmaterial' in T.flat: return 'cut', "Amazon's 'Copyrighted Material' on it"  # F2561 ('One Second After': in the corner, larger than imprint1690 knows it)
     if (m := RE_YOUNG1691.search(T.flat)) and not RE_YOUNG1691.search(own): return 'adaptation', m.group(0)
     if (m := RE_SCHOOL2363.search(T.flat)) and not RE_SCHOOL2363.search(own): return 'adaptation', m.group(0)
     if not re.search(r'foryoung(?:er)?(?:people|readers)', own) and any(re.fullmatch(r'foryoung(?:er)?(?:people|readers)', _plain(r[0])) for r in T.sure): return 'adaptation', 'for young people'  # F2292 ('The Third Chimpanzee'): a line of its own, no praise
@@ -958,8 +960,8 @@ def names2367(data, m):
 
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 11  # 11: F2366 - F2368. 10: F2363. 9: F2272, F2273. 8: F1930. 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
-RULES_AUDIO = -6  # -6 since F2366 (e-books only). -5 since F2363 (no audiobook cover in the stock has such a line). 9 - 4 = 5: F2278, the audiobooks are judged once more (nothing is read again). -4 since F1930 (e-books only). -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
+RULES = 12  # 12: F2561. 11: F2366 - F2368. 10: F2363. 9: F2272, F2273. 8: F1930. 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
+RULES_AUDIO = -7  # -7 since F2561 (e-books only: `judge` asks RE_READ of them alone). -6 since F2366 (e-books only). -5 since F2363 (no audiobook cover in the stock has such a line). 9 - 4 = 5: F2278, the audiobooks are judged once more (nothing is read again). -4 since F1930 (e-books only). -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
@@ -1023,7 +1025,7 @@ def begin(mod, em, rows=()):
 def houses(): return _S.get('houses') or set()
 
 
-RE_FILM2362 = re.compile(r'majormotionpicture|majorfilm|(?:now|soon)a(?:major|hit|new)?(?:tv|television|netflix|film|movie|series)|netflix|(?:original|tv|television|hbo|hit|streaming)series|appletv|primevideo|amazonoriginal|streamingnow|watchon.{0,2}(?:apple|tv|netflix|prime|hbo|hulu|disney|max)|movietiein|(?:buch|roman|vorlage)zum(?:film|kinofilm)|zurserie|jetztimkino|derkinofilm|verfilmt')
+RE_FILM2362 = re.compile(r'majormotionpicture|majorfilm|(?:now|soon)a(?:major|hit|new)?(?:tv|television|netflix|film|movie|series)|netflix|(?:original|tv|television|hbo|hit|streaming)series|appletv|primevideo|amazonoriginal|streamingnow|streamon(?:apple|tv|netflix|prime|hbo|hulu|disney|max|a|h)|watchon.{0,2}(?:apple|tv|netflix|prime|hbo|hulu|disney|max)|movietiein|(?:buch|roman|vorlage)zum(?:film|kinofilm)|zurserie|jetztimkino|derkinofilm|verfilmt')
 
 
 def tie_in2362(data, cur):
@@ -1034,6 +1036,15 @@ def tie_in2362(data, cur):
 FURTHER = {'stock': 60, 'new': 100}  # F2362: e-books with a small cover that ask the further sources, per day (at most 13 requests each). 60: about 3 of 4 below 500 px find something, the brake (F922) holds the whole rule from 100 covers a day
 
 
+def same_words2569(a, c):
+    """F2569 ('The Books of Earthsea', 1733 x 2600: the drawn title is read 'THeBos | ARTHSEA' there and 'TueBoos | ARTHSEA' on the small copy, so ours stood on the one alone and the large one was 'another volume'): line by line the same lettering
+    on both pictures; a line both were read well on nearly letter for letter, another roughly."""
+    import difflib
+    x, y = ([(_k(q[0]), q[1]) for q in sorted((r or {}).get('x') or [], key=lambda q: (q[3], q[2])) if q[1] >= 65 and len(_k(q[0])) >= 3] for r in (a, c))
+    like = [(difflib.SequenceMatcher(None, p[0], q[0], False).ratio(), min(p[1], q[1]), len(p[0])) for p, q in zip(x, y)]
+    return len(x) == len(y) >= 2 and all(r >= (0.85 if s >= 85 else 0.6) for r, s, _ in like) and any(r >= 0.9 and n >= 6 for r, _, n in like)
+
+
 def sibling2362(data, cur, m, hid=''):
     """Review of F2362: another volume in the same design is no larger copy of ours ('Valiant' / 'Fearless', 'Settlement Stone' 2 / 3, 'The Green Sea' / 'Das Grüne Meer'; likeness does not tell them apart: 196 pairs in the library, 166 passed the
     gate). Refused: our title is read on the present cover and not on the offer; the title of another work of the author stands on the offer, ours does not, and not on the present one either; another number stands on it. 94 of the 166 (most of the others differ only by a number: `E.same_volume2362`); of 51 true
@@ -1041,7 +1052,7 @@ def sibling2362(data, cur, m, hid=''):
     _bind(); a, c = lettering(data), lettering(cur); b = book_of(m, hid, False)
     if a is None and shut(): return 'its lettering cannot be read now'  # F2364
     if not a or not a['x']: return ''
-    if not titled(a, b):
+    if not titled(a, b) and not same_words2569(a, c):
         if titled(c, b): return 'our title is not on it'
         mine = {_k(w) for v in (b['t'], b['sub'], *(n for n, _ in b['s']), *b['a']) for w in content(v)}
         for t in works(b['a'], hid, b['t']):
@@ -1193,7 +1204,7 @@ def ours1697(data, cur, m):
 def other_volume2366(data, cur, m, hid):
     """F2366, F2368: a picture that looks like the present one may be the next volume in the design of the series: our title can be read on the present one and not on this, or another book of the author's in the library is named on this alone."""
     _bind(); b = book_of(m, hid, False); d, c = lettering(data), lettering(cur)
-    return bool(sibling2362(data, cur, m, hid)) or not titled(d, b) and (titled(c, b) or any(titled(d, {**b, 't': t}) and not titled(c, {**b, 't': t}) for t in certain(b['a'], b['hid'], b['t'])))
+    return bool(sibling2362(data, cur, m, hid)) or not titled(d, b) and not same_words2569(d, c) and (titled(c, b) or any(titled(d, {**b, 't': t}) and not titled(c, {**b, 't': t}) for t in certain(b['a'], b['hid'], b['t'])))
 
 
 def gate(m, hid, bad, audio=False, strict=True, readers=None):
@@ -1268,7 +1279,7 @@ def look(rows, listed, state=None, audio=False, dry=False, only=(), skip=lambda 
 def _list_sig(): return hashlib.md5(json.dumps([[e.get('f'), e.get('c'), e.get('b')] for e in refused_list()]).encode()).hexdigest()[:6]
 
 
-RE_SOUND2279 = re.compile(r'(?<!well)(?<![bdp])(?<!th)read\|?by|[mn]?rr?ated\|?by|narrat(?:or|ion)|perf.r..d\|?by|unabridged|audible|audiobook|livereading|gelesen|gesprochenvon|lesungmit|autorenlesung|ungekurzt|h(?:o|oe)rbuch|h(?:o|oe)rverlag|\|liest|liest\|'
+RE_SOUND2279 = re.compile(r'(?<!well)(?<![bdp])(?<!th)read\|?[be8h]y|[mn]?rr?ated\|?by|narrat(?:or|ion)|perf.r..d\|?by|unabridged|audible|audiobook|livereading|gelesen|gesprochenvon|lesungmit|autorenlesung|ungekurzt|h(?:o|oe)rbuch|h(?:o|oe)rverlag|\|liest|liest\|'
                           r'|audiocassette|fullcast|audioworks|recordedbooks|tantor|blackstonepub|podiumaudio|brillianceaudio|graphicaudio|[a-z]{3}audio(?:\||$)|\|audio\||compactdisc')
 
 

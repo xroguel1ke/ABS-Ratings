@@ -90,9 +90,9 @@ def test_the_book_to_the_film(monkeypatch, line, film):
 
 def test_the_stock_smallest_first(monkeypatch, tmp_path):
     monkeypatch.setattr(A, 'SCRIPT_DIR', str(tmp_path)); size = {'a': 850, 'b': 300, 'c': 500, 'd': 1500, 'e': 400}; now = int(time.time())
-    rows = [('l', {'id': i, 'media': {'coverPath': f'/metadata/items/{i}/cover.jpg', 'metadata': {'title': i}}}) for i in size]; st = {i: {'cv': [now, 1]} for i in size}; st['e']['cx'] = [now + 86400, 1, 0]
+    rows = [('l', {'id': i, 'media': {'coverPath': f'/metadata/items/{i}/cover.jpg', 'metadata': {'title': i}}}) for i in size]; st = {i: {'cv': [now, 1]} for i in size}; st['e']['cx'] = [now + 86400, 1, 0, E.SMALL2563]
     monkeypatch.setattr(E, '_abs_cover763', lambda i: jpg(art(round(size[i] / 1.5), size[i]))); monkeypatch.setattr(E, 'cover_list1121', lambda: {}); monkeypatch.setattr(CT, 'able', lambda *a: True); monkeypatch.setitem(CT.FURTHER, 'stock', 3); monkeypatch.setattr(CT, 'store', lambda s={}: s); monkeypatch.setattr(A, 'LIBRARY_IDS', []); monkeypatch.setattr(A, 'EBOOK_LIBRARY_IDS', [])
-    done = []; monkeypatch.setattr(E, 'cover_step742', lambda l, i, dry, s, small=False: small and (done.append(i['id']), st[i['id']].update(cx=[now + 9, 1, 0]))); E.small_covers2362(rows, st, False, {}); assert done == ['b', 'c', 'a'] and st['d']['ch'] == 1500
+    done = []; monkeypatch.setattr(E, 'cover_step742', lambda l, i, dry, s, small=False: small and (done.append(i['id']), st[i['id']].update(cx=[now + 9, 1, 0, E.SMALL2563]))); E.small_covers2362(rows, st, False, {}); assert done == ['b', 'c', 'a'] and st['d']['ch'] == 1500
     [v.pop('cx', None) for v in st.values()]; E.small_covers2362(rows, st, False, {}); assert len(done) == 3  # three a day
 
 
@@ -126,8 +126,8 @@ def test_the_wait_outlives_the_first_run():
 
 def test_a_source_that_is_down_is_not_nothing_found(small):
     W = small; W['far'] = [W['other']]; W['down'] = True; day = 86400; near = lambda t, d: abs(t - time.time() - d * day) < 60
-    assert W['step']() is False and W['cov']['e'] == W['cur']; s = W['st']['e']; assert near(s['cx'][0], 1) and s['cx'][1:] == [0, 1] and near(s['cv'][0] + 7 * day, 1) and s['cv'][1] == 1  # no other design, tomorrow again
-    W['step'](small=True); assert s['cx'][1:] == [0, 2] and s['cv'][1] == 1; W['step'](small=True); assert near(s['cx'][0], 30) and s['cx'][1:] == [1, 0]  # the third time in a row it counts
+    assert W['step']() is False and W['cov']['e'] == W['cur']; s = W['st']['e']; assert near(s['cx'][0], 1) and s['cx'][1:3] == [0, 1] and near(s['cv'][0] + 7 * day, 1) and s['cv'][1] == 1  # no other design, tomorrow again
+    W['step'](small=True); assert s['cx'][1:3] == [0, 2] and s['cv'][1] == 1; W['step'](small=True); assert near(s['cx'][0], 30) and s['cx'][1:3] == [1, 0]  # the third time in a row it counts
     W['down'] = False; assert W['step'](small=True) is True and W['cov']['e'] == W['other']
 
 
@@ -144,7 +144,7 @@ def test_what_is_no_answer(monkeypatch, answer, mute):
 
 def test_the_locked_do_not_stand_in_front(small, monkeypatch):
     W = small; now = int(time.time()); rows = [(EB, {'id': i, 'media': {'coverPath': f'/metadata/items/{i}/cover.jpg', 'metadata': {'title': i}}}) for i in 'abcd']; st = {i: {'cv': [now, 1], 'ch': 300 + n} for n, i in enumerate('abcd')}; done = []
-    def step(l, i, dry, s, small=False): done.append(i['id']); i['id'] == 'd' and st['d'].update(cx=[now + 99, 1, 0])  # the others return at once: locked, chosen by you, held
+    def step(l, i, dry, s, small=False): done.append(i['id']); i['id'] == 'd' and st['d'].update(cx=[now + 99, 1, 0, E.SMALL2563])  # the others return at once: locked, chosen by you, held
     monkeypatch.setattr(E, 'cover_step742', step); monkeypatch.setitem(CT.FURTHER, 'stock', 2); E.small_covers2362(rows, st, False, {}); assert done == list('abcd') and CT.store()['f_stock'][1] == 1  # they use up no allowance
     E.small_covers2362(rows, st, False, {}); assert done == list('abcd')
 
