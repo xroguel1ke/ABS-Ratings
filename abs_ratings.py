@@ -19,6 +19,7 @@ import year_source as YS  # F690: first-publication year (Wikidata / Open Librar
 import year_origin as YO  # F851: the original's year of translated light novels (Wikipedia's volume lists)
 import new_books as NB  # F900: self-check of new books (first result kept, later corrections counted)
 import brake as BR  # F922: mass-change brake
+import swings as SW  # F2283: two own rules against each other
 import embed_new as EN  # user decision 2026-12-06: metadata into the audio files of new books (EMBED_NEW_BOOKS)
 import threading, queue as _queue_mod
 from concurrent.futures import ThreadPoolExecutor
@@ -4285,6 +4286,11 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
             tags = [t for t in tags if t not in drop_]
             if sorted(map(str, tags)) == sorted(map(str, old_tags or [])): tags = None
         if not updates and tags is None: return False
+    if updates and key and (u2283_ := SW.hold(sys.modules[__name__], key, title, updates, old_meta, source)) is not updates:  # F2283
+        updates = u2283_
+        if not updates and tags is None:
+            if written is not None: written['_undone'] = True  # refused by a rule, no ABS error
+            return False
     # F922: held back = nothing of it is written (never half: a title without its subtitle); brake.reopen brings the book back
     if brake922(key, title, {**{f_: ((old_meta or {}).get(f_), v_) for f_, v_ in (updates or {}).items()}, **({'tags': (old_tags, tags)} if tags is not None else {})}, source): return False
     if not DRY_RUN:
@@ -4359,6 +4365,7 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
     if DRY_RUN and 'publishedYear' in (updates or {}): AY.PLANNED.add((key, str(updates['publishedYear'])))
     for field, new in (updates or {}).items():
         journal_change(iid, key, title, field, (old_meta or {}).get(field), new, source, extra)
+        if key and not DRY_RUN and _JOURNAL_LAST: SW.note(sys.modules[__name__], key, field, source, (old_meta or {}).get(field), new)  # F2283
         if field in WATCH_FIELDS and not DRY_RUN:
             with IO_LOCK: LAST_WRITTEN.setdefault(key, {})[field] = {'ours': listing_value(field, new), 'old': listing_value(field, (old_meta or {}).get(field))}
     if tags is not None: journal_change(iid, key, title, 'tags', old_tags, tags, source, extra)
@@ -10764,10 +10771,41 @@ PROC_START = time.time()  # F799: audiobooks added after this moment wait for th
 HC_STATE = {'disabled': None, 'requests': 0, 'daily_left': None, 'cooldowns': 0}
 HC_USAGE = {'day': '', 'requests': 0}
 
+HC_FREE_LIMIT, HC_PAID_UNTIL = 5000, os.getenv('HARDCOVER_PAID_UNTIL') or '2027-01-18'
+
+def hc_limit2285():
+    """F2285: Hardcover's requests per day. What its own answer says today (a header 'X-Ratelimit-Daily-Limit', if it sends one), never more than the setting. Without that a paid plan counts as ended on HC_PAID_UNTIL: a forgotten
+    HARDCOVER_PAID took 'limit - what is left' = 45,000 requests as used on every morning, and the known e-books were no more looked at. More than 5,000 left at any time today = the plan goes on, also when the last 5,000 are reached; the
+    processes tell each other (hardcover_pace.json): one that starts at noon finds 6,000 used and would not ask at all, so it could not learn it from an answer."""
+    day, told, left = datetime.now(timezone.utc).strftime('%Y-%m-%d'), HC_STATE.get('limit2285'), HC_STATE.get('left2285')
+    if HARDCOVER_PAID and day >= HC_PAID_UNTIL and not (told and told[0] == day or left and left[0] == day) and HC_STATE.get('read2285') != day:
+        HC_STATE['read2285'] = day
+        try:
+            with open(os.path.join(SCRIPT_DIR, 'hardcover_pace.json'), encoding='utf-8') as f: hc_told2285(json.loads(f.read() or '{}'), day)
+        except (OSError, ValueError): pass
+        told, left = HC_STATE.get('limit2285'), HC_STATE.get('left2285')
+    if told and told[0] == day: return min(HC_DAILY_LIMIT, told[1])
+    if HARDCOVER_PAID and day >= HC_PAID_UNTIL and not (left and left[0] == day and left[1] > HC_FREE_LIMIT): return min(HC_DAILY_LIMIT, HC_FREE_LIMIT)
+    return HC_DAILY_LIMIT
+
+def hc_told2285(d, day):
+    """What another process learned today from Hardcover's answers -> the same for hardcover_pace.json, with what is known here."""
+    out, d = {}, d.get('told') if isinstance(d, dict) else None; d = d if isinstance(d, dict) else {}
+    for k, pick in (('left2285', max), ('limit2285', min)):
+        v = [int(x[1]) for x in (HC_STATE.get(k), d.get(k)) if isinstance(x, (list, tuple)) and len(x) == 2 and x[0] == day and str(x[1]).isdigit()]
+        if v: HC_STATE[k] = (day, pick(v)); out[k] = [day, pick(v)]
+    return out
+
+def hc_reserve2286():
+    """F2286: what a request has to leave over. A run for new books may use everything but HC_DAILY_RESERVE, a run over the library leaves a tenth of the day (at most 500 requests, about 80 new books) to them."""
+    return HC_DAILY_RESERVE if ONLY_ITEMS or EBOOK_ONLY else max(HC_DAILY_RESERVE, min(500, hc_limit2285() // 10))
+
 def hc_usage_today():
     """Live Hardcover requests already made today (UTC day) by this tool - the own budget, independent of the account plan."""
     day = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-    if HC_USAGE.get('day') != day: HC_USAGE.update(day=day, requests=0)
+    if HC_USAGE.get('day') != day:
+        if HC_USAGE.get('day') and re.search('budget|daily request limit', str(HC_STATE.get('disabled') or '')): HC_STATE['disabled'] = None  # F2285: a run over midnight (UTC) goes on with the new day
+        HC_USAGE.update(day=day, requests=0)
     return HC_USAGE['requests']
 HC_CACHE, HC_PREFETCH = {}, {}  # key -> {'id', 'slug'} (persisted) | book id -> book (bulk refresh of cached books)
 HC_DAILY_RESERVE = 25  # stop before the daily limit is used up completely
@@ -10807,8 +10845,8 @@ def hc_slot():
             if 0 < wait <= MIN_INTERVAL.get('hardcover', 0): time.sleep(wait)
             with IO_LOCK:
                 hc_usage_today(); n = max(HC_USAGE['requests'], int(d.get('requests') or 0) if d.get('day') == HC_USAGE['day'] else 0) + 1
-                HC_USAGE['requests'] = n
-            f.seek(0); f.truncate(); f.write(json.dumps({'t': time.time(), 'day': HC_USAGE['day'], 'requests': n})); f.flush()
+                HC_USAGE['requests'] = n; told_ = hc_told2285(d, HC_USAGE['day'])
+            f.seek(0); f.truncate(); f.write(json.dumps({'t': time.time(), 'day': HC_USAGE['day'], 'requests': n, 'told': told_})); f.flush()
         return True
     except (OSError, ImportError) as e:
         logging.debug(f"Hardcover pace file not usable: {e}"); return False
@@ -10824,14 +10862,14 @@ def hc_backlog_used():
     the rest stays for new books."""
     # F836 (2026-12-22 13:26: 14,000 requests were left and the e-books stopped for 11 hours): what is kept for new books shrinks with the day
     # (Hardcover's day ends at 00:00 UTC) - the whole reserve in the morning, a tenth of it at the end
-    return hc_usage_today() >= HC_DAILY_LIMIT * (1 - (1 - HC_BACKLOG_SHARE) * max(0.1, hc_day_left836()))
+    return hc_usage_today() >= hc_limit2285() * (1 - (1 - HC_BACKLOG_SHARE) * max(0.1, hc_day_left836()))
 
 def hc_query(query, variables=None):
     """One GraphQL request. Returns the data dict or None. Raises SourceBlockedException on HTTP 429."""
     if HC_STATE['disabled']: return None
     if HC_STATE.get('quiet1660'): HC_STATE['unasked1660'] = HC_STATE.get('unasked1660', 0) + 1; return None  # F1660: a pass that promises to ask nobody
-    if hc_usage_today() >= HC_DAILY_LIMIT - HC_DAILY_RESERVE:
-        HC_STATE['disabled'] = f"own daily budget used ({HC_USAGE['requests']} of {HC_DAILY_LIMIT}, {'paid' if HARDCOVER_PAID else 'free'} plan)"
+    if hc_usage_today() >= (lim_ := hc_limit2285()) - (res_ := hc_reserve2286()):
+        HC_STATE['disabled'] = f"own daily budget used ({HC_USAGE['requests']} of {lim_}, {'paid' if lim_ > HC_FREE_LIMIT else 'free'} plan{f'; the last {res_} are for new books' if res_ > HC_DAILY_RESERVE else ''})"
         logging.warning(f"        ⏭️ Hardcover {HC_STATE['disabled']}. Remaining books follow in the next runs.")
         return None
     throttle('hardcover')
@@ -10864,10 +10902,15 @@ def hc_query(query, variables=None):
     # day's count, in hardcover_pace.json for every process, and Hardcover stayed off all day. The renewal time (midnight, epoch) names the window
     old817_ = HC_USAGE['day'] != day817_ or (str(rst or '').isdigit() and int(rst) % 86400 == 0
                                              and int(rst) != 86400 * int(datetime.strptime(HC_USAGE['day'], '%Y-%m-%d').replace(tzinfo=timezone.utc).timestamp() // 86400 + 1))
-    if left.isdigit() and not simulated and int(left) <= HC_DAILY_LIMIT and not old817_:
+    if not old817_ and not simulated:  # F2285
+        if left.isdigit(): p_ = HC_STATE.get('left2285'); HC_STATE['left2285'] = (HC_USAGE['day'], max(int(left), p_[1] if p_ and p_[0] == HC_USAGE['day'] else 0))  # the most of today; the next request puts it into the pace file
+        n_ = next((m_[0] for k, v in r.headers.items() if re.search(r'(?i)ratelimit.*daily.*limit$|daily.*ratelimit.*limit$', k) and (m_ := re.match(r'\d+', str(v).strip()))), None)
+        if n_ and int(n_) >= max(100, int(left) if left.isdigit() else 0): HC_STATE['limit2285'] = (HC_USAGE['day'], int(n_))
+    lim_ = hc_limit2285()
+    if left.isdigit() and not simulated and int(left) <= lim_ and not old817_:
         # F817 (2026-12-22: Hardcover said 25,670 used, the own count 7,908): the key is shared with other tools and test containers - what
         # Hardcover itself counts is the truth for the budget (hc_slot hands the higher number to the other processes)
-        with IO_LOCK: hc_usage_today(); HC_USAGE['requests'] = max(HC_USAGE['requests'], HC_DAILY_LIMIT - int(left))
+        with IO_LOCK: hc_usage_today(); HC_USAGE['requests'] = max(HC_USAGE['requests'], lim_ - int(left))
     if rst: HC_STATE['reset'] = rst
     if r.status_code == 429: raise SourceBlockedException('HTTP 429')
     if r.status_code in (401, 403):
@@ -10889,7 +10932,7 @@ def hc_query(query, variables=None):
     if j.get('data') is None:  # log check 2026-11-16: HTTP 200 without data (throttled?) - say what came back, count it as no answer
         logging.info(f"        ⚠️ Hardcover answer without data: {str(j)[:200]}")
         return None
-    if HC_STATE['daily_left'] is not None and HC_STATE['daily_left'] < HC_DAILY_RESERVE:
+    if HC_STATE['daily_left'] is not None and HC_STATE['daily_left'] < HC_DAILY_RESERVE and not old817_:  # yesterday's rest says nothing about today
         HC_STATE['disabled'] = 'daily request limit reached'
         logging.warning(f"        ⏭️ Hardcover daily request limit almost used up ({HC_STATE['daily_left']} left). Remaining books follow in the next runs.")
     return j.get('data') or {}
@@ -11851,6 +11894,7 @@ def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_c
     authors = [a for a in (authors or []) if not _irc_h(a)] or list(authors or [])
     HC_CTX.update(series2110=list(own_series or abs_series or ()), heads2110=())  # F2110: the e-book step hands its series over for the brand alone
     if not HARDCOVER_ENABLED: return None, 'disabled'
+    if HC_STATE['disabled']: hc_usage_today()  # F2285: a new day?
     if HC_STATE['disabled']:
         logging.info(f"      -> ⏭️ Hardcover skipped ({HC_STATE['disabled']})")
         return None, 'blocked'
@@ -15682,6 +15726,7 @@ def journal_last(key, field):
                     if not isinstance(e, dict) or e.get('dry_run'): continue  # F543
                     off1044_ = bool(und1044_) and f"{e.get('run')}|{e.get('item')}|{e.get('field')}|{e.get('ts')}" in und1044_  # an undone write (asked once per line)
                     if e.get('counted') and not off1044_: BR.past(e)  # F922
+                    if not off1044_: SW.past(sys.modules[__name__], e)  # F2283
                     if e.get('ts') and e.get('key') and e['ts'] > _OWN_TS.get(e['key'], ''): _OWN_TS[e['key']] = e['ts']
                     if e.get('field') not in ('description', 'cover', 'tags') and off1044_:
                         _UNDONE_VAL.setdefault((e.get('key'), e['field']), set()).add(listing_value(e['field'], e.get('new')))
@@ -16083,7 +16128,10 @@ def source_canaries(only=None):
     down = SH.run_canaries(get_audible_api, hc_search, log=logging.warning, only=only)
     # log check 2026-11-16: ONE answer without data (throttled after many searches) switched Hardcover off for the whole run;
     # log check 2026-11-17: ONE connection error to api.audible.com (18:05 run) switched Audible off -> 0 books. Asked again twice first.
-    for src_ in ([x for x in ('audible', 'hardcover') if x in down] if not only else []):
+    if 'hardcover' in down and HC_STATE.get('disabled'):  # F2287: the check was not answered because the token was refused or the day is used up: that is the reason, and asking again is no use
+        if re.search('budget|daily request limit', HC_STATE['disabled']): down.pop('hardcover')  # no fault of the source: it goes on tomorrow, no message
+        else: down['hardcover'] = HC_STATE['disabled']
+    for src_ in ([x for x in ('audible', 'hardcover') if x in down and not (x == 'hardcover' and HC_STATE.get('disabled'))] if not only else []):
         for wait_ in (15, 45):
             logging.info(f"{src_.capitalize()} check failed ({down[src_]}) - asking again in {wait_} s")
             time.sleep(wait_)
@@ -20910,7 +20958,7 @@ def log_run_header():
     logging.info("=" * 60)
 
 def log_run_summary(start_time, series_result):
-    BR.finish(sys.modules[__name__])  # F922
+    BR.finish(sys.modules[__name__]); SW.summary(sys.modules[__name__])  # F922 / F2283
     dur = format_time((datetime.now() - start_time).total_seconds())
     s = stats
     hc = HC_STATE
@@ -21242,7 +21290,7 @@ def main():
             except Exception as e: logging.warning(f"Release dates not looked up ({type(e).__name__}: {e})")
             goodreads_background()
         finally:
-            BR.finish(sys.modules[__name__])  # F922
+            BR.finish(sys.modules[__name__]); SW.summary(sys.modules[__name__])  # F922 / F2283
             if not DRY_RUN:
                 # F225 (parallel review round 3): the hours-old copy of last_written.json is never written back (GR writes no watched field)
                 rw_json(SOURCE_STATE_FILE, SOURCE_STATE); rw_json(GR_CACHE_FILE, GR_CACHE)

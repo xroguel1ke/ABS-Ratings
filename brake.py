@@ -127,7 +127,7 @@ def counted(key, source, field):
 
 def held(key, source):
     """The brake left out a write of this source on this book in this run (F1142: also a spelling that waits for its day)."""
-    return any(key in v for r, v in RUN.out.items() if r.startswith(f'{source}|'))
+    return any(key in v for r, v in RUN.out.items() if r.startswith(f'{source}|')) or __import__('swings').held(key, source)  # F2283: stopped there = decided, too
 
 
 def _load(A):

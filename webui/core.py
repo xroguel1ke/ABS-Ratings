@@ -1605,7 +1605,7 @@ def api_status():
         if st['gr'] == 'unknown' and 'Goodreads' in txt:
             st['gr'] = 'blocked (last scan)' if re.search(r'Bot challenge|still blocks|blocks requests', txt) else 'ok (last scan)'
         if st['hc_left'] is not None and st['gr'] != 'unknown': break
-    s = load_settings(); st['hc_limit'] = 50000 if s.get('HARDCOVER_PAID') else 5000
+    s = load_settings(); st['hc_limit'] = 50000 if s.get('HARDCOVER_PAID') and (datetime.now(timezone.utc).strftime('%Y-%m-%d') < '2027-01-18' or (st['hc_left'] or 0) > 5000) else 5000  # F2285
     u = _load_json(os.path.join(CONFIG_DIR, 'hardcover_usage.json'), {})
     st['hc_used'] = u.get('requests', 0) if u.get('day') == datetime.now(timezone.utc).strftime('%Y-%m-%d') else 0  # own budget, UTC day
     for name, label in (('hardcover_cache.json', 'Hardcover IDs'), ('goodreads_cache.json', 'Goodreads pages'), ('audible_series.json', 'Audible series'),

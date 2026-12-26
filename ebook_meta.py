@@ -826,7 +826,7 @@ def verify_matches771(all_, state, dry, st):
     """F771 (full check 2026-12-21: 11 of 4,340 stored Hardcover matches were another book - 'Dune' = 'Sisterhood of Dune', three Space Team
     volumes = volume 1; stored ids were never looked at again): every VERIFY_DAYS771 days all stored ids are read in bulk (100 per
     request) and judged with today's rules. A match no rule supports is dropped: its rating line goes, the book is searched again."""
-    if dry or not A.HARDCOVER_ENABLED or A.HC_STATE.get('disabled'): return
+    if dry or not A.HARDCOVER_ENABLED or A.HC_STATE.get('disabled') or A.hc_backlog_used(): return  # F2286: some 60 requests of the stock's share, the next run
     vf_ = os.path.join(A.SCRIPT_DIR, 'ebook_hc_verify.json'); d_ = A.rw_json(vf_) or {}
     if time.time() - (d_.get('t') or 0) < VERIFY_DAYS771 * 86400 and d_.get('v') == HC_VERSION740: return
     mine = {f"{l_}_{it['id']}": (l_, it) for l_, it in all_ if (A.HC_CACHE.get(f"{l_}_{it['id']}") or {}).get('id')}
@@ -2878,9 +2878,9 @@ def reset849(lid, it, rec, jr, gone, st, dry=False):
     return off
 
 
-def sibling_pass849(ebooks, audio, state, dry, st):
+def sibling_pass849(ebooks, audio, state, dry, st, only=None):
     """F849 over the stock (stored answers only, no request): every Hardcover match that is another volume of its series goes, on the audiobook and
-    the e-book of the same folder, is remembered as wrong and the book is searched again without it. -> [(library, e-book item)] to search again."""
+    the e-book of the same folder, is remembered as wrong and the book is searched again without it. -> [(library, e-book item)] to search again. only (F2280): the ids that are judged, the others serve for comparison."""
     if A.HC_WRONG849_FILE not in A._LOADED: A.HC_WRONG849.update({**(A.rw_json(A.HC_WRONG849_FILE) or {}), **A.HC_WRONG849})  # the e-book task started on its own
     pairs = [*audio, *ebooks]; index849(pairs); pos = libpos849(); bad, same = {}, {}
     md = lambda it: (it.get('media') or {}).get('metadata') or {}
@@ -2888,7 +2888,7 @@ def sibling_pass849(ebooks, audio, state, dry, st):
     for l_, it in pairs:
         key, m = f"{l_}_{it['id']}", md(it); e = A.HC_CACHE.get(key) or {}
         if fk_ := folder_key739(it.get('path')): same.setdefault((fk_, core_title(m.get('title')), lang_of(m.get('language'))), []).append((l_, it))
-        if not e.get('id') or locked(it): continue
+        if not e.get('id') or only is not None and it['id'] not in only or locked(it): continue
         why = part1151(key, m, {'title': A.hc_title849(e), 'place': A.place849(e)}, it.get('path'), l_)  # F1151
         if not why and not (A.OVERRIDES.get(key) or {}).get('hardcover') and not e.get('at'): why = brand2110(m, {'title': A.hc_title849(e), 'series': list(A.place849(e).items())}, l_, bool(e.get('t')))  # F2110
         if not why and m.get('seriesName'): why = A.other_volume849(key, [m.get('title')], A.map_language(m.get('language')), eb_series849(m, l_), {'id': e['id'], 'title': A.hc_title849(e), 'place': A.place849(e, pos)}, pos)
@@ -2907,7 +2907,7 @@ def sibling_pass849(ebooks, audio, state, dry, st):
             else: bad[k] = (l_, it, e, w_)
     by = {f"{l_}_{it['id']}": (l_, it) for l_, it in pairs}
     # dropped by a lookup since the last pass (it is out of the cache already): its other half is checked too
-    left = [(*by[k], {'id': int(h) if h.isdigit() else h, 'slug': r.get('slug'), 't': r.get('h')}, r.get('why')) for k, v in A.HC_WRONG849.items() if k in by and k not in bad for h, r in v.items() if r.get('open')]
+    left = [(*by[k], {'id': int(h) if h.isdigit() else h, 'slug': r.get('slug'), 't': r.get('h')}, r.get('why')) for k, v in A.HC_WRONG849.items() if k in by and k not in bad and (only is None or by[k][1]['id'] in only) for h, r in v.items() if r.get('open')]
     half = {}  # the other halves with their own right match: they may hold copies of the wrong one's values ('Foundation': its ISBN)
     for l_, it, e, why in [*bad.values(), *left]:  # the other half of the pair (audiobook / e-book) is the same book
         for l2, i2 in same.get((folder_key739(it.get('path')), core_title(md(it).get('title')), lang_of(md(it).get('language')))) or []:
@@ -2926,7 +2926,7 @@ def sibling_pass849(ebooks, audio, state, dry, st):
         if dry: recs.append((key, str(e['id']), {'slug': e.get('slug'), 'ts': '9'}))
     for k, v in [] if dry else A.HC_WRONG849.items():
         for h, r in v.items():
-            if not r.get('open') or k not in by: continue
+            if not r.get('open') or k not in by or only is not None and by[k][1]['id'] not in only: continue
             if (A.OVERRIDES.get(k) or {}).get('hardcover') or str((A.HC_CACHE.get(k) or {}).get('id') or '') == h: r.pop('open')  # your link / the right book by now
             else: recs.append((k, h, r))
     if not recs: return []
@@ -3032,6 +3032,80 @@ def twin_years1333(keys, books, state, dry, st):
         if 'lock_all' in tags or year_step766(i_['id'], k, f_['media']['metadata'], tags, i_.get('path')): st['year_twin'] = st.get('year_twin', 0) + 1
         elif A.HC_STATE.get('no_answer828', 0) > na_: continue  # no answer: the next run over the library
         if not dry and state.get(i_['id']): state[i_['id']]['ya'] = int(time.time() * 1000)
+
+
+def isbn_due2280(rows, state, faulty, dry, most=300):
+    """F832: the ISBN of the recording, once per ISBN + title, `most` per run (2 Hardcover requests each). F830: the ISBN of the other language area / the text of another book / a series label as subtitle, looked at once per ISBN + title.
+    -> [(library id, item)] whose ISBN step is due; noted. One place for the sweep over the stock and the last look at new books (F2280)."""
+    out, n = [], 0
+    for l_, i_ in rows:
+        s8_, m8_, key = state.get(i_['id']) or {}, (i_.get('media') or {}).get('metadata') or {}, f"{l_}_{i_['id']}"; k8_ = f"{m8_.get('isbn')}|{m8_.get('title')}"
+        if not s8_.get('t') or key in faulty: continue
+        tw8_ = ((((_AUDIO_BY750.get(('__folder__', folder_key739(i_.get('path')))) or (0, {}))[1]).get('media') or {}).get('metadata') or {}); new = s8_.get('ib') != k8_
+        rec = new and n < most and m8_.get('isbn') and recording_isbn832(isbn13_755(m8_['isbn']), m8_.get('publisher'), tw8_.get('isbn'), tw8_.get('publisher')); n += bool(rec)
+        sb_ = s8_.get('sb') != k8_ and sibling_text1240(m8_.get('description'), m8_.get('title'), eb_series849(m8_, l_))  # F1240, with a note of its own: 'The Lost Sisters' had been looked at for its ISBN ('ib')
+        if not rec and not sb_ and not (new and (other_market830(isbn13_755(m8_.get('isbn')), m8_.get('language')) or foreign_text830(m8_.get('description'), m8_.get('title'), m8_.get('seriesName') or '') or RE_SUB_LABEL830.fullmatch(str(m8_.get('subtitle') or '').strip()))): continue
+        if not dry: s8_['iv'] = 0; s8_['ib'] = k8_; s8_.update({'sb': k8_} if sb_ else {})
+        out.append((l_, i_))
+    return out
+
+
+def twin_due2280(rows, state, faulty, audio, by_title):
+    """F834 / F835 / F926: the e-books that say something else than their audiobook. -> [(library id, item, what to note once the twin step has run)]"""
+    out = []
+    for l_, i_ in rows:
+        k_, m_, s_ = f"{l_}_{i_['id']}", (i_.get('media') or {}).get('metadata') or {}, state.get(i_['id']) or {}
+        if not s_.get('t') or k_ in faulty: continue
+        f8_ = _same_twin(m_, audio, by_title, {}, i_.get('path')); h8_ = hc_twin834(k_, m_); t8_ = f8_[0] or h8_
+        if not t8_: continue
+        a8_ = (t8_[1].get('media') or {}).get('metadata') or {}; n8_ = f"{m_.get('subtitle')}|{m_.get('seriesName')}|{a8_.get('seriesName')}"
+        k9_ = f"{t8_[0]}_{t8_[1]['id']}"; r8_ = (A.RESULTS.get(k9_) or {}).get('status')
+        if d9_ := twin_differs926(l_, i_, k_, t8_, k9_, 'folder' if f8_[0] and f8_[1] == 'folder' else 'hardcover' if h8_ and t8_[1] is h8_[1] else ''):
+            if s_.get('tw') != (n9_ := f'{n8_}|{d9_}'): out.append((l_, i_, n9_))
+            continue
+        if r8_ not in ('ok', 'other_edition'): continue  # twin_step takes nothing from it yet
+        if s_.get('tw') != n8_ and (h8_ and f8_[1] != 'folder' and m_.get('seriesName') != a8_.get('seriesName') or r8_ == 'ok' and twin_no_sub835(m_.get('subtitle'), m_.get('title'), a8_)): out.append((l_, i_, n8_))
+    return out
+
+
+def last_look2280(fresh, lib_ids, state, faulty, dry, st):
+    """F2280 (audit R20, 2026-12-26): what the next full run asks once more about a new e-book, at once and for the new books alone. Its own step has judged the cover, ISBN, Hardcover match and author already, but with the title, series and audiobook of
+    that moment; the steps behind it change them. Asked here with the final values: one form of the ISBN (F2232), a wrong ISBN / text (F830, F832), another volume's Hardcover book (F849), the author the file names (F990), the audiobook's values
+    (F834, F835), the lettering of the cover. Everything is noted as the full run notes it: nothing is asked twice."""
+    t0, ids = time.monotonic(), {i_['id'] for _, i_ in fresh}; hc = lambda: A.HARDCOVER_ENABLED and not A.HC_STATE.get('disabled')
+    rows = lambda: [(l_, i_) for l_ in lib_ids for i_ in items(l_) if i_['id'] in ids and f"{l_}_{i_['id']}" not in faulty and (state.get(i_['id']) or {}).get('t')]
+    def part(name, f):
+        try: f()
+        except Exception as e: logging.warning(f"   📕 Last look at the new e-books: {name} failed ({type(e).__name__}: {e}) - the next run over the library")
+    def isbn(l_, i_):
+        if isbn_pub_step755(l_, i_, dry, st) and not dry: state[i_['id']]['iv'] = ISBN_VERSION755
+    def again(books):
+        for l_, i_ in books:
+            if hc_step(l_, i_['id'], st) == 'pending' and not dry: state[i_['id']]['yp'] = True
+            elif not dry and not _HCF760['failed']: state[i_['id']]['hv'] = HC_VERSION740
+            isbn(l_, i_); n[0] += 1
+    n, audio = [0], {i_['path']: (l_, i_) for l_ in A.LIBRARY_IDS for i_ in items(l_)}; by = audio_index1092(audio)
+    def siblings():
+        got = sibling_pass849([(l_, i_) for l_ in lib_ids for i_ in items(l_)], list(audio.values()), state, dry, st, only=ids)
+        if hc(): again([x for x in got if x[1]['id'] in ids and f"{x[0]}_{x[1]['id']}" not in faulty])
+    def twins():
+        due = twin_due2280(rows(), state, faulty, audio, by); links, journal = (plan_links(), load_year_journal()) if due else ({}, {})
+        for l_, i_, note_ in due:
+            twin_step(l_, i_, audio, by, links, journal, dry, st); n[0] += 1
+            if not dry: state[i_['id']]['tw'] = note_
+    def covers():
+        listed = cover_list1121(); bad = CT.look(rows(), listed, state, dry=dry, only=ids, seconds=60)
+        if bad: _COVERLIST763['changed'] = True
+        for l_, i_ in rows() if bad else ():
+            if f"{l_}_{i_['id']}" in bad: cover_check763(l_, i_, dry, st); n[0] += 1
+        if bad and not dry: A.rw_json(os.path.join(A.SCRIPT_DIR, COVER_CHECK763), _COVERLIST763['d'])
+    part('other volumes', siblings)
+    if hc(): part('authors', lambda: again(author_due990(rows(), state, faulty)))
+    part('audiobooks', twins)
+    part('form of the ISBN', lambda: isbn_form2232(rows(), dry, st))
+    if hc(): part('ISBN', lambda: [(isbn(*x), n.__setitem__(0, n[0] + 1)) for x in isbn_due2280(rows(), state, faulty, dry)])
+    part('covers', covers)
+    logging.info(f"   📕 Last look at {len(ids)} new e-books: {n[0]} steps once more ({time.monotonic() - t0:.0f} s)"); return n[0]
 
 
 @_ungated1105
@@ -3150,21 +3224,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
     in_ = {i_['id'] for _, i_ in sweep_}
     try: isbn_form2232([] if new_only else [(l_, i_) for l_, i_ in all_ if (state.get(i_['id']) or {}).get('t') and f"{l_}_{i_['id']}" not in faulty_], dry, st)
     except Exception as e: logging.warning(f"   📕 Form of the ISBNs: check failed ({type(e).__name__}: {e})")
-    n832_ = 0
-    for l_, i_ in [] if new_only else all_:  # F832: the ISBN of the recording - once per ISBN + title, 300 per run (2 Hardcover requests each)
-        s8_, m8_ = state.get(i_['id']) or {}, (i_.get('media') or {}).get('metadata') or {}; k8_ = f"{m8_.get('isbn')}|{m8_.get('title')}"
-        if n832_ >= 300 or not s8_.get('t') or not m8_.get('isbn') or f"{l_}_{i_['id']}" in faulty_ or s8_.get('ib') == k8_: continue
-        tw8_ = ((((_AUDIO_BY750.get(('__folder__', folder_key739(i_.get('path')))) or (0, {}))[1]).get('media') or {}).get('metadata') or {})
-        if not recording_isbn832(isbn13_755(m8_['isbn']), m8_.get('publisher'), tw8_.get('isbn'), tw8_.get('publisher')): continue
-        n832_ += 1
-        if not dry: s8_['iv'] = 0; s8_['ib'] = k8_
+    for l_, i_ in isbn_due2280([] if new_only else all_, state, faulty_, dry):
         if i_['id'] not in in_: sweep_.append((l_, i_)); in_.add(i_['id'])
-    for l_, i_ in [] if new_only else all_:  # F830: ISBN of the other language area / the text of another book / a series label as subtitle - looked at once per ISBN + title
-        s8_, m8_ = state.get(i_['id']) or {}, (i_.get('media') or {}).get('metadata') or {}; k8_ = f"{m8_.get('isbn')}|{m8_.get('title')}"
-        sb_ = s8_.get('sb') != k8_ and sibling_text1240(m8_.get('description'), m8_.get('title'), eb_series849(m8_, l_))  # F1240, with a note of its own: 'The Lost Sisters' had been looked at for its ISBN ('ib')
-        if not s8_.get('t') or f"{l_}_{i_['id']}" in faulty_ or not sb_ and (s8_.get('ib') == k8_ or not (other_market830(isbn13_755(m8_.get('isbn')), m8_.get('language')) or foreign_text830(m8_.get('description'), m8_.get('title'), m8_.get('seriesName') or '') or RE_SUB_LABEL830.fullmatch(str(m8_.get('subtitle') or '').strip()))): continue
-        if not dry: s8_['iv'] = 0; s8_['ib'] = k8_; s8_.update({'sb': k8_} if sb_ else {})
-        if i_['id'] not in in_: sweep_.append((l_, i_))
     in_ = {i_['id'] for _, i_ in sweep_}  # F827: no year, but the stored Hardcover entry has a sure one
     none827_ = lambda l_, i_: not (y_ := str(i_['media']['metadata'].get('publishedYear') or '').strip()) or A.imprint_open1230(f"{l_}_{i_['id']}", y_)  # F1230
     sweep_ += [(l_, i_) for l_, i_ in ([] if new_only else all_) if i_['id'] not in in_ and (state.get(i_['id']) or {}).get('t') and f"{l_}_{i_['id']}" not in faulty_
@@ -3174,20 +3235,8 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if (ny_ := [k_ for l_, i_ in sweep_ if none827_(l_, i_) and hc_year827(k_ := f"{l_}_{i_['id']}", i_['media']['metadata'], ask=False)]) and A.HARDCOVER_ENABLED: A.hc_prefetch(ny_)  # who translated it (100 books per request)
     except Exception as e: logging.info(f"   📕 Hardcover bulk data failed ({type(e).__name__})")
     # F833: another year than the audiobook of the same Hardcover book
-    tw834_ = {}; in_ = {i_['id'] for _, i_ in sweep_}
-    for l_, i_ in [] if new_only else all_:  # F834 / F835
-        k_, m_, s_ = f"{l_}_{i_['id']}", (i_.get('media') or {}).get('metadata') or {}, state.get(i_['id']) or {}
-        if not s_.get('t') or k_ in faulty_ or i_['id'] in in_: continue
-        f8_ = _same_twin(m_, audio, by_title, {}, i_.get('path')); h8_ = hc_twin834(k_, m_); t8_ = f8_[0] or h8_
-        if not t8_: continue
-        a8_ = (t8_[1].get('media') or {}).get('metadata') or {}; n8_ = f"{m_.get('subtitle')}|{m_.get('seriesName')}|{a8_.get('seriesName')}"
-        k9_ = f"{t8_[0]}_{t8_[1]['id']}"; r8_ = (A.RESULTS.get(k9_) or {}).get('status')
-        if d9_ := twin_differs926(l_, i_, k_, t8_, k9_, 'folder' if f8_[0] and f8_[1] == 'folder' else 'hardcover' if h8_ and t8_[1] is h8_[1] else ''):
-            if s_.get('tw') != (n9_ := f'{n8_}|{d9_}'): sweep_.append((l_, i_)); in_.add(i_['id']); tw834_[i_['id']] = n9_
-            continue
-        if r8_ not in ('ok', 'other_edition'): continue  # twin_step takes nothing from it yet
-        if s_.get('tw') != n8_ and (h8_ and f8_[1] != 'folder' and m_.get('seriesName') != a8_.get('seriesName') or r8_ == 'ok' and twin_no_sub835(m_.get('subtitle'), m_.get('title'), a8_)):
-            sweep_.append((l_, i_)); in_.add(i_['id']); tw834_[i_['id']] = n8_  # noted when the step really ran
+    in_ = {i_['id'] for _, i_ in sweep_}; tw834_ = {}
+    for l_, i_, n8_ in twin_due2280([x for x in ([] if new_only else all_) if x[1]['id'] not in in_], state, faulty_, audio, by_title): sweep_.append((l_, i_)); tw834_[i_['id']] = n8_  # noted when the step really ran
     in_, y833_ = {i_['id'] for _, i_ in sweep_}, set()
     for l_, i_ in [] if new_only else all_:
         k_, m_, s_ = f"{l_}_{i_['id']}", (i_.get('media') or {}).get('metadata') or {}, state.get(i_['id']) or {}
@@ -3307,7 +3356,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if not new_only and n > 40 and (audio_waiting799() or A.embed_waits1330()):  # 40 = about 8 min (10: 2,384 due e-books got 10 per run while the chain imported)
             logging.info(f"📕 E-books: new audiobooks are waiting - the other {len(due) - n + 1} e-books follow next run"); stop799 = True; break
         if A.HARDCOVER_ENABLED and (state.get(it['id']) or {}).get('t') and A.hc_backlog_used():
-            logging.info(f"📕 E-books: {A.hc_usage_today()} of {A.HC_DAILY_LIMIT} Hardcover requests used today, the rest is for new books - the other {len(due) - n + 1} follow tomorrow"); break
+            logging.info(f"📕 E-books: {A.hc_usage_today()} of {A.hc_limit2285()} Hardcover requests used today, the rest is for new books - the other {len(due) - n + 1} follow tomorrow"); break
         if n % 100 == 1:  # F819: in portions - a run stopped early has not asked for all
             try: prefetch819([f"{l_}_{i_['id']}" for l_, i_ in due[n - 1:n + 99]])
             except Exception as e: logging.info(f"   📕 Hardcover bulk data failed ({type(e).__name__}) - asked book by book")
@@ -3374,15 +3423,16 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
             m_ = it['media']['metadata']
             if (state.get(it['id']) or {}).get('hv') == HC_VERSION740 and not (A.HC_CACHE.get(f"{lid}_{it['id']}") or {}).get('id') and m_.get('seriesName') \
                     and {series_key732(n_) for n_, _ in A.split_series_name(m_['seriesName'], lib_series_names732(lid))} & _CTX759['gained']: state[it['id']]['hv'] = 0
-    sw_n_ = 0
+    sw_n_ = wait2286_ = 0
     need822_ = [(l_, i_) for l_, i_ in sweep_ if i_['id'] not in done_ and (state.get(i_['id']) or {}).get('iv') != ISBN_VERSION755]  # F822: these ask Hardcover's editions
     pos822_ = {i_['id']: n_ for n_, (_, i_) in enumerate(need822_)}
     for lid, it in sweep_:
-        if pos822_.get(it['id'], 1) % 100 == 0 and not stop799:
+        if pos822_.get(it['id'], 1) % 100 == 0 and not stop799 and not A.hc_backlog_used():
             try: prefetch819([f"{l_}_{i_['id']}" for l_, i_ in need822_[pos822_[it['id']]:pos822_[it['id']] + 100]], books=False)
             except Exception as e: logging.info(f"   📕 Hardcover bulk data failed ({type(e).__name__}) - asked book by book")
         if stop799 or (not new_only and sw_n_ > 40 and (audio_waiting799() or A.embed_waits1330())): break  # F799, F1330
         if it['id'] in done_: continue
+        if it['id'] in pos822_ and A.HARDCOVER_ENABLED and 'token' not in str(A.HC_STATE.get('disabled')) and (A.HC_STATE.get('disabled') or A.hc_backlog_used()): wait2286_ += 1; continue  # F2286: it asks for the editions; its mark stays, tomorrow. A refused token may last for weeks: the other steps go on
         try: fields_step733(lid, it, dry, st)
         except Exception as e: logging.warning(f"   📕 '{it['media']['metadata'].get('title')}': field repair failed ({type(e).__name__}: {e}) - again next run"); continue
         mm2_ = folder_mismatch(it)
@@ -3430,6 +3480,7 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if (sw_n_ := sw_n_ + 1) % 50 == 0:
             logging.info(f"📕 E-books: {sw_n_}/{len(sweep_)} known books looked through")  # F805
             if not dry: A.rw_json(state_file, state)
+    if wait2286_: logging.info(f"📕 E-books: {wait2286_} known books wait for Hardcover's editions (the rest of today's requests is for new books)")
     if rules_ and not stop799:
         try: rules_pass1565([x for x in rules_ if x[1]['id'] not in done_ and (dry or (state.get(x[1]['id']) or {}).get('rv') != program1291())], state, ctx732, dry, st)
         except Exception as e: logging.warning(f"   📕 Rules of this version: failed ({type(e).__name__}: {e})")
@@ -3538,6 +3589,9 @@ def run_task(mod, lib_ids, state_file, max_books=300, refresh_days=90, dry=False
         if new_only and getattr(getattr(A, 'YO', None), 'ENABLED', False):  # F851 / F1105: in a full run main() has it after this task
             try: origin_task851(list(A.LIBRARY_IDS) + list(lib_ids), dry)
             except Exception as e: bad1291_ += 1; logging.exception(f"Years of the originals failed: {e}"); A.TASK_FAILED.add('years of the originals failed')
+    if fresh_:
+        try: last_look2280(fresh_, lib_ids, state, faulty_, dry, st)  # F2280
+        except Exception as e: logging.warning(f"   📕 Last look at the new e-books failed ({type(e).__name__}: {e})")
     if not new_only or fresh_:
         # F1310: last of all, every title is settled; the closing steps above are the ones that clean it
         try: apple_text.run(sys.modules[__name__], [(l_, i_) for l_ in lib_ids for i_ in items(l_)], state, faulty_, dry, st, only={i_['id'] for _, i_ in fresh_} if new_only else None)
