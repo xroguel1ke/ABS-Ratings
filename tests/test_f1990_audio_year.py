@@ -323,3 +323,31 @@ def test_library_this_server_does_not_have(w, caplog, monkeypatch):
     assert 'a library could not be read' in A.TASK_FAILED and [r.levelname for r in caplog.records if 'HTTP 404' in r.getMessage()] == ['WARNING']
     monkeypatch.setattr(A.abs_session, 'get', lambda u, **k: R({}, 500), raising=False); caplog.clear(); AY._listing(A)
     assert [r.levelname for r in caplog.records if 'HTTP 500' in r.getMessage()] == ['ERROR']; A.TASK_FAILED.clear()
+
+
+def test_f2033_a_drama_before_the_printed_book(w, monkeypatch):
+    """'Doctor Aphra' (recording 2020, script printed 2021): two or more editions of Hardcover in the recording's year lift the guard; one is a stray one, none a slip of the shop ('Der Augensammler')."""
+    monkeypatch.setattr(A, 'HC_CACHE', {'AU_early': {'ey': [2020, 2021, 2021]}}, raising=False); AY.switch(A); assert w.y('early') == '2021'
+    A.HC_CACHE['AU_early'] = {'ey': [2020, 2020, 2021]}; again(w); AY.run(A); again(w); AY.switch(A); assert w.y('early') == '2020'
+    n = len(w.patched); again(w); AY.switch(A); AY.run(A); assert len(w.patched) == n
+    A.HC_CACHE.clear(); again(w); AY.switch(A); assert w.y('early') == '2020' and len(w.patched) == n  # the kept answer is away: nothing goes back
+    assert AY.years(w.dir, 'AU_early')['book'] == '2021'  # the first publication stays kept
+    A.AUDIOBOOK_YEAR = 'book'; again(w); AY.switch(A); assert w.y('early') == '2021'
+
+
+def test_f2033_what_is_no_proof(w, monkeypatch):
+    """Second review: two shop editions with the slip's date beside more printed ones; a match for the rating only; a record that was another book."""
+    monkeypatch.setattr(A, 'HC_CACHE', {'AU_early': {'id': 7, 'ey': [2020, 2020, 2021, 2021, 2021]}}, raising=False); monkeypatch.setattr(A, 'HC_WRONG849', {}, raising=False); show = lambda: (again(w), AY.switch(A), w.y('early'))[-1]
+    good = {'id': 7, 'ey': [2020, 2020, 2021]}; assert show() == '2021'
+    A.HC_CACHE['AU_early'] = {**good, 'ro': 1}; assert show() == '2021'
+    A.HC_CACHE['AU_early'] = good; assert show() == '2020'
+    A.HC_CACHE['AU_early'] = {'id': 8}; assert show() == '2021'  # another book, no years known
+    A.HC_CACHE['AU_early'] = good; assert show() == '2020'; A.HC_CACHE.clear(); A.HC_WRONG849['AU_early'] = {'9': {}}; assert show() == '2020'  # another record was wrong, ours is only away
+    A.HC_WRONG849['AU_early'] = {'7': {}}; assert show() == '2021'
+
+
+def test_f2033_a_lost_store(w, monkeypatch):
+    """Second review: the store is rebuilt from the journal while Hardcover's answer is away: nothing goes back, a write of the book year neither."""
+    monkeypatch.setattr(A, 'HC_CACHE', {'AU_early': {'id': 7, 'ey': [2020, 2020, 2021]}}, raising=False); AY.switch(A); assert w.y('early') == '2020'; n = len(w.patched)
+    [os.remove(p) for p in AY._paths(w.dir)]; A.HC_CACHE.clear(); again(w); assert AY.store(w.dir)['AU_early']['first'] == '2020'
+    AY.switch(A); assert w.y('early') == '2020' and len(w.patched) == n

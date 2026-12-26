@@ -5584,6 +5584,21 @@ def row2040(book, books, g, miss):
     return res.pop() if len(res) == 1 else None
 
 
+def order2043(names, vols):
+    """F2043 (2026-12-25: 'Shannara (Chronological Order)' was renamed to 'Shannara', F818; same_series859 rightly takes no order for the bare name, so Hardcover's numbers were no longer seen and 'Antrax' got none): WHICH of Hardcover's orders
+    our bare name counts by is proven by the volumes here, not by the name. names: ours; vols {our number: [Hardcover's lists of the volume, [(series, number)]]} -> the name at Hardcover or None. Three volumes and more stand there in our order,
+    at least half of them with our very number, and no second order does the same. Never when Hardcover also has a series with the bare name."""
+    if any(re.search(r'[(\[]', n) for n in names): return None
+    at = {}
+    for x, ls in vols.items():
+        for n, q in (y for l in ls for y in l):
+            if any(same_counting915(n, z) for z in names): return None
+            if RE_ORDER818.search(str(n)) and str(q).isdigit() and any(same_counting915(RE_ORDER818.sub('', n), z) for z in names): at.setdefault(n, {}).setdefault(x, set()).add(int(q))
+    if len([n for n, v in at.items() if all(q == {x} for x, q in v.items())]) > 1: return None  # a second order nothing here speaks against, however few volumes it has
+    fit = [n for n, v in at.items() if len(v) > 2 and all(max(v[a]) <= min(v[b]) for a in v for b in v if a < b) and 2 * sum(q == {x} for x, q in v.items()) >= len(v)]
+    return fit[0] if len(fit) == 1 else None
+
+
 def sub_series1161(ebooks, audio, dry, st, only=None):
     """F1161 (user: series are the most important field; 'Bleak Seasons' stood only in the main series, 'The Books of the Glittering Stone' began with number 2): a volume missing here between the numbers of a series,
     and a book of the same author and language without this series - Hardcover's full list of the book's series names it with exactly the missing number: the series is added LAST, the main series and all others stay.
@@ -5616,15 +5631,20 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
             for n, x in ser if au and str(h := A.hc_facts(k).get('id') or '').isdigit() else ():
                 if (g := (series_key732(n), surname(au[0]))) in out and (x := num(x)).isdigit(): out[g].setdefault(int(x), set()).add(int(h))
         return out
-    kept_ = lambda h: answer_get855(key1161(h)) is not None; first = {h for h in ask.values() if not kept_(h)}; beside = {h for g, v in vols_(clash).items() for hs in v.values() for h in hs} if first else set()
-    got, plan, tt = hc_lists1161([*ask.values(), *[h for h in sorted(beside) if h not in first and not kept_(h)][:-len(first) % 100]]), {}, {b[0]: b for b in books}  # F2041: the volumes of a series Hardcover counts otherwise ride along, never a request of their own
+    was_ = {series_key732(o) for d in A.SERIES_ALIASES.values() if isinstance(d, dict) for o in d if RE_ORDER818.search(str(o))}  # F2043: series whose older name here had an order
+    kept_ = lambda h: answer_get855(key1161(h)) is not None; first = {h for h in ask.values() if not kept_(h)}; beside = [h for gs in (clash, {g for g in gaps if g[0] in was_} - clash) for h in sorted({h for v in vols_(gs).values() for hs in v.values() for h in hs})] if first else []
+    got, plan, tt = hc_lists1161([*ask.values(), *[h for h in dict.fromkeys(beside) if h not in first and not kept_(h)][:-len(first) % 100]]), {}, {b[0]: b for b in books}  # F2041: the volumes of a series Hardcover counts otherwise ride along, then those of a series that lost its order (F2043), never a request of their own
+    bare_ = {g for g in gaps for h in {h for k, h in ask.items() if surname(tt[k][2][0]) == g[1]} for n, _ in (got.get(h) or ('', []))[1] if any(same_counting915(n, z) for z in gaps[g][1])}  # a new book stands in one with the bare name there: that one is meant
+    orders_ = lambda gs: {g: o for g, v in vols_(set(gs) - bare_).items() if (o := order2043(gaps[g][1], {x: [l[1] for h in hs if (l := got.get(h) or (answer_get855(key1161(h)) or {}).get('b'))] for x, hs in v.items()}))}
+    order = orders_(gaps); other = clash & set(order); clash -= other  # F2043; the kept main series 'shannara' is any of its orders
+    named_ = lambda n, g: n == order[g] if g in order else any(same_counting915(n, z) for z in gaps[g][1])
     def claims(k, h):
         """[(series, Hardcover's number)] of the missing volumes this book could be"""
         _, t, au, ser, la = tt[k]; t_, src = got.get(h) or ('', []); out = []
         if not src or core_title(t_) != core_title(t) and A.title_similarity(t, t_) < 0.8: return out
         for g, (miss, names, las) in gaps.items():
             if g[1] != surname(au[0]) or la not in las or g[0] in {series_key732(n) for n, _ in ser}: continue
-            q = {q for n, q in src if any(same_counting915(n, x) for x in names)}
+            q = {q for n, q in src if named_(n, g)}
             if len(q) == 1 and (q := q.pop()).isdigit(): out.append((g, int(q)))
         return out
     cl = [(k, g, q) for k, h in ask.items() for g, q in claims(k, h)]; vols, rank, theirs = vols_({g for _, g, _ in cl}), {}, {}  # theirs: work -> Hardcover's numbers
@@ -5632,6 +5652,8 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
         theirs.setdefault((g, core_title(tt[k][1]), tt[k][4]), set()).add(q)
         for x, hs in vols[g].items(): rank.update({h: min(rank.get(h, 9999), abs(x - q)) for h in hs if g not in clash or kept_(h)})
     near_ = sorted(rank, key=lambda h: (rank[h], h))[:100]; got = {**got, **(hc_lists1161(near_) if near_ else {})}  # one more bundled question at most, the volumes nearest to the gaps first
+    if order and near_ and (gone := {g for g, o in order.items() if g in vols} - {g for g, o in orders_(set(order) & set(vols)).items() if o == order[g]}):  # F2043: with the answers of all volumes it is another order or none
+        cl = [c for c in cl if c[1] not in gone]; clash |= other & gone; order = {g: o for g, o in order.items() if g not in gone}
     lost = {h for h in near_ if h not in got and answer_get855(key1161(h)) is None}  # no answer; a record Hardcover no longer has is kept as such and only says nothing
     lost |= {h for g in clash & set(vols) for hs in vols[g].values() for h in hs if h not in got and not kept_(h)}
     def ours(g, q):
@@ -5641,7 +5663,7 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
         if any(h in lost for hs in vols[g].values() for h in hs): return None
         at = {}  # Hardcover's number -> ours
         for x, hs in vols[g].items():
-            for y in {y for h in hs for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and any(same_counting915(n, z) for z in gaps[g][1])}: at.setdefault(int(y), set()).add(x)
+            for y in {y for h in hs for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and named_(n, g)}: at.setdefault(int(y), set()).add(x)
         if q in at or g in clash and any(max(at[y]) > min(at[z]) for y in at for z in at if y < z): return None  # F2041: the same volumes in another order (Poirot) - no shift settles that
         lo, hi = max((y for y in at if y < q), default=None), min((y for y in at if y > q), default=None); xs = at.get(lo, set()) | at.get(hi, set()); off = {y - x for y, v in at.items() for x in v & xs}
         if not off: return None if g in clash else q if q == 1 or not {q - 1, q + 1} & gaps[g][0] else None
@@ -5658,15 +5680,15 @@ def sub_series1161(ebooks, audio, dry, st, only=None):
         if r == 1 or hi < max((x.get(g[0], 0) for x, _ in rows), default=0) and (lo == hi or all(len(fill[g].get(x, ())) == 1 for x in range(lo, hi + 1)) and len(set().union(*(fill[g][x] for x in range(lo, hi + 1)))) > hi - lo): return True
         own = {series_key732(n): whole(y) for n, y in tt[k][3] if whole(y)}
         if own: return {x[g[0]] - x[s] - r + m for x, la in rows if la == tt[k][4] and x.get(g[0]) for s, m in own.items() if x.get(s)} == {0}
-        return {int(y) - x for x, hs in vols[g].items() for h in hs for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and any(same_counting915(n, z) for z in gaps[g][1])} <= {0}  # none known: `ours` asked for the volumes beside it
+        return {int(y) - x for x, hs in vols[g].items() for h in hs for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and named_(n, g)} <= {0}  # none known: `ours` asked for the volumes beside it
     def sign2040(k, g, r):
         """The second proof for row2040: Hardcover lists the book in this series, too, and its number there is ours or ours in the count of the volumes here right before and behind it. A number that fits neither speaks against it.
         Without a number of Hardcover: volumes on both sides, or two and more in front and a gap that the volumes here fill exactly."""
         if ask[k] not in got and not kept_(ask[k]): return False  # no answer is not 'not listed': the next run asks again
-        t_, src = got.get(ask[k]) or ('', []); hs = {y for n, y in src if any(same_counting915(n, x) for x in gaps[g][1])} if core_title(t_) == core_title(tt[k][1]) or A.title_similarity(tt[k][1], t_) >= 0.8 else set()
+        t_, src = got.get(ask[k]) or ('', []); hs = {y for n, y in src if named_(n, g)} if core_title(t_) == core_title(tt[k][1]) or A.title_similarity(tt[k][1], t_) >= 0.8 else set()
         if hs - {''}:
             if len(hs) > 1 or not (q := next(iter(hs))).isdigit(): return False
-            here = {x: {int(y) for h in v for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and any(same_counting915(n, z) for z in gaps[g][1])} for x, v in vols.get(g, {}).items()}; xs = [x for x in here if here[x]]
+            here = {x: {int(y) for h in v for n, y in (got.get(h) or ('', []))[1] if str(y).isdigit() and named_(n, g)} for x, v in vols.get(g, {}).items()}; xs = [x for x in here if here[x]]
             return int(q) - r[0] in {0, *(y - x for x in (max((x for x in xs if x < r[0]), default=None), min((x for x in xs if x > r[0]), default=None)) if x is not None for y in here[x])}
         return r[1] == 'between' or r[1] == 'filled' and r[2] > 1
     row, by_row = {}, set()

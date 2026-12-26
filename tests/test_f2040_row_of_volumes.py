@@ -116,3 +116,50 @@ def test_one_side_only(shelf):  # noqa: F811
 def test_no_request_of_its_own(shelf):  # noqa: F811
     """The new book's answer is kept, those of the others are not: nothing is asked for the sake of F2041, nothing is written."""
     mk, out, ans, asked = shelf; mk.keep(); au = saga(mk, ans, {1: 2, 2: 3, 4: 5, 5: 6}, 4); E.hc_lists1161([504]); asked.clear(); assert E.sub_series1161([], au, False, {}) == set() and out == asked == []
+
+
+# ---- F2043: the umbrella was renamed to its bare name, Hardcover still has it by its orders
+PU = 'Shannara (Publication Order)'
+
+
+def bare(mk, ans, new, kept=True, pub=lambda n: 40 - n):
+    early = [(f'e{x}', f'Early {chr(64 + x)}', [(SH, str(x))], x) for x in range(1, 9)]; au = brooks(mk, ans, new, [*early, *HELD])
+    for n, (h, (t, ls)) in enumerate(sorted(ans.items())): ans[h] = (t, [*ls, (PU, pub(n))] if ls else ls)
+    for _, it in au:
+        m = it['media']['metadata']; m['seriesName'] = str(m.get('seriesName') or '').replace(SH, 'Shannara'); m['series'] = [dict(s, name=s['name'].replace(SH, 'Shannara')) for s in m.get('series') or []]
+    if kept: E.hc_lists1161(list(ans))
+    return au
+
+
+@pytest.mark.parametrize('only', [None, {'a_an', 'a_am'}])
+@pytest.mark.parametrize('kept', [True, False])
+def test_a_renamed_umbrella(shelf, only, kept, monkeypatch):  # noqa: F811
+    """'Antrax' and 'Morgawr' in 'Shannara'; without kept answers the volumes ride along in the question for the new books."""
+    mk, out, ans, asked = shelf; mk.keep(); monkeypatch.setattr(A, 'SERIES_ALIASES', {'a': {SH: 'Shannara'}}); au = bare(mk, ans, [ANTRAX, ('m', 'Morgawr', [(VO, '3')], 21)], kept); asked.clear()
+    assert E.sub_series1161([], au, False, {}, only=only) == {'a_an', 'a_am'} and {(k, s[-1]) for k, s, _ in out} == {('a_an', ('Shannara', '19')), ('a_am', ('Shannara', '20'))} and len(asked) == (0 if kept else 1)
+
+
+def test_which_order_of_hardcover(shelf):  # noqa: F811
+    o = lambda names, *rows: E.order2043(names, {x: [[(SH, a), (PU, b)]] for x, a, b in rows}); three = ((1, 1, 9), (2, 2, 11), (3, 3, 10))
+    assert o({'Shannara'}, *three) == SH and o({'Shannara'}, *[(x, b, a) for x, a, b in three]) == PU
+    assert o({'Shannara'}, *three[:2]) is None  # two volumes prove nothing
+    assert o({'Shannara'}, (1, 1, 1), (2, 2, 2), (3, 3, 3)) is None  # both fit
+    assert o({'Shannara'}, (1, 2, 9), (2, 3, 11), (3, 4, 10)) is None  # neither has our numbers
+    assert o({SH}, *three) is None and o({'Other'}, *three) is None
+    assert E.order2043({'Shannara'}, {x: [[(SH, x), ('Shannara', x + 1)]] for x in (1, 2, 3)}) is None  # Hardcover has one with the bare name, too
+    assert o({'Shannara'}, *three, (4, 4, 4)) == SH  # they agree on one volume, the others decide
+    assert E.order2043({'Shannara'}, {x: [[(SH, x), *([(PU, x)] if x < 3 else [])]] for x in (1, 2, 3, 4)}) is None  # nothing here speaks against the other one
+
+
+def test_all_answers_decide_the_order(shelf, monkeypatch):  # noqa: F811
+    """Second review: three kept answers show one order, the others (asked for the claim) that both agree there: nothing written."""
+    mk, out, ans, asked = shelf; mk.keep(); au = bare(mk, ans, [ANTRAX], False); ids = sorted(ans)
+    for h in ids[:3]: ans[h] = (ans[h][0], [x for x in ans[h][1] if x[0] != PU])
+    for h in ids[3:]: ans[h] = (ans[h][0], [(n, dict(ans[h][1])[SH]) if n == PU else (n, q) for n, q in ans[h][1]])
+    E.hc_lists1161([*ids[:3], ids[-1]]); asked.clear(); assert E.sub_series1161([], au, False, {}, only={'a_an'}) == set() and out == [] and len(asked) == 1
+
+
+def test_the_new_book_stands_in_the_bare_name(shelf):  # noqa: F811
+    """Second review: Hardcover has a 'Shannara', too, only the new book says so: its number there is none of the order."""
+    mk, out, ans, _ = shelf; mk.keep(); au = bare(mk, ans, [('19', 'Antrax', [(SH, '19')], 20), ('n', 'Side Story', [], 21)]); h = max(ans); run = lambda: E.sub_series1161([], au, False, {}, only={'a_an'})
+    ans[h] = ('Side Story', [('Shannara', 21)]); E._KEEP855.update(all=None); __import__('sqlite3').connect(E._KEEP855['path']).executescript('DELETE FROM a'); E.hc_lists1161(list(ans)); assert run() == set() and out == []

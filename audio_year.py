@@ -39,6 +39,9 @@ def year4(v):
 
 
 # ---- the store
+BOTH = ('b', 'bs', 'a', 'as', 'at', 'first', 'fh')  # what the journal keeps of an entry (`rebuild`)
+
+
 def _paths(folder): p = os.path.join(folder, FILE); return p, p + '.copy'
 
 
@@ -105,7 +108,7 @@ def rebuild(folder):
                 if x.get('field') == 'publishedYear':
                     if k in d: d[k].update(b=year4(x.get('new')), bs=str(x.get('source') or ''))
                 elif x.get('field') == FIELD and isinstance(x.get('both'), dict):
-                    d[k] = {q: v for q, v in x['both'].items() if q in ('b', 'bs', 'a', 'as', 'at')}
+                    d[k] = {q: v for q, v in x['both'].items() if q in BOTH}
                     if year4(x.get('new')) != d[k].get('b', ''): d[k]['s'] = year4(x.get('new'))
     except OSError: pass
     d = {k: e for k, e in d.items() if 's' in e}
@@ -227,7 +230,7 @@ def target(e, audio):
     if not audio: return b, ''
     if not a: return b, e.get('x') or 'none'
     if a in e.get('no', ()): return b, 'refused'
-    if year4(b) and int(a) < int(b): return b, 'before'
+    if year4(b) and int(a) < int(b) and e.get('first') != a: return b, 'before'  # F2033: 'Doctor Aphra' was an audio drama (2020) before the script was printed (2021); Hardcover knows two or more editions of that year. 'Der Augensammler' 2009 at Audible, no edition before 2010: a slip of the shop
     return a, ''
 
 
@@ -240,6 +243,17 @@ def _kept(A, key, year, tags):
     """The first publication is locked or was set by hand: only you change it."""
     from abs_series import expand_locks
     return bool(LOCKS & set(expand_locks({t.strip() for t in tags or [] if isinstance(t, str)})) or 'publishedYear' in (A.MANUAL_FIELDS.get(key) or {}) or A.user_year666(key, year, False))
+
+
+def first2033(A, key, e):
+    """F2033: 'first' = the recording's year when Hardcover's kept record of this book has two or more editions of it, and no fewer than of the book year (Hardcover's editions of a slip of the shop are the shop's own, two stray ones beside
+    many printed ones prove nothing); 'fh' the record it is read from. No kept record (outage, lost file) changes nothing; a record proven to be another book, one for the rating only or another one without years takes it back."""
+    rec = getattr(A, 'HC_CACHE', {}).get(key) or {}; h = str(rec.get('id') or ''); eds = [] if rec.get('ro') else [str(q) for q in rec.get('ey') or ()]
+    if not eds and e.get('a') and str(e.get('fh') or '-') not in (getattr(A, 'HC_WRONG849', {}).get(key) or {}) and not rec.get('ro') and h in ('', e.get('fh')): return
+    e.pop('first', None); e.pop('fh', None)
+    if e.get('a') and eds.count(e['a']) >= max(2, eds.count(str(e.get('b')))):
+        e['first'] = e['a']
+        if h: e['fh'] = h
 
 
 def collect(A, items, full):
@@ -269,6 +283,7 @@ def collect(A, items, full):
             elif y: e.update({'a': y, 'as': src, 'at': asin}); e.pop('x', None)
             elif e.get('a') and e.get('at') and e['at'] == str(m.get('asin') or '').strip() and why == 'none': pass  # the kept answer is gone (outage, another state file): what was proven for this edition stays
             else: [e.pop(q, None) for q in ('a', 'as', 'at')]; e['x'] = why
+            first2033(A, key, e)
             n += was != json.dumps(e, sort_keys=True)
         if full:
             d['_'] = {**(d.get('_') or {}), 'full': True, 'm': A.AUDIOBOOK_YEAR}; here, today = {k for k, _ in items}, time.strftime('%Y-%m-%d')
@@ -326,7 +341,7 @@ def put(A, key, it, new, source):
         if not ok:
             with _LOCK: store(F)[key] = old
             return False
-    A.journal_change(it['id'], key, title, FIELD, raw, new, source, {'both': {q: e[q] for q in ('b', 'bs', 'a', 'as', 'at') if e.get(q)}})
+    A.journal_change(it['id'], key, title, FIELD, raw, new, source, {'both': {q: e[q] for q in BOTH if e.get(q)}})
     if not A.DRY_RUN:
         with A.IO_LOCK: A.OUR_WRITTEN.add(key)
     return True
@@ -494,6 +509,6 @@ def apply(A, key, it, e, source):
     """'Apply test run': one planned line of FIELD -> 'applied' / 'conflict' / 'failed'."""
     raw = raw_year(it); new = str(e.get('new') or '').strip(); x = _entry(A.SCRIPT_DIR, key)
     if raw != str(e.get('old') or '').strip() or x.get('h') or _whole(A, key, (it.get('media') or {}).get('tags')): return 'conflict'
-    if 'b' not in x: x.update({q: v for q, v in (e.get('both') or {}).items() if q in ('b', 'bs', 'a', 'as', 'at')})
+    if 'b' not in x: x.update({q: v for q, v in (e.get('both') or {}).items() if q in BOTH})
     if new not in (x.get('b', ''), x.get('a')): return 'conflict'
     ok = put(A, key, it, new, source); save(A.SCRIPT_DIR); return 'applied' if ok else 'failed'
