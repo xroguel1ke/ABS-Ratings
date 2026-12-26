@@ -4478,7 +4478,16 @@ def audio_series_index732(audio_items):
     return out
 
 
-def _audio_match732(name, surs, idx):
+def umbrella_count2032(name, an, seq):
+    """F2032 ('Valdemar (Publication order)' #16 became 'Heralds of Valdemar' #16, 2026-12-25; that is a trilogy): the e-book's name is only a part of the library's longer one. It is the bigger world, not another spelling, when it names a reading order, or when its
+    number lies behind the next volume of the library's series. -> bool"""
+    k, a = series_key732(name), series_key732(an)
+    if k == a or k not in a: return False
+    held = [float(q) for q in _HELD1323.get(str(an).lower()) or {} if re.fullmatch(r'\d+(?:\.\d+)?', str(q))]
+    return bool(RE_ORDER818.search(str(name or ''))) or bool(held and re.fullmatch(r'\d+(?:\.\d+)?', q := num(seq) or '') and float(q) > max(held) + 1)
+
+
+def _audio_match732(name, surs, idx, seq=None):
     """The audiobook series (same author) that is this e-book series in another spelling: equal key, equal part after ':', or one key
     containing the other (>= 7 letters). -> name or None (none / two different series)."""
     ks = series_keys732(name)
@@ -4488,9 +4497,11 @@ def _audio_match732(name, surs, idx):
         for an, cnt in (idx.get(s_) or {}).items():
             if __import__('abs_series').umbrella_series692(an): continue  # never the bare franchise ('Star Wars')
             if bool(RE_WEB861.search(str(name or ''))) != bool(RE_WEB861.search(an)): continue  # F861: 'The Wandering Inn (Web)' is not the book series
+            if __import__('abs_series').kind_clash2032(an, name): continue  # F2032
             # a franchise sub-series only in the same words ('Thrawn' is Legends' Thrawn Trilogy or the canon Thrawn - not guessed)
             if __import__('abs_series').franchise_series692(an) and series_key732(an) != series_key732(name): continue
             aks = series_keys732(an)
+            if not ks & aks and umbrella_count2032(name, an, seq): continue  # F2032
             if ks & aks or any(min(len(k), len(a)) >= 7 and (k in a or a in k) for k in ks for a in aks): hits[an] = hits.get(an, 0) + cnt
     if not hits: return None
     same_ = [n for n in hits if n.lower() == str(name).lower()]  # 'Night Angel (Deutsch)' stays itself next to 'Night Angel'
@@ -4530,6 +4541,13 @@ def eb_names858(ebooks):
 _EB_NAMES741 = {}  # series key -> Counter(e-book series names), filled by run_task
 
 
+def volume_name2022(name, title, folder_no):
+    """F2022 ('Evermore Academy: Winter' in 'Evermore Academy/01 - ...', control set 2026-12-25): the title is not only named like its series, it has a volume's own short name behind it, and the folder has the number: no single novel. A subtitle is no such
+    name ('Sapiens: A Brief History of Humankind', 'Queen of Faces: A Novel')."""
+    r = A.own_prefix_title574(title, [{'name': name}]) if folder_no not in (None, '') else None
+    return bool(r) and len(r.split()) <= 4 and not re.match(r'(?i)(?:(?:an?|eine?|how|why|wie|warum)\s|(?:un)?(?:gekürzt|abridged)\b)', r)
+
+
 def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only_series=(), unsure_twin=False, lang='', folder='', folder_no=None):
     """-> (new series [(name, seq)] or None when nothing changes, [reasons]). series: [(name, seq)]; eb_counts: {series key: number of
     e-books carrying it}; twin_series: the series [(name, seq)] of the e-book's sure audiobook twin (None = no twin)."""
@@ -4543,6 +4561,9 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
             return list(twin_series), [f"series {', '.join(n for n, _ in series)} -> the audiobook twin's {', '.join(n for n, _ in twin_series)}"]
     for name, seq in series:
         raw1917_ = name
+        if q2028_ := getattr(A, 'seq_fmt653', lambda q: None)(seq): why.append(f"'{name}' #{seq} -> #{q2028_} (words behind the number)"); seq = q2028_  # F2028 review ('Heroes Road' #'Volume 1, Part 1'): the e-books, too
+        # F2023 ('Drachenbrut-Trilogie (Dracwyn Teil 1) [German Edition]' #1-3): the edition's language in brackets is no part of the name; the square bracket made the whole entry junk
+        if (n2023_ := re.sub(r'(?i)\s*[\[(](?:german|deutsche|english|englische)[ -](?:edition|ausgabe|version)[\])]$', '', name).strip()) and n2023_ != name: why.append(f"'{name}' -> '{n2023_}' (the edition is no part of it)"); name = n2023_
         # F858: a name the author's audiobooks (or the twin) really carry is no junk - 'Woolsey-Ferriday [chronological order]': the twin step wrote it, this one took it off again, every run
         own858_ = any(name in (idx.get(s_) or {}) for s_ in surs) or any(name == n_ for n_, _ in twin_series or [])
         # F1448 ('The Hundred Thousand Kingdoms', 'Inheritance Trilogy [Jemisin]' #1): the author in a bracket tells two series of one name apart, it is no junk; the whole entry with its number was thrown away
@@ -4555,7 +4576,7 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
         if not own858_ and RE_SERIES_JUNK732.search(name) or (_is_author_name732(name, authors) and fold(name) not in fold(title)):
             why.append(f"junk series '{name}' removed"); continue
         if __import__('abs_series').umbrella_series692(name): new.append((name, seq)); continue  # 'Star Wars' next to its sub-series stays
-        best = _audio_match732(name, surs, idx)
+        best = _audio_match732(name, surs, idx, seq)
         # F1323 (raw-import bench 2026-12-24: 'Paladins of Shannara' #1 and 'Shannara' #1 both became 'Shannara (Chronological Order)' #1): another book of this language holds the number in the
         # audiobooks' longer series - it is another count. A name other volumes or the folder have stays; a reading order takes no number over (series_plan counts it from the other volumes)
         if best and best != name and num(seq) and any(t2 != core_title(title) and (not lang or not l2 or l2 == lang) for t2, l2 in (_HELD1323.get(best.lower()) or {}).get(num(seq), ())):
@@ -4574,6 +4595,7 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
         if c_: c_ = type(c_)({n_: v_ for n_, v_ in c_.items() if n_ == name or not _EB_AUTH858.get(n_) or _EB_AUTH858[n_] & surs})
         # F1917 ('Harmony (Castle)' #17): the book's own entry is no spelling of the others - it brought the bracket back that was just cut
         if c_ and cut1917_ and raw1917_ in c_: c_ = type(c_)({n_: v_ - (n_ == raw1917_) for n_, v_ in c_.items() if v_ > (n_ == raw1917_)})
+        if c_: c_ = type(c_)({n_: v_ for n_, v_ in c_.items() if not __import__('abs_series').kind_clash2032(n_, name)})  # F2032
         if c_ and (top_ := c_.most_common(1)[0][0]) != name and c_[top_] > c_.get(name, 0):
             why.append(f"'{name}' -> the e-books' spelling '{top_}'"); new.append((top_, seq)); continue
         k_ = series_key732(name)
@@ -4582,7 +4604,7 @@ def series_fix732(title, authors, series, idx, eb_counts, twin_series=None, only
         t_ = re.sub(r'(?i)^\s*book\s*\d+\s*-\s*|,?\s*\d+\s+of\s+\d+\s*$', '', str(title or ''))
         t_ = re.split(r'\s*(?::|\s-\s)\s*', t_)[0]
         if num(seq) in ('', '1', '0') and eb_counts.get(k_, 0) <= 1 and k_ and k_ not in only_ and not twin_series and not unsure_twin \
-           and (k_ == series_key732(t_) or FP.misspelt1478(name, t_, seq)) and not re.search(r'(?i)\b(?:vol(?:ume)?|book|band|teil|part)\.?\s*\d', str(title or '')):
+           and (k_ == series_key732(t_) and not volume_name2022(name, title, folder_no) or FP.misspelt1478(name, t_, seq)) and not re.search(r'(?i)\b(?:vol(?:ume)?|book|band|teil|part)\.?\s*(?:\d|(?:one|two|three|four|five|eins|zwei|drei|vier|fünf)\b)', str(title or '')):
             why.append(f"single novel '{name}' is no series - removed"); continue
         new.append((name, seq))
     seen_ = {}
@@ -5085,7 +5107,7 @@ RE_VOL915 = re.compile(r'(?i)(?:\b(?:book|volume|vol|part|episode|band|buch|teil
 def same_counting915(a, b):
     """same_series859 for a NUMBER of Hardcover: 'Universe' in only one of the names is another counting ('Jack Ryan' #20 is 'Jack Ryan Universe' #29)."""
     u_ = lambda x: bool(re.search(r'(?i)\buniverse\b', str(x)))
-    return u_(a) == u_(b) and same_series859(a, b)
+    return u_(a) == u_(b) and same_series859(a, b) and not __import__('abs_series').kind_clash2032(a, b)  # F2032: 'Riftwar Cycle' #6 is no 'Riftwar Saga' #6
 
 
 def left_alone915(key):
@@ -8382,6 +8404,12 @@ def _fields_all733(title, authors, year, series, it, language=False, genres=None
     up2, why2 = polish736(up.get('title', title), year, series, it, ref)
     if 'title' in up2: up['title'] = up2.pop('title')
     up.update(up2)
+    fs_, k30_ = folder_series736(it)[0], f"{it.get('libraryId')}_{it.get('id')}"
+    if fs_ and 'series' not in up and not __import__('abs_series').franchise_series692(fs_) and not A.journal_last(k30_, 'series'):  # F2030; a series one of our own steps wrote or took is not judged again
+        f30_ = clean_series818(__import__('abs_series').strip_series_format(re.sub(r'\s*\[[^\[\]]*\]$', '', fs_)), [title]); n30_ = lambda n: _EB_NAMES741.get(series_key732(n)) or {}
+        if s_ := FP.label_series2030(title, f30_, folder_number858(it), series, series_key732, lambda n: sum(n30_(n).values()) - 1):
+            if n30_(f30_): s_[-1] = (max(sorted(n30_(f30_)), key=n30_(f30_).get), s_[-1][1])
+            up['series'] = s_; why2 = why2 + [f"series {[n for n, _ in series or []]} -> '{s_[-1][0]}' #{s_[-1][1]} (the file's title and the folder say so)"]
     if language is not False and (l_ := language751(language, it.get('id'), title, desc)):  # F751
         up['language'] = l_; why2 = why2 + [f"language '{language}' -> '{l_}'"]
     elif language is not False and not str(language or '').strip() and len(ls_ := _MATES1323.get(series_dir1323(it), {})) >= 3 and len(set(ls_.values())) == 1 and (l_ := next(iter(ls_.values()))):
@@ -8402,6 +8430,7 @@ def _fields_all733(title, authors, year, series, it, language=False, genres=None
         if tr_: why2 = why2 + [f"title rules ({', '.join(w_)})"]
         if r_ := tail1320(it.get('libraryId'), it, up.get('title', title), up.get('series') or series, up.get('subtitle', subtitle)):  # F1320
             up.update(r_); why2 = why2 + [f"title -> '{r_['title']}' (series label / genre words behind it)"]
+    if t20_ := __import__('abs_series').label_tail2020(up.get('title', title), [{'name': n, 'sequence': q} for n, q in up.get('series') or series or []]): up['title'] = t20_; why2 = why2 + [f"title -> '{t20_}' (series label / number)"]  # F2020, F2029
     return up, why + why2
 
 

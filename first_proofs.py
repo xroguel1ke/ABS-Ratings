@@ -11,6 +11,71 @@ _bare = lambda x: [w for w in _k(x) if w not in _LITTLE and w not in _KIND1474]
 
 
 # ------------------------------------------------------------------------------------------------ people
+def label_series2030(title, folder, no, series, key, held):
+    """F2030 ('Ella 14 - Ella und das Abenteuer im Wald' in 'Ella/14 - ...' with the file's series 'Parvela Reihe' #21; 'Breathless Magic (Star-Crossed Book 6.5)' without any series): the file's own title and the folder of the import chain name the same
+    series AND number, only the series field says something else or nothing. The title is cut in the same step and nobody could know it afterwards. A series of the file that another e-book has (held(name) > 0) stays beside it.
+    A light novel in its folder without a series ('I'm the Evil Lord ...!, Vol. 7') is the same. -> the new list or None"""
+    no = re.sub(r'\.0$', '', str(no or '')).lstrip('0') if '.' not in str(no or '') or str(no).endswith('.0') else str(no)
+    if not no or not re.fullmatch(r'\d{0,3}(?:\.\d+)?', no) or len(key(folder)) < 4 or any(key(n) == key(folder) for n, _ in series or []): return None
+    words = [w for w in re.split(r'[\W_]+', str(folder).lower()) if w]
+    if words and words[-1] in ('series', 'reihe', 'saga') and len(words) > 1: words = words[:-1]
+    t = re.sub(r'[’\']', "'", str(title or '').lower()); words = [re.escape(w) for w in words]
+    hit = re.search(r"(?<!\w)" + r"[\W_]+".join(words) + r"(?:\W+(?:series|reihe|saga))?\W+(?:(?:book|band|buch|teil|vol|volume|bd|nr|no)\W+)?0*" + re.escape(no) + r"(?![\w]|\.\d|\s*(?:[-–—&+]|bis|to|and|und)\s*\d)", t)  # review: 'World End Book 1-3' is the omnibus
+    return [(n, q) for n, q in series or [] if held(n) > 0] + [(folder, no)] if hit else None
+
+
+def same_name2026(a, b):
+    """F2026 review: two names of one series: only case, articles, a bracket ('(Publication Order)', '(New Series)'), a sign and the shop's words 'Series' / 'A ... Novel' differ. 'Saga', 'Cycle', 'Trilogy' are content: 'Riftwar Saga' (four books) is a part of
+    'Riftwar Cycle', and its volumes 1 to 4 have the same numbers in both."""
+    def k(n):
+        n = re.sub(r"[®™'’`]", '', re.sub(r'\s*[\[(][^\[\]()]*[\])]', '', str(n or '').lower()))
+        return [w for w in re.findall(r'[^\W_]+', n) if w not in ('the', 'a', 'an', 'der', 'die', 'das', 'series', 'serie', 'reihe', 'novel', 'novels', 'mystery', 'mysteries', 'thriller', 'thrillers')]
+    return bool(k(a)) and k(a) == k(b)
+
+
+def library_count2026(aud, mine, library, names, members, title):
+    """F2026 ('Dragongirl': Audible has it in 'Dragonriders of Pern (New Series)' #22, 'Pern Novels [chronological order]' #8 and 'Pern Novels [publication order]' #21; the library calls that last count 'Pern'): a new book joins the library's series
+    when Audible's own list of its series gives three or more of the library's volumes exactly the numbers they have here, and hardly any another, AND the two names are the same but for the shop's words (same_name2026).
+    Of Audible's other series of the book one goes only when its name has the library's in it and two or more volumes here are in its list without having it: another count nobody uses here. The book's own sub-series ('The Empire Trilogy') stays.
+    aud = Audible's series of the book ([{name, part, asin}]), mine = its series field, library = {series: [(ASIN, number, title)]} of the author, names = all series names of the library (lower case), members(asin) -> [(ASIN, number, title)] or None
+    -> (Audible's series under the library's names, the field without Audible's other counts, the reason) or None"""
+    q = lambda x: re.sub(r'\.0$', '', str(x or '').strip()); low = lambda x: str(x or '').strip().lower()
+    lib = {s: b for s, b in library.items() if sum(bool(a and q(n)) for a, n, _ in b) >= 3}
+    if not lib or any(low(x.get('name')) in names for x in mine or []): return None
+    hits, lists = {}, {}
+    def list_(x):
+        if x['asin'] not in lists: lists[x['asin']] = {a: q(n) for a, n, *_ in members(x['asin']) or [] if q(n)}
+        return lists[x['asin']]
+    for x in aud:
+        if not (q(x.get('part')) and x.get('asin')) or low(x.get('name')) in names: continue
+        for s, b in lib.items():
+            if not same_name2026(x.get('name'), s): continue
+            both = [list_(x)[a] == q(n) for a, n, _ in b if a in list_(x) and q(n)]
+            if sum(both) >= 3 and both.count(False) * 10 <= sum(both) and not any(q(n) == q(x['part']) and low(t) != low(title) for _, n, t in b): hits[s, q(x['part'])] = (x['name'], sum(both))
+    if len(hits) != 1: return None
+    (s, n), (was, k) = next(iter(hits.items())); here = {a for a, _, _ in lib[s] if a}
+    other = lambda x: same_name2026(x.get('name'), s) or bool(x.get('asin') and re.search(r'(?<!\w)' + re.escape(low(s)) + r'(?!\w)', low(x.get('name'))) and len(here & set(list_(x))) >= 2)
+    gone = {low(x.get('name')) for x in aud if low(x.get('name')) not in names and other(x)}
+    return ([{'name': s, 'part': n}, *(x for x in aud if low(x.get('name')) not in gone | {low(s)})], [x for x in mine or [] if low(x.get('name')) not in gone],
+            f"Audible's '{was}' #{n} is the library's '{s}': {k} volumes here have the number of that list")
+
+
+def file_roles2024(authors, bare, aud, key):
+    """F2024: who the file credits as translator, illustrator or for a foreword, while others stand there without a role, is no author, when Audible's list is the same people without the roles. Editors stay (F678: they are a collection's authors).
+    authors = as in the file, bare = without the roles, aud = Audible's names, key = name_key -> (bare, aud) without them"""
+    ro = {key(b) for a, b in zip(authors, bare) if isinstance(a, str) and re.search(r'(?i)\s[-–—]\s*(?:translat|übersetz|illustrat|foreword|afterword|introduction|vorwort|nachwort)\w*$', a)}
+    ro -= {key(a) for a in authors if isinstance(a, str)}  # review: who stands there without the role, too, is an author
+    if not ro or all(key(b) in ro for b in bare) or sorted(map(key, bare)) != sorted(map(key, aud)): return bare, aud
+    return [x for x in bare if key(x) not in ro], [x for x in aud if key(x) not in ro]
+
+
+def any_language2025(title, narrators):
+    """F2025 ('Drachenhaut' by Kevin McLaughlin, 'Schwarzlicht'): one or a few words without any function word name no language, and the English stores have nothing. With a narrator to compare (author, runtime and language are checked as well) the
+    German store is asked, too; 'Behind the Mask' is English. -> bool"""
+    ws = re.findall(r"[a-zäöüß']+", str(title or '').lower())
+    return bool(narrators) and bool(ws) and len(''.join(ws)) >= 4 and not set(ws) & {'the', 'and', 'of', 'a', 'an', 'to', 'on', 'for', 'with', 'is', 'my', 'your', 'how', 'what', 'from', 'book', 'volume', 'by', 'at', 'i', 'you', 'we', 'not', 'no'}
+
+
 def parent1912(hc_name, hc_no, series):
     """F1912 ('Magic Tides & Magic Claims', 'Kate Daniels: Wilmington Years' #1-2, got the year of 'Magic Strikes', 'Kate Daniels' #3, which has our title among its alternative ones): the caller knows that only an alternative title
     fits. Hardcover's series is the main series of ours or a part of it, and its number is none of ours: another book. The same series is hc_series_check's case, also when ours has no number there.
@@ -168,6 +233,7 @@ def folder_named1860(r, ser, carry, key, umbrella, held, counted, book=lambda: N
         if re.search(r'[_\[\](){}]', fs): return None  # a folder's way of writing it, no name
         y = fs.replace(' - ', ': ') if ': ' in str(sp[0]) else fs  # review: a folder cannot have the colon ('Star Wars - Thrawn Ascendancy')
         if y.lower() != str(sp[0]).lower() and re.search(r'[:?*"<>|/\\]| - |\.$', f'{sp[0]} {y}'): return None  # other signs it had to leave out: the name is not known
+    if not names and re.fullmatch(r'(?i)' + re.escape(str(sp[0])) + r'\s+(?:book )?series', y): y = y[:len(str(sp[0]))]  # F2031 ('Nightlord Series' of the folder, Hardcover 'Nightlord')
     if umbrella(y) or held(y, no, r): return None
     if nos.get(y) == {''}: no = ''  # review: a series that stands without numbers here ('The Cosmere') gets none
     off = [(n, _q(q)) for n, q in ser if not any(w != r['w'] for w in carry.get(n.lower()) or ())]; l = book() if off else None

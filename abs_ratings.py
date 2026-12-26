@@ -2854,6 +2854,31 @@ def alias862(lib, name):
     if n.lower() in (re.sub(r'(?i)\s+series$', '', t).lower(), str(__import__('ebook_meta').clean_series818(t)).lower()) and t.strip().lower() != n.lower(): return None
     return t
 
+def real_narr2025(narrators, authors):
+    """F2025 review: the narrators that can speak against a recording: 'Full Cast' / 'Unknown' and the author himself are no evidence in the search, a German dramatization with a similar runtime would pass."""
+    return [n for n in narrators or [] if n and name_key(n) not in NARR_PLACEHOLDERS and not any(same_person_name(n, a) for a in authors or [])]
+
+
+def done2026(b):
+    """F2026 review ('Dragongirl' and "Dragon's Code" imported together: each one's raw series 'Pern Novels' / 'Dragonriders of Pern (New Series)' counted as a series of the library for the other): only a book whose first run is over is a volume of the library."""
+    return not FR.raw_now(b.get('key'), (b.get('added') or 0) * 1000)
+
+
+def other_series2026(lib, key):
+    """F2026: the names (lower case) of the library's series that a book other than this one has: the listing holds the series of the import itself, too."""
+    return {n_ for (l_, n_), v_ in list(SERIES_BOOKS.items()) if l_ == lib and any(b_.get('key') != key and done2026(b_) for b_ in v_)}
+
+
+def author_library2026(lib, key, authors, names=()):
+    """F2026: {series name: [(ASIN, number, title)]} of the library's numbered series of these authors, or whose whole name is part of one of Audible's (names: 'Pern' in 'Pern Novels', 'Dragon's Code' is by Gigi McCaffrey), without this book."""
+    in_ = lambda s: len(s) >= 4 and any(re.search(r'(?<!\w)' + re.escape(s) + r'(?!\w)', str(n or '').lower()) for n in names)
+    from abs_series import author_key
+    want, out = {author_key(a) for a in authors or [] if a}, {}
+    for (l_, _n), v_ in list(SERIES_BOOKS.items()):
+        if l_ == lib and v_ and (in_(_n) or any(author_key(b_.get('author_name')) in want for b_ in v_)): out[v_[0].get('name')] = [(b_.get('asin'), str(b_.get('num') or ''), b_.get('title')) for b_ in v_ if b_.get('key') != key and done2026(b_)]
+    return out
+
+
 def audible_series862(aud_ser, lib, key, title):
     """F862 ('The Book of Lost Things' -> 'The Book of Lost Things Series', 'Holes' -> 'Holes Series', live 2026-12-22): Audible's series of a book under the
     names this library uses - the alias of a renamed series, else without the shop wording (clean_series818), as series_spelling788 renames it at the end of
@@ -2879,18 +2904,18 @@ def _canonical_series_raw(lib, name, book_authors, book_variant=None):
     """Map a series name delivered by Audible to the name used in ABS:
     1. series_aliases.json (merges done earlier), 2. an existing ABS series with the same normalized
     name, same edition and a shared author. Prevents Audible from splitting series again."""
-    from abs_series import series_key, series_variant, author_key
+    from abs_series import series_key, series_variant, author_key, kind_clash2032
     if target := alias862(lib, name): return target, 'alias'
     idx_key = f"{','.join(sorted(series_variant(name)))}|{series_key(name)}"
     ent = SERIES_INDEX.get(lib, {}).get(idx_key)
     # Only map if exactly one ABS series has this normalized name and the Audible name itself doesn't exist
     # ('Dune' and 'The Dune Sequence' both exist -> keep 'Dune')
-    if ent and len(ent.get('names', [])) == 1 and name not in ent['names'] \
+    if ent and len(ent.get('names', [])) == 1 and name not in ent['names'] and not kind_clash2032(name, ent['name']) \
             and ({author_key(a) for a in book_authors} & set(ent.get('authors', []))):
         return ent['name'], 'existing'
     if book_variant and not series_variant(name):  # 'The DemonWars Saga' for a dramatized book: the library's dramatized series of that name
         ent = SERIES_INDEX.get(lib, {}).get(f"{','.join(sorted(book_variant))}|{series_key(name)}")
-        if ent and len(ent.get('names', [])) == 1 and ({author_key(a) for a in book_authors} & set(ent.get('authors', []))):
+        if ent and len(ent.get('names', [])) == 1 and not kind_clash2032(name, ent['name']) and ({author_key(a) for a in book_authors} & set(ent.get('authors', []))):
             return ent['name'], 'existing'
     return name, None
 
@@ -6889,10 +6914,14 @@ def pack_only653(text):
 RE_SEQ_FMT653 = re.compile(r"(?i)^\s*(\d+(?:\.\d+)?)\s*(?:,\s*|\(\s*(?=.*\)\s*$))(?:dramati[sz]ed\s+adaptation|dramati[sz]ation|dramati[sz]ed|full[-\s]cast(?:\s+(?:edition|production))?|"
                            r"(?:un)?abridged|graphic\s*audio)\s*\)?\s*$")  # F661B (review300_g16 #95): '2 (Dramatized Adaptation)' too
 
+# F2028 (all 81 such numbers in the kept answers): '1, Dramatized Adaptation, Part 1', '1, Part 2, Dramatized Adaptation', '5 - Part 2, Dramatized Adaptation', 'Book 2 [Dramatized Adaptation] Part 2', '1.5 Dramatized Adaptation'; '4, Part 1' without the format word
+# (Nekomonogatari) stays no number
+RE_SEQ_PART2028 = re.compile(r'(?i)^\s*(?:book\s+|volume\s+)?(\d+(?:\.\d+)?)\s*[,.–-]?\s*(?:part\s+\d{1,2}\s*,?\s*)?[\[(]?dramati[sz](?:ation|ed(?:\s+(?:adaptation|edition))?)[\])]?\s*,?\s*(?:part\s+\d{1,2})?\s*$')
+
 
 def seq_fmt653(q):
     """'2, Dramatized Adaptation' -> '2'; anything else -> None."""
-    m = RE_SEQ_FMT653.match(str(q or ''))
+    m = RE_SEQ_FMT653.match(str(q or '')) or re.fullmatch(r'(?i)\s*(?:book|volume|vol\.?)\s+(\d+(?:\.\d+)?),\s*part\s+\d{1,2}\s*', str(q or '')) or RE_SEQ_PART2028.match(str(q or ''))  # F2028: 'Book 1, Part 1' of a split recording, its title has the '(1 of 2)'
     return m.group(1) if m else None
 
 
@@ -13530,6 +13559,8 @@ def split_series_name(s, known=None):
     for tok in s.split(', '):
         if cur and known and cur.strip().lower() in known and not any(k.startswith(f"{cur}, {tok}".strip().lower()) for k in known):
             out.append((cur.strip(), '')); cur = ''
+        # F2028 ('Lightbringer Saga #1, Dramatized Adaptation, Part 1' became a second series 'Dramatized Adaptation, Part 1'): these words belong to the number in front
+        if not cur and out and out[-1][1] and re.fullmatch(r'(?i)(?:part \d{1,2}|(?:part \d{1,2} )?dramati[sz]ed(?: adaptation)?)', tok): out[-1] = (out[-1][0], f'{out[-1][1]}, {tok}'); continue
         cur = f"{cur}, {tok}" if cur else tok
         if m := re.search(r' #(\S+)$', tok):
             out.append((cur[:len(cur) - len(m.group(0))].strip(), m.group(1))); cur = ''
@@ -13675,6 +13706,8 @@ def narr_list_fix(names, aud_narr=None, authors=None, same_rec=False, publisher=
             c_ = [b for b in aud_narr if real(b) and narr_fold(b) not in have_ and narr_variant(x, b)]
             if len(c_) == 1 and _narr_lib_n(c_[0]) >= 3 and _narr_lib_n(c_[0]) > _narr_lib_n(x):
                 out[i] = narrator_canonical(c_[0]); why.append(f"'{x}' -> '{out[i]}' (spelling of Audible's same recording and the library)")
+        for i, x in enumerate(list(out)):  # (j) F2027 ('Jurgen Fritsche', Audible 'Jürgen Fritsche'): the folded names are equal, so nothing saw it; Audible's letters for a reader the library knows from nowhere else
+            if real(x) and x.isascii() and _narr_lib_n(x) <= 1 and (b_ := next((b for b in aud_narr if any(not c_.isascii() and c_.isalpha() for c_ in b) and narr_fold(b) == narr_fold(x)), None)): out[i] = b_ = re.sub('[’‘]', "'", re.sub(r'\s+', ' ', b_)).strip(); why.append(f"'{x}' -> '{b_}' (Audible's same recording)")
         for i, x in enumerate(list(out)):  # (e) F619
             if not real(x) or narr_fold(x) in {narr_fold(b) for b in aud_narr}: continue
             have_ = {narr_fold(y) for y in out}
@@ -16630,8 +16663,8 @@ def process_queue(work_queue, history, failed, recheck):
                                                       only_domain=None, narrators=[] if plaus == 'wrong' else search_narr,
                                                       abs_series=search_series(lib_id, meta.get("series")))
                     # F1392 ('Der Schimmelreiter': no language, no other book by Storm, .com and .co.uk have nothing - the German store was never asked): with the same checks, only when the title says German
-                    if not found and USE_AUDIBLE_API and not asin and not lang and not slang_ and abs_dur and not search_only and book_lang_allowed('German') and __import__('first_run').german1392(search_title):
-                        logging.info("        🔎 The title looks German: asking www.audible.de too"); LAST_MATCH.clear(); hint_ = {x_: LAST_SEARCH.get(x_) for x_ in ('weak', 'related')}
+                    if not found and USE_AUDIBLE_API and not asin and not lang and not slang_ and abs_dur and not search_only and book_lang_allowed('German') and (__import__('first_run').german1392(search_title) or FP.any_language2025(search_title, real_narr2025(search_narr, authors))):
+                        logging.info("        🔎 The title looks German or could be (F2025): asking www.audible.de too"); LAST_MATCH.clear(); hint_ = {x_: LAST_SEARCH.get(x_) for x_ in ('weak', 'related')}
                         found = find_missing_asin(search_title, authors, abs_dur, 'German', raw_title=title, required_lang='German', only_domain='www.audible.de', narrators=search_narr, abs_series=srch_series)
                         LAST_SEARCH.update({x_: LAST_SEARCH.get(x_) or v_ for x_, v_ in hint_.items()})  # what the main search had nearly taken is not forgotten
                     weak_ = LAST_SEARCH.get('weak')
@@ -18212,6 +18245,10 @@ def process_queue(work_queue, history, failed, recheck):
                             if sib_:
                                 logging.info(f"        ➕ Other recording(s) of this book are also in: {', '.join(x['name'] + (' #' + str(x['part']) if x.get('part') else '') for x in sib_)}")
                                 series_list = list(series_list) + sib_
+                        lc2026_ = FP.library_count2026(series_list, meta.get('series'), author_library2026(lib_id, key, authors, [x.get('name') for x in series_list]), other_series2026(lib_id, key),
+                                                       lambda a_: _series_members(AUDIBLE_API_HOSTS.get(aud_data.get('domain') or 'www.audible.com'), a_), title) if series_list and new_book and same_rec_rt and 'lock_series' not in tags else None
+                        if lc2026_:
+                            logging.info(f"        🔁 {lc2026_[2]}"); series_list, m2026_, meta = lc2026_[0], meta, dict(meta, series=lc2026_[1])
                         if series_list:
                             # ABS series are curated: Audible's series are only taken when the book has none in ABS.
                             # Otherwise only missing numbers of the same series are filled (Audible often lists reading
@@ -18223,7 +18260,7 @@ def process_queue(work_queue, history, failed, recheck):
                             en_de = map_language(abs_updates.get('language') or lang) in ('English', 'German')
                             ver = same_rec_rt and bool(abs_dur and aud_data.get('runtime_sec'))  # both runtimes known and equal
                             from abs_series import series_key as _skey, series_variant as _svar
-                            same = lambda a, b: a == b or (_skey(a) == _skey(b) and _svar(a) == _svar(b))
+                            same = lambda a, b: a == b or (_skey(a) == _skey(b) and _svar(a) == _svar(b) and not __import__('abs_series').kind_clash2032(a, b))  # F2032
                             aud_names = [n for s_ in series_list for n in ((s_.get('name') or '').strip(), canonical_series(lib_id, (s_.get('name') or '').strip(), authors)[0]) if n]
                             from abs_series import foreign_for_book as _ffb
                             bad_nl = [x for x in cur_list if nl_book and (non_latin_name(x['name']) or _ffb(x['name'], abs_updates.get('language') or lang))
@@ -18603,6 +18640,7 @@ def process_queue(work_queue, history, failed, recheck):
                             logging.info(f"        🔢 Series {', '.join(repr(a['name']) + ' #' + str(a['sequence']) for a, b in zip(cur_s, cleared) if a != b)}: number held by 3+ different books - replaced by the folder number or removed")
                             abs_updates['series'] = cleared
                             log_updates.append("Series: " + ", ".join(f"'{x['name']}'" + (f" #{x['sequence']}" if x.get('sequence') else '') for x in cleared))
+                        if lc2026_: meta = m2026_  # review: the journal's old value (undo) and the later steps see the book as it stands in ABS
                     else: logging.info("        🔒 Series Update Skipped (Locked)")
                     # F720 (live 'Good Wives' + 'The March Family Series' on Little Women #2 - a series Audible does not list, so after the
                     # whole series step): a recently added book's subtitle (like F679: also on the re-run after a fix) that is only an unnumbered '<Name> Series' label goes when the book has a numbered series
@@ -19010,6 +19048,8 @@ def process_queue(work_queue, history, failed, recheck):
                         from abs_series import AUTHOR_NOTE_RE as _anr678, role_base as _rb678
                         rb678_ = [_anr678.sub('', _rb678(a_)).strip() if isinstance(a_, str) else a_ for a_ in authors]
                         au678_ = dedup_names654([_anr678.sub('', x_).strip() if isinstance(x_, str) else x_ for x_ in aud_auth], name_key)  # 'X - editor/author' = X
+                        # F2024 ('Auch Pünktlichkeit kann töten': the file says 'Maria Meinert — Translator', the German store lists her without the role): the role in the file is an answer, a translator beside an author without a role is none
+                        rb678_, au678_ = FP.file_roles2024(authors, rb678_, au678_, name_key)
                         if rb678_ != list(authors) and len(rb678_) == len(au678_) and sorted(name_key(x_) for x_ in rb678_) == sorted(name_key(x_) for x_ in au678_):
                             abs_updates['authors'] = [{'name': n_} for n_ in au678_]
                             log_updates.append(f"Authors: {authors} -> {au678_} (role / note suffixes of Audible's own credits)")

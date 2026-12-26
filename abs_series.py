@@ -1727,6 +1727,20 @@ def foreign_series_books(records, decisions=None, products=None):
                         'authors': r['authors'], 'main_author': main, 'reason': reason, 'series_books': len(books)})
     return sorted(out, key=lambda x: (x['series'].lower(), x['title'].lower()))
 
+_KIND2032 = {'saga': 'saga', 'cycle': 'cycle', 'zyklus': 'cycle'}
+
+
+def kind_clash2032(a, b):
+    """F2032 ('Daughter of the Empire' became 'Riftwar Saga' #6, 2026-12-25): 'Riftwar Cycle [Chronological Order]' (more than 30 books) and 'Riftwar Saga' (4) have one series_key, the kind words count as empty. One name ends in Saga, the other in Cycle / Zyklus:
+    two series. Not 'Trilogy': 'The Bloodsworn Trilogy' and 'The Bloodsworn Saga' are the same three books, and files call Paolini's 'The Inheritance Cycle' 'Inheritance Trilogy' (F858)."""
+    def k(n):
+        ws = re.findall(r'[^\W_]+', re.sub(r'\s*[\[(][^\[\]()]*[\])]', ' ', str(n or '')).lower())
+        while ws and ws[-1] in GENERIC_WORDS and ws[-1] not in ('saga', 'cycle', 'zyklus', 'trilogy', 'trilogie'): ws.pop()
+        return _KIND2032.get(ws[-1]) if len(ws) > 1 else None
+    x, y = k(a), k(b)
+    return bool(x and y and x != y)
+
+
 def merge_check(group, cand, decisions=None):
     """Can 'cand' be merged into 'group' (list of Series, first = target)? Returns (ok, relation, reason).
     Your decisions from the web UI (merge / keep separate / undone) win over the rules."""
@@ -1744,6 +1758,7 @@ def merge_check(group, cand, decisions=None):
         return True, 'your decision', 'ok'
     web_ = lambda s_: _web950(str(s_.name or ''))
     if any(web_(g) != web_(cand) for g in group): return False, None, 'the web version of the story is a series of its own'  # F861: 1-2, 5 and (Web) 3-4 would interleave
+    if any(kind_clash2032(g.name, cand.name) for g in group): return False, None, 'Saga and Cycle are different series'  # F2032
     loose = False
     if not rel:
         loose = loosely_similar(target, cand)
@@ -8014,6 +8029,27 @@ def imprint_sub2011(sub, series, publisher):
     return bool(own & set(r)) and bool(set(r) - own) and set(r) <= own | _LINE2011
 
 
+# review F2029 ('24. Dezember - Wir kommen Hand in Hand' #24 of an advent calendar, '11. September. Geschichte eines Terrorangriffs'): a date or an ordinal in front of its noun is the title itself
+_ORDINAL2029 = re.compile(r'(?i)(?:januar|jänner|february|februar|january|märz|march|april|mai|may|juni|june|juli|july|august|september|oktober|october|november|dezember|december|jahrhundert|jahrestag|geburtstag|hochzeitstag|todestag|weltkrieg|advent|'
+                          r'buch|bücher|band|teil|staffel|folge|kapitel|akt|klasse|semester|schuljahr|stock|etage|bezirk|liga|platz|chance|versuch|tag|nacht|woche|monat|jahr|stunde|minute|sekunde|sinn|dimension|gebot|mose|könige|samuel|chronik|korinther|makkabäer)(?![^\W\d_])')
+
+
+def label_tail2020(title, series, proofs=()):
+    """F2020 (control set 2026-12-25: "Harry Potter and the Sorcerer's Stone, Book 1", 'Threshing Day – Flammengeküsst (Flammengeküsst-Reihe)'): ', Book 1' with the number the series field has, behind a title of its own, says nothing; nor does
+    a bracket that only calls out a series ('(<words of the title or a series>-Reihe)'). The volumes named like their series keep the number ("A Soldier's Life, Book 2", 'The Cardsmith, Book 1' in "Irwin's Journey: The Cardsmith"), light
+    novels ('Vol. 3') and parts of one book ('Pendulum of Fate, Part 1') too; 'Changes: The Dresden Files, Book 12' is for the rules that know the whole label. -> the new title or None"""
+    t = re.sub(r'\s+', ' ', str(title or '')).strip(); nums = {re.sub(r'\.0$', '', str(s_.get('sequence') or '').strip()) for s_ in series or [] if isinstance(s_, dict)} - {''}; names = [f" {_ser_key810(s_.get('name'))} " for s_ in series or [] if isinstance(s_, dict)]
+    if (m := re.fullmatch(r'0*(\d{1,3})\. ([^\W\d_]\S* \S.*)', t)) and m[1] in nums and not _ORDINAL2029.match(m[2]) and (int(m[1]) > 1 or re.match(r'(?:Der|Die|Das|Ein|Eine) ', m[2])): return m[2]  # F2029 ('13. Der Fluch der Küstentrophy' #13)
+    m = re.fullmatch(r'(?i)(.+\S)[,:]\s+(?:book|band|buch)\s+#?0*(\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eins|zwei|drei)', t); no = {w: str(i) for i, w in enumerate('one two three four five six seven eight nine ten'.split(), 1)} | {'eins': '1', 'zwei': '2', 'drei': '3'}
+    if m and no.get(m[2].lower(), m[2]) in nums and not re.search(r'[:,]| [-–—] ', m[1]) and _real_title810(m[1]) and (k := _ser_key810(m[1])) and not any(f' {k} ' in n for n in names):
+        # proof that the rest is the whole title ('Girl out of Time: Book 1' and 'Tagebücher 1920-1922, Band 1' are not): Hardcover's title of the matched book, or 'Harry Potter and the ...'
+        # review: only #1 - 'Lord of the White Hell: Book Two', 'Girl out of Time: Book 3' ('Time Jumper'): all volumes have the same words in front, the bare title in a file or at Hardcover does not tell which one it is
+        if no.get(m[2].lower(), m[2]) == '1' and any(_ser_key810(p) == k for p in proofs or [] if p) or re.match(r'[^\W\d_a-z]\w+ [^\W\d_a-z]\w+ (?:and the|und (?:der|die|das)) \S+ \S+', m[1]): return m[1]
+    if (m := re.fullmatch(r'(?i)(.+\S)\s*\((.{3,50}?)(?:[\s-]+(?:reihe|serie|series|saga|trilogie|trilogy|dilogie|duology))\)', t)) and _real_title810(m[1]) and (k := _ser_key810(m[2])) and (f' {k} ' in f' {_ser_key810(m[1])} ' and k != _ser_key810(m[1]) or f' {k} ' in names) \
+       and not (k == _ser_key810(m[1]) and re.search(r'(?i)(?:trilog|dilogie|duology)\w*\)$', t)): return m[1].strip()  # review: 'Mistborn (Mistborn Trilogy)' is the omnibus
+    return None
+
+
 def own_title810(title, series, lang=None, aud_title=None, proofs=()):
     """F810 (new imports 2026-12-22, user: 'bad titles'): the own series name in front of or behind the title goes - 'Die Phileasson-Saga - Nordwärts'
     (series Phileasson), 'Invincible: The Lost Fleet', 'The Fourth Realm: The Ten Realms, Book 4'; a small article at the start is written
@@ -8031,7 +8067,7 @@ def own_title810(title, series, lang=None, aud_title=None, proofs=()):
         ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names and {str(s_.get('sequence') or '').strip() for s_ in series if isinstance(s_, dict) and _ser_key810(s_.get('name')) == _ser_key810(r_)} != {'1'}  # its OWN number: 'The Force Unleashed: Star Wars Legends'
         # ('Nova Terra: Titan' #1 of 'The Titan': the series has the first book's name)
         if ok_ and _real_title810(h_) and _ser_key810(h_) not in names | {_ser_key810(x) for x in _FRANCH810} and _ser_key810(re.sub(r'\s+(?:\d+|[IVXL]+)$', '', h_)) not in names: t = h_
-    if t == t0: t = hc_prefix2010(t, series, proofs) or t  # F2010
+    if t == t0: t = hc_prefix2010(t, series, proofs) or label_tail2020(t, series, proofs) or t  # F2010, F2020
     if lang == 'English' and re.match(r'(?:the|a|an) [A-Z]', t): t = t[0].upper() + t[1:]
     return t if t != t0 else None
 

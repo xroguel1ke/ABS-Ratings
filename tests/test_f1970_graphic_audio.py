@@ -449,3 +449,12 @@ def test_f1980_the_quick_run_sets_the_connection_of_ebook_meta(w, monkeypatch):
     def items(lib): assert E.A is A; raise Stop
     monkeypatch.setattr(E, 'items', items)
     with pytest.raises(Stop): w.run(only_new=True)
+
+
+def test_f1974_the_spelling_audible_never_uses():
+    """first run on an empty state: the publisher's slip is as frequent as the right name"""
+    aud = lambda *n: {'q': {'p': [prod('X1', 'A', 60, narrators=n)]}}
+    st = {'pages': {i: {'cast': ['Zeke Altonn', 'Kay El\u00favian']} for i in range(4)}, 'audible': aud('Zeke Alton', 'Kay Eluvian')}
+    assert G.spelled(st, ['Zeke Altonn', 'Kay El\u00favian', 'Eva Wilhelm']) == ['Zeke Alton', 'Kay El\u00favian', 'Eva Wilhelm']  # an accent is no slip
+    st['audible'] = aud('Zeke Alton', 'Zeke Altonn'); assert G.spelled(st, ['Zeke Altonn']) == ['Zeke Altonn']  # Audible knows both: only the count decides
+    st['audible'] = {}; assert G.spelled(st, ['Zeke Altonn']) == ['Zeke Altonn']

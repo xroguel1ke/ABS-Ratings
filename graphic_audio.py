@@ -420,11 +420,12 @@ def shown(y):
 
 
 def spelled(st, ns):
-    """One person, one spelling ('Zeke Altonn', 'Khaya Fraits' once on a page): the one the kept pages and Audible use at least three times as often."""
-    n = collections.Counter(x for p in st['pages'].values() for x in p.get('cast') or []) + collections.Counter(a['name'] for e in st['audible'].values() for p in e['p'] for a in p['narrators'] if RE_GA.search(str(p.get('publisher_name'))))
+    """One person, one spelling ('Zeke Altonn', 'Khaya Fraits' once on a page): the one the kept pages and Audible use at least three times as often,
+    or the one Audible has when it never writes the page's (the first live test run knew few pages: 'Zeke Altonn' 14 times on the publisher's pages, 0 at Audible, 'Zeke Alton' 37 times there)."""
+    aud = collections.Counter(a['name'] for e in st['audible'].values() for p in e['p'] for a in p['narrators'] if RE_GA.search(str(p.get('publisher_name')))); n = collections.Counter(x for p in st['pages'].values() for x in p.get('cast') or []) + aud
     turn = lambda x: ' '.join(x.split()[1:] + x.split()[:1])  # 'Gabriel Rayner' once, 'Rayner Gabriel' 33 times
     ns = [t if len(x.split()) == 2 and n[t := turn(x)] >= 10 * max(n[x], 1) else x for x in ns]
-    return [max([y for y in n if y[:1] == x[:1] and n[y] >= 3 * max(n[x], 1) and difflib.SequenceMatcher(None, name(x), name(y)).ratio() >= 0.92] or [x], key=n.get) for x in ns]
+    return [max([y for y in n if y[:1] == x[:1] and (n[y] >= 3 * max(n[x], 1) or aud[y] and not aud[x] and name(x) != name(y)) and difflib.SequenceMatcher(None, name(x), name(y)).ratio() >= 0.92] or [x], key=n.get) for x in ns]
 
 
 def cast(names_):

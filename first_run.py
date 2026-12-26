@@ -115,7 +115,9 @@ def german1392(t):
     """F1392: one German article or an umlaut and no English word. 'Die Trying' would only cost a question: author, runtime and language are checked.
     F1910 ('Am Abend des Mordes', 'Eine Familie in Berlin - Paulas Liebe': no language, the German store never asked): any German function word counts, 'in' and 'an' are German as well."""
     ws = re.findall(r"[a-zäöüß]+", str(t or '').lower())
-    return len(ws) >= 2 and not set(ws) & (mod()._EN_TITLE_WORDS680 - {'in', 'an'}) and bool(ws[0] in ('der', 'die', 'das', 'ein', 'eine') or re.search('[äöüß]', ' '.join(ws)) or set(ws) & (mod()._DE_TITLE_WORDS680 - {'die', 'den'}))
+    # F2021 ('Reise in die Finsternis'): 'die' behind a preposition is the article
+    art_ = any(a in ('in', 'an', 'auf', 'hinter', 'neben', 'um', 'durch') and b in ('die', 'der', 'das', 'den', 'dem') for a, b in zip(ws, ws[1:]))
+    return len(ws) >= 2 and not set(ws) & (mod()._EN_TITLE_WORDS680 - {'in', 'an'}) and bool(art_ or ws[0] in ('der', 'die', 'das', 'ein', 'eine') or re.search('[äöüß]', ' '.join(ws)) or set(ws) & (mod()._DE_TITLE_WORDS680 - {'die', 'den'}))
 
 
 def author_reads_too(have, aud, authors, mod=None):
