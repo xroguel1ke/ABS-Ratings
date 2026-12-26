@@ -126,6 +126,29 @@ _SAYS2168 = re.compile(r"(?i)\d|[&:;|()\[\]]|\b(?:memoirs?|manual|guide|handbook
 _KINDS2168 = re.compile(r"(?i)(?:roman|krimi|kriminalroman|thriller|abenteuer|fantasy|liebesroman|science[ -]fiction|horror|novelle|erzählung|humor|historischer roman)")
 
 
+def unseen2230(t):
+    """F2230 ('Overlord, Vol. 13': 'stron-gest' with a soft hyphen, 45 descriptions; Myke Cole's biography): soft hyphens of the printed page and characters without width, which a search, a screen reader and some players stumble over.
+    A zero-width space BETWEEN two letters could stand for a space: it stays."""
+    return re.sub('[\u00ad\u2060\ufeff]|(?<![^\\W_])\u200b|\u200b(?![^\\W_])', '', t) if t and re.search('[\u00ad\u2060\ufeff\u200b]', t) else t
+
+
+def tail_label2234(sub, series, title):
+    """F2234 ('Pinquickle's Folly' with the subtitle 'The Buccaneers', its series 'DemonWars: The Buccaneers' #1): the subtitle only repeats the second half of the name of the book's own numbered series.
+    Not when the title carries the first half ('Reborn to Master the Blade' | 'From Hero-King to Extraordinary Squire': the name of the book itself), nor a kind of book ('The Death - Endzeit-Thriller')."""
+    k = lambda t: re.sub(r'\W+', ' ', str(t or '')).strip().casefold()
+    s = re.sub(r'(?i)[,:]?\s+(?:(?:book|volume|vol\.?|band|part|teil)\s*)?#?\d+(?:\.\d+)?$', '', str(sub or '').strip())
+    if not k(s) or re.match(r'(?i)(?:an?|eine?)\s', s) or _KIND2234.search(s): return False
+    for x in series or []:
+        if not isinstance(x, dict) or not str(x.get('sequence') or x.get('part') or '').strip(): continue
+        n = re.sub(r'\s*\([^()]*\)\s*$', '', str(x.get('name') or x.get('title') or ''))
+        for m in re.finditer(r'\s*:\s+|\s+[-–—]\s+', n):
+            if k(n[m.end():]) == k(s) and (h := k(n[:m.start()])) and f' {h} ' not in f' {k(title)} ': return True
+    return False
+
+
+_KIND2234 = re.compile(r'(?i)(?:thriller|krimi|litrpg|gamelit|fantasy|science[ -]fiction|romance|mystery|roman|novels?|adventures?|abenteuer|stories|geschichten|hörspiele?|horror)\b')
+
+
 def slogan2168(sub, ladders):
     """ladders: Audible's categories - only a novel's; in non-fiction 'Do Good. Live Better. Save the Planet.' is the subtitle."""
     if not ladders or not all(fiction_ladder646(x) for x in ladders): return False

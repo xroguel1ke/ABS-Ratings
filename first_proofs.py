@@ -270,6 +270,22 @@ def rest2111(title, series=(), lib=None):
     return r, '0' in own or '1' in own or may_be_title2110(h, series, lib) or not own and ' '.join(_k(h)) not in Q._FRANCH810 and not Q.franchise_series692(h)
 
 
+def both_people2212(ours, theirs):
+    """F2212: two and more authors here and Hardcover's record names every one of them as an author ('Trump' by Donald J. Trump and Tony Schwartz): it is that book and no other of his."""
+    f = lambda L: {__import__('ebook_meta').surname(x) for x in L or [] if x} - {''}
+    return len(f(ours)) >= 2 and f(ours) <= f(theirs)
+
+
+def sole_short2212(targets, rows, plain):
+    """F2212 ('Trump' by Donald J. Trump, Hardcover's 'Trump: The Art of the Deal'; 'Patton', 'Vagabond'): a main title under eight letters is taken by the search only when, among the hits by our author, ONE book alone begins with it - then the rest is its
+    subtitle. Two of them ('Unlearn' and 'Unlearn: 101 Simple Truths', 'Empire: Tyrant' and 'Empire: Usurper') prove nothing. rows: [(id, Hardcover's title)] of the hits by our author; plain: title -> comparable. -> id or None"""
+    ours = {plain(t) for t in targets or [] if t and ':' not in str(t)}
+    fit = {i: t for i, t in rows if (h := plain(re.split(r'\s*:\s', str(t or ''))[0])) in ours and 3 <= len(h) < 8}
+    if len(ours) != 1 or len({plain(t) for t in fit.values()}) != 1: return None
+    t = next(iter(fit.values())); rest = re.split(r'\s*:\s', str(t), maxsplit=1)[1:]
+    return next(iter(fit)) if len(fit) == 1 and rest and len(rest[0].split()) >= 3 and not re.search(r'(?i)[/;|]|\d|\b(?:book|volume|vol|part|graphic novel|edition|collection|omnibus|box(?:ed)? ?set|series|saga|trilogy|complete|teil|band|buch)\b', rest[0]) else None
+
+
 def main_rest2111(titles, title, series, hc_series=''):
     """F2111: Hardcover's main title (in front of its colon) is exactly the name behind our brand: 'The Shattering: Prelude to Cataclysm' for 'World of Warcraft: The Shattering'. A name of one short word ('Arthas') needs Hardcover's series, too. The
     author, the numbers and the kind of book are the caller's checks."""

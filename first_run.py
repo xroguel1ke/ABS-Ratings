@@ -137,7 +137,9 @@ _ART = set('the a an of der die das des dem den ein eine einer eines in aus und 
 _LABEL = set('book band bd buch volume vol teil part fall roman romane krimi krimis thriller reihe buchreihe serie series saga zyklus trilogie trilogy cycle chronicles novel novels'.split())
 _GENRE = set('fantasy litrpg gamelit epic cozy cosy dark progression portal isekai cultivation adventure adventures action historischer historische historical kriminalroman'.split())
 _STRONG = {'litrpg', 'gamelit', 'isekai', 'cultivation', 'progression', 'portal'}
-RE_GENRE_DE = re.compile(r'(?i)\s*(?::|\.|\s[-–—])\s+(?:ein(?:e)?\s+)?(?:(?:historisch|phantastisch|fantastisch|episch|spannend|humorvoll|packend)e[rs]?\s+)?(?:[a-zäöüß]+-)?(?:kriminal|fantasy|liebes|psycho|abenteuer)?(?:roman|thriller|krimi)\s*$')
+# F2216 ('Mord vor der Premiere - Historischer Roman', nine authors): what kind of book it is and nothing else goes with the title's tail, it does not become the subtitle (like 'Roman', 'Kriminalroman')
+RE_KIND2216 = re.compile(r'(?i)(?:ein(?:e)?\s+)?(?:(?:historisch|phantastisch|fantastisch|episch|spannend|humorvoll|packend)e[rs]?\s+)?(?:kriminal|fantasy|liebes|psycho|abenteuer)?-?(?:roman|thriller|krimi)\W*')
+RE_GENRE_DE = re.compile(r'(?i)\s*(?::|\.|\s[-–—/])\s+(?:ein(?:e)?\s+)?(?:(?:historisch|phantastisch|fantastisch|episch|spannend|humorvoll|packend)e[rs]?\s+)?(?:[a-zäöüß]+-)?(?:kriminal|fantasy|liebes|psycho|abenteuer)?(?:roman|thriller|krimi)\s*$')
 RE_SEP = re.compile(r'\s*[:.]\s+|\s+[-–—]\s+|\s*,\s+|\s*[(\[](?=[^()\[\]]*[)\]]\s*$)')
 
 
@@ -212,10 +214,22 @@ def label_tail(t, ser, folder=''):
     return None
 
 
+RE_PLACE2217 = re.compile(r'(?i)\s*(?::|\.|\s[-–—/])\s+ein(?:e)?\s+(?:[a-zäöüß-]+(?:er|es|e)\s+|[A-ZÄÖÜ][\wäöüß]+\s+){0,2}(?:[\wäöüß-]*(?:krimi|thriller)|co[sz]y[ -]crime)(?:\s+(?:aus|von|in)\s+(?:der\s+|dem\s+)?[\wäöüß-]+)?\s*$')
+
+
+def light2218(t):
+    """F2218 ('Berserk of Gluttony (Light Novel) Vol. 4', 'The Eminence in Shadow, (Light Novel), Vol. 2'): the format inside a title goes, as it goes from the audiobooks' titles; the volume stays."""
+    x = re.sub(r'(?i)\s*,?\s*[(\[]light novels?[)\]]\s*,?\s*(?=(?:vol(?:ume|\.)?|band)\s*\d)', ', ', str(t or ''))
+    x = re.sub(r'(?i)(\bvol(?:ume|\.)?\s*\d+)(?:\s*[(\[]light novels?[)\]]|:\s*light novel$)\s*(?=$|:)', r'\1', x)
+    return x if x != str(t or '') and len(re.sub(r'\W', '', x)) >= 5 else str(t or '')
+
+
 def genre_tail(t, ser):
     """F1320: a tail of pure genre words - 'Der Palast der Meere - Historischer Roman', 'The Violent Stones An Epic Portal Fantasy', 'Judicator Jane 8 A LitRPG
     Adventure', 'Konosuba ..., Vol. 2 (light novel)'. -> (title, tail for an empty subtitle or '') or None"""
     if (m := re.match(r'(?i)^(.+\bvol(?:ume|\.)?\s*\d+)\s*\((?:light |web )?novel\)$', t)): return m[1], ''
+    # F2217 ('Mord in schottischer Gesellschaft. Ein schottischer Cosy Crime', 'Einsame Entscheidung. Ein Portugal-Krimi'; 155 titles of 53 authors at Audible, all read): the kind with its place or colour. 'Ein Roman über Prozessoptimierung' says more and stays
+    if (m := RE_PLACE2217.search(t)) and _real(t[:m.start()]): return t[:m.start()].strip(), ''
     if (m := RE_GENRE_DE.search(t)) and len(_w(m[0])) + m[0].count('-') + (_w(m[0])[-1] not in ('roman', 'thriller', 'krimi')) > 1 and _real(t[:m.start()]) and not re.search(r'(?i)\b(?:der|die|das|the|a)$', t[:m.start()]): return t[:m.start()].strip(), ''
     m = re.match(r"^(.+?[^\s:,.–-])\s+(An?\s+[A-Z][\w'-]*(?:\s+[\w'-]+){1,4})$", t)
     if m:
@@ -527,6 +541,7 @@ def title1320(t, ser, folder='', hc='', hc_series=(), others=0, parent='', mates
     whose title does not hold the series' name, parent: the series folder, mates: titles of its other volumes, mates_f: their folder titles, folder1st: the first look at a new file, where the folder's title counts (F1380; a finished book keeps 'The Skrayling Tree: The Albino in America'). -> (title, subtitle for an empty field or '') or None"""
     t0 = t = re.sub(r'\s+', ' ', str(t or '')).strip(); folder, hc = (re.sub(r'\s+', ' ', str(x or '')).strip() for x in (folder, hc)); sub = ''; ser = [(str(n), str(q or '')) for n, q in ser if n]
     if not t: return None
+    t = light2218(t)
     t, folder = unwrap1445(t, ser), unwrap1445(folder, ser)
     if m := re.match(r'^-\d{1,2}\s+-\s+(.+)$', t): t = m[1]  # '-1 - Four Shifters and a Stranger'
     split_ = lambda x: (x.partition(': ')[0], x.partition(': ')[2])

@@ -319,7 +319,7 @@ def clean_bio(text, most=MAX_BIO, name='', shop=False):
     if m := re.fullmatch(r'\s*\{"type":\s*"/type/text",\s*"value":\s*(".*")\}\s*', t, re.S):  # Open Library's wrapper
         try: t = json.loads(m.group(1))
         except ValueError: pass
-    t = html.unescape(html.unescape(t))
+    t = __import__('abs_series').unseen2230(html.unescape(html.unescape(t)))   # F2230
     t = re.sub(r'(?i)<br\s*/?>|</p>|</li>', '\n', t); t = re.sub(r'<[^>]+>', ' ', t); t = re.sub(r'(?i)\(\s*wikipedia\s*\)', ' ', t)
     t = re.sub(r'(?m)^\s*\[\d+\]:.*$', ' ', t)                                             # [1]: http://...
     t = re.sub(r'(?i)[\(\[]*\s*\[?\**\s*(?:source|quelle|photo(?:graph)?(?: credit| by)?)\**\s*[:\]][^\n]{0,200}$', ' ', t, flags=re.M)  # ([source][1]) / (Source: ...)

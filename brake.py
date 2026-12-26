@@ -78,6 +78,9 @@ def loses(A, field, old, new):
         text = lambda v: re.sub(r'\W+', '', A._plain_text(A.strip_rating_block(v or ''))).lower()
         a = text(old)
         return bool(a) and a != text(new) or bool(set(A.parse_rating_block(old)) - set(A.parse_rating_block(new or '')))
+    if field == 'isbn':  # F2232 review: '978-0-345-51905-4' -> '9780345519054' is the same number (129 books in one run: the last 23 would have waited)
+        def n(v): v = re.sub(r'[^0-9X]', '', str(v or '').upper()); return '978' + v[:9] if len(v) == 10 else v[:12] if len(v) == 13 else v
+        if n(old) and n(old) == n(new): return False
     if field in ('genres', 'tags') and isinstance(old, (list, tuple)):
         return bool({x for x in low(old) if field == 'genres' or not RE_RATING_TAG.fullmatch(x)} - low(new))
     if field == 'series' and isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)):  # only a missing number is filled in

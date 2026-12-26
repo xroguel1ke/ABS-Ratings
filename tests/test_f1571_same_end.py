@@ -103,8 +103,8 @@ def test_the_audiobooks_old_year_does_not_come_back(m, eb, au, ey, kept):
     up, _ = E.twin_up1092('E', {'id': 'a', 'media': {'tags': []}}, {'title': 'The Gingerbread Girl', 'publishedYear': eb}, {'title': 'The Gingerbread Girl', 'publishedYear': au}, 'L_a', {}); assert ('publishedYear' not in up) is kept
 
 
-@pytest.mark.parametrize('cur, eds, new', [('2026', [2026], None), ('2026', [2025, 2026], '2025'), ('2027', [2026], '2025'), ('', [2026], '2025')])
-def test_hardcovers_own_year_without_an_edition(m, cur, eds, new):
+@pytest.mark.parametrize('cur, eds, new', [('2026', [2026], None), ('2026', [2025, 2026], '2025'), ('2027', [2026], None), ('', [2026], None)])
+def test_hardcovers_own_year_without_an_edition(m, cur, eds, new):  # F2214: such a year is no proof for an empty or a later one either
     m.setattr(E, 'A', A); m.setattr(A, 'hc_fill_year', lambda hc, *a: hc['year']); assert E.hc_year767({'year': 2025, 'edition_years': eds}, {'publishedYear': cur, 'language': 'English', 'genres': []}) == new
 
 

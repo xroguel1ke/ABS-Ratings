@@ -1040,7 +1040,7 @@ def title_tail652(x):
 # F652 (corpus batch 7, review300_g4 #10 'Silence Between the Storms: A Small Town, Brother's Best Friend Romantic Suspense', 'Chocolate Crinkle
 # Cookie Murder: Paranormal Cozy Mystery'): 'Suspense', a comma between the words, and '<words> Cozy Mystery / Romantic Suspense' without article
 RE_TAGLINE647 = re.compile(r"(?i)^(?P<t>.{3,}?)\s*:\s+(?P<g>(?:(?:an?|ein|eine)\s+(?:[\w'’&-]+,?\s+){0,8}?[\w'’-]*(?:romance|thriller|krimi|roman|abenteuer|"
-                           r"fantasy|romantasy|drama|saga|novel|novella|mystery|western|litrpg|comedy|romcom|rom-com|variation|suspense)"
+                           r"fantasy|romantasy|drama|saga|novel|novella|mystery|western|litrpg|comedy|romcom|rom-com|variation|suspense|cosy\s+crime|cozy\s+crime)"
                            r"|(?-i:(?:[A-Z][\w'’&-]*,?\s+){0,4})(?:cozy\s+mystery|cosy\s+mystery|romantic\s+suspense))(?:\s+(?:mit|voller|set\s+in|in|im|um|aus|f(?:ü|ue)r|of|with|about|for)"
                            r"\s+[^:()\[\]|]{2,70})?)(?P<b>\s*\([^()]*\b(?:Books?|Series|Band|Buch|Vol\.?|Volume)\b[^()]*\))?\s*$")
 
@@ -1084,7 +1084,7 @@ def title_tagline647(t, series=None):
         return m.group('t').strip(), m.group('g').strip(), None  # F650: the bracket is the own series (the series field holds it)
     if (m := RE_TAGLINE_BR654.match(str(t or '').strip())) and len(re.sub(r'\W', '', m.group('t'))) >= 2 and not re.search(r'\d', m.group('g')):
         return m.group('t').strip(), m.group('g').strip(), None  # F654
-    m = RE_TAGLINE647.match(str(t or '').strip())
+    m = RE_TAGLINE647.match(re.sub(r'(?<=[\w!?])\.\s+(?=(?:Ein|Eine)\s+[^.:]*(?:krimi|thriller|crime|romance|abenteuer)(?:\s+(?:aus|mit|in)\s[^.:]*)?$)', ': ', str(t or '').strip(), flags=re.I) if ':' not in str(t or '') else str(t or '').strip())  # F2217 ('Gischtgrab. Ein Föhr-Krimi')
     if not m or len(re.sub(r'\W', '', m.group('t'))) < 2 or re.search(r'\d', m.group('g')) or re.search(r'\s[-–]\s', m.group('g')): return None
     # a series label bracket after the tagline ('... set in Boston during World War Two (The Days of War Series Book 1)': the bracket cut of
     # the loop comes later) is no part of the tagline - returned on its own (the series field holds it; a book without series takes it there)
@@ -2630,7 +2630,7 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
                 out.remove(x); notes.append(f"'{n}' removed (Audible does not list it; the book is in {', '.join(repr(y['name']) for y in others)})")
         elif not aud_series and others_ok and fact(n)['n'] == 1 and not (folder and same(n, folder)):
             out.remove(x); notes.append(f"'{n}' removed (single-book series; the book is in its folder series)")
-        elif (NEW_RULES_LIBRARY or recent_sc) and not aud_series and not others and fact(n)['n'] == 1 and not (folder and same(n, folder)) \
+        elif (NEW_RULES_LIBRARY or recent_sc) and not aud_series and not others and fact(n)['n'] == 1 and not (folder and same(n, folder)) and not volumes2211(hc_facts(f"{lib}_{item_data.get('id')}"), n, x.get('sequence')) \
                 and not (recent_sc and re.fullmatch(r"0*(?:[2-9]|[1-9]\d{1,3})(?:\.\d+)?", str(x.get("sequence") or "").strip())) \
                 and normalize_title_text(((item_data.get('media') or {}).get('metadata') or {}).get('title') or '') in (
                     {normalize_title_text(n)} | {normalize_title_text(p_) for p_ in re.split(r'\s+[/&]\s+', n)[:1] if re.search(r'\s[/&]\s', n)}):
@@ -11229,7 +11229,7 @@ def hc_result(book, source):
             'alts': [t for t in (book.get('alternative_titles') or []) if t], **({'own2110': 1} if book.get('own2110') else {}),
             'range': str((book.get('featured_series') or book.get('cached_featured_series') or {}).get('details') or ''),  # F762: '1-6' for an omnibus
             'series_raw': str(((book.get('featured_series') or book.get('cached_featured_series') or {}).get('series') or {}).get('name') or ''),  # F915: with '(Chronological Order)'
-            'description': str(book.get('description') or '').strip(),
+            'description': str(book.get('description') or '').strip(), 'series_n': main_volumes2211(book),  # F2211
             'genre_votes': votes_,
             'series': [(re.sub(r'\s*\([^)]*\)\s*$', '', ((book.get('featured_series') or book.get('cached_featured_series') or {}).get('series') or {}).get('name') or ''),
                         hc_position1414(book.get('featured_series') or book.get('cached_featured_series') or {}))]}
@@ -11335,6 +11335,20 @@ def hc_facts(key):
     return {} if e.get('ro') else e
 
 
+def main_volumes2211(b):
+    """How many main volumes Hardcover counts in the book's series."""
+    fs = (b or {}).get('featured_series') or (b or {}).get('cached_featured_series') or {}
+    n = ((fs.get('series') or {}) if isinstance(fs, dict) else {}).get('primary_books_count'); return n if isinstance(n, int) else 0
+
+
+def volumes2211(f, name=None, seq=None, least=3):
+    """F2211 ('Freakonomics' #1 of four, filled from Hardcover and taken off four minutes later as "named like the book, its only book"): Hardcover's series of the book (f: hc_facts) has three main volumes and more, so it is one although it is called like
+    its first volume and the library has only that. Two are not enough: 'Catch-22', 'Hitler' and 'Long Walk to Freedom' have two, the same book in parts. name, seq: it must be this series with this number."""
+    n = f.get('sn') or main_volumes2211(HC_PREFETCH.get(f.get('id'))); sp = f.get('sp')
+    if not isinstance(n, int) or n < least or not isinstance(sp, (list, tuple)) or len(sp) < 2: return False
+    return name is None or normalize_title_text(str(sp[0])) == normalize_title_text(str(name)) and num849(seq) == num849(sp[1])
+
+
 def note849(books):
     """The title ('t') and the series position ('sp') of every book of a bulk answer into the cache entries: the check over the stock asks nothing."""
     if DRY_RUN: return
@@ -11344,6 +11358,8 @@ def note849(books):
         e['t'] = b['title']; sp_ = hc_series849(b)
         if sp_: e['sp'] = sp_
         else: e.pop('sp', None)
+        if n_ := main_volumes2211(b): e['sn'] = n_  # F2211
+        else: e.pop('sn', None)
 
 
 def hc_title849(e):
@@ -11653,7 +11669,7 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
     if pure and authors and score < min_score and ':' in str(book.get('title') or '') and (HC_CTX.get('lang') == 'English' or not HC_CTX.get('lang') and FR.english1401(book.get('title'))) \
             and not re.search(r'[/;|]', str(book.get('title') or '').split(':', 1)[1]):
         hm_ = normalize_title_text(html_lib.unescape(str(book.get('title') or '').split(':')[0]))
-        if len(hm_) >= 8 and any(':' not in str(t or '') and normalize_title_text(t) == hm_ for t in targets): score = max(score, 0.9)
+        if (len(hm_) >= 8 or str(book.get('id')) == HC_CTX.get('sole2212')) and any(':' not in str(t or '') and normalize_title_text(t) == hm_ for t in targets): score = max(score, 0.9)  # F2212
     if pure and authors and score < min_score and HC_CTX.get('lang') != 'German' and FP.main_rest2111(targets, book.get('title'), abs_series or HC_CTX.get('series2110') or (), (fs.get('series') or {}).get('name') or ''): score = 0.9  # F2111
     if pure and authors and score < min_score and stories_title1102(targets, book, abs_series): score = 0.9  # F1102
     if not HC_CTX.get('ebook') and (veto_ := hc_veto762(targets, book, abs_series, extra_names)): return False, score, veto_  # F762
@@ -11947,6 +11963,9 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
         elif LOOKUP_HITS['hardcover'] is not None: LOOKUP_HITS['hardcover'] += len(hits)
         cands, top_why_ = [], ''
         HC_CTX['heads2110'] = FP.shared_heads2110(d_.get('title') for h in hits if (d_ := h.get('document') or {}) and authors and match_author(authors, ', '.join(a for a in hc_authors(d_) if a)) and not hc_foreign697(d_.get('title'), HC_CTX.get('lang')))  # F2110
+        by_ = [(str(d_.get('id')), html_lib.unescape(str(d_.get('title') or '')), hc_authors(d_)) for h in hits if (d_ := h.get('document') or {}) and authors and match_author(authors, ', '.join(a for a in hc_authors(d_) if a))]
+        # among several 'Trump: ...' the one by both our authors counts first
+        HC_CTX['sole2212'] = (FP.sole_short2212(targets, [x[:2] for x in by_ if FP.both_people2212(authors, x[2])], normalize_title_text) or FP.sole_short2212(targets, [x[:2] for x in by_], normalize_title_text)) if qi == 0 else None
         for h in hits:
             doc = h.get('document') or {}
             try: doc['id'] = int(doc.get('id'))
@@ -13401,7 +13420,7 @@ def make1232(d):
 def tidy940(d):
     """F940 - F943 for a description without the rating block (build_description: every write of a text goes through here)."""
     if not d or len(d) > LONG940: return d
-    t = d
+    t = d_ = __import__('abs_series').unseen2230(d)
     for _ in range(3):  # what one step takes off can show the next ('... From the Hardcover edition. Review ...')
         if (n_ := shop_text942(marks940(t))) == t: break
         t = n_
@@ -13410,7 +13429,7 @@ def tidy940(d):
     # F943 a lost character ('What Do You Care ...': 'Feynman\ufffds curiosity', 'Nobel Laureate \ufffd possessed'): only the two certain places
     if '\ufffd' in t: t = re.sub(r"(?<=[A-Za-z])\ufffd(?=(?:s|t|re|ve|ll|d|m)\b)", '’', re.sub(r'(?<=[\w.,!?] )\ufffd(?= \w)', '–', t))
     a, b = _plain_text(d), _plain_text(t)
-    return t if a != b and len(b) >= min(40, len(a)) else d
+    return t if a != b and len(b) >= min(40, len(a)) else d_
 
 
 # words no sentence stops with, not even in front of three dots ('make the choice for her...', 'auf sich hat...' are cliffhangers)
@@ -16042,7 +16061,8 @@ def hc_cache_entry(key, hc_data):
     if hc_data.get('title'):  # F849: Hardcover's title and position, for the check against the other volumes
         e['t'] = hc_data['title']
         if sp_ := next(([str(n).strip().lower(), float(p)] for n, p in hc_data.get('series') or [] if n and num849(p) is not None), None): e['sp'] = sp_
-    elif old.get('id') == hc_data['id']: e.update({k_: old[k_] for k_ in ('t', 'sp') if old.get(k_)})
+        if hc_data.get('series_n'): e['sn'] = hc_data['series_n']  # F2211
+    elif old.get('id') == hc_data['id']: e.update({k_: old[k_] for k_ in ('t', 'sp', 'sn') if old.get(k_)})
     if hc_data.get('edition_years'): e['ey'] = [int(y) for y in hc_data['edition_years'][:60]]
     elif old.get('ey') and old.get('id') == hc_data['id']: e['ey'] = old['ey']
     return e
@@ -17256,6 +17276,7 @@ def process_queue(work_queue, history, failed, recheck):
                         nb_s_ = new_book_subtitle(aud_sub, meta.get('series') or [], md_raw.get('series'), lang679_, new_t or title,
                                                   authors=list(authors or []) + list(aud_data.get('authors_raw') or []), publisher=np647_)
                         if nb_s_ and __import__('abs_series').slogan2168(nb_s_, md_raw.get('ladders')): nb_s_ = ''  # F2168: the line of a novel's cover
+                        if nb_s_ and __import__('abs_series').tail_label2234(nb_s_, (meta.get('series') or []) + list(md_raw.get('series') or []), new_t or title): nb_s_ = ''
                         # F678 (review300_g54 B0CXGYSSVT 'Vol. 4'): without any series a bare volume / '<Name> Series' label stays (RE_KEEPSUB678)
                         if aud_sub and not nb_s_ and RE_KEEPSUB678.fullmatch(str(aud_sub).strip()) and not (meta.get('series') or []) and not abs_updates.get('series') \
                                 and not any(isinstance(x, dict) and (x.get('name') or '').strip() for x in md_raw.get('series') or []): nb_s_ = str(aud_sub).strip()
@@ -17982,7 +18003,7 @@ def process_queue(work_queue, history, failed, recheck):
                         cur_s = a565
                     elif lib_ok_ and not cur_s and (a565 := (aud_sub or '').strip()) and not ({'lock_subtitle', 'lock_title'} & set(tags)) \
                             and len(a565) <= 70 and not re.search(r'\d|[()\[\]]', a565) and not re.match(r'(?i)^an?\s', a565) \
-                            and _csl(a565, ser_now, lang679_) == a565 and not _sbl(a565, ser_now) and not RE_SERIES_LABEL_SUB.fullmatch(a565) and not __import__('abs_series').slogan2168(a565, md_raw.get('ladders')) \
+                            and _csl(a565, ser_now, lang679_) == a565 and not _sbl(a565, ser_now) and not RE_SERIES_LABEL_SUB.fullmatch(a565) and not __import__('abs_series').slogan2168(a565, md_raw.get('ladders')) and not __import__('abs_series').tail_label2234(a565, ser_now, abs_updates.get('title', title)) \
                             and not RE_GENERIC_SUBTITLE.fullmatch(a565) and not _mk565.search(a565) \
                             and normalize_title_text(a565) not in normalize_title_text(abs_updates.get('title', title) or '') \
                             and same_recording(abs_dur, meta.get('narrators'), aud_data) and subtitle_siblings565(lib_id, key, ser_now):
@@ -20670,7 +20691,7 @@ def process_queue(work_queue, history, failed, recheck):
                         and abs_update(iid, key, title, {'title': ot810_}, meta, 'own_title810'):
                     logging.info(f"        🛠️ Title: '{meta.get('title')}' -> '{ot810_}' (own series name){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['title'] = ot810_
-                if cln810_ and recent_ and 'subtitle' not in (MANUAL_FIELDS.get(key) or {}) and (fr810_.label_sub810(meta.get('subtitle'), meta.get('series')) or fr810_.imprint_sub2011(meta.get('subtitle'), meta.get('series'), meta.get('publisher'))) \
+                if cln810_ and recent_ and 'subtitle' not in (MANUAL_FIELDS.get(key) or {}) and (fr810_.label_sub810(meta.get('subtitle'), meta.get('series')) or fr810_.tail_label2234(meta.get('subtitle'), meta.get('series'), meta.get('title')) or fr810_.imprint_sub2011(meta.get('subtitle'), meta.get('series'), meta.get('publisher'))) \
                         and (not file_tag_subtitle(item_data) or embed_clears_subtitle(key, item_data, asin)) and abs_update(iid, key, title, {'subtitle': ''}, meta, 'label_sub810'):
                     logging.info(f"        🛠️ Subtitle '{meta.get('subtitle')}' removed (only the own series label){' (DRY_RUN, not saved)' if DRY_RUN else ''}")
                     meta['subtitle'] = ''
