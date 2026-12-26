@@ -30,6 +30,7 @@ EVERY_RUN = {'series_merge', 'graphic_audio1970', 'author_normalize', 'genre_ser
              'year_pair877', 'year_imprint1107', 'clean_title879', 'number880', 'same_title867', 'side_credit868', 'audible_series905', 'publisher_author904', 'anthology1351', 'series_fixed860', 'series_web861', 'series_number859', 'raw_number2205', 'franchise_place2383',
              'own_title852', 'author_order856', 'author_spelling856', 'author_typo1403', 'litrpg846', 'year_series847', 'year_origin851', 'spelling790', 'joined_author872', 'title_spelling875', 'audio_cover853',
              'ebook_text_check', 'ebook_cover763', 'ebook_moved803', 'audible_authors698', 'main_fields924', 'series_proofs1610', 'ebook_twin725', 'desc_tidy940', 'desc_source942', 'spoken_narrator957', 'spoken_narrator1280', 'ebook_genres985', 'publisher_house1164', 'publisher_back1646', 'publisher_swap1780', 'publisher_self1785', 'publisher_series1844', 'year_omnibus1842', 'series_gap1161'}
+WAVE2585 = ('title', 'series', 'authors', 'narrators', 'asin')  # F2585: these fields have a ceiling in a wave on purpose, too
 ORDERS = {'ebook_text_check|file'}  # F1290: these rules order another file for a book (order()): a run with BRAKE=false is a wave of metadata, it releases no downloads
 RE_RATING_TAG = re.compile(r'(?:audible|hardcover) \d\.\d\+')
 
@@ -42,6 +43,7 @@ class _Run:
         self.seen, self.mine, self.out = {}, {}, {}  # rule -> {book: time} of the last 24 h, rule -> books of this run; rule -> books left out in this run
         self.frozen = {}  # F1142 review: rule -> {'until', 'keys'}: the books of a dropped hold
         self.later, self.dropped = {}, {}  # F1142: rule -> books whose new spelling waits for the next day; rule -> how often its hold ended without an answer
+        self.wave = {}  # F2585: rule -> books of this run, counted while the brake is off
         self.added, self.libs, self.taken, self.saved, self.broken = {}, {}, set(), 0, set()
 
 
@@ -99,6 +101,11 @@ def same_house1142(field, old, new):
     return bool(a and b) and (a == b or a in HOUSES980 and HOUSES980[a] == HOUSES980.get(b))
 
 
+def ceiling2585(field=None):
+    """How many old books ONE rule may change in title / series / authors / narrators / ASIN in a run with BRAKE=false: 100, or 1 % of the library."""
+    return max(OTHER[0], int(OTHER[1] * sum(RUN.libs.values())))
+
+
 def limit(field, books=None):
     least, share = LIMITS.get(field, OTHER)
     return max(least, int(share * (sum(RUN.libs.values()) if books is None else books)))
@@ -154,7 +161,7 @@ def begin(A):
         dec, change = A.rw_json(os.path.join(A.SCRIPT_DIR, 'review_decisions.json'), track=False), False
         dec = dec if isinstance(dec, dict) else {}
         for k, v in list(RUN.held.items()):
-            name = k.replace('|', ' / '); on_ = ON or k in ORDERS
+            name = k.replace('|', ' / '); on_ = ON or k in ORDERS or bool(v.get('hard'))  # F2585: the next release (BRAKE=false) does not free what the last one stopped
             if 'wave' in v:
                 try: age = _now() - datetime.fromisoformat(str(v.get('since')))
                 except ValueError: v['since'] = _now().isoformat(sep=' ', timespec='minutes'); age, change = timedelta(0), True  # a damaged date: the days count from today
@@ -173,11 +180,11 @@ def begin(A):
                 again = [] if k.split('|', 1)[0] in EVERY_RUN else [b for b in v.get('keys') or [] if isinstance(b, str)]
                 RUN.reopen = sorted({*RUN.reopen, *again}); change = True
                 # a wave on purpose: what counted before it would stop the next run at once
-                RUN.held[k] = {'until': (ts + timedelta(days=RELEASE_DAYS) if on_ else _now() + timedelta(hours=WINDOW_H)).isoformat(timespec='seconds')}
+                RUN.held[k] = {'until': (ts + timedelta(days=RELEASE_DAYS) if on_ else _now() + timedelta(hours=WINDOW_H)).isoformat(timespec='seconds'), **({'ok': True} if x.get('action') == 'accept' else {})}  # ok: you said so, no ceiling
                 logging.info(f"🛑 Brake: '{name}' released" + (f", {len(again)} books are due again" if again else ''))
             if str(RUN.held[k].get('until') or '') < _now().isoformat(): del RUN.held[k]; change = True
         for k, v in list(RUN.frozen.items()):
-            if v['until'] < _now().isoformat() or not ON and not A.ONLY_ITEMS or 'until' in (RUN.held.get(k) or {}): del RUN.frozen[k]; change = True
+            if v['until'] < _now().isoformat() or not ON and not A.ONLY_ITEMS and k.split('|', 1)[1] not in WAVE2585 or 'until' in (RUN.held.get(k) or {}): del RUN.frozen[k]; change = True
         for k, v in list(RUN.later.items()):  # F1142: yesterday's rest; what is over the limit again comes back here
             if (v.get('day') or '') >= _now().date().isoformat() or A.ONLY_ITEMS: continue
             now_, rest = ([], []) if k.split('|', 1)[0] in EVERY_RUN else (v['keys'][:limit(k.split('|', 1)[1])], v['keys'][limit(k.split('|', 1)[1]):])
@@ -233,11 +240,35 @@ def _leave(A, rule, key, example=None):
     if not A.DRY_RUN and (first or time.monotonic() - RUN.saved > 5): RUN.saved = time.monotonic(); _review(A, rule, h)  # a killed run forgets at most the last seconds
 
 
+def _wave2585(A, key, title, changes, src):
+    """F2585 (2026-12-26: every first run after a release goes with BRAKE=false - 400 descriptions in five minutes, and 1000 wrong titles would have gone the same way): such a run still stops ONE rule that overwrites title, series, authors, narrators
+    or ASIN of more than ceiling2585() old books. The rest waits like any hold ('hard'), also in the next run with BRAKE=false: only your 'apply' on the review list frees it. All other fields are free as before."""
+    if not key or src.startswith(YOURS + WHOLE + RESTORE) or 'undo' in src or _new(key): return False
+    lost = [f for f, v in changes.items() if f in WAVE2585 and loses(A, f, *v)]
+    if not lost: return False
+    begin(A); stop = {}
+    with A.IO_LOCK:
+        for f in lost:
+            rule = rule_of(src, f); h, mine = RUN.held.get(rule) or {}, RUN.wave.setdefault(rule, set())
+            if not h.get('ok') and key not in mine and (h.get('hard') or key in (RUN.frozen.get(rule) or {}).get('keys', ()) or len(mine) >= ceiling2585()): stop[rule] = f
+        if not stop:
+            for f in lost: RUN.wave[rule_of(src, f)].add(key)
+            return False
+        for rule, f in stop.items():
+            if not (RUN.held.get(rule) or {}).get('hard'):
+                if len(RUN.wave[rule]) < ceiling2585(): RUN.out.setdefault(rule, set()).add(key); continue  # a book of a dropped hold
+                RUN.held[rule] = {'wave': A.RUN_ID, 'since': _now().isoformat(sep=' ', timespec='minutes'), 'limit': len(RUN.wave[rule]), 'ex': [], 'keys': [], 'hard': True}
+                logging.warning(f"🛑 Brake: '{src}' changed the field '{f}' of {len(RUN.wave[rule])} books in this run without the brake - {'a real run would hold' if A.DRY_RUN else 'held'} the rest until you decide (review list)")
+            _leave(A, rule, key, f"'{str(title or '')[:60]}': {short(A, f, changes[f][0])} → {short(A, f, changes[f][1])}")
+    return True
+
+
 @_safe(False)
 def hold(A, key, title, changes, source):
     """changes: {field: (old, new)} of ONE write. True = the whole write waits (the caller leaves the book as it is). Also counts it."""
     src = str(source); back = src.startswith(RESTORE)
-    if not ON or not key or src.startswith(YOURS + WHOLE) or 'undo' in src or src == 'year_switch' and set(changes) == {'year_shown'}: return False  # F1995: 'Change now' of the audiobooks' year, this field only
+    if not ON: return _wave2585(A, key, title, changes, src)
+    if not key or src.startswith(YOURS + WHOLE) or 'undo' in src or src == 'year_switch' and set(changes) == {'year_shown'}: return False  # F1995: 'Change now' of the audiobooks' year, this field only
     lost = {f: v for f, v in changes.items() if loses(A, f, *v)}
     if not lost or not back and _new(key): return False
     begin(A); last = {f: A.journal_last(key, f) or {} for f in lost}  # the first call reads the journal: past()

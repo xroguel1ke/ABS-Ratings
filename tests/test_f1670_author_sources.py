@@ -98,7 +98,10 @@ class Wiki:
     """The three addresses; down = these hosts give no answer."""
     def __init__(self): self.asked, self.down, self.pic, self.lic, self.alias, self.human, self.author, self.qid = [], set(), 'Jane Doe 2010.jpg', 'CC BY-SA 4.0', [], 'Q5', ['Q9', 'Q8'], None
     def __call__(self, url, params, accept, free=False):
-        host = url.split('/')[2]; self.asked.append((host, params)); assert free
+        host = url.split('/')[2]; 
+        if host == 'query.wikidata.org': assert free; return {'results': {'bindings': []}}   # F2481, F2482: nothing there; not counted
+        if host == 'openlibrary.org': assert free; return {'docs': []}
+        self.asked.append((host, params)); assert free
         if host in self.down: return None
         if host == 'www.wikidata.org':
             c = lambda *v: [{'rank': 'normal', 'mainsnak': {'datavalue': {'value': x}}} for x in v]

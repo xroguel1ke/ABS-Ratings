@@ -459,6 +459,24 @@ def stored_subtitle(A, k, it, m, title, ser):
     return hs if hs and not A.sub_repeats667(hs, title, [{'name': n, 'sequence': q} for n, q in ser]) and not A.sub_dropped672(k, hs) else ''
 
 
+def split2434(title, hc_title, series, lang, slug=''):
+    """F2434 ('War: How Conflict Shaped Us', 'Benjamin Franklin: An American Life', 'Cicero: The Life and Times of Rome's Greatest Politician': Audible itself writes the subtitle into the title, the e-book took it from the audiobook): a non-fiction book
+    without a series and without a subtitle whose title is Hardcover's title, colon and all. Hardcover's own subtitle field is what stands behind the one colon in 6,799 of 7,048 such records. An edition, a number, a volume behind it is no subtitle.
+    -> (title, subtitle) or None"""
+    from ebook_meta import fold
+    t = re.sub(r'\s+', ' ', str(title or '')).strip(); h = re.sub(r'\s+', ' ', str(hc_title or '')).strip()
+    if series or ': ' not in t: return None
+    if t.count(': ') > 1:  # 'To Heaven and Back: A Doctor's ... Account ...: A True Story' (address 'to-heaven-and-back'): Hardcover has the same line and calls the page by what stands before the first colon
+        a, b = t.split(': ', 1); sl = re.sub(r'-(?:1[89]|20)\d\d$', '', str(slug or ''))
+        return (a, b) if len(t) >= 80 and fold(h) == fold(t) and fold(sl) == fold(re.sub(r"['’*]", '', a)) != '' and len(b.split()) > 2 and not re.search(r'(?i)\b(?:edition|volume|vol\.?|band|bd\.?|teil|part|books?|buch|unabridged|collection|ausgabe|summary|box|novel|romance|fantasy|litrpg|thriller|roman|\w+roman)\b|\d+\s*$', t) else None
+    if h: ok = h.count(': ') == 1 and [fold(x) for x in t.split(': ')] == [fold(x) for x in h.split(': ')]
+    else: ok = re.sub(r'-(?:1[89]|20)\d\d$', '', str(slug or '')); ok = bool(ok) and fold(ok) == fold(re.sub(r"['’*]", '', t))  # older entries kept only the page's address: 'war-how-conflict-shaped-us'
+    if not ok: return None
+    a, b = t.split(': '); w = b.split()
+    if len(w) < 2 or not fold(a) or RE_ED_ONLY.match(b) or clean_subtitle(b, a, []) != b or re.search(r'(?i)\b(?:edition|volume|vol\.?|band|teil|part|book|buch|unabridged|collection|ausgabe)\b|^\d+$', b) or b.isupper() and not a.isupper(): return None
+    return a, b
+
+
 def clean_title(title, sources, series, lang):
     """F937: 'Human Evolution, 2nd Edition' - the edition goes when Audible or Hardcover call the book what remains; 'Three men on the bummel' in the series 'Three Men' -
     a title in small letters is written like its series, when Hardcover has the same words. -> title or None"""
@@ -558,6 +576,24 @@ def plain1083(title, hc, text):
     a = art[0].strip().capitalize(); t = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>|https?://\S+', ' ', html.unescape(str(text or ''))))
     w = re.escape(head); n = len(re.findall(rf"(?<!\w){w}(?!\w)", t))
     return f'{a} {title}' if n and n == len(re.findall(rf"(?<!\w){a} {w}(?!\w)", t)) else None
+
+
+def article2552(title, hc, aud=(), files=(), covers=(), text=''):
+    """F2552 (the whole stock, both editions together: 63 books whose sources write the article differently, judged one by one): the title has an article Hardcover does not have, or the other way round. Hardcover alone errs ('The Ashes of Prospero', 'Adventures of Tom Bombadil'),
+    so the sources are counted: Hardcover, the e-book's own file, the cover of each edition, the text, Audible. Three or more against the present title;
+     - an article comes in when a cover shows it and more sources have it than not ('The Dangerous Gift', 'The Path to Peace');
+     - an article goes out when at least two more are without it ('Iron Dragoons', 'Duchess of Terra'): both forms can be in print ('The Taggerung' in Britain, 'Taggerung' in America) - then the title stays.
+    covers: `cover_text.article2552`. -> title or None"""
+    from ebook_meta import fold
+    cut = lambda t: re.split(r':\s|\s[(\[]', re.sub('[“”"]', '', str(t or '')).strip())[0].strip(); art = lambda t: (RE_ART1083.match(cut(t)) or [''])[0].strip().lower(); core = lambda t: fold(RE_ART1083.sub('', cut(t)))
+    c, p, h = core(title), art(title), art(hc)
+    if not c or core(hc) != c or p == h or p and h: return None  # 'A' against 'The': two books may be called so
+    said = [h, *(art(x) for x in {fold(cut(y)): y for y in files}.values() if core(x) == c), *(art(x) for x in {fold(cut(y)): y for y in aud}.values() if core(x) == c), *(x for x in covers if x), *([''] if '' in covers else [])]  # review: a cover without an article is a weak word (a small 'the' is often not read) and both editions have the same picture: one voice
+    w = re.escape(RE_ART1083.sub('', cut(title))); t = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>|https?://\S+', ' ', html.unescape(str(text or '')))); n, m = len(re.findall(rf"(?<!\w){w}(?!\w)", t)), len(re.findall(rf"(?i:(?<!\w){p or h}) {w}(?!\w)", t))
+    if n: said.append((p or h) if (m if p else 2 * m >= n) else '')  # one 'the Taggerung' in the text speaks for the article that is there
+    yes, no = said.count(h), said.count(p)
+    if yes < 3 or yes <= no or (h and h not in covers) or (p and (yes < no + 2 or p in covers or any(core(x) == c and art(x) == p for x in files))): return None  # review: an article the e-book's own file or a cover shows is never taken off
+    return f'{h.capitalize()} {title}' if h else (x := RE_ART1083.sub('', title))[:1].upper() + x[1:]
 
 
 def split1082(title, sub, slug):
@@ -663,6 +699,14 @@ def stock1082(A, E, books, aud):
     other = lambda m, sub, ser: any(E.num(q) and (v := titles.get((first(m), E.series_key732(n), E.fold(sub)))) and all(v) and E.num(q) not in v for n, q in ser)
     named = lambda k: bool(aud_ser(info[k]) or info[k]['hcs'] or info[k]['h'].get('sp') or hc_pairs991(A, E, k))  # a source puts this edition into a series
     lists = {E.series_key732(n) for n in getattr(A, 'SERIES_ASINS', None) or ()}  # the series Audible has
+    rows2552 = {k: (it, m) for k, _, it, m, _ in books}; opf2552 = []
+    def by_sources2552(k, t, hct, same):
+        CT = __import__('cover_text')
+        if not opf2552: opf2552.extend([A.rw_json(os.path.join(A.SCRIPT_DIR, E.OPF_FILE871), track=False) or {}, CT._S['d'] or A.rw_json(os.path.join(A.SCRIPT_DIR, CT.STORE), track=False) or {}])  # never CT.store(): before its begin() it would keep an empty one
+        x, at = (opf2552[1].get(f) or {} for f in ('x', 'i'))
+        if any((A.HC_CACHE.get(y) or {}).get('id') and info[y]['hct'] and bool(RE_ART1083.match(info[y]['hct'])) != bool(RE_ART1083.match(hct)) for y in same): return None  # Hardcover has the two editions as two books, in two forms
+        c = [CT.article2552((x.get((at.get(rows2552[y][0]['id']) or ['', ''])[1]) or {}).get('x'), RE_ART1083.sub('', t)) for y in same]
+        return article2552(t, hct, [info[y]['a'].get('title_raw') for y in same if y in aud], [(opf2552[0].get(rows2552[y][0]['id']) or {}).get('t') for y in same if y not in aud], c, A.strip_rating_block(m_.get('description')) if (m_ := rows2552[k][1]) else '')
     for k, l_, it, m, ser in sorted(books, key=lambda x: x[0] not in aud):  # the audiobooks first
         try:
             i, t, sub = info[k], info[k]['t'], str(m.get('subtitle') or ''); a = i['a']; same = by[i['w']]; s = None
@@ -682,6 +726,8 @@ def stock1082(A, E, books, aud):
                 else: s = None
                 if s: give(k, title=s[0], subtitle=s[1])
             if x := plain1083(t, i['hct'], A.strip_rating_block(m.get('description'))):
+                for y in same: give(y, title=x)
+            elif not s and i['hct'] and RE_ART1083.sub('', t).strip().lower() == RE_ART1083.sub('', i['hct'].split(': ')[0]).strip().lower() and bool(RE_ART1083.match(t)) != bool(RE_ART1083.match(i['hct'])) and (x := by_sources2552(k, t, i['hct'], same)):  # F2552
                 for y in same: give(y, title=x)
             # F1100 (import 2026-12-23: 'CATCH-22', 'Infernal Battalion' - the e-book task put them right only later, the file kept them): Hardcover's spelling of the same title, an article only when the other edition has it
             elif not s and (x := E.better_title875(t, i['hct'], lambda: next((info[y]['t'] for y in same if (y in aud) != (k in aud) and len(info[y]['t']) > len(t)), ''))):
@@ -797,6 +843,14 @@ def run(A, E, ebooks, audio, dry, st, only=None):
     p972 = partners972(A, E, books, aud)  # F972
     wide = wider1244(A, E, books)
     v1828 = names1828(A, E, books)
+    split2434_, stay = {}, set()  # F2434: both editions in the same round, or none (the e-book copies its audiobook's title: ebook_twin725)
+    for k, l_, it, m, ser in books:
+        t = str(m.get('title') or '')
+        if ': ' not in t: continue
+        q = (E.fold(t), P((E.author_list732(m.get('authorName')) or [''])[0])); h = A.hc_facts(k)
+        if x := split2434(t, h.get('t'), ser, m.get('language'), h.get('slug')): split2434_.setdefault(q, x)
+        if ser or not nf1243(it) and t.count(': ') == 1 or str(m.get('subtitle') or '').strip() or editions[(l_, E.fold(t.split(': ')[0]))] or any(held_(A, Q, k, it, f) for f in ('title', 'subtitle')): stay.add(q)
+    split2434_ = {q: x for q, x in split2434_.items() if q not in stay}
     sub1827 = {q: str(m['subtitle']).strip() for k, _, it, m, _ in books if k not in aud and nf1243(it) and str(m.get('subtitle') or '').strip() for q in ed994(it, m) if q}
     new = {k: dict(e) for k, e in STATE.items() if k not in ('no_number', 'worlds') and now.get(k, E.fold(e.get('t'))) == E.fold(e.get('t'))}  # a book that is not listed keeps its entry
     for k, e in new.items():
@@ -846,6 +900,8 @@ def run(A, E, ebooks, audio, dry, st, only=None):
                 up['subtitle'] = x; why.append('subtitle without label / repeat')
             # RE_GENERIC_SUBTITLE (F2462): 'A Novel' on 'Timeline' - the book step takes it off only while the book is new; 'A Memoir', 'A Life', 'A Biography' stay
             if re.search(r':\s+\([^()]+\)$', up.get('title', t)): up['title'] = re.sub(r':\s+(\([^()]+\))$', r' \1', up.get('title', t)); why.append('no colon in front of a bracket')  # F1829: 'EvP: (Environment vs. Player)'
+            if not sub and 'subtitle' not in up and 'title' not in up and (x := split2434_.get((E.fold(t), P((E.author_list732(m.get('authorName')) or [''])[0])))):
+                up['title'], up['subtitle'] = x; why.append('title and subtitle as Hardcover has them')  # F2434
             if not sub and 'subtitle' not in up:
                 if x := v1828.get(k) if up.get('title', t) == t else None: up['subtitle'] = x; why.append('the name of the volume, as the other volumes have theirs')  # F1828
                 elif ok and nf1243(it) and (x := audible_sub1827(A, a, it, m, ser, next((sub1827[q] for q in ed994(it, m) if q in sub1827 and not E.lecture1823(it)), ''))) and not A.sub_dropped672(k, x): up['subtitle'] = x; why.append("Audible's own for this recording")  # F1827

@@ -53,6 +53,7 @@ KNOWN = {
     'HAND2243',  # F2243: hand_years2243.json, written under IO_LOCK (a book belongs to one thread)
     'LISTING690', 'DONE690',  # F690: run-wide listing facts for the library year pass / keys the per-book year step did (IO_LOCK)
     '_LISTS951',  # F951: the library listings of this process (own lock _LISTS951_LOCK, forgotten at every write)
+    '_EB_AUTHORS2580',  # F2580: the e-books' authors by title, read once per run, never changed
     '_STALE1045', '_KNOWN1044', '_DOWN1049',  # F1049: ABS did not come back (a run's own state) / F1045: the listings our own writes made old (same lock) / F1044: the genre keys of AUD_GENRES as it was (IO_LOCK, compared at every call)
     'CH_BOOK1251', 'CH_WRITTEN1251', '_CHW1251',  # F1251: item key -> its language + own words / keys whose chapters this run wrote (a key belongs to one thread, single operations) / constant
     'AUD_COUNT1852',  # F1852: run-wide ASIN -> number of chapters of Audible's list asked in this run (the ASIN's own fact, the same for every book; single operations)

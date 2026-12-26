@@ -26,7 +26,7 @@ S.bind(__import__(__name__))
 AUDNEXUS_GAP, HC_GAP, WAIT_429 = 1.05, 6.2, 300
 RETRY_DAYS = (30, 90)      # an incomplete author is tried again after 30 days, then after 90 more, then when its books change or (F1678) every 180 days
 LATER = 180
-RULES = 1885               # F1678: what older rules left open is looked at once more under new ones
+RULES = 2482               # F1678: what older rules left open is looked at once more under new ones
 CACHE_DAYS = 25            # older answers are asked again (only for authors that are due)
 MIN_SIDE, MAX_BIO = 200, 1500
 SMALL_SIDE, MAX_WIKI = 150, 900  # F1676: better than none: a portrait of 150 x 200; Wikipedia's introductions are long
@@ -393,7 +393,7 @@ def bio_fault(t, names):
     named = any(w in low for n in names for w in _toks(n) if len(w) > 2)
     if not named and not re.search(r"(?i)\b(?:he|she|i|they|er|sie|ich|author|writer|novelist|humou?rist|physicist|historian|autorin?)\b", t): return 'text names neither the author nor a person'
     if not RE_PERSON.search(t): return 'text describes no person'
-    if re.match(r"[^.]{3,60}\b(?:is|tells|follows)\s+(?:a|an|the)\s+(?:\w+\s+){0,3}(?:story|tale|novel|series|book|saga)\b", t): return 'text describes a book'
+    if re.match(r"[^.]{3,60}\b(?:is|tells|follows)\s+(?:a|an|the)\s+(?:\w+\s+){0,3}(?:story|tale|novel|series|book|saga)\b(?!\s+(?:writer|author|illustrator|artist|editor|critic|reviewer)s?\b)", t): return 'text describes a book'
     return ''
 
 
@@ -609,13 +609,14 @@ def plan_person(p, links, cache, block):
     alias = {key_of(x) for r in p['hc'] for x in r['alt'] + [r['name']]}
     held = {o['a']['asin'] for o in p['objs'] if o['a'].get('asin')}
     recs, noted, clash = [], [], False  # (source, record)
-    wiki, own = p.get('wiki') or {}, p.get('own') or []
+    wiki, own = p.get('wiki') or {}, p.get('own') or []; ol = p.get('ol') or {}   # F2482
+    named = set(wiki.get('az') or ()) | set(ol.get('az') or ())   # F2484 ('Diane Setterfield'): Wikidata (P4862) and Open Library keep Amazon's author ID of the person our book led to; it is the ID of the Audible page
     if p.get('wiki', {}) is None: out['again'] = 1  # no (complete) answer of Wikidata / Wikipedia
-    proofs = [x for x in [h['bio'] for h in p['hc']] + own + [wiki.get('ten'), wiki.get('tde')] if x]
+    proofs = [x for x in [h['bio'] for h in p['hc']] + own + [wiki.get('ten'), wiki.get('tde'), ol.get('bio')] if x]
     known = lambda t: bool(t) and (bool(names_our_book(t, phrases)) or any(same_story(t, x, names) for x in proofs))
     sure = lambda t: bool(t) and (' ' in names_our_book(t, phrases) or any(same_story(t, x, names) for x in proofs))  # review: one word ('Kindred', 'Inferno') does not outweigh a witness who says something else
     fiction = not any(b.get('nf') for b in p['books'])
-    for i in sorted(set(prod) | set(hc_ids) | held, key=lambda i: (-((i in prod) + (i in hc_ids)), i not in prod, i not in held, i)):
+    for i in sorted(set(prod) | set(hc_ids) | held | named, key=lambda i: (-((i in prod) + (i in hc_ids)), i not in prod, i not in held, i)):
         r, silent = author_page(i, cache, p['books'])
         if silent: out['again'] = 1
         if r is None: noted.append('Audnexus gave no answer'); continue
@@ -627,13 +628,14 @@ def plan_person(p, links, cache, block):
             continue
         # a pen name / nickname page: its text begins with our author's full name ('Nobody103, aka Domagoj Kurmaić', 'Rick Yancey' = Richard)
         intro = any(len(_toks(n)) > 1 and f' {_phrase(n)} ' in f" {_phrase(r['description'][:70])} " for n in names)
-        fits = any(same_name(r['name'], n) for n in names) or intro or ((i in prod or i in hc_ids) and key_of(r['name']) in alias)
+        fits = any(same_name(r['name'], n) for n in names) or intro or ((i in prod or i in hc_ids) and key_of(r['name']) in alias) or (i in prod or i in hc_ids or i in named) and str(r['name']).replace(' ', '') in {x.replace(' ', '') for x in wiki.get('n') or ()}
         if not fits:
             noted.append(f"author ID belongs to '{r['name']}'")
             for o in p['objs']:  # ABS' name match took somebody else: no book and no pen name (Hardcover) ties this ID to our author
-                if o['a'].get('asin') == i and i not in prod and i not in hc_ids and key_of(r['name']) not in alias: out['wrong'][o['a']['id']] = r
+                if o['a'].get('asin') == i and i not in prod and i not in hc_ids and i not in named and key_of(r['name']) not in alias: out['wrong'][o['a']['id']] = r
             continue
         src = 'product+hardcover' if i in prod and i in hc_ids else 'product' if i in prod else 'hardcover-id' if i in hc_ids else ''
+        if i in named and src != 'product+hardcover': src = 'author ID at Wikidata'
         if not src:
             if not known(r['description']): noted.append('the author ID in ABS is not confirmed by a book'); continue
             src = 'text names our book' if names_our_book(r['description'], phrases) else 'text agrees with a proven one'
@@ -658,9 +660,10 @@ def plan_person(p, links, cache, block):
     texts += [('e-book', t) for t in own]
     if wiki.get('q') and any(_phrase(t).find(_toks(n)[-1]) >= 0 for t in (wiki.get('ten'), wiki.get('tde')) if t for n in names if _toks(n)):  # a pen name has to stand in the article
         texts += [('wikipedia', wiki[k]) for k in ('ten', 'tde') if wiki.get(k) and (k == 'ten' or any(A.map_language(b.get('lang')) == 'German' for b in p['books']))]
+    if ol.get('bio'): texts.append(('open library', ol['bio']))
     raws = [r['description'] for _, r in recs if r['description']] + [x for n in names for x in shop_raws({'name': n}, cache)]
-    texts = [(s, regap(t, raws) if s == 'twin' and not t.rstrip().endswith(S.WIKI) else t) for s, t in texts]
-    shop = lambda s: s not in ('hardcover', 'e-book', 'wikipedia')
+    texts = [(s, S.RE_GLUED.sub(r'\1 ', regap(t, raws)) if s == 'twin' and not t.rstrip().endswith(S.WIKI) else t) for s, t in texts]
+    shop = lambda s: s not in ('hardcover', 'e-book', 'wikipedia', 'open library')
     german = bool(texts) and writes_german(p['books'], [t for _, t in texts])
     if german:
         for s, r in recs:
@@ -758,6 +761,20 @@ def wrote(aid, field):
 HELD = {'author_description': ('description', '_bad_text'), 'author_image': ('imagePath', '_bad_image'), 'author_asin': ('asin',)}
 
 
+def same2480(field, held, new):
+    """F2480 ('Ryan Cahill', 'Ellen Datlow'): what ABS holds can still be our last value in ABS' own spelling. Another text (the shop's page, loaded by ABS over ours) is not: the guard of F1881 refused the good text, the damaged one
+    was taken away and the next look was 90 days off. A photo or ID says nothing here (ABS shows only its own path)."""
+    if field != 'author_description' or held is True: return True
+    a, b = _phrase(held), _phrase(new); return a[:80] == b[:80] or a[-80:] == b[-80:]
+
+
+def yours(a, cache):
+    """Review of F2480: the text in ABS is the owner's: we wrote one here before, and this is neither ours nor a page of the shop (ABS loads one by itself). It stays, also when the author ID beside it is somebody else's."""
+    d, last = a.get('description'), wrote(a['id'], 'author_description')
+    words = lambda t: _phrase(re.sub(r'<[^>]+>', ' ', html.unescape(t)))
+    return bool(d and last) and words(d) not in {words(t) for t in (last, *shop_raws(a, cache))}
+
+
 def taken(a, field):
     """Second review of F1881: the field is empty in ABS although the last thing in it was ours: you took it away, and no other text or photo comes in its place either. Not so when ABS' own stamp of the author is OLDER than our write
     (a restored backup of ABS): then it was lost, and the value comes back. Every change in ABS, yours too, makes the stamp newer."""
@@ -776,7 +793,7 @@ def write_author(lib, a, field, new, source, old=None):
     text / ID, or the picture removed / loaded again from 'old'). DRY_RUN: only the planned-changes file. -> True when ABS has the value."""
     if undone(a['id'], field): return False
     if new and taken(a, field): logging.debug(f"   👤 '{a['name']}': {field} was taken away by you - stays empty"); return False
-    if new and any(a.get(k) for k in HELD[field]) and _norm(wrote(a['id'], field)) == _norm(new):   # F1881: never the same value twice in a row: ABS keeps it in its own spelling ('&amp;')
+    if new and any(a.get(k) and same2480(field, a[k], new) for k in HELD[field]) and _norm(wrote(a['id'], field)) == _norm(new):   # F1881: never the same value twice in a row: ABS keeps it in its own spelling ('&amp;')
         logging.debug(f"   👤 '{a['name']}': {field} is the value written last time - not written again"); return False
     wm = field == 'author_image' and str(new or '').startswith(WM_HOSTS)
     if wm and WM_STOP and not A.DRY_RUN: FAILED.add(a['id']); return False
@@ -897,6 +914,7 @@ def mend(d, name, raws=()):
     """A text of ours as today's rules write it; raws: the shop's texts it may come from."""
     note = d.rstrip().endswith(S.WIKI); t = d.replace(S.WIKI, '').strip()
     if note: t = re.sub(r'^([^()]{0,120})\((?=\d{1,2}\. (?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember) \d{4}\b)', r'\1(* ', t, count=1)   # F1762: written without its star on 2026-12-25
+    if not note: t = S.RE_GLUED.sub(r'\1 ', t)   # review of F2483: 'the author ofStarcraft' stands in ABS since 2026-12-25, and the other library would copy it
     c = named_start(clean_bio(t if note else regap(t, raws), 10 ** 6, name, bool(raws) and not note), name)
     return f'{c} {S.WIKI}' if note and c else c
 
@@ -1252,13 +1270,14 @@ def more_sources(plans, todo, links, cache, block, st, stock, save=lambda: None)
     for r in cache.values():  # answers nobody has used for a year
         for k in [k for k, e in r.items() if isinstance(e, dict) and time.time() - e.get('t', time.time()) > 400 * 86400]: del r[k]
     asked = S.YS.ENABLED and not S.YS.SIMULATED
-    if asked: S.load([p for _, p, _ in rest], cache)
+    if asked: S.load([p for _, p, _ in rest], cache, stock)
     left = S.ebooks([p for _, p, pl in rest if 'biography' in lacks(p, pl) or witness(p, pl)], cache, S.STOCK if stock else 5, save)
     for i, p, pl in rest:
-        p['wiki'], p['own'] = S.person(p, cache) if asked else {}, S.own_pages(p, cache)
+        p['wiki'], p['own'] = S.person(p, cache) if asked else {}, S.own_pages(p, cache); p['ol'] = S.ol2482(p, cache) if asked else {}
         try: new = plan_person(p, links, cache, block)
         except Exception as e: logging.warning(f"   👤 '{p['names'][0]}': failed ({type(e).__name__}: {e}) - again next run"); st['failed'] += 1; pl['again'] = 1; continue
         if asked and not S.works_of(p['books']) and not any(b['id'] in cache.get('wdb', ()) for b in p['books']): new['soon'] = 1
+        if p.pop('later', None): new['again'] = 1   # F2482: Open Library is asked for 40 people a run
         if new.get('weak') and p['wiki'] is None:  # review: only the shop's link speaks for the page and the witness has not answered: nothing is written before it has
             for f, w in (('bio', 'biography'), ('image', 'photo')):
                 if new[f + '_src'].startswith('product'): new.update({f: '', f + '_src': '', 'why_' + f: 'Wikidata gave no answer, the Audible author page alone is not enough'})
@@ -1273,7 +1292,7 @@ def write_person(p, pl, todo, state, open_, st, now, hc_ok=True, cache=None):
         a = o['a']
         if a['id'] not in todo: continue
         wrong, miss, done = a['id'] in pl['wrong'], [], {}
-        has_bio, has_img = bool(a.get('description')) and not wrong, bool(a.get('imagePath')) and not wrong
+        has_bio, has_img = bool(a.get('description')) and (not wrong or yours(a, cache or {})), bool(a.get('imagePath')) and not wrong
         if wrong: logging.info(f"   👤 '{a['name']}': the author ID in ABS belongs to '{pl['wrong'][a['id']]['name']}'")
         old_img = a.get('_bad_image') or (pl['wrong'][a['id']]['image'] or None) if wrong and a.get('imagePath') or a.get('_bad_image') else None  # undo loads the old picture again from the web
         if '_rest' in a and (not hc_ok or pl.get('again') and not a['_rest']) and not pl['bio']:   # second review: a source gave no answer: the damaged text stays until it has
@@ -1297,7 +1316,7 @@ def write_person(p, pl, todo, state, open_, st, now, hc_ok=True, cache=None):
                 if old_img and write_author(o['lib'], a, 'author_image', None, f"authors773: own photo taken away: {a['_why_image']}" if a.get('_bad_image') else 'authors773: photo of another person', old_img): st['cleared'] += 1
         if (pl['asin'] and not a.get('asin') or wrong) and write_author(o['lib'], a, 'author_asin', pl['asin'] or None, 'authors773', a.get('asin')): st['asin'] += 1
         old = state.get(a['id']) or {}
-        n_ = old.get('n', 0) + (0 if old.get('eb') and old.get('name') == a['name'] and now - old.get('t', 0) < RETRY_DAYS[0] * 86400 else 1)  # F1682: a night for the e-books is no new question to the shops
+        n_ = old.get('n', 0) + (0 if (old.get('eb') or old.get('again')) and old.get('name') == a['name'] and now - old.get('t', 0) < RETRY_DAYS[0] * 86400 else 1)  # F1682: a night for the e-books is no new question to the shops; review of F2482: nor is a day a source did not answer or Open Library's turn had not come (258 people, 40 a run: seven days would have used up the looks after 30 and 90 days)
         state[a['id']] = {'t': now, 'v': RULES, 'name': a['name'], 'n': n_, **{k: 1 for k in ('eb', 'soon') if miss and pl.get(k)}, 'books': a.get('numBooks') or 0,
                           **({'done': 1} if not miss else {}), **({'again': 1} if miss and (pl.get('again') or not hc_ok or a['id'] in FAILED) else {})}
         if miss: open_[a['id']] = {'name': a['name'], 'lib': o['lib'], 'why': ' | '.join(miss)}; st['open'] += 1

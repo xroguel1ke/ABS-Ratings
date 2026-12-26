@@ -2478,9 +2478,26 @@ def heard1825(raw):
     return plain if plain and any(not is_role_credit(n) for n in plain) else L
 
 
+# F2550: the words in front of a reader's name ('Narrated by', 'Performed by', 'Gelesen von', 'Sprecher:', 'Featuring', 'With'). 'With' only in front of a first and a last name, 'mit' only in small letters: 'Mit Shah' is a person
+RE_SAID2550 = re.compile(r"(?i)^\W*(?:(?:also|and|with|und|mit)\s+)?(?:(?:additional|special|guest)\s+)?(?:(?:narrated|narration|performed|performances?|read|voiced|voices?|spoken|told|vorgelesen|gelesen|gesprochen|erzählt|vorgetragen)\s+(?:by|von)\b\s*:?\s*"
+                         r"|(?:narrators?|readers?|performers?|sprecher(?:in|innen)?|erzähler(?:in|innen)?|vorleser(?:in|innen)?)\s*:\s*|(?:featuring|starring|feat\.|ft\.)\s*[-–:]?\s*(?=[^\W\d_])|(?:with|(?-i:mit))\s+(?=(?-i:[A-ZÄÖÜ])[\w.'’-]*\s+(?-i:[A-ZÄÖÜ])))")
+
+
+def reader_name2550(name):
+    """F2550 ('Narrated by Michael John Casey' beside 'Michael John Casey', 'Featuring Yasmin Tuazon', 'Additional performances by Scott McCormick'): the name behind such words. What follows has to be a name: 'Read by the author' stays as it is, 'Read by a full cast' is 'Full Cast'."""
+    s = n = str(name or '').strip()
+    for _ in range(3):
+        if (c := RE_SAID2550.sub('', n, count=1)) == n: break
+        c = c.strip(' ,;:')  # not the full stop: 'Doug Tisdale Jr.'
+        if re.fullmatch(r'(?i)(?:(?:an?|the)\s+)?full[\s-]*cast', c): return 'Full Cast'
+        if len(re.sub(r'[\W\d_]', '', c)) < 2 or not (c[0].isupper() or c[0].isalpha() and c[0].lower() == c[0].upper()): break
+        n = c
+    return n if n != s else name
+
+
 def narr_role650(name):
-    """F650: a narrator name without such a role (the name unchanged when it has none or nothing would be left)."""
-    s = str(name or '')
+    """F650: a narrator name without such a role (the name unchanged when it has none or nothing would be left). F2550: nor the words in front of it."""
+    name = reader_name2550(name); s = str(name or '')
     c = NARR_FEAT651.sub('', NARR_ROLE650.sub('', s)).strip()  # F651: 'featuring-' in front
     if c == s.strip() or len(re.sub(r'\W', '', c)) < 2 or (c.count('(') != c.count(')')): return name
     return c
@@ -5086,7 +5103,8 @@ RE_MARKET_EDITION643 = re.compile(r"(?i)\s*[(\[]\s*(?:german|deutsche|english|da
 # F2242 ('Firstborn (abridged)', 'Meant to Be (Various)' from Audible and Hardcover): what stands in brackets behind a name about the edition, the reading or "several authors" is no part of it - one series was two. Only these words, at the end:
 # 'Harry Potter (Full-Cast Editions)', '(Narrated by Stephen Fry)', 'Night Angel (Deutsch)', 'The Wandering Inn (Web)', '(Graceffa)', '(Zahn)' and every reading order tell two series apart and stay
 RE_REMARK2242 = re.compile(r'(?i)(?<=[\w)\]!?.’])[\s,;:–-]*[(\[]\s*(?:abridged|ge(?:kü|kue)rzt(?:e (?:ausgabe|fassung|lesung))?|various(?: authors?)?|diverse(?: autoren)?|verschiedene(?: autoren)?|(?:kindle|audible|audio(?:book)?|e-?book|paperback|hardcover|international|uk|us|'
-                           r'(?:german|english|french|spanish|italian|dutch|danish|swedish|norwegian|polish|portuguese|brazilian|finnish|czech|japanese|russian|turkish|hungarian|greek)(?: language)?|deutsche|englische)[ -]?(?:edition|editon|ausgabe|version)s?)\s*[)\]]\s*$')
+                           r'(?:german|english|french|spanish|italian|dutch|danish|swedish|norwegian|polish|portuguese|brazilian|finnish|czech|japanese|russian|turkish|hungarian|greek)(?: language)?|deutsche|englische)[ -]?(?:edition|editon|ausgabe|version)s?)\s*[)\]]\s*$'
+                           r'|(?<=[\w!?.])\s*(?:[-–:,|]\s*|[(\[])(?:das\s+)?h(?:ö|oe)rb(?:uch|(?:ü|ue)cher)\s*[)\]]?\s*$')  # F2449: 'Bibi und Tina - Hörbuch', 'Skogland - Das Hörbuch' (not 'Hörspiel': plays are another row)
 
 
 RE_SHELF2248 = re.compile(r"(?i)\s+(?:book ?shots|universe|series|(?:cos|coz)y (?:mystery|mysteries|crime)|mystery thriller|mystery|mysteries|thrillers?)")
@@ -5098,7 +5116,42 @@ RE_GENRE2323 = re.compile(r"(?i)^(?:(?:an?|eine?)\s+)?(?:(?:epische?r?|epic|dark
                           r"(?:fantasy|romance|liebesromane?|science[- ]fiction|sci-?fi|litrpg(?:\s+(?:adventure|series|novel))?|thriller|krimis?|horror|(?<=historische )romane?|(?<=historischer )romane?|(?<=^)historical)$")
 
 
-def genre_row2323(name): return bool(RE_GENRE2323.match(str(name or '').strip()))
+RE_WORLD2431 = re.compile(r'(?i)warhammer(?:\s*(?:40[.,\s]?000|40\s?k))?(?:\s*\(.*\))?')
+
+
+# F2445: a word that opens a name in French, Spanish, Italian, and the small words behind it
+_ART2445 = re.compile(r"(?i)^(?:le|la|les|el|los|las|il|lo|gli|i|une?)\s|^l['’]")
+_FW2445 = frozenset("le la les des du de et aux dans une un pour sur el los las del con para il gli della delle dei di nel".split())
+_OWN2445 = frozenset("the of and in to a an der die das und von im am ein eine".split())
+
+
+def script2445(name):
+    """F2445: a name mostly in another script than ours ('سفرنامه ابن بطوطه', '哥本哈根三部曲')."""
+    a = [c for c in str(name or '') if c.isalpha()]
+    return len(a) >= 2 and 2 * sum(ord(c) > 0x24f and not 0x1e00 <= ord(c) <= 0x1eff for c in a) > len(a)
+
+
+def romance2445(name):
+    """F2445: a name in French, Spanish or Italian: its article in front, another small word of the language behind it, no English or German one ('La Roue du Temps', 'Les Annales de la Compagnie Noire'). 'Les Misérables', 'Don Quijote de la Mancha', 'De civitate Dei' are not touched."""
+    x = str(name or '').strip(); w = re.findall(r"[^\W\d_]+", x.lower())
+    return bool(_ART2445.match(x)) and not set(w) & _OWN2445 and any(y in _FW2445 for y in w[1:])
+
+
+def foreign_name2445(name, lang, hc='', said=()):
+    """F2445 ('سفرنامه ابن بطوطه' on 'The Travels of Ibn Battutah', 'Les meilleurs ennemis. Une histoire ...' on 'Best of Enemies'): Hardcover keeps ONE name for the series of all languages, often another one's. On an English or German book a name in another script goes, whoever
+    writes it; a Romance one only when it is Hardcover's (hc) and Audible does not call the series so (said: 'La Vie de Guinevere' is the author's own name). -> bool"""
+    if str(lang or '').strip().lower() not in ('english', 'german', 'en', 'de', 'eng', 'ger', 'deu', 'deutsch'): return False
+    k = lambda n: re.sub(r'[\W_]+', ' ', str(n or '')).strip().casefold()
+    return script2445(name) or romance2445(name) and bool(hc) and k(hc) == k(name) and k(name) not in {k(x) for x in said or ()}
+
+
+# F2449: the numbered or unnumbered reprint row of a house ('Penguin Little Black Classics' #42, 'Modern Library Classics'): books of all kinds and authors, no series of the story. 'Penguin History of Europe' is one work of several volumes
+RE_REPRINT2449 = re.compile(r"(?i)^(?:the\s+)?(?:(?:penguin|puffin|vintage|oxford|cambridge|faber|collins|signet|bantam|wordsworth|everyman['’]?s?|macmillan|norton|barnes (?:&|and) noble|dover|bloomsbury|harper|virago|scribner|pocket)\s+(?:[\w'’]+\s+){0,3}(?:classics|classic library|library|great ideas|minis|critical editions|thrift editions)|modern library(?:\s+[\w'’]+){0,3})$")
+
+
+def genre_row2323(name):
+    """A genre as a series - and F2431 ('Warboss' in 'Warhammer 40,000', owner 2026-12-26: no umbrella there, 62 books of the library do without): the bare world. 'Ciaphas Cain: Warhammer 40,000' is a series."""
+    return bool(RE_GENRE2323.match(str(name or '').strip()) or RE_REPRINT2449.match(str(name or '').strip()) or RE_WORLD2431.fullmatch(str(name or '').strip()))
 
 
 def one_row2248(rows):
@@ -6743,6 +6796,7 @@ def nonperson_credit(name, publisher=None, series_names=(), noasin=(), brand=Tru
     k = name_key(name)
     if not k: return False
     if k in AUTHOR_PLACEHOLDER: return True
+    if k in ('thegreatcourses', 'greatcourses', 'theteachingcompany'): return True  # F2449: also when 'Audible Originals' publishes the lecture (38 of 385 products); F659 knew it for one step only
     if _DEGREE650.fullmatch(str(name).strip()): return True  # F650: 'MA', 'PhD' alone
     # F651 (corpus batch 6, review300_g3 #58 'Erin Hunter; Warrior Cats'): EXACTLY the book's own series name, credited without an Audible
     # author page (no ASIN) - a series name that looks like a person ('Warrior Cats') is no author either; 2+ words like below
@@ -8235,6 +8289,23 @@ def brand2190(title, series, world=None, stands=()):
     return ': '.join(ps) if x else None
 
 
+_NONAME2584 = re.compile(r"(?i)[\d\[\]]|\b(?:vol|volumes?|books?|parts?|band|bände|buch|teil|folgen?|episodes?|seasons?|staffel|sets?|bundle|collection|collected|complete|omnibus|anthology|series|saga|trilogy|edition|companion|guide|official|movie|film|game|novels?|novellas?|novelization|tales|stories|chronicles|adventures|thriller|roman|krimi)\b")
+
+def brand2584(title, series):
+    """F2584 (owner 2026-12-26: 'World of Warcraft: Traveler', 'Warcraft: Durotan'): the franchise's name goes from the front of the title when the book's own numbered series is one of this franchise and says the name itself. F574 and F2088 only know a title
+    '<whole series name>: <rest>'; here the series is called like the whole title (its first volume: 'World of Warcraft: Traveler' #1 beside 'The Spiral Path') or has the franchise in front of a name of its own ('Warcraft: The Official Movie').
+    A franchise only (`_FRANCH810`; 'Death: Genesis' and 'Mushoku Tensei: Jobless Reincarnation' are whole names), not Star Wars and Warhammer (F692), not 'Dune'. The rest is one name without a number or a word for a kind of book (review, all 284,687 kept products: 'Doctor Who: Tenth Doctor Novels', 'Halo: Waypoint Chronicles' stay; Sherlock Holmes is a person, no brand); never the bare
+    franchise (F2388) nor the name of the sub-series that other volumes share. -> the new title or None"""
+    t = re.sub(r'\s+', ' ', str(title or '')).strip(); h, sep, r = t.partition(': '); hk, tk = _ser_key810(h), _ser_key810(t)
+    if not sep or hk not in _FRANCH810 - _KEEP852 - _KEEP2010 - {'sherlock holmes'} or franchise_series692(h): return None
+    p = re.sub(r"(?<=\w)['’`](?=\w)", '', r)  # "Vol'jin" is no 'Vol.'
+    if re.search(r':|\s[-–—]\s', r) or r[:1].islower() or not _real_title810(p) or RE_LOOSE852.match(p) or _NONAME2584.search(p) or _ser_key810(r) in _FRANCH810: return None
+    for s_ in series or []:
+        n, q = (str(s_.get('name') or ''), str(s_.get('sequence') or '').strip()) if isinstance(s_, dict) else ('', ''); a, sep_, b = n.partition(': ')
+        if re.fullmatch(r'\d+(?:\.\d+)?', q) and sep_ and _ser_key810(a) == hk and (_ser_key810(n) == tk or _ser_key810(b) != _ser_key810(r)): return r
+    return None
+
+
 _LINE2011 = {'legends', 'classics', 'classic', 'library', 'books', 'book', 'collection', 'audio', 'audiobooks', 'originals', 'original', 'presents', 'press', 'publishing', 'edition', 'editions', 'novels', 'the', 'a', 'an', 'and'}
 
 
@@ -8285,7 +8356,7 @@ def own_title810(title, series, lang=None, aud_title=None, proofs=(), world=None
         ok_ = _ser_key810(m.group(1)) in names and (not nums or m.group(2) in nums) if m else _ser_key810(r_) in names and {str(s_.get('sequence') or '').strip() for s_ in series if isinstance(s_, dict) and _ser_key810(s_.get('name')) == _ser_key810(r_)} != {'1'}  # its OWN number: 'The Force Unleashed: Star Wars Legends'
         # ('Nova Terra: Titan' #1 of 'The Titan': the series has the first book's name)
         if ok_ and _real_title810(h_) and _ser_key810(h_) not in names | {_ser_key810(x) for x in _FRANCH810} and _ser_key810(re.sub(r'\s+(?:\d+|[IVXL]+)$', '', h_)) not in names: t = h_
-    if t == t0: t = hc_prefix2010(t, series, proofs) or label_tail2020(t, series, proofs) or brand2190(t, series, world, tuple(proofs or ())[1:]) or t  # F2010, F2020, F2190
+    if t == t0: t = hc_prefix2010(t, series, proofs) or label_tail2020(t, series, proofs) or brand2190(t, series, world, tuple(proofs or ())[1:]) or brand2584(t, series) or t  # F2010, F2020, F2190, F2584
     if lang == 'English' and re.match(r'(?:the|a|an) [A-Z]', t): t = t[0].upper() + t[1:]
     return t if t != t0 else None
 

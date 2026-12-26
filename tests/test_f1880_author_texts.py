@@ -27,7 +27,7 @@ def test_ampersand_is_no_difference(env):
 def test_never_the_same_value_twice_in_a_row(monkeypatch, tmp_path, field, new):
     import json
     f = tmp_path / 'changes.jsonl'; monkeypatch.setattr(A, 'CHANGES_FILE', str(f)); monkeypatch.setattr(A, 'DRY_RUN', True); monkeypatch.setattr(M, 'undone', lambda *a: False)
-    out = []; monkeypatch.setattr(A, 'journal_change', lambda *a, **k: out.append(a)); a = {'id': 'a1', 'name': 'Jane Doe', M.HELD[field][0]: 'x'}
+    out = []; monkeypatch.setattr(A, 'journal_change', lambda *a, **k: out.append(a)); a = {'id': 'a1', 'name': 'Jane Doe', M.HELD[field][0]: new.replace('&', '&amp;')}   # F2480: ABS' own spelling of it
     line = lambda v, i='a1': json.dumps({'item': f'author:{i}', 'field': field, 'old': None, 'new': v, 'source': 'authors773: x'}) + '\n'
     def write(*lines): f.write_text(''.join(lines)); M._WROTE.clear(); out.clear(); return M.write_author(LIB, a, field, new, 'authors773: x', 'old')
     assert not write(line(new)) and not out

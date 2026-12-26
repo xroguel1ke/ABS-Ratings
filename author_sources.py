@@ -4,10 +4,11 @@ F1680 Wikidata: the entry of the book year_source.py has already found (year_cac
       Commons: free licences only) and the title of the Wikipedia article. The author must carry our author's full name or have it as an alias, be one human being (Q5), and all our books must lead to the same one.
       Addresses, each only for authors who still lack something, in batches: www.wikidata.org/w/api.php (50 works or 50 people a request), commons.wikimedia.org/w/api.php (50 pictures),
       en.wikipedia.org / de.wikipedia.org/w/api.php (20 introductions); the chosen picture itself from upload.wikimedia.org. Pacing and stop after an error: year_source._get(free) - 3 s apart.
+F2481 works WITHOUT a date and series (query.wikidata.org, 30 titles a question); F2482 Open Library: book -> author's record -> his Wikidata number, text (openlibrary.org, at most 40 people a run, 3 s apart).
 F1682 the e-book's own 'About the author' page. Read through ABS like the text check (ebook_content.fetch), only the pages that can hold it. New e-books at once, the stock 02:00-05:00.
       F1884 - F1887: pages without a heading of their own, several people on one page, the cover flap.
 No answer is never 'no': only an answer is kept (author_meta_cache.json: 'wdw' works, 'wdp' people, 'eb' e-books, 'wdb' entries found by title), anything else is asked again."""
-import html, logging, os, re, time, zipfile
+import html, logging, os, re, time, zipfile, zlib
 
 M = YS = None   # authors_meta / year_source, set by bind()
 WIKI = '(Wikipedia, CC BY-SA 4.0)'   # the licence of the text asks for its source; the only addition to a biography
@@ -15,7 +16,7 @@ API = 'https://%s/w/api.php'
 NOW_MAX, NOW_SEC = 3000, 7200         # the one-time reading by day: files a day, seconds a run
 STOCK, RETRY = 60, 180               # e-books of the stock opened in a night run; a file that could not be read: again after so many days
 EBV = 2                              # version of about(): a new one reads the files once more
-PV = 1760                            # F1760: version of what is kept about a person and the picture: older answers are asked once more
+PV = 2484                            # F1760: version of what is kept about a person and the picture: older answers are asked once more
 WIDTH = 500                          # one of the sizes Wikimedia keeps ready
 
 
@@ -69,7 +70,7 @@ def _entities(ids, props, languages='en|de|mul|en-gb|en-us'):
 def _batches(ids, n): return [ids[i:i + n] for i in range(0, len(ids), n)]
 
 
-def load(people, cache):
+def load(people, cache, stock=True):
     """Fills the cache for these people ([{'names', 'books', ...}]). -> False when a request had no answer (what is missing is asked again next run)."""
     if not YS.ENABLED or YS.SIMULATED: return False
     by_title(people, cache)
@@ -82,7 +83,8 @@ def load(people, cache):
             if q in d or len(ids) == 1: W[q] = {'t': now(), 'a': [v['id'] for v in _claims(d.get(q) or {}, 'P50') if isinstance(v, dict) and v.get('id')][:12]}
     ask = sorted({a for p in people for q in works_of(p['books'])[:12] for a in (W.get(q) or {}).get('a') or [] if not (M._fresh(P.get(a)) and P[a].get('v') == PV)})
     wants = lambda e: any(M.same_name(n, x) for p in people for n in p['names'] for x in e['n'])   # a co-author we do not look for costs nothing more
-    return _people(ask, wants, P, now) and ok
+    ok = _people(ask, wants, P, now) and ok
+    return more2481(people, cache, wants, P, now, OL_RUN if stock else OL_NEW) and ok
 
 
 def again(cache, urls):
@@ -101,13 +103,14 @@ def file_of(u):
 def _people(ask, wants, P, now):
     ok, got = True, {}
     for ids in _batches(ask, 50):
-        d = _entities(ids, 'labels|aliases|claims|sitelinks')
+        d = _entities(ids, 'labels|aliases|claims|sitelinks|descriptions')
         if d is None: ok = False; break
         for q in ids:
             x = d.get(q) or {}
             nm = [v.get('value') for v in (x.get('labels') or {}).values()] + [a.get('value') for l in (x.get('aliases') or {}).values() for a in l]
+            more = {'d': ((x.get('descriptions') or {}).get('en') or {}).get('value') or '', 'ol': [v for v in _claims(x, 'P648') if isinstance(v, str)][:5], 'az': [v for v in _claims(x, 'P4862') if re.fullmatch(r'B[0-9A-Z]{9}', str(v))][:3]}   # F2481, F2482, F2484
             got[q] = {'lab': list(dict.fromkeys(v.get('value') for v in (x.get('labels') or {}).values() if v.get('value'))), 'n': list(dict.fromkeys(n for n in nm if n))[:60], 'q5': 'Q5' in {v.get('id') for v in _claims(x, 'P31') if isinstance(v, dict)}, 'pic': next((v for v in _claims(x, 'P18') if isinstance(v, str)), ''), 'born': _year(x, 'P569'), 'died': _year(x, 'P570'),
-                      'en': ((x.get('sitelinks') or {}).get('enwiki') or {}).get('title') or '', 'de': ((x.get('sitelinks') or {}).get('dewiki') or {}).get('title') or ''}
+                      'en': ((x.get('sitelinks') or {}).get('enwiki') or {}).get('title') or '', 'de': ((x.get('sitelinks') or {}).get('dewiki') or {}).get('title') or '', **more}
     wanted = {q for q, e in got.items() if e['q5'] and wants(e)}
     pics = {('File:' + got[q]['pic']).replace('_', ' '): q for q in wanted if got[q]['pic']}
     for names in _batches(sorted(pics), 50):
@@ -175,6 +178,50 @@ def _by_upload(e):
     try: a, b = (time.mktime(time.strptime(re.search(r'\d{4}-\d\d-\d\d', str(e.get(k) or ''))[0], '%Y-%m-%d')) for k in ('date', 'up'))
     except (TypeError, ValueError, OverflowError): return False
     return -2 <= (b - a) / 86400 <= 31
+
+
+_BORN2447 = {'m': None, 'd': {}}
+_Y2447 = r'(1[0-9]\d\d|20[01]\d)'
+_DAY2447 = r'(?:(?:on|am|in|im|circa|c\.|um)\s+)?(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th|\.)?\s+)?(?:(?:of\s+)?[A-Za-zÄä]{3,9}\.?,?\s+)?(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?'
+
+
+def born2447(text, name):
+    """The year of birth a biography names for exactly this person: 'X (born 7 May 1948', 'X (1904 - 1990)', 'X was born in Bayonne on ... 1948', 'X, geboren 1966'. A prize, a debut, 'wurde 2007 ausgezeichnet' say nothing. -> year or 0"""
+    t = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', str(text or '')))[:500]; w = re.escape((str(name or '').split() or ['?'])[-1]); Y, D = _Y2447, _DAY2447
+    for rx in (rf'{w}[^().]{{0,40}}\((?:[^()\d]{{0,60}}\b)?(?:born|b\.|geb\.|geboren|\*)\s*{D}{Y}\b', rf'{w}[^().]{{0,40}}\(\s*{D}{Y}\s*[–—-][^()\d]{{0,20}}(?:\d{{1,2}},? )?\d{{4}}\s*\)',
+               rf'{w}(?: \([^()]*\))?,? (?:was |wurde |is |ist )?(?:an? [\w-]+ [\w-]+ )?(?:born|geboren)(?: {D}| (?:in|at|on) [^.;\d]{{2,50}}?,? (?:in |on |im |am )?{D}){Y}\b', rf'{w},? (?:wurde )?(?:am )?{D}{Y} (?:in [\w ./()-]{{2,40}} )?geboren', rf'{w},? geboren {D}{Y}\b'):
+        if m := re.search(rx, t): return int(m[1])
+    return 0
+
+
+def births2447():
+    """{name key: year of birth} out of the answers kept for the authors' pages (Wikidata's people, the biographies of Audible and Hardcover); a name two answers date differently is left out. No request. Stock: 205 names, 1,844 books, none of their years is contradicted."""
+    p = os.path.join(A.SCRIPT_DIR, (M.CACHE if M else 'author_meta_cache.json')) if (A := __import__('sys').modules.get('abs_ratings')) else ''
+    try: at = os.path.getmtime(p)
+    except OSError: at = 0
+    if _BORN2447['m'] == (p, at): return _BORN2447['d']
+    d, got = (A.rw_json(p, track=False) or {}) if at else {}, {}; key = lambda n: re.sub(r'[\W_]+', '', str(n or '')).casefold()
+    say = lambda n, y: got.setdefault(key(n), set()).add(int(y)) if key(n) and str(y or '').isdigit() and int(y) else None
+    # F2481 / F2482 look at everybody of the name who wrote a book called like ours, and the ones person2481() turns down stay in 'wdp' ('Andrew Roberts', two historians): only people our books' own entries name ('wdw') give a birth
+    ours = {a for w in (d.get('wdw') or {}).values() if isinstance(w, dict) for a in w.get('a') or ()}
+    maybe = ({a for w in (d.get('wdt') or {}).values() if isinstance(w, dict) for a in w.get('a') or ()} | {r.get('q') for w in (d.get('olp') or {}).values() if isinstance(w, dict) for r in w.get('r') or () if isinstance(r, dict)}) - ours
+    for q, v in (d.get('wdp') or {}).items():
+        for n in (v.get('lab') or []) if isinstance(v, dict) and v.get('born') and q not in maybe else (): say(n, v['born'])
+    for v in (d.get('aud') or {}).values():
+        if isinstance(v, dict) and v.get('name'): say(v['name'], born2447(v.get('description'), v['name']))
+    for v in (d.get('hc') or {}).values():
+        for a in (v.get('a') or []) if isinstance(v, dict) else ():
+            if isinstance(a, dict) and a.get('name'): say(a['name'], born2447(a.get('bio'), a['name']))
+    _BORN2447.update(m=(p, at), d={k: min(v) for k, v in got.items() if max(v) - min(v) <= 2}); return _BORN2447['d']
+
+
+def too_early2447(year, authors):
+    """F2447 ('Sophie's World' 1905 by Jostein Gaarder, born 1952; Hardcover's 1859 for 'The Year of Magical Thinking'): a book is not older than its author. -> the year of birth of the first author when the year lies before his 15th birthday, else 0"""
+    n = next((str(a) for a in authors or () if a), ''); y = str(year or '')
+    if not n or not y.isdigit() or int(y) < 1000: return 0
+    try: b = births2447().get(re.sub(r'[\W_]+', '', n).casefold()) or 0
+    except Exception as e: logging.debug(f"Years of birth not read ({type(e).__name__}: {e})"); return 0
+    return b if b and int(y) < b + 15 else 0
 
 
 def portrait_fault(e):
@@ -248,8 +295,193 @@ def pen_name(e, names):
     return bool(said) and not any(RE_SHARED.search(s) for s in said)
 
 
+# ------------------------------------------------------------------------------------- F2481, F2482 (2026-12-26): two more ways from our book to its author
+PEOPLE_RUN, OL_RUN, OL_NEW = 300, 40, 3   # people a run, of these at Open Library (2 - 5 requests a person, 3 s apart, 10 - 15 s), and in a quick run after an import (review: 3, about 45 s; 8 took 2 minutes, and the next import waits for this run); the rest a day later
+ASK_TITLES = 30                     # titles in one question to Wikidata
+ROWS = 3000
+RE_MIXED = re.compile(r'(?i)undifferentiated|catch[- ]?all|need(?:s)? to be (?:distributed|split|separated)|(?:several|multiple|different|various) (?:authors|people|persons|writers)|more than one')   # Open Library's own remark on a record that holds namesakes
+OL_AUTHOR = 'https://openlibrary.org/authors/%s.json'
+
+
+def _key2481(p):
+    """Name AND books: the novelist and a manga artist of one name are asked about apart, and a new book is a new question."""
+    return f"{M.key_of(p['names'][0])}|{zlib.crc32('|'.join(sorted(asked2481(p))).encode()):x}"
+
+
+def asked2481(p):
+    """{title or series as somebody else may call it: strong} of the books of p, at most 8. strong: nobody else's book of that name is likely (two words, 8 letters)."""
+    names, out = {w for n in p['names'] for w in M._toks(n)}, {}
+    ser = list(dict.fromkeys(re.sub(r'\s*#[\d.,–-]+$', '', s).strip() for b in p['books'] for s in re.split(r',\s+', b.get('series') or '')[:1]))
+    tit = list(dict.fromkeys(b['title'] for b in p['books']))
+    for t in [x for s in M.spread([s for s in ser if s], 3) for x in (s, re.sub(r'(?i)^the ', '', s))] + [x for t in M.spread(tit, 5) for x in (t, re.split(r'\s*[:(]', t)[0])]:
+        w = re.findall(r'\w+', t)
+        if len(t) > 2 and not {x.lower() for x in w} <= names: out.setdefault(t, len(w) > 1 and len(t) >= 8)
+    return out
+
+
+def by_work2481(people, cache):
+    """F2481 ('Kugane Maruyama', 'Alex Haley', 'Charles C. Mann'): year_source asks for a DATE as well: a work without one, or a series, was never found. One question for the titles and series of several people: who is the author (P50, a human being)
+    of an entry with exactly this name? No article of a scientific journal (Wikidata has millions). The author's own name is compared in person2481(). -> False without an answer"""
+    T, now = cache.setdefault('wdt', {}), int(time.time())
+    ask = [(_key2481(p), asked2481(p), p['names']) for p in people]; ask = [x for x in ask if x[1] and not M._fresh(T.get(x[0]))]
+    most = ASK_TITLES
+    while ask:
+        part, ts = [], []
+        while ask and (not part or len(ts) + len(ask[0][1]) <= most): part.append(ask.pop(0)); ts += [x for x in part[-1][1] if x not in ts]
+        q = ('SELECT ?t ?au (GROUP_CONCAT(DISTINCT ?an; separator="|") AS ?ans) WHERE { VALUES ?t { %s } { ?w rdfs:label ?t } UNION { ?w skos:altLabel ?t } ?w wdt:P50 ?au . ?au wdt:P31 wd:Q5 . FILTER NOT EXISTS { ?w wdt:P31 wd:Q13442814 } '
+             '?au rdfs:label|skos:altLabel ?an . FILTER(LANG(?an) IN ("en", "de", "mul")) } GROUP BY ?t ?au LIMIT %d' % (' '.join(f'{YS._lit(t)}@{l}' for t in ts for l in ('en', 'de', 'mul')), ROWS))
+        d = YS._get(YS.WD_URL, {'query': q, 'format': 'json'}, 'application/sparql-results+json', free=True)
+        if d is None or not isinstance((d.get('results') or {}).get('bindings'), list): return False
+        rows = [(r['t']['value'], r['au']['value'].rsplit('/', 1)[-1], r['ans']['value'].split('|')) for r in d['results']['bindings'] if 't' in r and 'au' in r and 'ans' in r]
+        if len(rows) >= ROWS and len(part) > 1: ask, most = part + ask, max(8, most // 2); continue   # cut off: fewer at once
+        for k, t, names in part:
+            a = {}
+            for x, au, ns in rows:
+                if x in t and any(M.same_name(n, y) for n in names for y in ns): a.setdefault(au, []).append(x)   # only people of this name are looked up further (www.wikidata.org refuses hundreds: 429 on 2026-12-26)
+            T[k] = {'t': now, 'a': {au: sorted(set(x)) for au, x in a.items()}}
+    return True
+
+
+def by_ol2482(p, cache):
+    """F2482 ('Alice Roberts', 'Neil MacGregor', 'Mary Beard'): Open Library's record of our book (title AND author) -> its record of the author, which names the person's number at Wikidata and may have a text. Kept: 'olp'. -> False without an answer"""
+    O, k = cache.setdefault('olp', {}), _key2481(p)
+    if M._fresh(O.get(k)): return True
+    recs = {}
+    for t in M.spread([x for x, s in asked2481(p).items() if ':' not in x and '(' not in x and any(x == re.split(r'\s*[:(]', b['title'])[0] for b in p['books'])], 3):
+        d = YS._get(YS.OL_URL, {'title': t, 'author': p['names'][0], 'limit': 5, 'fields': 'key,title,author_name,author_key'}, 'application/json', free=True)
+        if d is None or not isinstance(d.get('docs'), list): return False
+        ft = YS.fold(t)
+        for x in d['docs']:
+            dt = YS.fold(x.get('title'))
+            if dt != ft and not (len(ft) >= 8 and dt.startswith(ft + ' ')): continue
+            for n, i in zip(x.get('author_name') or [], x.get('author_key') or []):
+                if any(M.same_name(n, y) for y in p['names']) and re.fullmatch(r'OL\d+A', str(i)): recs.setdefault(i, set()).add(t)
+    out = []
+    for i, ts in sorted(recs.items(), key=lambda x: -len(x[1]))[:3]:
+        d = YS._get(OL_AUTHOR % i, None, 'application/json', free=True)
+        if d is None: return False
+        bio = d.get('bio'); bio = bio.get('value') if isinstance(bio, dict) else bio; q = (d.get('remote_ids') or {}).get('wikidata'); az = str((d.get('remote_ids') or {}).get('amazon') or '')
+        out.append({'k': i, 'ts': sorted(ts), 'name': str(d.get('name') or '')[:100], 'q': q if re.fullmatch(r'Q\d+', str(q)) else '', 'az': az if re.fullmatch(r'B[0-9A-Z]{9}', az) else '', 'bio': str(bio or '')[:4000]})
+    O[k] = {'t': int(time.time()), 'r': out}
+    return True
+
+
+def more2481(people, cache, wants, P, now, most=OL_RUN):
+    """The people our books' own entries did not lead to: F2481, then F2482 for the rest and for a person without a text there. An answer that did not come leaves them open (person2481 -> None; p['later']: only Open Library is missing)."""
+    ways = [(p, _direct(p, cache)) for p in people if not p.get('split')]
+    lost = [p for p, e in ways if e == {}][:PEOPLE_RUN]
+    if lost and not by_work2481(lost, cache): return False
+    if not _people(sorted({a for p in lost for a in _hits(p, cache) if _stale(P.get(a))}), wants, P, now): return False
+    ask = []
+    for p, e in ways:
+        if e is None or 'no' in e: continue
+        e = e or person2481(p, cache, True)
+        if not e or not (e.get('ten') or e.get('tde')): ask.append(p)
+    n = 0
+    for i, p in enumerate(ask):
+        new = not M._fresh((cache.get('olp') or {}).get(_key2481(p))); n += new
+        if n > most or new and not by_ol2482(p, cache):
+            for x in ask[i:]: x['later'] = 1
+            return False
+    if not back2482([p for p in ask if p in lost], cache): return False
+    return _people(sorted({r['q'] for p in lost for r in ((cache.get('olp') or {}).get(_key2481(p)) or {}).get('r', ()) if r['q'] and _stale(P.get(r['q']))}), wants, P, now)
+
+
+def back2482(people, cache):
+    """The other direction ('Svante Pääbo', 'Sonia Purnell'): Open Library's record of the author of our book names no Wikidata number, but Wikidata names that record at one person (P648). One question for all; kept in the record ('back'). -> False without an answer"""
+    rs = [r for p in people for r in ((cache.get('olp') or {}).get(_key2481(p)) or {}).get('r', ()) if not r['q'] and 'back' not in r]
+    for part in _batches(rs, 80):
+        d = YS._get(YS.WD_URL, {'query': 'SELECT ?p ?k WHERE { VALUES ?k { %s } ?p wdt:P648 ?k . ?p wdt:P31 wd:Q5 }' % ' '.join(f'"{r["k"]}"' for r in part), 'format': 'json'}, 'application/sparql-results+json', free=True)
+        if d is None or not isinstance((d.get('results') or {}).get('bindings'), list): return False
+        of = {}
+        for b in d['results']['bindings']: of.setdefault(b['k']['value'], set()).add(b['p']['value'].rsplit('/', 1)[-1])
+        for r in part: q = of.get(r['k']) or (); r['back'] = 1; r['q'] = next(iter(q)) if len(q) == 1 else ''
+    return True
+
+
+def _stale(e): return not (M._fresh(e) and e.get('v') == PV)
+
+
+def _hits(p, cache): return list(((cache.get('wdt') or {}).get(_key2481(p)) or {}).get('a') or {})[:40]
+
+
+def _ours2481(e, p):
+    """The person's main name at Wikidata is our author's, or an alias the article itself explains."""
+    alias = [x for x in e.get('n') or [] if any(M.same_name(n, x) for n in p['names'])]
+    if e.get('q5') and any(len(M._toks(l)) > 1 and set(M._toks(l)) <= set(M._toks(x)) for l in e.get('lab') or [] for x in alias): return True   # 'Baroness Emma Orczy' = 'Emma Orczy' with her title, no pen name
+    return bool(e.get('q5')) and (any(M.same_name(n, x) for n in p['names'] for x in e.get('lab') or []) or any(M.same_name(n, x) for n in p['names'] for x in e.get('n') or []) and pen_name(e, p['names']))
+
+
+def _fits2481(e, p):
+    """What Wikidata or Wikipedia says of the person fits our books: names one, the profession or subject; a novelist for novels."""
+    t = ' '.join(x for x in (e.get('ten'), e.get('tde'), e.get('d')) if x); fiction = not any(b.get('nf') for b in p['books'])
+    return bool(t) and M.supported(t, p['books'], M.owned_phrases(p['books'], p['names']), fiction)
+
+
+def full_name(e, p): return any(len(w) > 2 and w <= set(M._toks(x)) for w in (set(M._toks(n)) for n in p['names']) for x in e.get('n') or [])
+
+
+WIDE = {'history', 'histori', 'science', 'scienti', 'fiction', 'nonfict', 'biograp', 'english', 'british', 'america'}   # words two people of one name can share by chance
+
+
+def own_subject(e, p):
+    """Review of F2482 (Andrew Roberts who wrote 'A History of Zambia' stands in the record of Lord Roberts, who writes on Napoleon: both historians): a record can hold two people of one trade, so 'historian' for a book on history is not enough. The life
+    has to name a book of ours or share a word of its subject. 23 of 120 known authors came by this way, 4 of them (right ones, 'Marc Morris') are lost; of the 7 who were open here none."""
+    t = ' '.join(x for x in (e.get('ten'), e.get('tde'), e.get('d')) if x)
+    return bool(M.names_our_book(t, M.owned_phrases(p['books'], p['names'])) or (set().union(*(M._content(f"{b['title']} {b.get('series') or ''} {' '.join(b.get('genres') or [])}") for b in p['books'])) & M._content(t)) - WIDE)
+
+
+def long_dead(e):
+    """Review of F2481 ('Straw Dogs' of the philosopher John Gray stands at Wikidata with an art critic, 1850 - 1894): a life that ended before 1925 and says nothing of our books."""
+    y = re.search(r'\b1[0-9]{3}\s*[-–—]\s*(?:\d{1,2} )?(?:[A-Z][a-z]+ )?(?:\d{1,2}, )?(1[0-9]{3})\b', f"{e.get('d') or ''} | {(e.get('ten') or '')[:200]}"); return bool(y) and int(y[1]) < 1925
+
+
+def person2481(p, cache, half=False):
+    """The one person F2481 / F2482 lead to -> his entry, {} (nobody, or two), None = not completely asked. half: only F2481 (is Open Library needed?)."""
+    if not asked2481(p): return {}   # 'Malcolm X': his book is called like him, there is nothing to ask for
+    k, P = _key2481(p), cache.get('wdp') or {}; T = (cache.get('wdt') or {}).get(k)
+    if not T: return None
+    if any(a not in P for a in _hits(p, cache)): return None
+    strong = asked2481(p); hit = {a: ts for a, ts in T['a'].items() if a in P and _ours2481(P[a], p)}
+    if len(hit) > 1: return {}   # 'David Mitchell'
+    if hit:
+        a, ts = next(iter(hit.items()))
+        full = full_name(P[a], p)   # 'Charles C. Mann' and '1491': a name of three parts is no coincidence
+        if (any(strong.get(t) for t in ts) and not long_dead(P[a])) or len(ts) > 1 or full or _fits2481(P[a], p): return {'q': a, **P[a]}
+        return {}   # one common word ('Cosmology') and nothing else
+    if half: return {}
+    O = (cache.get('olp') or {}).get(k)
+    if not O: return None
+    recs = [r for r in O['r'] if r['q']]
+    if any(r['q'] not in P for r in recs): return None
+    hit = {r['q']: r for r in recs if _ours2481(P[r['q']], p) and not RE_MIXED.search(r['bio'])}
+    if len({r['q'] for r in recs}) != 1 or not hit: return {}
+    q, r = next(iter(hit.items()))
+    return {'q': q, **P[q]} if r['k'] in (P[q].get('ol') or ()) and _fits2481(P[q], p) and (full_name(P[q], p) or len(r['ts']) > 1 or own_subject(P[q], p)) else {}   # both sides name each other, and the life fits the books
+
+
+def ol2482(p, cache):
+    """Open Library's own record of the author -> {'bio', 'az'}. No photo from there: of 59 looked at (2026-12-26) one is another man ('Edward Rutherfurd', born 1948, in a picture of the fifties), one cannot be told and one shows no face; anybody can put one there.
+    Without a person at Wikidata the only record of this name may give a text that fits our books ('Ken Binmore', game theorist)."""
+    rs = ((cache.get('olp') or {}).get(_key2481(p)) or {}).get('r') or []; w = p.get('wiki') or {}
+    if p.get('split') or any(RE_MIXED.search(r['bio']) for r in rs): return {}
+    r = next((r for r in rs if r['q'] and r['q'] == w.get('q')), None) or (rs[0] if len(rs) == 1 and not rs[0]['q'] and (len(rs[0]['ts']) > 1 or not w.get('q')) else None)
+    if not r or not any(M.same_name(r['name'], n) for n in p['names']): return {}
+    bio = '' if re.search(r'(?i)wikipedia', r['bio']) else re.sub(r'\[(\w[^\]]*)\]\([^)]*\)', r'\1', r['bio']).replace('*', '')
+    if not w.get('q') and bio and not _fits2481({'d': bio}, p): bio = ''
+    return {'bio': bio, 'az': [r['az']] if w.get('q') and r.get('az') else []}
+
+
 def person(p, cache):
     """The one Wikidata person behind the books of p -> {'q', 'n', 'url', 'lic', 'ten', 'tde', ...}, {} (none, or two different ones), None = not (completely) asked."""
+    e = _direct(p, cache)
+    if e == {} and not p.get('split'): e = person2481(p, cache)
+    if e and e.get('url') and (f := portrait_fault(e)): e = dict(e); e.pop('url'); e['why'] = f
+    return {} if e and 'no' in e else e
+
+
+def _direct(p, cache):
+    """By the entry of the book year_source.py found (F1680). {}: no such entry, or it leads to nobody of this name; two people or an unexplained pen name count as 'no' for good ({'no': 1})."""
     W, P, found = cache.get('wdw') or {}, cache.get('wdp') or {}, {}
     if p.get('split'): return {}
     works = works_of(p['books'])[:12]
@@ -259,10 +491,9 @@ def person(p, cache):
             if a not in P or P[a].get('v') != PV and P[a].get('url') and any(M.same_name(n, x) for n in p['names'] for x in P[a].get('n') or []): return None   # review: a picture nobody could judge yet (Commons gave no answer) waits
             if P[a].get('q5') and any(M.same_name(n, x) for n in p['names'] for x in P[a].get('n') or []):
                 if any(M.same_name(n, x) for n in p['names'] for x in P[a].get('lab') or P[a]['n']) or len(W[q]['a']) == 1 and pen_name(P[a], p['names']): found[a] = P[a]
-                else: return {}   # a pen name that is not proven to be this one person's
-    if len(found) != 1: return {}
-    e = dict(next(iter(found.values()))); f = portrait_fault(e) if e.get('url') else ''   # judged here, from what is kept: a stricter rule needs no new request
-    if f: e.pop('url'); e['why'] = f
+                else: return {'no': 1}   # a pen name that is not proven to be this one person's
+    if len(found) != 1: return {'no': 1} if found else {}
+    e = dict(next(iter(found.values())))   # the picture is judged in person(), from what is kept: a stricter rule needs no new request
     return {'q': next(iter(found)), **e}
 
 
@@ -478,7 +709,10 @@ def unread(p, cache):
     return len(seen) < min(3, len(have))
 
 
+RE_GLUED = re.compile(r'\b(of|the|and|by|for|to|with|from|series|author)(?=[A-Z][a-z]{2})')   # F2483 ('Jeff Grubb is the author ofStarcraft: ...'): the file has no space before the title in italics
+
+
 def own_pages(p, cache):
     """The texts of the e-books' own pages about p."""
     k = M.key_of(p['names'][0])
-    return list(dict.fromkeys(t for b in p['books'] if (t := ((cache.get('eb') or {}).get(b['id']) or {}).get('a', {}).get(k))))
+    return list(dict.fromkeys(RE_GLUED.sub(r'\1 ', t) for b in p['books'] if (t := ((cache.get('eb') or {}).get(b['id']) or {}).get('a', {}).get(k))))

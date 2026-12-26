@@ -384,6 +384,15 @@ def bars1699(im):
     return False
 
 
+def article2552(x, title):
+    """F2552: how a cover (x: its kept lettering) writes the title: 'the' (or another article) right in front of it, '' without any, None = it does not show the title, or an article stands somewhere by itself (which word it belongs to cannot be told).
+    ''  is weak: small articles are often not read."""
+    x = json.loads(x) if isinstance(x, str) and x else x or []; z = lambda t: re.sub(r'[^a-z0-9]', '', fold(t)); L = [z(r[0]) for r in x if isinstance(r, (list, tuple)) and r]; t = z(title); j = ''.join(L)
+    if len(t) < 6 or t not in j: return None
+    if h := next((y[:-len(t)] for y in L if y in ('a' + t, 'an' + t)), ''): return h  # review: 'A WIZARD OF EARTHSEA' in one line was read as a title without an article
+    m = re.search(r'(the|der|die|das)$', j[:j.find(t)]); return m[1] if m else None if any(y in ('the', 'der', 'die', 'das', 'a', 'an') for y in L) or re.search(r'an?$', j[:j.find(t)]) else ''
+
+
 def barred1699(iid):
     """The cover this item had when it was last looked at is one with bars (bars1699). Not on the list of bad covers: audio_covers853 looks at it as it does at the other 'side bars' (a cover set by hand stays)."""
     return bool((store()['x'].get((store()['i'].get(iid) or ['', ''])[1]) or {}).get('r'))

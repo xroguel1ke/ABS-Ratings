@@ -881,6 +881,7 @@ def people1430(authors, narrators, folder, readers=(), title='', series=(), twin
     F1432 the only narrators are nobody or the book's author, the folder names a real reader (25 books of the journal, all right). An author who reads himself is in the braces too.
     Pen names, editors, co-authors, other scripts: `akin1430` or no proof - nothing happens. -> (authors or None, narrators or None, [reasons])"""
     a0 = [str(x).strip() for x in authors or [] if str(x or '').strip()]; n0 = [str(x).strip() for x in narrators or [] if str(x or '').strip()]; why = []; a = a0; n = None
+    raw2550 = n0; n0 = list(dict.fromkeys(__import__('abs_series').reader_name2550(x) for x in n0))  # F2550: 'Narrated by X', before anything is searched with it
     f = folder_person1430(folder, title, series); readers = [r for r in readers or [] if not nobody1430(r)]; rk = {tuple(_k(r)) for r in readers}
     a = [re.sub(r'(?i)^(?:by|von)\s*:\s*', '', x) for x in a]; a = people1396(a, f) or a if f else a  # F1396 was for e-books only
     if f and len(a) == 1 and '/' in a[0] and _k(f) in (p := [_k(x) for x in a[0].split('/') if x.strip()]) and all(q == _k(f) or tuple(q) in rk for q in p): a = [f]  # 'Mark Forsyth/Don Hagen' {Don Hagen}
@@ -898,7 +899,8 @@ def people1430(authors, narrators, folder, readers=(), title='', series=(), twin
     if n0 and any(not any(_same1430(r, x) for x in au) for r in readers) and all(nobody1430(x, True) or any(_k(x) == _k(y) for y in [*a0, *au]) for x in n0): n = readers
     elif len(m := [x for x in n0 if not nobody1430(x, True, True)]) and m != n0: n = m
     if n == n0: n = None
-    if n: why.append(f"narrators {n0} -> {n} (F1432: " + ("the folder names the reader)" if n == readers else "names nobody)"))
+    if not n and n0 != raw2550: n = n0; why.append(f"narrators {raw2550} -> {n} (F2550: only the name)")
+    elif n: why.append(f"narrators {n0} -> {n} (F1432: " + ("the folder names the reader)" if n == readers else "names nobody)"))
     return a, n, why
 
 

@@ -35,7 +35,7 @@ def test_off():
     a = ['Lewis Carroll', 'Antonie Zimmermann']
     assert f(a, 'Lewis Carroll', ALICE) == ['Lewis Carroll'] and f(a[::-1], 'Lewis Carroll', ALICE) == ['Lewis Carroll']
     assert f(a, 'Antonie Zimmermann', ALICE) is None and f(a, 'Nobody Else', ALICE) is None and f(['Antonie Zimmermann'], 'Antonie Zimmermann', ALICE) is None  # the folder's author, a folder of somebody else, the only name
-    assert f(a, 'Lewis Carroll', ALICE, hc=a) is None and f(a, 'Lewis Carroll', ALICE, kept=lambda n: True) is None and f(a, 'Lewis Carroll', ALICE, page=lambda r, n: 1) is None
+    assert f(a, 'Lewis Carroll', ALICE, hc=a) == a[:1] and f(a, 'Lewis Carroll', ALICE, hc=a[1:]) is None and f(a, 'Lewis Carroll', ALICE, kept=lambda n: True) is None and f(a, 'Lewis Carroll', ALICE, page=lambda r, n: 1) is None
     g = H('The Gruffalo', 'Julia Donaldson', 'Illustrated by Axel Scheffler'); b = ['Julia Donaldson', 'Axel Scheffler']
     for x in ('Juvenile Fiction', "Children's Books", 'Picture Books', 'Comics & Graphic Novels', 'Kinderbuch', 'Manga'): assert f(b, b[0], g, genres=[x]) is None
     assert f(b, b[0], g, genres=['Fantasy']) == [b[0]] and f(a, a[0], ALICE, genres=['Juvenile Fiction']) == [a[0]]  # a translator is no co-author of a children's book either
@@ -87,7 +87,7 @@ def test_pass_translator(go):
     assert go([it()], ALICE) == {'1': ['Lewis Carroll']}
     go.asked.clear(); assert go([it(old=True)], ALICE) == {} and not go.asked                                    # the stock stays as it is and no file on a sleeping disk is opened
     assert go([it()], None) == {} and go([it()], ALICE, ids=['eb_1']) == {}                                     # the file or Hardcover did not answer: the next run
-    assert go([it()], ALICE, hc={'eb_1': a}, ids=['eb_1']) == {} and go([it()], ALICE, hc={'eb_1': a[:1]}, ids=['eb_1']) == {'1': a[:1]}
+    assert go([it()], ALICE, hc={'eb_1': a}, ids=['eb_1']) == {'1': a[:1]} and go([it()], ALICE, hc={'eb_1': a[:1]}, ids=['eb_1']) == {'1': a[:1]}
     assert go([it()], ALICE, au=[_it('2', 'Alice im Wunderland', a, '', 'Lewis Carroll', old=True)]) == {}        # the audiobook has both: the owner's
 
 

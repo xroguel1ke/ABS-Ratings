@@ -57,8 +57,9 @@ def off1640(names, folder, text, page=lambda rest, name: 0, hc=(), kept=lambda n
     fw = {key(folder)}; out = list(names)
     if len(out) < 2 or not any(key(n) in fw for n in out): return None
     for n in names:
-        if key(n) in fw or key(n) in {key(h) for h in hc or ()} or kept(n): continue
+        if key(n) in fw or kept(n): continue
         r = deed1640(text, n)
+        if key(n) in {key(h) for h in hc or ()} and (r != 'translator' or not fw & {key(h) for h in hc}): continue  # F2438 ('In Desert and Wilderness': Hardcover lists Max A. Drezmal without a role, the book's own page says 'translated by')
         if not r or r != 'translator' and any(RE_PICTURES1640.search(str(g)) for g in genres or ()): continue
         rest = [a for a in out if a != n]
         if page(rest, n): continue
@@ -222,6 +223,28 @@ def joined2131(desc, ours, x):
 
 
 _DEED2131 = re.compile(r'(?:\b(?:translat|introduc|edit|illustrat|narrat|voic|starr|read|perform|abridg|foreword|preface|afterword|adapt|ubersetz|ubertrag|vorwort|nachwort|einleit|herausgegeben|illustriert|gelesen|gesprochen|photo|pictures|drawings|art|praise|blurb|recommend)\w*(?: \w+){0,3} (?:by|from|von)|\b(?:short stories|stories|tales|poems|essays|anthology|collection|anthologie|kurzgeschichten)\b[^¶]*|\b(?:fans|readers|tradition|vein|works|books|novels|stories|likes) (?:of|von|by)|\b(?:like|wie|about|characters))\W*(?:[\w\']+[ ,]+){0,6}$')
+
+
+def own_first2441(cands, authors, names, match):
+    """F2441 ('Legend' by Jude Deveraux, 1996, got the genres and the year of Marie Lu's 'Legend', 2010: her record there also lists Deveraux by mistake, and it has more ratings): a record that somebody else leads goes when another one of the same
+    title has our author alone and is three years older or more. Co-authors keep the record they share (its small double is not older). cands [(score, record)], names(record) -> its authors, match(ours, name) -> bool"""
+    year = lambda d: int(d.get('release_year') or 0)
+    own = [d for _, d in cands if (n := [x for x in names(d) if x]) and year(d) and all(match(authors, x) for x in n)] if authors else []
+    return [c for c in cands if not (own and (n := [x for x in names(c[1]) if x]) and not match(authors, n[0]) and any(year(c[1]) - year(d) >= 3 for d in own))]
+
+
+def role_only2437(A, n):
+    """Review of F2437: role_credits.json holds every name that ever had ANY role, a foreword as well: Neil Gaiman, Stephen King, Joe Hill, Patrick Rothfuss. Who has an audiobook of his own here (AUTHOR_LINKS) is a writer, and a co-author Hardcover forgot."""
+    own = _flat(n); return A.is_role_name(n) and not any(_flat(x) == own for x in tuple(A.AUTHOR_LINKS))
+
+
+def abroad2437(names, lead, credited, known, key=lambda n: _flat(n)):
+    """F2437 ('Die Seele will frei sein' by 'Michael A. Singer, Thomas G\u00f6rden'; Audible names the translator without a role, on six other books with it): the German edition of a book whose record at Hardcover (another title) credits the author alone,
+    and the further one is known as a translator (known(name): Audible's '- translator' on another book). Hardcover's silence alone proves nothing (no_author2132). Pool of 5,416 German recordings with two names: such extras are translators, radio
+    writers and directors, no single co-author. -> the names that are no authors"""
+    au = {key(n) for n in credited or ()}
+    if len(names) < 2 or not lead or key(lead) not in au or not any(key(n) == key(lead) for n in names): return []
+    return [n for n in names if key(n) != key(lead) and key(n) not in au and len(_flat(n).split()) > 1 and known(n)]
 
 
 def no_author2132(names, lead, hc, genres, no_roles, key=lambda n: _flat(n), desc=''):

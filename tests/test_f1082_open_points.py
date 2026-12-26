@@ -25,7 +25,7 @@ def test_f1082_the_subtitle_in_the_title(lib):
     c = nf(lib, lib.add(EB, 'c', 'Collapse: How Societies Choose', ['Jared Diamond'])); k = nf(lib, lib.add(EB, 'k', 'King: A Life', ['Jonathan Eig'])); A.HC_CACHE.update({c: {'id': 1, 'slug': 'collapse'}, k: {'id': 2, 'slug': 'king-a-life'}})
     z = nf(lib, lib.add(AU, 'z', 'Cicero: The Life', ['Anthony Everitt'], asin='B0Z', aud={'title_raw': 'Cicero: The Life'})); y = nf(lib, lib.add(EB, 'y', 'Cicero: The Life', ['Anthony Everitt'])); A.HC_CACHE.update({z: {'id': 3, 'slug': 'cicero'}, y: {'id': 3, 'slug': 'cicero'}})  # Audible's own title: both keep it
     lib.add(EB, 'n', 'Nova Terra: Titan', ['Seth Ring']); A.HC_CACHE['eblib_n'] = {'id': 4, 'slug': 'nova-terra'}  # a novel
-    assert sorted(lib.run()) == sorted([(x, f, v) for x in (a, e) for f, v in (('title', 'The Hidden Reality'), ('subtitle', 'Parallel Universes'))] + [(c, 'title', 'Collapse'), (c, 'subtitle', 'How Societies Choose')]) and lib.run() == []
+    assert sorted(lib.run()) == sorted([(x, f, v) for x in (a, e) for f, v in (('title', 'The Hidden Reality'), ('subtitle', 'Parallel Universes'))] + [(c, 'title', 'Collapse'), (c, 'subtitle', 'How Societies Choose'), (k, 'title', 'King'), (k, 'subtitle', 'A Life')]) and lib.run() == []  # F2434: 'King: A Life' is Hardcover's own form, colon and all
     reload(lib); assert write(lib, c, {'title': 'Collapse: How Societies Choose'}, 'ebook_hc725') == [] and write(lib, c, {'title': 'Upheaval'}, 'ebook_hc725')
     assert MF.split1082('A: B', 'has one', 'a') is None and MF.split1082('Humans: A History', '', 'humans-2014') == ('Humans', 'A History') and MF.split1082('Humans: A History', '', 'humans-a-history') is None
 

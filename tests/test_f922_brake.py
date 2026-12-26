@@ -117,7 +117,7 @@ def test_dismiss_keeps_holding_without_a_second_entry(run):
 
 def test_a_wave_on_purpose(run):
     wave(run); s = run('one', on=False, only=['lib_o1']); assert put('o41', {'title': 'Junk'}) and 'wave' in load(run, 'brake.json')['rules']['rule|title']
-    s = run('r2', on=False); assert all(put(f'o{i}', {'title': 'Junk'}) for i in range(200)) and len(s.writes) == 200
+    s = run('r2', on=False); assert all(put(f'o{i}', {'title': 'Junk'}) for i in range(100)) and len(s.writes) == 100  # F2585: a ceiling
     assert 'wave' not in load(run, 'brake.json')['rules']['rule|title'] and len(load(run, 'brake.json')['reopen']) == 5
     run('r3'); assert put('o250', {'title': 'Junk'}) and len(B.RUN.seen['rule|title']) == 40  # the wave itself does not count afterwards, the 40 of r1 stop nothing
 
@@ -309,3 +309,37 @@ def test_a_single_click_releases_or_discards(run):
 def test_the_image_holds_every_module():
     root = os.path.dirname(B.__file__); d = open(os.path.join(root, 'Dockerfile')).read(); y = open(os.path.join(root, '.github/workflows/docker.yml')).read()
     assert ' brake.py ' in d and ' brake.py ' in y
+
+
+@pytest.mark.parametrize('field, bad', [('title', 'Junk'), ('series', [{'name': 'Junk', 'sequence': '1'}]), ('authors', [{'name': 'Junk'}]), ('narrators', ['Junk']), ('asin', 'B000000001')])
+def test_a_wave_on_purpose_has_a_ceiling(run, field, bad):
+    """F2585: BRAKE=false (every first run after a release) wrote whatever a rule wanted; the fields a book is known by stop at 100 books or 1 % of the library."""
+    old = {'series': [{'name': 'S', 'sequence': '1'}], 'asin': 'B0TESTTEST'}; go = lambda a, b, src='rule': [put(f'o{i}', {field: bad}, src, old) for i in range(a, b)]
+    run('r1', on=False); assert go(0, 130) == [True] * 100 + [False] * 30 and all(go(0, 100)) and all(go(0, 100, 'other')) and B.held('lib_o120', 'rule')
+    assert all(put(f'n{i}', {field: bad}, 'rule', old) for i in range(150))                                       # new books
+    B.finish(A); q = load(run, 'review_queue.json'); assert len(q) == 1 and q[0]['ctx']['n'] == 30
+    run('r2', on=False); assert not any(go(130, 140)) and not put('o141', {field: bad, 'subtitle': 'x'}, 'rule', old)  # the next release does not free it, and never half
+    run('r3'); assert not any(go(130, 140))                                                                        # nor does an ordinary run
+    decide(run, 'accept'); run('r4', on=False); assert all(go(100, 290))                                           # you said so: no ceiling
+
+
+def test_a_wave_leaves_the_other_fields_free(run):
+    run('r1', on=False); assert all(put(f'o{i}', {'description': 'Another text', 'genres': ['Horror']}) for i in range(290)) and all(put(f'o{i}', {'title': 'Yours'}, 'review_list') for i in range(290)) and not B.RUN.held
+    run('r2'); assert put('o1', {'title': 'x'})  # what a wave wrote does not count for the next day
+
+
+def test_a_hold_of_an_ordinary_run_released_by_a_wave_keeps_the_ceiling(run):
+    run('r1'); [put(f'o{i}', {'title': 'Junk'}) for i in range(60)]; B.finish(A); run('r2', on=False); assert [put(f'o{i}', {'title': 'Junk'}) for i in range(100, 250)] == [True] * 100 + [False] * 50
+
+
+def test_a_dropped_hold_of_a_wave_leaves_its_books(run):
+    run('r1', on=False); [put(f'o{i}', {'title': 'Junk'}) for i in range(110)]; B.finish(A); d = load(run, 'brake.json'); d['rules']['rule|title']['since'] = '2020-01-01 10:00'; json.dump(d, open(run.dir / 'brake.json', 'w'))
+    run('r2', on=False); assert not put('o105', {'title': 'Junk'}) and put('o200', {'title': 'Junk'})
+
+
+def test_a_held_wave_says_it_once_and_new_books_go_on(run, caplog):
+    """Second review of F2585: the same rule in every later release run - no second alarm, one entry on the review list; hundreds of new books are never counted."""
+    says = lambda: [r for r in caplog.records if r.levelname == 'WARNING' and 'without the brake' in r.getMessage()]
+    for r in range(4):
+        run(f'w{r}', on=False); [put(f'o{i}', {'title': 'Junk'}) for i in range(150)]; assert all(put(f'n{i}', {'title': 'Junk'}) for i in range(300)); B.finish(A)
+        assert len(says()) == 1 and len(load(run, 'review_queue.json')) == 1

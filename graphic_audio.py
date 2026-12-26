@@ -174,6 +174,11 @@ def catalog(xml):
     return out
 
 
+def reader2550(x):
+    """F2550: the words in front of the name, a role text behind it ('Nanette Savard . Of Swine'), the placeholder twice ('Full Cast Full Cast')."""
+    x = __import__('abs_series').reader_name2550(re.split(r'\s+\.\s+', str(x or ''))[0].strip()); return 'Full Cast' if re.fullmatch(r'(?i)(?:\s*(?:(?:an?|the)\s+)?full[\s-]*cast\b)+', x) else x
+
+
 def people(t):
     """'Dylan Lynch as Narrator, Andy Clemence as Dalinar Kholin and Chris Genebach as Pattern. With Mort Shelby, ...' -> the names in the publisher's order."""
     out, bits, role = [], re.split(r'(\s*[,;]\s*|\.\s+(?=(?:With|Also|Featuring)\s)|\s+(?:and|with)\s+(?=[A-Z]))', re.sub(r'\([^()]*\)', '', t or '')), False
@@ -181,6 +186,7 @@ def people(t):
         x = bits[i]; had, role = role, bool(re.search(r'(?i)\s(?:as|at)\s', x))
         if had and not role and i and bits[i - 1].strip() == 'and': role = True; continue  # F1982: 'Terence Aselford as Narrator and Spurr Morgan' = his second role, no reader
         x = re.sub(r'(?i)^(?:and|with|starring|also|featuring|(?:narrated|performed|read) by)\s+', '', re.split(r'(?i)\s+(?:as|at)\s+', x.strip())[0]).strip(' .')
+        x = reader2550(x)
         if re.fullmatch(r"[^\W\d_][\w.'’-]*(?: [\w.'’\"“”-]+){1,4}", x) and x[0].isupper() and not re.search(r' (?:the|of|\w)$', re.sub(r' the .*', ' the', x)) and name(x) not in {name(o) for o in out}: out.append(x)
     return out
 
@@ -461,7 +467,7 @@ def text(A, t, lang='English'):
     keep = [x for x in bl if not RE_AD.match(A._plain_text(x).strip())]
     keep = [y for x in keep if re.sub(r'<[^>]+>|\s', '', y := RE_ADS.sub('', x).strip())]
     if not keep: return ''
-    out = ''.join(f'<p>{close_tags(x.strip())}</p>' for x in keep)
+    out = ''.join(y if re.match(r'(?is)<([uo]l)\b.*</\1>$', y := close_tags(x.strip())) else f'<p>{y}</p>' for x in keep)  # F2582: a list does not stand inside a paragraph (ABS takes it out: a change in every run)
     return out if len(A._plain_text(out)) >= 100 else ''
 
 
@@ -649,12 +655,19 @@ def persons2322(st):
 _PERSONS2322 = {}
 
 
+def reader_forms(st):
+    """{spelling: the one to use}, the ONE answer of both rules: F2322 (the ensemble; kept in the state, so it never swings) decides, F2501 only for the forms F2322 does not judge ('Chris Walker', a frequent surname). Whatever F2501 says ends in F2322's form.
+    Real state 2026-12-26: 454 names, 65 of them respelled, 3 by F2501 alone, no name that moves again when it is asked twice."""
+    p = persons2322(st); return {**{x: p.get(y, y) for x, y in one_person(st).items()}, **p}
+
+
 def spelled(st, ns):
     """One person, one spelling ('Zeke Altonn', 'Khaya Fraits' once on a page): the one the kept pages and Audible use at least three times as often,
     or the one Audible has when it never writes the page's (the first live test run knew few pages: 'Zeke Altonn' 14 times on the publisher's pages, 0 at Audible, 'Zeke Alton' 37 times there)."""
+    ns = [reader2550(x) for x in ns]  # F2550 first: the words in front of a name are no spelling of it (answers fetched in this very run have not been through load())
     aud = collections.Counter(a['name'] for e in st['audible'].values() for p in e['p'] for a in p['narrators'] if RE_GA.search(str(p.get('publisher_name')))); n = collections.Counter(x for p in st['pages'].values() for x in p.get('cast') or []) + aud
     turn = lambda x: ' '.join(x.split()[1:] + x.split()[:1])  # 'Gabriel Rayner' once, 'Rayner Gabriel' 33 times
-    ns = [t if len(x.split()) == 2 and n[t := turn(x)] >= 10 * max(n[x], 1) else x for x in ns]; one = {**one_person(st), **persons2322(st)}; one = {x: one.get(y, y) if x not in persons2322(st) else y for x, y in one.items()}   # F2322 (ensemble, kept in the state) goes first, F2501 for the forms it does not know
+    ns = [t if len(x.split()) == 2 and n[t := turn(x)] >= 10 * max(n[x], 1) else x for x in ns]; one = reader_forms(st)
     out = [max([y for y in n if y[:1] == x[:1] and (n[y] >= 3 * max(n[x], 1) or aud[y] and not aud[x] and name(x) != name(y)) and difflib.SequenceMatcher(None, name(x), name(y)).ratio() >= 0.92] or [x], key=n.get) for x in ns]
     out = [one.get(y) or one.get(x) or y for x, y in zip(ns, out)]
     return [__import__('abs_series').accents2134(y, n, 10) for y in out]  # F2134: a tenth of the publisher's pages, two at least, have the accent (one cast, one company); a single page may be a slip
@@ -671,7 +684,7 @@ RE_TOLD = re.compile(r"(?i)\b(?:narrated|performed|read) by:?\s+([^:!?]{20,3000}
 def told(p):
     """F2505 ('Shadow's Edge': Audible's reader is 'full cast', its text ends 'Narrated by: Casie Platt, Christopher Graybill, ...'): the names of that line of the text, when Audible's list names nobody. Three at least."""
     ns = [n['name'] for n in p.get('narrators') or []]
-    if any(name(n) not in ('fullcast', 'afullcast') for n in ns): return ns
+    if any(name(reader2550(n)) not in ('fullcast', 'afullcast') for n in ns): return ns
     rows = [re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', t))).strip() for t in re.split(r'(?i)</p>|<br\s*/?>', str(p.get('publisher_summary') or ''))]; x = next((people(m[1]) for t in reversed(rows) if (m := RE_TOLD.search(t))), [])
     return x if len(x) >= 3 else ns
 
@@ -784,7 +797,7 @@ def mine(b, m, f, last, A):
     """The value in ABS is yours: not what this step wrote last, and not what the file says (ABS reads the tags again after a change of the file)."""
     if f not in last: return False
     now = A.listing_value(f, m.get(f)) if f != 'description' else A.normalize_desc(A.strip_rating_block(m.get(f) or ''))
-    if not now or now == last[f]: return False
+    if not now or now == (last[f] if f != 'description' else A.normalize_desc(last[f])): return False
     t = b['tags']; tag = {'title': (t.get('tagAlbum'), t.get('tagTitle')), 'subtitle': (t.get('tagSubtitle'),), 'publishedYear': (t.get('tagDate'),), 'publisher': (t.get('tagPublisher'),), 'description': (t.get('tagDescription'), t.get('tagComment')), 'asin': (t.get('tagASIN'),),
                           'genres': (t.get('tagGenre'),), 'narrators': (t.get('tagComposer'),), 'authors': (t.get('tagArtist'), t.get('tagAlbumArtist')), 'series': (t.get('tagGrouping'), t.get('tagSeries')), 'language': (t.get('tagLanguage'),), 'isbn': (t.get('tagIsbn'),)}.get(f, ())
     if f == 'title' and key(bare(m.get(f))[0]) in names({**b, 'title': '', 'was': ()}): return False
@@ -813,6 +826,12 @@ def load(A):
     s = A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), track=False); s = s if isinstance(s, dict) else {}
     for k, d in (('catalog', {'t': 0, 'rows': []}), ('pages', {}), ('audible', {}), ('books', {}), ('people', {}), ('wiki', {}), ('hc', {})):
         if not isinstance(s.get(k), dict): s[k] = d
+    for p in s['pages'].values():  # F2550: the kept pages are read again only after REFRESH_DAYS
+        if any(reader2550(x) != x for x in p.get('cast') or []): ys = [y for x in p['cast'] if (y := reader2550(x))]; p['cast'] = [y for i, y in enumerate(ys) if name(y) not in {name(o) for o in ys[:i]}]
+    for e in s['audible'].values():
+        for p in e.get('p') or []:
+            for a in p.get('narrators') or []:
+                if isinstance(a, dict) and a.get('name'): a['name'] = reader2550(a['name'])
     return s
 
 

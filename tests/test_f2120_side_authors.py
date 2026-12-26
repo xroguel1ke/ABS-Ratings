@@ -42,7 +42,7 @@ def w(monkeypatch, tmp_path):
         return c['img'][u]
     monkeypatch.setattr(M, 'fetch_image', image)
     monkeypatch.setattr(S.YS, 'ENABLED', True); monkeypatch.setattr(S.YS, 'SIMULATED', False); monkeypatch.setattr(S.YS, 'cached', lambda k: {})
-    def get(url, params, accept, free=False): w.asked.append(url.split('/')[2]); return w.lookups.get(url.split('/')[2], lambda p: None)(params)
+    def get(url, params, accept, free=False): w.asked.append(url.split('/')[2]); return w.lookups.get(url.split('/')[2], lambda p: {'query.wikidata.org': {'results': {'bindings': []}}, 'openlibrary.org': {'docs': []}}.get(url.split('/')[2]))(params)   # F2481, F2482: they know nobody
     monkeypatch.setattr(S.YS, '_get', get)
     # the works of the cast: two libraries that know Jane Doe, with text and photo written by this module
     w.abs = Abs2({LIB: [author('a1', 'Jane Doe', asin='B0JANE0001', description=BIO, imagePath='/m/a1.jpg', _pic=PIC)], EB: [], GA: [], MG: []}, {LIB: [item('i1', 'The Red Fox', 'Jane Doe', series='Foxes #1')], EB: [], GA: [], MG: []})
@@ -159,7 +159,7 @@ def test_only_here_the_product_proves_the_author(w):
 def test_only_here_and_nothing_proven_stays_empty(w):
     """'Koyoharu Gotouge', 'Bill Oakley' (an empty page): empty is right, and it is not asked every run."""
     w.prod = {'B0PLAY0001': [('John Roe', 'B0ROE00001')]}; w.aud = {'B0ROE00001': ('John Roe', '', '')}
-    a = w.add(GA, 'g1', 'John Roe', item('d1', 'Space 1969', 'John Roe', asin='B0PLAY0001')); w.lookups = {'query.wikidata.org': lambda p: {'results': {'bindings': []}}}; w.go(); assert not a['description'] and not a['imagePath'] and 'g1' in w.file(M.OPEN) and w.asked.count('query.wikidata.org') == 1
+    a = w.add(GA, 'g1', 'John Roe', item('d1', 'Space 1969', 'John Roe', asin='B0PLAY0001')); w.lookups = {'query.wikidata.org': lambda p: {'results': {'bindings': []}}}; w.go(); assert not a['description'] and not a['imagePath'] and 'g1' in w.file(M.OPEN) and w.asked.count('query.wikidata.org') == 2
     w.go(); assert not w.asked and not w.abs.writes
 
 
