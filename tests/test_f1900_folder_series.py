@@ -87,7 +87,7 @@ def test_every_series_step_of_the_ebooks_asks():
     import inspect, re
     s = inspect.getsource(E)
     for src in ('series_gap1161', 'series_fixed860', 'series_web861', 'audible_series905', 'user_alias870', 'number880', 'first_series1323'): assert len(re.findall(rf"left1900\(.*'{src}'\)", s)) == 1, src
-    assert len(re.findall(r"left1900\(.*'series_number859'\)", s)) == 2
+    assert len(re.findall(r"left1900\(.*(?:'series_number859'|\bsrc_)\)", s)) == 2 and "src_ = 'raw_number2205' if bad_ else 'series_number859'" in s  # F2205: number_pass859 writes under one of two names
 
 
 def test_both_tasks_tell_what_was_written():

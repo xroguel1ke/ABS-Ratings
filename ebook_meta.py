@@ -5330,6 +5330,28 @@ def number_doubt915(name, number, title, subtitle, folder, hc_title, hc_series='
     return not seen and bool(split or RE_ORDER818.search(str(hc_series or '')) or A.title_similarity(title, str(hc_title or '')) < 0.6 or bare(title) == bare(name))
 
 
+def raw_numbers2205(rows, ours=lambda i, n, q: False):
+    """F2205 ('Illidan' = 'World of Warcraft' #12, 'The Last Guardian' #5, 'Lord of the Clans' #9: numbers of the files): a number nobody names. Audible's product of the book stands in this very series without a number, and Hardcover has another number of it, or the
+    book as a numbered volume of another series ('WarCraft' #3); the folder does not name it and no step of ours wrote it (ours). One silent source is no proof: both have to speak.
+    Review: another series only when its name is a part of this one's ('WarCraft'); 'Witches' #3 or 'Discworld - Witches' #3 says nothing against 'Discworld' #12. Over the whole stock (4,139 audiobooks in a series) these three. -> {id: {series name: number}}"""
+    out = {}; same = lambda a, n: series_key732(a) == series_key732(n) or same_series859(a, n)
+    for i_, ser, au, hc, fo in rows:
+        for n, q in ser:
+            if not re.fullmatch(r'[1-9]\d*', num(q) or '') or fo and fo[0] == num(q): continue  # review: 0 and halves are a place chosen between the volumes ('The Ballad of Songbirds and Snakes' #0, at Hardcover #4)
+            a_, h_ = [num(b) for a, b in au if same(a, n)], [num(b) for a, b in hc if same(a, n)]
+            if a_ and not any(a_) and num(q) not in h_ and (any(h_) if h_ else any(num(b) and set(fold(a).split()) < set(fold(n).split()) for a, b in hc)) and not ours(i_, n, num(q)): out.setdefault(i_, {})[n] = num(q)
+    return out
+
+
+def counted2206(k, rows):
+    """F2206 ('World of Warcraft': 2 of 13 volumes with a number, Hardcover counts 11, each once): is a series most of whose books have no number here one with an order all the same? Five volumes and more, for nearly all of them (three quarters and more)
+    it is the only series, and for as many the same source - Hardcover - has a number of it, no number twice. 'The Cosmere' (its books have a counted series of their own) and 'Riyria Universe' (5 of 8) stay as they are.
+    Review: nor the catalogue number of a large franchise ('Star Trek' #87 beside #12): no number above twice the volumes here. The callers' clash (a volume counted otherwise here) comes first."""
+    vol = [(len(ser), next((num(b) for a, b in hc if num(b) and (series_key732(a) == k or same_series859(a, n))), '')) for _, ser, _, hc, _ in rows for n, _ in ser if series_key732(n) == k]
+    qs = [q for _, q in vol if q]
+    return len(vol) >= 5 and all(float(q) <= 2 * len(vol) for q in qs if re.fullmatch(r'\d+(?:\.\d+)?', q)) and 4 * len(qs) >= 3 * len(vol) and len(set(qs)) == len(qs) and 4 * sum(c == 1 for c, _ in vol) >= 3 * len(vol)
+
+
 def number_plan859(rows, doubt=None):
     """F859 (user 2026-12-22 'series are very important to me', audiobooks too): a book stands in its series without a number and a source knows it ('The
     Goblin Emperor' = The Chronicles of Osreth #1). rows [(id, [(series, number)], Audible's series, Hardcover's series, (folder number, folder series) or None)] of one library
@@ -5347,7 +5369,7 @@ def number_plan859(rows, doubt=None):
                 c_ = {b for a, b in src if b and (series_key732(a) == k_ or same_series859(a, n))}  # F915 review: 'Star Wars: X-Wing' counts for 'Star Wars Legends: X-Wing' here too
                 if c_ and num(q) not in c_: clash.add(k_)
                 if c_ and src is hc: seen.setdefault(k_, set()).add(i_)
-    idx_ = {}  # F950: {series key: [(book, has a number)]} - every open book went through all rows
+    idx_ = {}; order_ = {}  # F950: {series key: [(book, has a number)]} - every open book went through all rows
     for j_, s2_, *_ in rows:
         for a, b in s2_: idx_.setdefault(series_key732(a), []).append((j_, bool(num(b))))
     for i_, ser, au, hc, fo in rows:
@@ -5356,7 +5378,7 @@ def number_plan859(rows, doubt=None):
             k_ = series_key732(n)
             if num(q) or not k_ or k_ in clash or Q.umbrella_series692(n): continue
             oth_ = [h_ for j_, h_ in idx_.get(k_, ()) if j_ != i_]
-            if len(oth_) >= 2 and 2 * sum(oth_) < len(oth_): continue  # a collection without an order ('The Cosmere'): its few numbers mean nothing
+            if len(oth_) >= 2 and 2 * sum(oth_) < len(oth_) and not (order_[k_] if k_ in order_ else order_.setdefault(k_, counted2206(k_, rows))): continue  # a collection without an order ('The Cosmere'): its few numbers mean nothing; F2206
             c_ = {b for a, b in [*au, *hc] if b and same_series859(a, n)}; by_folder = not c_
             if not c_ and fo and fo[0] and len(ser) == 1 and any(b == fo[0] and same_series859(a, fo[1]) for a, b in [*au, *hc]) and not used.get(series_key732(fo[1]), {}).get(fo[0]): c_ = {fo[0]}
             if len(c_) != 1: continue
@@ -8088,6 +8110,17 @@ def _md863(m, lid):
     return {**m, 'authors': [{'name': a} for a in author_list732(m.get('authorName'))], 'series': [{'name': n, 'sequence': q} for n, q in A.split_series_name(m.get('seriesName') or '', lib_series_names732(lid))]}
 
 
+def number_ours2205(key, name, number):
+    """Did a step of this tool (or you, by it) write this number on this book?"""
+    try:
+        for l in A.journal_lines(A.CHANGES_FILE, json.dumps(key)):
+            try: e = json.loads(l)
+            except ValueError: continue
+            if isinstance(e, dict) and e.get('key') == key and e.get('field') == 'series' and not e.get('dry_run') and any(isinstance(x, dict) and fold(x.get('name')) == fold(name) and num(x.get('sequence')) == number for x in e.get('new') or []): return True
+        return False
+    except OSError: return True  # no journal: nothing is known
+
+
 def number_pass859(lib, books, dry, st, hc=None, others=()):
     """-> ids written. hc (F863): {key: (Hardcover's title, series)} of e-books; others [(library, item)]: the audiobooks - their numbers are taken and show how
     the series is counted here, nothing is written to them."""
@@ -8109,17 +8142,27 @@ def number_pass859(lib, books, dry, st, hc=None, others=()):
         if i_ not in info: return False  # a book of another library: nothing is written to it here
         t_, sub, hct, hcs, au, p_, who_, lang_ = info[i_]
         return number_doubt915(n, b, t_, sub, fo, hct, re.sub(r'\s+#\S+$', '', str(hcs or '')), au, seen, lambda: twin_number1093(lib, p_, t_, who_, lang_, n, b), len(who_)) or left_alone915(f'{lib}_{i_}')
-    for i_, new in number_plan859(rows, doubt).items():
+    raw_ = raw_numbers2205(rows, lambda i_, n, q: i_ not in by or number_ours2205(f'{lib}_{i_}', n, q)) if lib in A.LIBRARY_IDS else {}  # the e-books follow their audiobook (twin step)
+    full_ = rows
+    while True:
+        rows = [(i_, [(n, '' if raw_.get(i_, {}).get(n) == num(q) else q) for n, q in ser], *r_) if i_ in raw_ else (i_, ser, *r_) for i_, ser, *r_ in full_] if raw_ else full_
+        plan_ = number_plan859(rows, doubt)
+        # review: where Hardcover counts this very series, its number has to come in the same write; not to be had (a clash, a doubt, taken) = the file's number stays, no right one is lost
+        back_ = {(i_, n) for i_, _, _, hc_, _ in rows for n in raw_.get(i_, ()) if any(num(b) and (series_key732(a) == series_key732(n) or same_series859(a, n)) for a, b in hc_) and not dict(plan_.get(i_) or ()).get(n)}
+        if not back_: break
+        raw_ = {i_: x_ for i_, x in raw_.items() if (x_ := {n: q for n, q in x.items() if (i_, n) not in back_})}
+    plan_ = {**{i_: ser for i_, ser, *_ in rows if i_ in raw_}, **plan_}
+    for i_, new in plan_.items():
         if i_ not in by: continue
-        key = f"{lib}_{i_}"; want = dict(new)
+        key = f"{lib}_{i_}"; want = dict(new); bad_ = raw_.get(i_) or {}; src_ = 'raw_number2205' if bad_ else 'series_number859'
         if 'series' in (A.MANUAL_FIELDS.get(key) or {}) or len(want) != len(new): continue  # (one series twice on the book: not judged here)
         try:
             f_ = full(i_); em = f_['media']['metadata']; tags = Q.expand_locks({x.strip() for x in f_['media'].get('tags') or [] if isinstance(x, str)})
             cur = [(x.get('name'), num(x.get('sequence'))) for x in em.get('series') or []]
             if {'lock_all', 'lock_series', 'lock_metadata'} & tags or sorted(n for n, _ in cur) != sorted(want): continue
-            up = [(n, q or want[n]) for n, q in cur]
-            if up == cur or left1900(key, [{'name': n, 'sequence': q or None} for n, q in up], em, 'series_number859') is None: continue
-            if dry and not A.DRY_RUN or A.abs_update(i_, key, em.get('title'), {'series': [{'name': n, 'sequence': q or None} for n, q in up]}, em, 'series_number859'):
+            up = [(n, want[n] if bad_.get(n) == q and q else q or want[n]) for n, q in cur]
+            if up == cur or left1900(key, [{'name': n, 'sequence': q or None} for n, q in up], em, src_) is None: continue
+            if dry and not A.DRY_RUN or A.abs_update(i_, key, em.get('title'), {'series': [{'name': n, 'sequence': q or None} for n, q in up]}, em, src_):
                 done.add(i_); st['numbers859'] = st.get('numbers859', 0) + 1; logging.info(f"   📚 '{em.get('title')}': series number {[n + ' #' + q for (n, q), o in zip(up, cur) if q != o[1]]} (Audible / Hardcover, no other book has it)")
         except Exception as e: logging.warning(f"   📚 '{by[i_]['media']['metadata'].get('title')}': series number failed ({type(e).__name__}: {e})")  # one book, not all
     return done

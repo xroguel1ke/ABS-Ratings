@@ -86,15 +86,59 @@ def names(b):
     return set(b.get('was') or ()) | {k for t in out if (k := key(t)) and not re.fullmatch(r'(?:book |volume |vol |part )?\d+(?: \d+)*', k)}
 
 
+def nobody(n):
+    """F2202 ('DRUDEN': author 'Graphic Audio LLC.', folder 'Scott Sigler'): the publisher, 'Full Cast' and the like in the author's field name no author."""
+    return bool(RE_GA.search(str(n or ""))) or name(n) in ("", "fullcast", "afullcast", "various", "variousauthors", "unknown", "unknownauthor", "na", "none")
+
+
 def facts(item):
     """What the listing / the item knows about the file."""
     me = item.get('media') or {}; m = me.get('metadata') or {}; fs = me.get('audioFiles') or []; tag = ((fs[0] if fs else {}).get('metaTags')) or {}
     path = str(item.get('relPath') or item.get('path') or '').strip('/'); say = ' | '.join(str(tag.get(k) or '') for k in ('tagComposer', 'tagArtist', 'tagComment', 'tagDescription', 'tagAlbumArtist', 'tagPublisher'))
     ser = [(str(s.get('name') or ''), str(s.get('sequence') or '')) for s in m.get('series') or [] if isinstance(s, dict)]
-    return {'title': m.get('title') or '', 'sub': m.get('subtitle') or '', 'album': tag.get('tagAlbum') or '', 'folder': path.split('/')[-1], 'path': path, 'series': ser, 'authors': [a['name'] for a in m.get('authors') or [] if a.get('name')],
+    au = [a['name'] for a in m.get('authors') or [] if a.get('name')]; own = [a for a in au if not nobody(a)]; top = path.split('/')[0].strip() if '/' in path else ''; rd = {name(n) for n in m.get('narrators') or []}
+    if top and not nobody(top):  # F2202: the importer's folder names the author; in front of a cast, behind an author of the file (the folder may be misspelt: 'Sarah J. Mass')
+        same = [a for a in own if name(a) == name(top)]; rest = [a for a in own if name(a) != name(top)]; own = [*(same or [top]), *rest] if same or len(rest) > 3 or {name(a) for a in rest} <= rd else [*rest, top]
+    return {'title': m.get('title') or '', 'sub': m.get('subtitle') or '', 'album': tag.get('tagAlbum') or '', 'folder': path.split('/')[-1], 'path': path, 'series': ser, 'authors': own,
             'readers': [str(n) for n in m.get('narrators') or []], 'asin': m.get('asin') or '', 'min': float(me.get('duration') or 0) / 60, 'tags': tag, 'say': say, 'ga': bool(RE_DRAMA.search(f"{path} | {m.get('title')} | {m.get('subtitle')} | {tag.get('tagTitle')} | {tag.get('tagAlbum')} | {m.get('publisher')} | {say}")),
             'text': m.get('description') or '', 'genres': list(m.get('genres') or []),
             'size': [round(float(me.get('duration') or 0)), len(fs), path]}
+
+
+def small(t, *others):
+    """F2203 ('DRUDEN' in the publisher's catalogue): a title in capitals only takes the form another source has for the same title; one word of up to four letters may be an abbreviation. Nobody writes it otherwise: as it is."""
+    if not t.isupper() or len(re.findall(r'[^\W\d_]', t)) < 5: return t
+    return next((x for o in others for x in (bare(o)[0], bare(re.sub(r'^\s*\d+(?:\.\d+)?\s*-\s*', '', str(o or '')))[0]) if key(x) == key(t) and not x.isupper() and not x.islower()), t)
+
+
+def place(b):
+    """The importer's folder 'Author/Series/02 - Title' -> (series, '2') or None."""
+    f = str(b.get('path') or '').split('/'); m = re.match(r'0*(\d+(?:\.\d+)?)\s+-\s', f[-1]); no = m and (m[1].lstrip('0') or '0')
+    return (f[-2], no) if len(f) > 2 and no and no != '0' else None
+
+
+def glued(b):
+    """F2201: 'Nightfall Saga 2' (one string of the file, no number of its own) and the importer's folder 'The Nightfall Saga/02 - ...' say the same: the folder's name and number. For a production no source knows a series of. -> series list or None"""
+    p = place(b); return [{'name': p[0], 'sequence': p[1]}] if p and len(b['series']) == 1 and not b['series'][0][1] and key(b['series'][0][0]) == key(' '.join(p)) else None
+
+
+def series_of(hit, b=None):
+    """F2200 ('The Hidden Queen': the file's 'Nightfall Saga 2' stayed): the series + number of a proven production -> (name, number, source). The publisher's label, else a series Audible counts this product in - the raw one of the file counts for nothing. Of
+    several numbered ones the publisher's or the folder's, else the first; an umbrella without a number ('The Cosmere') is none. '1.6, Dramatized Adaptation' = 1.6.
+    Review: only another series with another number than the importer's folder 'Series/04 - ' ('The Cosmere' #12): not taken, what the file says stays."""
+    l = hit.get('label') or {}
+    if l.get('series') and l.get('no'): return l['series'], l['no'], 'publisher'
+    if hit.get('kind') != 'ga': return '', '', ''
+    rows = [(bare(s['title'])[0], m[1]) for p in hit.get('aud') or [] for s in p.get('series') or [] if s.get('title') and (m := re.match(r'\s*(\d+(?:\.\d+)?)(?![\d.]*\s*[-–]\s*\d)', str(s.get('sequence') or '')))]
+    if len({q for _, q in rows if key(_) == key(rows[0][0])}) > 1: return '', '', ''  # the parts disagree
+    like = {key(q.get('series')) for q in hit.get('pages') or []} | ({key(x) for x in str(b.get('path') or '').split('/')[:-1]} if b else set())
+    r = next((r for r in rows if key(r[0]) in like), rows[0] if rows else None); p = place(b) if b else None
+    return ('', '', '') if not r or p and key(r[0]) not in like and r[1] != p[1] else (*r, 'Audible')
+
+
+def series_kept(e):
+    """series_of for a book of the state: with the same folder (size[2]) as when its values were made, else row and book name two numbers and write against each other in every run."""
+    return series_of(e.get('hit') or {}, {'path': str(([*(e.get('size') or [])] + ['', '', ''])[2])})
 
 
 # ---------------------------------------------------------------- the publisher
@@ -170,8 +214,8 @@ def productions(rows):
 
 
 def candidates(b, prods):
-    """Productions with this book's title; a misspelt one ('Rythm of War') or the end of it ('The Dark Talent' for 'Alcatraz Versus The Dark Talent') only with the same series and number."""
-    ns = names(b); nos = {(key(s), q) for s, q in b['series']}; sk = {key(s) for s, _ in b['series']} | {key(x) for x in b['path'].split('/')[:-1]}
+    """Productions with this book's title; a misspelt one ('Rythm of War') or the end of it ('The Dark Talent' for 'Alcatraz Versus The Dark Talent') only with the same series and number (F2207: ABS's or those of the importer's folder; the length has to agree anyway)."""
+    ns = names(b); nos = {(key(s), q) for s, q in [*b['series'], *filter(None, [place(b)])]}; sk = {key(s) for s, _ in b['series']} | {key(x) for x in str(b.get('path') or '').split('/')[:-1]}
     ks = lambda k, p: {k[2], key(RE_LINE.sub('', p['title'])), key(RE_EDITION.sub('', p['title'])), f'{k[0]} {k[2]}'.strip()} - {''}
     hit = [(k, p) for k, p in prods.items() if ks(k, p) & ns]
     if not hit: hit = [(k, p) for k, p in prods.items() if k[1] and any(q == k[1] and (s == k[0] or k[0] and s and (s in k[0] or k[0] in s)) for s, q in nos) and any(difflib.SequenceMatcher(None, k[2], n).ratio() >= 0.88 or len(n) > 8 and k[2].endswith(' ' + n) for n in ns)]
@@ -264,6 +308,7 @@ def find(A, b, st):
         for (k, n), s in sets.items():
             e = {q: v for q, v in s.items() if q != 'alt'}
             if len(e) == n and (k in names(b) or s.get('alt') in names(b)) and close(b['min'], x := sum(v['runtime_length_min'] for v in e.values())): got.append((3 if n > 1 else 2.5, abs(b['min'] - x), (None, None, k), None, n, {}, e, f"length {b['min']:.0f} = {x} min at Audible"))
+            elif n > 1 and own_part[1] == n and own_part[0] in e and (k in names(b) or s.get('alt') in names(b)) and close(b['min'], x := e[own_part[0]]['runtime_length_min']): got.append((2.9, abs(b['min'] - x), (None, None, k), own_part[0], n, {}, {own_part[0]: e[own_part[0]]}, f"length {b['min']:.0f} = {x} min at Audible, part {own_part[0]}"))  # F2207: one part of a set, no page, no ASIN
     if (not got or max(x[0] for x in got) < 3) and b['asin']:  # the importer names the ASIN of the dramatized edition: its title may be another than the folder's; the ordinary reading's ASIN proves nothing here
         for p in ask(A, st, '', b['asin']):
             t, pa, of = bare(p['title'])
@@ -339,7 +384,7 @@ def work(E, b, hit, idx):
     l = hit.get('label') or {}; asin = hit['aud'][0]['asin'] if len(hit['aud']) == 1 else ''
     if asin and (w := [x for x in idx if x['asin'] == asin]): return {**exact(E, w[0]), 'same': True}
     ks = {key(x) for t in (l.get('title'), *([] if l.get('title') else [bare(b['title'])[0]])) if t for x in (t, RE_LINE.sub('', t), RE_EDITION.sub('', t))} - {''} | ({hit['key']} if hit.get('key') and not l.get('title') else set()); aus = {name(a) for q in hit['pages'] for a in q['authors']} | {name(a) for a in b['authors']}
-    cand = [x for x in idx if {name(a) for a in x['authors']} & aus]; ser = {(key(s), str(q)) for s, q in [*b['series'], (l.get('series') or '', l.get('no') or '')] if s and q}
+    cand = [x for x in idx if {name(a) for a in x['authors']} & aus]; ser = {(key(s), str(q)) for s, q in [*b['series'], (l.get('series') or '', l.get('no') or ''), series_of(hit, b)[:2], *filter(None, [hit['kind'] == 'ga' and place(b)])] if s and q}  # F2204: Audible's or the folder's number too, else the title is found in the second run only (when the series stands in ABS)
     r = [x for x in cand if x['key'] in ks] or [x for x in cand if len(x['key']) > 5 and any(k.endswith(' ' + x['key']) for k in ks) and {(key(s), q) for s, q in x['series']} & ser]
     if not r: return None
     if hit['kind'] == 'other' and len({tuple(x['series']) for x in r if x['audio']}) > 1: r = [x for x in r if set(x['series']) & set(b['series'])]
@@ -355,7 +400,7 @@ def row_name(st, k, e):
     """F2195 ('Child of a Mad God' = 'A Tale of the Coven' #1 by the publisher, 'Reckoning of Fallen Gods' = 'The Coven' #2 by the e-book here): the volumes of one publisher's series by one author carry ONE name. The library's name comes from the volumes
     whose ordinary edition is here and has the publisher's number in a series of its own ('The Mistborn Saga' #5, not 'Era 2' #2); most volumes win, a tie decides only for the publisher's own name. Once taken it stays (e['row'], or that of a sister volume) until the editions say another one.
     Review: an edition numbered otherwise only (Era 2 #1 = the publisher's #4) or beside the publisher's own series shows that the names here are part series: no vote at all; another name than the one taken has to stand for a day (`turn`): a passing fault in one edition does not drag the row."""
-    l = lambda x: (x.get('hit') or {}).get('label') or {}; au = lambda x: {name(a) for q in (x.get('hit') or {}).get('pages') or [] for a in q['authors']}; me, votes = l(e), {}
+    l = lambda x: dict(zip(('series', 'no'), series_kept(x))); au = lambda x: {name(a) for q in (x.get('hit') or {}).get('pages') or [] for a in q['authors']} | {name(a['name']) for p in (x.get('hit') or {}).get('aud') or [] for a in p.get('authors') or []}; me, votes = l(e), {}
     if not me.get('series') or not me.get('no'): return ''
     sis = [x for k2, x in st['books'].items() if k2 != k and x.get('kind') == 'ga' and l(x).get('no') and key(l(x).get('series')) == key(me['series']) and au(x) & au(e)]; part = False
     for x in sis:
@@ -375,7 +420,7 @@ def rows_follow(A, E, S, st, libs):
     """F2196: a volume read earlier in this run, or one a quick run does not look at, takes the name of its row as soon as another volume has it. Only the series, only over this step's own value. -> books changed"""
     n = 0
     for k, e in st['books'].items():
-        l = (e.get('hit') or {}).get('label') or {}; lib, iid = next(((x, k[len(x) + 1:]) for x in libs if k.startswith(x + '_')), ('', ''))
+        l = {'no': series_kept(e)[1]}; lib, iid = next(((x, k[len(x) + 1:]) for x in libs if k.startswith(x + '_')), ('', ''))
         if not lib or e.get('kind') != 'ga' or e.get('work') or not e.get('w') or not (r := row_name(st, k, e)): continue
         e['row'] = r; new = [{'name': r, 'sequence': l['no']}]
         if A.listing_value('series', new) == e['w'].get('series') or (A.OVERRIDES.get(k) or {}).get('ignore'): continue
@@ -487,18 +532,20 @@ def want(A, S, b, hit, w, ys, st, row=''):
         t = w['title'] if w else re.sub(r'\s*:\s*$', '', RE_LINE.sub('', RE_EDITION.sub('', l.get('title') or bare(b['title'])[0])))
         if not w and l.get('series') and re.match(r'(?i)(?:volume|book|year|part) \w+$', t): t = f"{l['series']}: {t}"  # 'Super Powereds: Year One', 'White Sand: Volume One'
         for a in b['authors']: t = t[len(a) + 3:] if t.lower().startswith(a.lower() + ' - ') else t
+        if not w: t = small(t, *(bare(p['title'])[0] for p in au), b.get('folder'), b['title'])
         put('title', t + (f", Part {hit['part']} of {hit['of']}" if hit['part'] else ''), lib if w else 'publisher'); put('subtitle', f'{ed}, {SUB}' if ed else SUB, 'form')
         put('publisher', NAME, 'publisher')
     elif w: put('title', w['title'], lib); put('subtitle', w['sub'] if w.get('same') and not b['sub'] else '', lib); put('publisher', w['publisher'] if w.get('same') else '', lib)
     if not ga and one: put('publisher', one['publisher_name'], 'Audible')
     if w: put('authors', w['authors'], lib)
-    elif ps:
-        art = [False, *(artist(A, st, a) for a in ps[0]['authors'][1:])]
-        if None not in art: put('authors', [a for a, x in zip(ps[0]['authors'], art) if not x], 'publisher')
+    elif ps or ga and au:
+        a_, s_ = (ps[0]['authors'], 'publisher') if ps else ([a['name'] for a in au[0]['authors'] if not nobody(a['name']) and not re.search(r'\s[-–]\s', a['name'])], 'Audible')  # F2202: 'Graphic Audio LLC.' would stay when the publisher's page is gone; 'X - translator'
+        art = [False, *(artist(A, st, a) for a in a_[1:])]
+        if a_ and None not in art: put('authors', [a for a, x in zip(a_, art) if not x], s_)
     if w: put('series', [{'name': s, 'sequence': q or None} for s, q in w['series']], lib)
-    elif l.get('series') and l.get('no'):
-        n = row or next((s for s, _ in b['series'] if key(s) == key(l['series'])), l['series']); put('series', [{'name': n, 'sequence': l['no']}], 'publisher')  # row: F2195
-    elif ga and not b['series'] and (s := next((s for p in au for s in p.get('series') or [] if s.get('title') and s.get('sequence')), None)): put('series', [{'name': bare(s['title'])[0], 'sequence': str(s['sequence'])}], 'Audible')
+    elif (sn := series_of(hit, b))[1]:
+        n = row or next((s for s in (*(bare(x['title'])[0] for p in au for x in p.get('series') or [] if x.get('title')), *(s for s, _ in b['series'])) if key(s) == key(sn[0])), sn[0]); put('series', [{'name': n, 'sequence': sn[1]}], sn[2])  # row: F2195
+    elif ga and (x := glued(b)): put('series', x, 'folder')
     c = spelled(st, [x for q in ps for x in q['cast']]); c = [x for i, x in enumerate(c) if name(x) not in {name(y) for y in c[:i]}]
     if ga: put('narrators', cast(c), 'publisher'); put('narrators', cast([n['name'] for p in au for n in p['narrators']]), 'Audible')
     elif w and w.get('same'): put('narrators', [x for x in w['cast'] if x], lib)
@@ -543,7 +590,7 @@ def changes(A, b, m, locks, v, last, manual=()):
     for f, x in v.items():
         if f in ('description', 'cover') or LOCK.get(f, 'lock_' + f) in locks or f in manual or mine(b, m, f, last, A): continue
         cur = m.get(f)
-        if A.listing_value(f, cur) != A.listing_value(f, x): out[f] = [{'name': n} for n in x] if f == 'authors' else x
+        if A.listing_value(f, cur) != A.listing_value(f, x) or f == 'title' and str(cur).isupper() and cur != x: out[f] = [{'name': n} for n in x] if f == 'authors' else x
     return out
 
 
