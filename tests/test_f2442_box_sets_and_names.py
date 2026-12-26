@@ -41,7 +41,8 @@ def test_f2445_names_of_series():
     assert f('سفرنامه ابن بطوطه', 'English') and f('哥本哈根三部曲', 'German', '', ['哥本哈根三部曲']) and not f('ウィッチャー', 'Japanese')
     fr = 'Les meilleurs ennemis. Une histoire des relations entre les Etats-Unis et le Moyen-Orient.'; assert f(fr, 'English', fr.lower()) and not f(fr, 'English') and not f(fr, 'French', fr)
     assert f('La Roue du Temps', 'German', 'la roue du temps') and not f('La Vie de Guinevere', 'English', 'la vie de guinevere', ['La Vie de Guinevere'])
-    for n in ('Les Misérables', 'Don Quijote de la Mancha', 'De civitate Dei', 'Das Lied von Eis und Feuer', 'Die drei ???', 'H.I.V.E.', 'Overlord à la Carte', 'The Wheel of Time', 'I Listen. I Repeat. I Speak.', 'La Brea'): assert not f(n, 'English', n)
+    assert not f('Das Lied von Eis und Feuer', 'German', 'Das Lied von Eis und Feuer')  # on an English book it goes since F2571
+    for n in ('Les Misérables', 'Don Quijote de la Mancha', 'De civitate Dei', 'Die drei ???', 'H.I.V.E.', 'Overlord à la Carte', 'The Wheel of Time', 'I Listen. I Repeat. I Speak.', 'La Brea'): assert not f(n, 'English', n)
 
 
 def test_f2445_no_step_writes_it(monkeypatch):

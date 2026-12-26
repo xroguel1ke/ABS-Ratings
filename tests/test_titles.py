@@ -68,7 +68,7 @@ def test_cover_of_the_accepted_asin_for_recent_books():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'abs_ratings.py')).read()
     # F659: never from an unconfirmed product or another recording (Non-Fiction run #40, #45)
     assert "cover_ok_ = cover_verified or bool(lib_ok_ and asin and not lang_conflict and not aud_data.get('related_edition') and not unconf659_ and not other_rec659_)" in src
-    assert '(cover_ok_ and (UPDATE_COVERS or id_switch) and has_cover and cover_due(iid, asin))' in src  # F351
+    assert '(cover_ok_ and (UPDATE_COVERS or id_switch) and has_cover and cover_due(iid, asin) and not HC2620.chosen(sys.modules[__name__], key))' in src  # F351; F2620: one question for every step
 
 
 def test_series_number_with_label_word_becomes_audibles():

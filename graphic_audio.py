@@ -10,6 +10,7 @@ file's tags / folder (`fits`). Everything else in the library (Full-Cast Edition
 No proof = nothing is written and the book is on the log's list. An outage is no answer: nothing is noted, the book is asked again in the next run (`Outage`).
 State graphic_audio1970.json: the kept answers (asked again after REFRESH_DAYS) and per book what was written last: a value that is neither that nor the file's tag is yours and stays (`mine`). Journal source SRC."""
 import collections, datetime, difflib, hashlib, html, json, logging, os, re, time, unicodedata
+import pulse as PU, hand_covers as HC2620  # F2621, F2620
 
 FILE, SRC = 'graphic_audio1970.json', 'graphic_audio1970'
 SITE = 'https://www.graphicaudio.net/'  # sends visitors from Europe to graphicaudiointernational.net, same pages
@@ -945,7 +946,7 @@ def run(A, E, only_new=False, report=None):
     try: ahead(A, st, [((i.get('media') or {}).get('metadata') or {}).get('asin') for _, i in fresh[:left]])
     except Outage as x: logging.warning(f'🎭 GraphicAudio: {x}')  # each book asks for itself
     save = lambda: None if A.DRY_RUN else A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), st)
-    for l, i in rows:
+    for l, i in PU.each(rows, 'Graphic Audio', 'books'):
         k = f"{l}_{i['id']}"; e = st['books'].get(k) or {}; n['books'] += 1
         try:
             it = E.full(i['id']); b, m, tags = facts(it), it['media']['metadata'], it['media'].get('tags') or []; locks = S.expand_locks({t.strip() for t in tags if isinstance(t, str)})
@@ -1053,6 +1054,7 @@ def put_cover(A, E, iid, k, b, it, hit, e, locks, foreign=False):
     url = cover_of(hit)
     if not url or 'lock_cover' in locks or 'cover' in (A.MANUAL_FIELDS.get(k) or {}) or A.cover_undone(k): e.pop('cr', None); return ''
     pic = ''; path = it['media'].get('coverPath') or ''; has = bool(path); why = 'no cover'; failed = lambda: cover_failed(A, k, e, path, time.time(), pic)
+    if has and HC2620.chosen(A, k): e.pop('cr', None); return ''  # F2620: you put it into ABS yourself, or chose it in the web UI
     if has and e.get('cover'): return ''  # F1977: looked at once - what stands there now is ours or yours
     if has:
         r = A.abs_session.get(f'{A.ABS_URL}/api/items/{iid}/cover', params={'raw': 1}, timeout=60)

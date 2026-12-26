@@ -26,6 +26,11 @@ def alike(a, b):
 def words(n): return {w for w in core(n).split() if len(w) > 2 and w not in ('and', 'universe', 'book', 'der', 'die', 'das', 'world', 'age', 'last', 'first', 'chronicles', 'tales', 'war', 'king', 'original')}
 
 
+def labelled2577(name, x):
+    """F2577: 'Over the Garden Wall (Collection)' is the series 'Over the Garden Wall' with Hardcover's label behind it."""
+    return bool(m := re.fullmatch(r'(.+?)\s*\([^()]+\)\s*', str(name or ''))) and _W(m[1]) == _W(x)
+
+
 def caps(n): return n == n.lower()  # Hardcover's record says 'the dark elf trilogy', its list 'The Dark Elf Trilogy'
 
 
@@ -163,7 +168,7 @@ def plan2410(rows, same, key, fixed, dropped=lambda k, n: False):
     vols = collections.defaultdict(dict)
     for w, v in works.items():
         for r in v:
-            if (m := _VOLT.match(r['t'])) and not any(key(a) == key(m[1]) or same(a, m[1]) for a, _ in ours[w]) and any(b == m[2] and same(a, m[1]) for a, b in [*hc[w], *((x, number(p)) for y in v if y['a'] for x, p in y['a']['ser'])]): vols[(key(m[1]), next(iter(sorted(who(w))), ''))][w] = (m[1], m[2])
+            if (m := _VOLT.match(r['t'])) and not any(key(a) == key(m[1]) or same(a, m[1]) or labelled2577(a, m[1]) for a, _ in ours[w]) and any(b == m[2] and same(a, m[1]) for a, b in [*hc[w], *((x, number(p)) for y in v if y['a'] for x, p in y['a']['ser'])]): vols[(key(m[1]), next(iter(sorted(who(w))), ''))][w] = (m[1], m[2])
     for (k, a_), v in vols.items():
         name = next(iter(v.values()))[0]; nums = {q for _, q in v.values()}
         if len(nums) != len(v) or any(held.get((k, q)) for q in nums): continue

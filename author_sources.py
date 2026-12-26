@@ -9,6 +9,7 @@ F1682 the e-book's own 'About the author' page. Read through ABS like the text c
       F1884 - F1887: pages without a heading of their own, several people on one page, the cover flap.
 No answer is never 'no': only an answer is kept (author_meta_cache.json: 'wdw' works, 'wdp' people, 'eb' e-books, 'wdb' entries found by title), anything else is asked again."""
 import html, logging, os, re, time, zipfile, zlib
+import pulse as PU  # F2621
 
 M = YS = None   # authors_meta / year_source, set by bind()
 WIKI = '(Wikipedia, CC BY-SA 4.0)'   # the licence of the text asks for its source; the only addition to a biography
@@ -50,7 +51,7 @@ def by_title(people, cache):
     """F2123 ('Hideyuki Kikuchi'): a book of the Graphic Audio library that no other library has was never looked up at Wikidata by the years. Its entry, or that of its series, is asked for by title AND author (year_source's own query; no search for a name):
     at most 3 books a person, one request each, kept in the author cache ('wdb'); year_cache.json stays the four libraries'."""
     W = cache.setdefault("wdb", {})
-    for p in people:
+    for p in PU.each(people, 'Authors, further sources', 'people'):
         if "apart" not in p or works_of(p["books"]): continue
         for b in M.spread([b["id"] for b in p["books"] if b.get("same") and M.kind_of(b["key"].split("_", 1)[0]) == "ga"], 3):
             b = next(x for x in p["books"] if x["id"] == b); s = re.sub(r"\s*#[\d.,–-]+$", "", re.split(r",\s+", b.get("series") or "")[0]); t = b["title"]
@@ -76,7 +77,7 @@ def load(people, cache, stock=True):
     by_title(people, cache)
     W, P, ok = cache.setdefault('wdw', {}), cache.setdefault('wdp', {}), True
     now = lambda: int(time.time())
-    for ids in _batches(sorted({q for p in people for q in works_of(p['books'])[:12] if not M._fresh(W.get(q))}), 50):
+    for ids in PU.each(_batches(sorted({q for p in people for q in works_of(p['books'])[:12] if not M._fresh(W.get(q))}), 50), 'Authors, further sources: Wikidata, the books', 'requests'):
         d = _entities(ids, 'claims')
         if d is None: return False
         for q in ids:
@@ -102,7 +103,7 @@ def file_of(u):
 
 def _people(ask, wants, P, now):
     ok, got = True, {}
-    for ids in _batches(ask, 50):
+    for ids in PU.each(_batches(ask, 50), 'Authors, further sources: Wikidata, the people', 'requests'):
         d = _entities(ids, 'labels|aliases|claims|sitelinks|descriptions')
         if d is None: ok = False; break
         for q in ids:
@@ -113,7 +114,7 @@ def _people(ask, wants, P, now):
                       'en': ((x.get('sitelinks') or {}).get('enwiki') or {}).get('title') or '', 'de': ((x.get('sitelinks') or {}).get('dewiki') or {}).get('title') or '', **more}
     wanted = {q for q, e in got.items() if e['q5'] and wants(e)}
     pics = {('File:' + got[q]['pic']).replace('_', ' '): q for q in wanted if got[q]['pic']}
-    for names in _batches(sorted(pics), 50):
+    for names in PU.each(_batches(sorted(pics), 50), 'Authors, further sources: Wikimedia Commons', 'requests'):
         d = YS._get(API % 'commons.wikimedia.org', {'action': 'query', 'titles': '|'.join(names), 'prop': 'imageinfo', 'iiprop': 'url|mime|size|extmetadata', 'iiurlwidth': WIDTH, 'format': 'json'}, 'application/json', free=True)
         if not d or not isinstance((d.get('query') or {}).get('pages'), dict): ok = False; break
         back = {n.get('to'): n.get('from') for n in d['query'].get('normalized') or []}
@@ -124,7 +125,7 @@ def _people(ask, wants, P, now):
             if 'url' not in got[pics[n]]: got[pics[n]].setdefault('why', 'no picture at Wikimedia Commons')
     for l in ('en', 'de'):
         of = {got[q][l]: q for q in wanted if got[q][l]}
-        for ts in _batches(sorted(of), 20):
+        for ts in PU.each(_batches(sorted(of), 20), f'Authors, further sources: Wikipedia ({l})', 'requests'):
             d = YS._get(API % f'{l}.wikipedia.org', {'action': 'query', 'titles': '|'.join(ts), 'prop': 'extracts|pageprops', 'ppprop': 'wikibase_item|disambiguation', 'exintro': 1, 'explaintext': 1, 'exlimit': 20, 'redirects': 1, 'format': 'json'}, 'application/json', free=True)
             if not d or not isinstance((d.get('query') or {}).get('pages'), dict): ok = False; break
             for pg in d['query']['pages'].values():
@@ -675,7 +676,7 @@ def ebooks(people, cache, budget=STOCK, save=lambda: None):
     now_, until, t0, why, day = int(getattr(M.A, 'AUTHOR_EBOOKS_NOW', 0) or 0), str(getattr(M.A, 'AUTHOR_EBOOKS_UNTIL', '') or ''), time.time(), '', time.strftime('%Y-%m-%d')
     done = (cache.get('ebn') or {}).get(day, 0) if now_ else 0
     if now_: night, budget = True, max(0, min(now_, NOW_MAX) - done)
-    for p in people:
+    for p in PU.each(people, "Authors, 'About the author' in the e-books", 'people'):
         k = M.key_of(p['names'][0])
         have = [b for b in p['books'] if b.get('epub')]
         seen = lambda b: (e := st.get(b['id'])) and e.get('v') == EBV and (k in e.get('n', ()) or 'fail' in e and time.time() - e['t'] < RETRY * 86400)

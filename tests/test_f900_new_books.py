@@ -252,7 +252,7 @@ def test_main_wiring(w, monkeypatch, ebook_only):
     def task(mod, libs, *a, **k):
         E.A = mod; its = E.items('E'); A.journal_change('5', 'E_5', 'x', 'title', 'Dune', 'Dune Messiah', 'ebook_fields733')
         w.save('ebook_state.json', {'5': {'t': 1, 'sv': 787}}); return {}
-    monkeypatch.setattr(E, 'run_task', task)
+    monkeypatch.setattr(E, 'run_task', task); monkeypatch.setattr(A.HC2620, 'look', lambda *a: 0)  # F2620 lists them first, the real session keeps that answer (F951)
     A.main()
     assert w.book('E_5')['first']['title'] == 'Dune Messiah' and not NB.RUN.on
     assert len([u for u in asked if '/E/items' in u]) == 1 and len([u for u in asked if '/items' in u]) <= 2  # no request of its own (the second: the audiobook listing of F1994; the real session answers it from memory, F951)

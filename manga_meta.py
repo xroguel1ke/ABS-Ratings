@@ -9,6 +9,7 @@ Nothing is guessed: name, author and number have to agree, else the field stays 
 import html, json, logging, os, re, time
 from collections import Counter, defaultdict
 import year_origin as YO
+import hand_covers as HC2620  # F2620
 
 FILE, SRC, VER = 'manga_meta.json', 'manga1950', 1  # VER: another number = every source is asked again and its answer replaces the kept one
 SOURCES = ('apple', 'wiki', 'anilist')
@@ -412,7 +413,7 @@ def cover_step(A, E, lib, it, url, note, dry):
     import requests
     from abs_series import expand_locks
     iid, key, title = it['id'], f"{lib}_{it['id']}", it['media']['metadata'].get('title')
-    if not url or note.get('cv') == url or A.cover_undone(key) or {'lock_cover', 'lock_all'} & expand_locks({t.strip() for t in it['media'].get('tags') or [] if isinstance(t, str)}): return False
+    if not url or note.get('cv') == url or A.cover_undone(key) or it['media'].get('coverPath') and HC2620.chosen(A, key) or {'lock_cover', 'lock_all'} & expand_locks({t.strip() for t in it['media'].get('tags') or [] if isinstance(t, str)}): return False
     w = GAP['image'] - (time.monotonic() - _LAST.get('image', -99))
     if w > 0: time.sleep(w)
     try:

@@ -5137,12 +5137,22 @@ def romance2445(name):
     return bool(_ART2445.match(x)) and not set(w) & _OWN2445 and any(y in _FW2445 for y in w[1:])
 
 
+def german2571(name):
+    """F2571: a German name: two German function words, or one and an umlaut, and no English one ('Die Aufzeichnungen des Malte Laurids Brigge', 'Die Zwerge von Österreich')."""
+    w = re.findall(r"[^\W\d_]+", str(name or '').lower()); g = [x for x in w if x in _DE2571]
+    return len(g) + bool(re.search('[äöüß]', str(name or '').lower())) >= 2 and bool(g) and not set(w) & _EN2571
+
+
+_DE2571 = frozenset('der die das des dem den und von vom zur zum eine einer eines einem einen im für mit auf aus'.split()); _EN2571 = frozenset('the of and in to a an for with from on or is my'.split())
+
+
 def foreign_name2445(name, lang, hc='', said=()):
     """F2445 ('سفرنامه ابن بطوطه' on 'The Travels of Ibn Battutah', 'Les meilleurs ennemis. Une histoire ...' on 'Best of Enemies'): Hardcover keeps ONE name for the series of all languages, often another one's. On an English or German book a name in another script goes, whoever
     writes it; a Romance one only when it is Hardcover's (hc) and Audible does not call the series so (said: 'La Vie de Guinevere' is the author's own name). -> bool"""
     if str(lang or '').strip().lower() not in ('english', 'german', 'en', 'de', 'eng', 'ger', 'deu', 'deutsch'): return False
     k = lambda n: re.sub(r'[\W_]+', ' ', str(n or '')).strip().casefold()
-    return script2445(name) or romance2445(name) and bool(hc) and k(hc) == k(name) and k(name) not in {k(x) for x in said or ()}
+    en = str(lang or '').strip().lower() in ('english', 'en', 'eng')  # F2571: on an English book a German name of Hardcover's ('The Notebooks of Malte Laurids Brigge'); German books keep theirs
+    return script2445(name) or (romance2445(name) or en and german2571(name)) and bool(hc) and k(hc) == k(name) and k(name) not in {k(x) for x in said or ()}
 
 
 # F2449: the numbered or unnumbered reprint row of a house ('Penguin Little Black Classics' #42, 'Modern Library Classics'): books of all kinds and authors, no series of the story. 'Penguin History of Europe' is one work of several volumes
@@ -8344,7 +8354,7 @@ def own_title810(title, series, lang=None, aud_title=None, proofs=(), world=None
     (series Phileasson), 'Invincible: The Lost Fleet', 'The Fourth Realm: The Ten Realms, Book 4'; a small article at the start is written
     large ('the Bacta War'). Not when the rest is no title: a continued sentence ('Die drei ??? - und der Super-Papagei'), a tagline ('Phantasm -
     An Isekai LitRPG'), a bare label, or when Audible's title IS the part that would go. -> the new title or None."""
-    t0 = t = re.sub(r'\s+', ' ', str(title or '')).strip(); ak = _ser_key810(aud_title)
+    t0 = re.sub(r'\s+', ' ', str(title or '')).strip(); t = __import__('franchise_place').seps2650(t0); ak = _ser_key810(aud_title)  # F2650
     names = {_ser_key810(s_.get('name')) for s_ in series or [] if isinstance(s_, dict)} - {''}
     nums = {str(s_.get('sequence') or '').strip() for s_ in series or [] if isinstance(s_, dict)} - {''}
     if names and (m := re.match(r'^(.{3,60}?)(?:\s+[-–—]|[-–—])\s+(\S.*)$', t)) and _ser_key810(m.group(1)) in names - _KEEP852 and _ser_key810(m.group(1)) != ak:

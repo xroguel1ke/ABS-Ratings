@@ -88,7 +88,7 @@ def world(monkeypatch, tmp_path):
     class S:
         def get(self, url, **k):
             iid = url.split('/items/')[1].split('/')[0]
-            return R(W['cov'][iid], 200, {'Last-Modified': email.utils.formatdate(W['lm'][iid], usegmt=True)}) if iid in W['cov'] else R(code=404)
+            return R(W['cov'][iid], 200, {'Last-Modified': email.utils.formatdate(W['lm'][iid], usegmt=True)}, next((i for i in [*W['items'], *W.get('ebooks', ())] if i['id'] == iid), None)) if iid in W['cov'] else R(code=404)
         def post(self, url, files=None, **k):
             iid = url.split('/items/')[1].split('/')[0]; data = files['cover'][1]
             W['posts'].append(iid); W['cov'][iid] = data; W['lm'][iid] = time.time()

@@ -46,6 +46,7 @@ KNOWN = {
     'RUN_YEAR1866',  # F1866: run-wide item key -> who wrote its year in this run, beside _JOURNAL_LAST, like RUN_ISBN1646 (a key belongs to one thread, single operations)
     '_SWAPPED1780',  # F1780: whose record a repair took off the book, the same as F672: filled with _JOURNAL_LAST (IO_LOCK), read once per run
     '_UNDONE_VAL', '_UNDONE_TAGS', '_LINE1440', '_TITLES1740', '_SUB_DROPPED672',  # _LINE1440: F1440, the same as F672: filled with _JOURNAL_LAST (IO_LOCK), read once per run
+    '_TEXT_OURS2622',  # F2622: filled with _JOURNAL_LAST (IO_LOCK), read once per run
     '_TEXT_EB1574', '_SUM_SH', '_HC_REJ', 'SERIES_AUTHOR_N', 'AUTHOR_LANG', '_VOL_WORDS', 'TASK_FAILED', '_gr_sample_saved', '_last_request', 'reports',
     'EMBED_MOVED1795',  # F1795: run-wide keys of books whose file fields this run wrote (added by journal_change, one operation; read at the run's end)
     'EMBED_JOBS',  # 2026-12-06: run-wide 'subtitle cleared for the embed' marks, written under IO_LOCK, read at the run's end

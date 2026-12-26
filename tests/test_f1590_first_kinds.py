@@ -27,7 +27,7 @@ def test_language1590_caller(monkeypatch):
     assert f('ar-SA')[0] == 'English' and f('UND')[0] == 'English' and f('')[0] == 'English'
     assert f('es') is None and f('Spanish') is None and f('en-US') is None          # a language we know stays what it is
     assert f('UND', 'Imperium') is None
-    monkeypatch.setattr(A, 'journal_last', lambda *a, **k: {'new': 'x'})            # a text we wrote proves nothing
+    monkeypatch.setattr(A, 'text_ours2622', lambda k: True)            # a text we wrote proves nothing (F2622)
     assert f('UND', 'Imperium', '<p>' + 'the house and the man of the town was in it with you and that he had to go ' * 4) is None
 
 

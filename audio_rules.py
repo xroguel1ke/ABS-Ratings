@@ -97,11 +97,42 @@ def authors(b):
     if (n := [x for x in a if not A.publisher_credit(x, b.m['publisher'])]) and n != a: return {'authors': n}, 'the publisher is no author'
 
 
+def slip2578(A, name, author):
+    """'Robert Lous Stevensob' / 'Robert Louis Stevenson': word for word the author, at most one slip in each. Two real names a letter apart ('Stephen' / 'Steven King', 'Jon' / 'John Smith') and a middle initial more are none."""
+    from abs_series import one_slip909, two_names909
+    a, b = ([w for w in A.re.split(r'[^a-z]+', A.fold_accents_s(str(x or '')).lower()) if w] for x in (name, author)); d = [(x, y) for x, y in zip(a, b) if x != y]
+    return len(a) == len(b) > 1 and bool(d) and len(d) < len(a) + (len(a) > 2) and all(min(len(x), len(y)) > 3 and one_slip909(x, y) for x, y in d) and not (len(d) == 1 and two_names909(*d[0]))
+
+
+def no_reader2578(A, key, item, names, authors, md, aud=(), dur=None):
+    """F2578 ('Catriona' by Robert Louis Stevenson, read by 'Robert Lous Stevensob', out of the file): the author's name with a typing error, or an author who lived before audiobooks were made (born by 1860, or the book is from before 1891), is no narrator
+    unless a source says he reads: Audible's product, a narrator at Hardcover, the announcement in the recording. The right spelling of a later author stays, and so does every book whose ASIN has not answered here. -> the names that go"""
+    k = A.name_key; au = [a for a in authors or [] if a]; out = []
+    for n in names or []:
+        a = next((x for x in au if k(x) == k(n)), None); t = a is None and next((x for x in au if slip2578(A, n, x)), None)
+        if not a and (not t or A.READ1471.get(k(n), 0) > 1): continue  # a narrator of other books is a person of his own
+        y = str((md or {}).get('publishedYear') or ''); born = __import__('author_sources').births2447().get(A.re.sub(r'[\W_]+', '', str(a or t)).casefold()) or 9999
+        if a and not (born <= 1860 or y.isdigit() and 0 < int(y) <= 1890): continue
+        said = [*(aud or []), *(((c or {}).get('author') or {}).get('name') for c in hc2578(A, key, md) if 'narrat' in str((c or {}).get('contribution') or '').lower())]
+        if (md or {}).get('asin') and not aud or any(x and (k(x) in (k(n), k(a or t)) or A.same_person_name(x, a or t)) for x in said): continue
+        SN = __import__('spoken_narrators'); e = SN.read(A).get(item) or {}; text = f"{e.get('intro') or ''} {e.get('credits') or ''}"
+        if key in SN.SET or any(SN.nearly(A, h, a or t) for h in e.get('heard') or [] if isinstance(h, str)) or any(SN.RE_AUTHOR.match(text, m.end()) for m in SN.RE_CREDIT.finditer(text)): continue
+        out.append(n)
+    return out
+
+
+def hc2578(A, key, md):
+    """Who did what in the kept answer of Hardcover for this book."""
+    E = __import__('ebook_meta'); E.A = A; r = __import__('kept_answers').record(E, key, md or {}); return (r or {}).get('contributions') or []
+
+
 def narrators(b):
     """One spelling per narrator, nobody twice, no role text (F618, F650, F656); F1325 / F1400 the author who reads along in Audible's same recording; F1432 an empty field takes the folder's {names}."""
     Q, FR, A, n = __import__('abs_series'), __import__('first_run'), b.A, b.m['narrators']
+    if n and (o := no_reader2578(A, b.key, b.it.get('id'), n, b.m['authors'], b.md, b.aud.get('narrators_raw'))): return {'narrators': [y for y in n if y not in o]}, f"{', '.join(o)}: the author, and no source says he reads (F2578)"
     if not n:
         x = [y for y in A.folder_narrators(b.it) if not FR.nobody1430(y)] if A.re.search(r'\}\s*$', str(b.it.get('relPath') or '')) else []
+        o = no_reader2578(A, b.key, b.it.get('id'), x, b.m['authors'], b.md, b.aud.get('narrators_raw')); x = [y for y in x if y not in o]
         return ({'narrators': x}, 'the folder names the reader') if x else None
     role = lambda y: A.credit_names656(Q.narr_role650(Q.role_base(y) if Q.is_role_credit(y) else y))
     raw = [y for y in dict.fromkeys(z for y in b.aud.get('narrators_raw') or [] if y for z in role(y)) if A.name_key(y) not in A.NARR_NONPERSON647]
@@ -129,7 +160,7 @@ def series(b):
 def place(b):
     """F2380 - F2382: the publisher's line of books in title and subtitle, and the number of a sub-series that stands on the umbrella."""
     A, E = b.A, __import__('ebook_meta'); E.A = A; au = b.aud and (b.aud.get('title_raw'), b.aud.get('subtitle_raw'), [x.get('name') for x in (b.aud.get('meta_raw') or {}).get('series') or [] if x.get('name')]); h = A.hc_facts(b.key)
-    up = __import__('franchise_place').judge(b.m['title'], b.m['subtitle'], b.m['series'], b.m['publisher'] or b.pub, au or None, h.get('sp'), lambda n, q: E.place_taken2384(b.lib, b.key, b.m['title'], n, q, ((b.it.get('media') or {}).get('metadata') or {}).get('language')), [A.folder_title2380(b.it), h.get('t')], b.recent)
+    up = __import__('franchise_place').judge(b.m['title'], b.m['subtitle'], b.m['series'], b.m['publisher'] or b.pub, au or None, h.get('sp'), lambda n, q: E.place_taken2384(b.lib, b.key, b.m['title'], n, q, ((b.it.get('media') or {}).get('metadata') or {}).get('language')), [A.folder_title2380(b.it), h.get('t')], b.recent, lambda n: str(n or '').strip().lower() in (A.LIB_SERIES_NAMES.get(b.lib) or ()))
     if 'series' in up and (b.held('series') or not A.without_user_dropped_series(b.key, value('series', up['series']), b.ser())): up.pop('series'); up.pop('title', None); up.pop('subtitle', None)
     return up, "the publisher's line / the place in the franchise"
 

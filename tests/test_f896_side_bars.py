@@ -43,7 +43,7 @@ def world(monkeypatch, tmp_path):
     class S:
         def get(self, url, **k):
             iid = url.split('/items/')[1].split('/')[0]
-            return R(W['cov'][iid], 200, {'Last-Modified': email.utils.formatdate(W['lm'][iid], usegmt=True)}) if iid in W['cov'] else R(code=404)
+            return R(W['cov'][iid], 200, {'Last-Modified': email.utils.formatdate(W['lm'][iid], usegmt=True)}, next((i for i in [*W['items'], *W.get('ebooks', ())] if i['id'] == iid), None)) if iid in W['cov'] else R(code=404)
         def post(self, url, files=None, **k):
             iid = url.split('/items/')[1].split('/')[0]; data = files['cover'][1]
             W['posts'].append(iid); W['cov'][iid] = data; W['lm'][iid] = time.time()
@@ -206,7 +206,7 @@ def test_audible_white_picture_does_not_come_back(world, monkeypatch):
 
 def test_new_audible_cover_is_looked_at_again(world):
     W = world; W['add']('a', 'Stalingrad', jpg(bars())); aud(W, 'a'); assert W['run']() == {'set': 1}
-    aud(W, 'a', 'B9'); W['cov']['a'] = jpg(bars(seed=8)); W['lm']['a'] = time.time() + 1000; journal(W, 'a'); W['items'][0]['updatedAt'] += 1
+    aud(W, 'a', 'B9'); W['cov']['a'] = jpg(bars(seed=8)); W['lm']['a'] = time.time() + 200; journal(W, 'a'); W['items'][0]['updatedAt'] += 1
     assert W['run']() == {'set': 1} and light(W['cov']['a']) < 200; quiet(W)
 
 

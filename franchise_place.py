@@ -1,7 +1,7 @@
 """F2380 - F2388, F2520 - F2522 (user 2026-12-26: 'World of Warcraft' had two books #2): the place of a book in a franchise that has several series.
 F2380 the publisher's line of books ('The Well of Eternity: Blizzard Legends', '(Blizzard Legends)') is no part of a title or subtitle. F2381 a subtitle of series + number + line, in any order, is a label. F2382 the number of a sub-series
 ('World of Warcraft: War of the Ancients, Book 2') never stands on the umbrella ('World of Warcraft' #2). F2383 a book without a place in a counted series, which Hardcover counts in another main series of the same franchise ('Warcraft' #3),
-stands there. F2384 one number on two different books of a series: the one whose number no source names loses it. F2386 the complete edition of a serial is not its part 1. F2387 the label of a sub-series counts in the series pass, too. F2388 a title is never cut down to the name of its umbrella. F2520 a book that has its place in the other series does not stand in the umbrella without a number as well. F2521 one spelling of a name in the whole franchise ('WarCraft'). Pure functions; the callers write."""
+stands there. F2384 one number on two different books of a series: the one whose number no source names loses it. F2386 the complete edition of a serial is not its part 1. F2387 the label of a sub-series counts in the series pass, too. F2388 a title is never cut down to the name of its umbrella. F2520 a book that has its place in the other series does not stand in the umbrella without a number as well. F2521 one spelling of a name in the whole franchise ('WarCraft'). F2650 - F2652 ('The Sundering:: World of Warcraft: War of the Ancients, Book 3'): doubled separators, the label of the series behind the title. Pure functions; the callers write."""
 import re
 
 _W = lambda x: re.findall(r"[^\W_]+", re.sub(r"['’`]", '', str(x or '')).lower())
@@ -52,6 +52,50 @@ def inside(small, big):
     return next((big[b[i].start():b[i + len(a) - 1].end()] for i in range(len(w) - len(a) + 1) if w[i:i + len(a)] == a), '')
 
 
+def seps2650(text):
+    """F2650 ('The Sundering:: World of Warcraft: War of the Ancients, Book 3'): two separators in a row, one at the start or the end and empty brackets are what an importer left of an empty field. One separator stays. 'std::vector' has no space beside it and stays."""
+    t = s = re.sub(r'\s+', ' ', str(text or '')).strip()
+    t = re.sub(r'\s*(?:\(\s*\)|\[\s*\])', '', t)
+    t = re.sub(r'\s*:(?:\s*:)+\s+|\s+:(?:\s*:)+\s*|\s*:\s+[-–—]+\s+|\s+[-–—]+\s*:\s+|\s*,\s*:\s+|\s*:\s*,\s+', ': ', t); t = re.sub(r'\s[-–—]+(?:\s+[-–—]+)+\s', ' - ', t); t = re.sub(r',(?:\s*,)+\s*', ', ', t)
+    t = re.sub(r'^(?:[:,–—-]\s+)+|(?:\s*[:,]|\s+[-–—])+$', '', t).strip()
+    return t if t and re.search(r'\w', t) else s
+
+
+def brand2651(name):
+    """A franchise by name ('Warhammer 40,000', 'Star Wars'), whether a series here is called so or not."""
+    Q = __import__('abs_series'); return Q._ser_key810(name) in {Q._ser_key810(x) for x in Q._FRANCH810} or bool((Q.franchise_series692(name) or ('',))[0] == 'umbrella')
+
+
+def tail2651(title, series, publisher='', known=lambda n: False):
+    """F2651: a title that carries the label of its series behind it, '<title>: <series>, Book N' or '<title>: <umbrella>: <sub-series>, Book N' -> (title, series as named there, N, umbrella or ''), else None. The label counts when the book has that series,
+    its umbrella or its sub-series, or the library knows the name; 'Churchill: The Life, Volume 2' is no label. What stands before it must be a name of its own, not the umbrella ('World of Warcraft: War of the Ancients, Book 3') and not another volume."""
+    t = seps2650(title); names = [n for n, _ in series]
+    for m in re.finditer(r'\s*:\s+|\s[-–—]\s+', t):
+        h, l = cut2380(t[:m.start()].strip(), publisher, names), label2381(t[m.end():], publisher, names)
+        if not l: continue
+        u = re.match(r'^([^:]{3,40}?)\s*:\s+(\S[^:]{2,60})$', l[0]); own = [_W(n) for n in names]; w = _W(l[0])
+        if not (w in own or known(l[0]) or u and (_W(u[1]) in own or _W(u[2]) in own and (known(u[1]) or brand2651(u[1])))): continue  # 'Rexus: Side Quest: The Completionist Chronicles, Book 3': 'Side Quest' belongs to the title, the next colon is the one
+        a = _W(h)
+        if not a or a in own or a == w or u and a in (_W(u[1]), _W(u[2])) or known(h) or brand2651(h) or label2381(h, publisher, names) or _NOTITLE.search(h) or set(a) <= _KIND | _FILL: return None
+        return h, l[0], l[1], u[1] if u else ''
+    return None
+
+
+def place2652(series, tail, aud_series, hc, known=lambda n: False):
+    """F2652: the label in the title names the sub-series and its number; a file tag or folder that gives the same number to the umbrella ('World of Warcraft' #3, which is Tides of Darkness) loses. Not when Audible names a series of its own or Hardcover has a place in the
+    umbrella ('Exile' = Legend of Drizzt #2). A row without a number moves only to a sub-series this library has. Another number is another count: it stays. -> the new rows or None"""
+    h, name, q, u = tail; rows = list(series)
+    if any(aud_series or ()): return None
+    if not rows: return [(name, q)] if known(name) else None
+    if any(_W(n) == _W(name) for n, _ in rows): return [(n, q if _W(n) == _W(name) and not number(x) else x) for n, x in rows]
+    if not u: return None
+    hn, hq = (list(hc or ()) + [None, None])[:2]; core = lambda s: [w for w in _W(s) if w not in ('the', 'trilogy', 'series', 'saga')]
+    if any(core(n) == core(name.split(': ', 1)[-1]) for n, _ in rows): return None  # 'Exile': 'Legend of Drizzt' #2 and 'The Dark Elf Trilogy' #2 stand side by side
+    i = next((i for i, (n, x) in enumerate(rows) if _W(n) == _W(u) and (number(x) == q or not number(x) and known(name))), None)
+    if i is None or hn and core(hn) == core(u) and number(hq): return None
+    return [*rows[:i], (name, q), *rows[i + 1:]]
+
+
 def number(q):
     q = str(q if q is not None else '').strip(); return re.sub(r'\.0+$', '', q) if re.fullmatch(r'\d+(?:\.\d+)?', q) else q
 
@@ -79,19 +123,26 @@ def sub2382(series, title, aud, publisher, hc, clash=lambda n, q: False, stands=
     n, x = series[0]
     if _W(n) != _W(m[1]) or number(x) not in ('', q): return None
     hn, hq = (list(hc or ()) + [None, None])[:2]
-    if hn and _W(hn) == _W(n) and number(hq): return None  # Hardcover has a place in the umbrella itself
     core = lambda s: [w for w in _W(s) if w not in ('the', 'trilogy', 'series', 'saga')]
+    if hn and core(hn) == core(n) and number(hq): return None  # Hardcover has a place in the umbrella itself ('the legend of drizzt')
     if not new_t and not (hn and core(hn) and core(hn) in (core(m[2]), core(name)) and number(hq) == q) and not (number(x) == q and clash(n, q)): return None
     return [(name, q)], new_t
 
 
-def judge(title, subtitle, series, publisher, aud=None, hc=None, clash=lambda n, q: False, stands=(), label=True):
+def judge(title, subtitle, series, publisher, aud=None, hc=None, clash=lambda n, q: False, stands=(), label=True, known=lambda n: False):
     """All rules of one book -> {field: new value}. aud: Audible's (title, subtitle, [series names]) of exactly this product, or None. label False: a subtitle that is only series + number stays (a book you have long seen with it, F2288) unless the publisher's
     line stands in it or its series changes here."""
     up, t, s, ser = {}, str(title or ''), str(subtitle or ''), list(series); pub = publisher
+    if (x := seps2650(t)) != re.sub(r'\s+', ' ', t).strip(): t = up['title'] = x
+    if (x := seps2650(s)) != re.sub(r'\s+', ' ', s).strip(): s = up['subtitle'] = x
+    tail = tail2651(t, ser, pub, known); stands = [*stands, *(y[0] for x in [t, *stands] if (y := tail2651(x, ser, pub, known)))]
     if aud and (r := sub2382(ser, t, aud, pub, hc, clash, [t, *stands])):
         if r[0] != ser: ser = up['series'] = r[0]
         if r[1] and _W(t) != _W(r[1]) and (label2381(t, pub) or _W(t) in [_W(aud[0]), *(_W(x) for a, _ in r[0] for x in (a, a.rsplit(': ', 1)[-1]))]): t = up['title'] = r[1]
+    if tail:  # F2651, F2652
+        if 'series' not in up and (r := place2652(ser, tail, aud and aud[2], hc, known)) and r != ser: ser = up['series'] = r
+        if not up.get('series') and any(_W(a) == _W(tail[1]) and number(b) not in ('', tail[2]) for a, b in ser): tail = None  # its own series, another number: one of the two is wrong
+        elif _W(t) != _W(tail[0]): t = up['title'] = tail[0]
     names = [n for n, _ in ser]; n = cut2380(t, pub, names)
     if n and n != t and re.sub(r'\s+', ' ', t).strip() != n: t = up['title'] = n
     c = cut2380(s, pub, names); l = label2381(s, pub, names)

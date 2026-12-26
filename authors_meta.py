@@ -20,6 +20,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 import author_sources as S
+import pulse as PU  # F2621
 
 A = E = None  # abs_ratings / ebook_meta, set by run_task
 S.bind(__import__(__name__))
@@ -1131,14 +1132,14 @@ def with_hc(objs, run):
 def look_up(people, todo, open_, run, hc_ok):
     """Plans and writes these people. -> [(person, plan)]"""
     cache, st, plans = run.cache, run.st, []; run.busy = True
-    for n, p in enumerate(people, 1):
+    for n, p in enumerate(PU.each(people, 'Authors', 'people looked up'), 1):
         if time.monotonic() - run.t0 > run.max_seconds: logging.info(f'👤 Authors: time budget used - {len(people) - n + 1} people follow next run'); st['left'] += len(people) - n + 1; break
         try: pl = plan_person(p, run.links, cache, run.block)
         except Exception as e: logging.warning(f"   👤 '{p['names'][0]}': failed ({type(e).__name__}: {e}) - again next run"); st['failed'] += 1; continue
         plans.append((p, pl))
         if n % 50 == 0: run.save(); logging.info(f'   👤 {n}/{len(people)} people looked up')
     more_sources(plans, todo, run.links, cache, run.block, st, run.stock, run.save); run.save()
-    for p, pl in plans: last_resort2341(p, pl, run)
+    for p, pl in PU.each(plans, 'Authors, the last sources', 'people'): last_resort2341(p, pl, run)
     shared = foreign_pictures(plans, cache)
     for p, pl in plans:
         if pl['image'] and (cache['img'].get(pl['image']) or {}).get('sha') in shared: pl.update(image='', why_image='the same picture belongs to several authors')
@@ -1272,7 +1273,7 @@ def more_sources(plans, todo, links, cache, block, st, stock, save=lambda: None)
     asked = S.YS.ENABLED and not S.YS.SIMULATED
     if asked: S.load([p for _, p, _ in rest], cache, stock)
     left = S.ebooks([p for _, p, pl in rest if 'biography' in lacks(p, pl) or witness(p, pl)], cache, S.STOCK if stock else 5, save)
-    for i, p, pl in rest:
+    for i, p, pl in PU.each(rest, 'Authors, further sources: compared', 'people'):
         p['wiki'], p['own'] = S.person(p, cache) if asked else {}, S.own_pages(p, cache); p['ol'] = S.ol2482(p, cache) if asked else {}
         try: new = plan_person(p, links, cache, block)
         except Exception as e: logging.warning(f"   👤 '{p['names'][0]}': failed ({type(e).__name__}: {e}) - again next run"); st['failed'] += 1; pl['again'] = 1; continue
