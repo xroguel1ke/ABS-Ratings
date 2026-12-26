@@ -264,7 +264,7 @@ def tagline1410(t, ser):
     return g[0], g[1]
 
 
-RE_NOVEL1411 = re.compile(r"(?i)an?\s+(?:epic\s+)?(?:novel|story|tale)\s+of\s+\S.*")
+RE_NOVEL1411 = re.compile(r"(?i)an?\s+(?:epic\s+)?(?:novel|story|tale)\s+(?:of|about)\s+\S.*")
 
 
 def novel_line1411(sub, ser):

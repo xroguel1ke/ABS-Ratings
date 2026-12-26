@@ -60,23 +60,42 @@ def stop():
             with contextlib.suppress(OSError): f.close()
 
 
+STARTS, PAUSE = 3, 300  # F2364
+
+
 def able():
-    """Can covers be read here? Starts the reader when it is not there. Without the packages nothing is started."""
+    """Can covers be read here? Starts the reader when it is not there. Without the packages nothing is started. F2364 (the gate of 2026-12-26: under high load one start failed, and no cover was read in the whole run): a failed start is tried
+    once more at once, then again after PAUSE seconds; after STARTS failures in a row this process stops asking."""
     if _READER['inside']: return engine()
     with _ASK:
         if _READER['off']: return False
         if _READER['proc'] and _READER['proc'].poll() is None: return True
         stop()
-        import importlib.util, subprocess
+        if time.monotonic() < _READER.get('next', 0): return False
+        import importlib.util
         if gone := [m for m in ('numpy', 'onnxruntime', 'rapidocr_onnxruntime') if importlib.util.find_spec(m) is None]: _READER['off'] = f"not installed: {', '.join(gone)}"; return False
-        try:
-            n = os.getenv('COVER_TEXT_THREADS') or str(min(4, os.cpu_count() or 1))
-            p = _READER['proc'] = subprocess.Popen([sys.executable, '-I', '-B', os.path.abspath(__file__), '--reader'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                                   env={**os.environ, 'COVER_TEXT_THREADS': n, 'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': n})
-            h = _answer(p); why = '' if h.get('ok') else str(h.get('why'))
-        except Exception as e: p = _READER['proc']; code = p.poll() if p else None; why = f"{type(e).__name__}: {e}{f' (ended with {code})' if code is not None else ''}"
-        if why: stop(); _READER['off'] = why
-        return not why
+        for again in (True, False):
+            if not (why := _start()): _READER.update(fails=0, next=0, why=None); return True
+            stop(); n = _READER['fails'] = _READER.get('fails', 0) + 1; _READER['why'] = why; logging.info(f"   🖼️ The reader of the covers did not start ({why}), time no. {n}")
+            if n >= STARTS: _READER['off'] = why; return False
+            if not again: _READER['next'] = time.monotonic() + PAUSE
+        return False
+
+
+def _start():
+    """-> '' or why the reader's process does not run."""
+    import subprocess
+    try:
+        n = os.getenv('COVER_TEXT_THREADS') or str(min(4, os.cpu_count() or 1))
+        p = _READER['proc'] = subprocess.Popen([sys.executable, '-I', '-B', os.path.abspath(__file__), '--reader'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                               env={**os.environ, 'COVER_TEXT_THREADS': n, 'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': n})
+        h = _answer(p); return '' if h.get('ok') else str(h.get('why') or 'no reason given')
+    except Exception as e: p = _READER['proc']; code = p.poll() if p else None; return f"{type(e).__name__}: {e}{f' (ended with {code})' if code is not None else ''}"
+
+
+def shut():
+    """F2364: the reader is here, but does not run now (another process may read the covers): what was not read is no answer. False where the packages are missing: it will never be read there."""
+    return not _READER['inside'] and bool(_READER['off'] or time.monotonic() < _READER.get('next', 0)) and not str(_READER['off'] or '').startswith('not installed')
 
 
 def examine(data, im=None, shapes=False):
@@ -84,7 +103,7 @@ def examine(data, im=None, shapes=False):
     if _READER['inside']: return (shapes1690 if shapes else _examine)(im or E._img750(data)) if engine() else None
     with _ASK:
         for _ in (1, 2):
-            if not able(): return None
+            if not able(): _READER['mute'] = _READER.get('mute', 0) + shut(); return None
             p = _READER['proc']
             try: p.stdin.write(struct.pack('>I', len(data) | (1 << 31 if shapes else 0)) + data); p.stdin.flush(); return _answer(p)
             except (OSError, EOFError, TimeoutError, ValueError) as e: why = f'{type(e).__name__}: {e}'; stop()
@@ -234,7 +253,7 @@ def drawn(im):
 
 
 # ---- F1690, F1694, F1695: what the shape of a picture tells. Looked at once per picture ('g' = SHAPES in cover_text.json), also when its lettering is kept from before
-SHAPES = 2  # 2: F1930. raise it with a new or changed shape: every kept picture is looked at once more (its lettering is not read again)
+SHAPES = 3  # 3: F2366 - F2368. 2: F1930. raise it with a new or changed shape: every kept picture is looked at once more (its lettering is not read again)
 # F1690 (2026-12-25, 'Third Girl', 'Ahsoka', 'Something Rotten'): Amazon's 'look inside' prints 'Copyrighted Material' (German: 'Urheberrechtlich geschütztes Material') in small type in the middle of the upper and lower edge, always
 # in the same letters and at the same width: 1/5 of the picture's. (left edge from, to; sureness; rows, columns; the letters in steps of 1/7) in a picture 333 wide
 IMPRINT = ((133, 137, 0.33, 11, 66, 'c-oax(Qbq=46~EM{{M3aG(HEW=`?mHUCKk#*p5jHfW({7xs3X!_MZ7k@H0)l6yP1oJ41KgGE${Fzut)S77I&>J}Qk+tf6&u5^-S>FgS)Kk7Hi_$YW+gvIxU128)<tVAn`4VIGqOO5yp+7;c!~n^@t_CNbi$x=G<;P9i(g)_}x;47%<Hby&t3HfgtoGQ)~tyH?0D#O~5O%}aqXOmvG@Q2E@L*6I@4r`>7Vb}Jw(?h&-l=s)i+=Lj3saG~rE?R3}AgqI;MtDQM={R&+H{oOnzCsWUN^Lsxp--Ygv0T0i3xds'),
@@ -370,10 +389,94 @@ def barred1699(iid):
     return bool((store()['x'].get((store()['i'].get(iid) or ['', ''])[1]) or {}).get('r'))
 
 
+def _strip2366(a):
+    """a: the picture 600 high, one side turned to the left -> (width of a strip there or 0, how sure: step, reaches both ends, one colour, nothing at its border, another colour behind it)."""
+    import numpy as np
+    H, W = a.shape[:2]; lo, hi = max(5, round(0.013 * W)), round(0.15 * W); st = np.abs(a[:, 4:hi + 8] - a[:, :hi + 4]).max(2) > 24; best = None
+    for d in range(lo, hi):
+        s = st[:, d - 2].mean()
+        if s < 0.85: continue
+        v = np.median(a[:, 1:max(2, d - 2)], 1); p = np.pad(v, ((20, 20), (0, 0)), 'edge'); base = np.median(np.lib.stride_tricks.sliding_window_view(p, 41, 0), -1); plain = (np.abs(a[:, 1:max(2, d - 2)] - base[:, None]).max(2) <= 22).mean()  # its colour, row by row: lettering and a shade are no fault
+        if plain >= 0.7 and (best is None or s + plain > best[0]): best = s + plain, d, base, s, plain
+    if best is None: return None
+    _, d, base, s, plain = best; e = st[:, d - 2]; k = max(6, W // 40); run = over = 0
+    for z in np.abs(a[:, d - 4:d - 2] - base[:, None]).max(2).min(1) > 40: run = run + 1 if z else 0; over = max(over, run)  # a letter that runs over the border: 34 rows of 600 at 'Translation State', at most 2 at the 31 real ones
+    return {'d': d, 'over': over, 'step': s, 'plain': plain, 'ends': min(e[:15].mean(), e[-15:].mean()), 'one': (np.abs(base - np.median(base, 0)).max(1) <= 30).mean(),
+            'edge': (np.abs(a[:, max(1, d - 4):max(2, d - 2)] - base[:, None]).max(2) <= 26).mean(), 'other': (np.abs(np.median(a[:, d + 3:d + 3 + k], 1) - base).max(1) > 28).mean()}
+
+
+def strip2366(im, listed=False):
+    """F2366 (35 covers of the stock, 'James', 'Demon Copperhead', 'The House in the Cerulean Sea': the coloured band of the flap or the spine, mostly with 'A New York Times bestseller', was cut in with the front): at ONE side of a portrait
+    cover a strip of 1.3 to 15 % of the width, with a border as straight as a ruler from the upper to the lower edge, another colour behind it everywhere, nothing that crosses or touches the border, lettering in it allowed. No strip: a band at
+    both sides (the design of 'Sleeping Giants', a frame), a torn edge ('Harry Potter and the Goblet of Fire'), a drawing or the title over it ('Was man von hier aus sehen kann', 'Translation State'), a border that is only a line ("Rosemary's Baby"). 5,376 e-book covers: 31 have one, all looked at.
+    listed: somebody has seen the strip, it only has to be found. -> (left, top, right, bottom) of the front, or None"""
+    try: import numpy as np
+    except ImportError: return None
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2 or h < 300: return None
+    im = im.convert('RGB'); a = np.asarray(im.resize((round(600 * w / h), 600), 4 if h >= 600 else 1), np.int16); got = {k: _strip2366(b) for k, b in (('l', a), ('r', a[:, ::-1]))}
+    sure = lambda q: bool(q) and (q['step'] >= 0.85 and q['ends'] >= 0.6 and q['other'] >= 0.85 if listed else q['over'] <= 8 and q['step'] >= 0.98 and q['ends'] >= 0.85 and q['plain'] >= 0.84 and q['edge'] >= 0.93 and q['other'] >= 0.95 and (q['one'] >= 0.9 or q['step'] >= 0.995 and q['edge'] >= 0.94))
+    side = [k for k in 'lr' if sure(got[k])]
+    if len(side) != 1: return None
+    k, o = side[0], got['r' if side[0] == 'l' else 'l']
+    if o and not listed and o['step'] >= 0.9 and o['other'] >= 0.9 and o['ends'] >= 0.6 and abs(o['d'] - got[k]['d']) <= 6: return None  # nearly as wide a one at the other side
+    b = im if k == 'l' else im.transpose(0); x, r = got[k]['d'] * w / a.shape[1], max(3, round(0.012 * w)); lo = max(0, round(x) - r); g = np.asarray(b.crop((lo, 0, min(w, round(x) + r + 2), h)), np.int16)
+    x = lo + int(np.argmax(np.minimum(np.abs(g[:, 2:] - g[:, :-2]).max(2), 60).mean(0))) + 2 + max(1, round(0.002 * w))  # 2: behind the step, and the soft pixels of a picture that was made smaller
+    return ((x, 0, w, h) if k == 'l' else (0, 0, w - x, h)) if 1.25 <= h / (w - x) <= 1.8 else None
+
+
+def pasted2366(im):
+    """F2366, only for a picture somebody has seen ('Der Schimmelreiter': the tabs of the design stand out into the white, 'Robots and Empire': an uneven white rim inside a dark line of the scan): white along most of all four edges, frame1695
+    asks for more -> (left, top, right, bottom) of the cover or None."""
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2: return None
+    W, H = 300, round(300 * h / w); p = im.convert('RGB').resize((W, H), 4).load(); white = lambda x, y: min(p[x, y]) >= 228 and max(p[x, y]) - min(p[x, y]) <= 14; box = []
+    for f, n in ((lambda x: sum(white(x, y) for y in range(H)) / H, W), (lambda y: sum(white(x, y) for x in range(W)) / W, H)):
+        for g in (lambda i: i, lambda i: n - 1 - i):
+            a = next((i for i in range(3) if f(g(i)) >= 0.72), None); b = None if a is None else next((i for i in range(a, n // 5) if f(g(i)) < 0.72), None)
+            if b is None: return None
+            box.append(round((b + 1) * w / 300))
+    l, r, t, b = box; return (l, t, w - r, h - b) if 1.3 <= (h - t - b) / (w - l - r) <= 1.8 else None
+
+
+def line2367(im):
+    """F2367 ('Gateway', 'Nova Terra: Greymane', 'Tongue Eater': a light grey line all round, 'Game Theory' at two sides): a thin light line (up to 1.5 % of the width) at an edge, the same over its whole length, behind it the picture. Cut
+    off; at most 1.5 % of the picture goes. At least one side has 0.4 % of the width (a single light row of pixels of 2,500 is not worth a new file). A light ground that fades out, a broader white or a pattern whose light comes back ("Time's Second Arrow") is none. -> (left, top, right, bottom) or None"""
+    try: import numpy as np
+    except ImportError: return None
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2 or w < 200: return None
+    im = im.convert('RGB'); m = max(3, round(0.015 * w)); k = 3 * m + 4; cut = []
+    for q, turn, flip in (((0, 0, k, h), 0, 0), ((0, 0, w, k), 1, 0), ((w - k, 0, w, h), 0, 1), ((0, h - k, w, h), 1, 1)):
+        a = np.asarray(im.crop(q), np.int16); a = a.transpose(1, 0, 2) if turn else a; a = a[:, ::-1] if flip else a; e = max(m, len(a) // 50); a = a[e:-e]
+        c = np.median(a[:, 1], 0); light = (np.abs(a - c).max(2) <= 24).mean(0) if c.min() >= 150 and c.max() - c.min() <= 26 else np.zeros(a.shape[1]); light[0] = max(light[0], light[1] * (c.min() >= 230)); n = 0  # the outermost row of pixels may be mixed with the ground of the scan ('Evolution'); grey behind black is the hair line round a white cover ('The Wright Brothers')
+        while n < k and light[n] >= 0.93: n += 1
+        s = n
+        while s < k and light[s] > 0.5 and s - n < 2: s += 1  # the soft edge
+        sharp = n and (np.abs(a[:, min(n + 2, k - 1)] - a[:, n - 1]).max(1) > 40).mean() >= 0.8  # not the shade at the edge of Bastei's e-books
+        cut.append(s + (1 if s < n + 2 else 0) if sharp and s <= (m if c.min() >= 235 else 0.012 * w) and light[s + 1] <= 0.15 and light[s + 1:].mean() <= 0.35 else 0)
+    l, t, r, b = cut
+    return (l, t, w - r, h - b) if max(cut) >= 0.004 * w + 1 else None
+
+
+def grey2368(im):
+    """F2368 (12 covers of the stock are the black-and-white copy an e-reader makes of a coloured one, 'White Sand', 'Soulsworn'): nothing on the picture has a colour. 10 of the 22 of the stock are drawn so ('Sin City' style): it only starts a
+    search, and only the same picture in colour takes its place."""
+    w, h = im.size
+    if not 1.15 < h / max(w, 1) < 2.2: return False
+    p = sorted(max(q) - min(q) for q in im.convert('RGB').resize((120, 180), 4).getdata()); return p[int(0.995 * len(p))] <= 6
+
+
+CUT2366 = {'FRAME': frame1695, 'STRIP': strip2366, 'LINE': line2367}
+
+
+SHAPE_KEYS = ('k', 'b', 'w', 'r', 's', 'sp', 'ln', 'gr')
+
+
 def shapes1690(im):
     r = {'g': SHAPES}
     try:
-        for k, f in (('k', imprint1690), ('b', box1694), ('w', frame1695), ('r', bars1699), ('s', slant1930)):
+        for k, f in (('k', imprint1690), ('b', box1694), ('w', frame1695), ('r', bars1699), ('s', slant1930), ('sp', strip2366), ('ln', line2367), ('gr', grey2368)):
             if f(im): r[k] = 1
     except Exception as e: logging.warning(f"   🖼️ The shapes of a cover could not be looked at ({type(e).__name__}: {e})")
     return r
@@ -501,6 +604,8 @@ RE_LABEL1561 = re.compile(r"(?:(?:(?!the )[\w&.'’-]{3,15} )?e-?|(?:kiwi|piper|
 
 
 # F1691 ('Unbroken', 'The Code Breaker', 'True Grit'): the edition retold for children. F1692 ('... Slime, Vol. 4' with 'The Ways of the Monster Nation 4'): the credits of a manga name the author of the 'Original Story'
+RE_SCHOOL2363 = re.compile(r'reclamxl|textundkontext|lekt(?:u|ue|ü)reschl(?:u|ue|ü)ssel|textausgabe|k(?:o|oe|ö)nigserl(?:a|ae|ä)uterung|schulausgabe|interpretationshilfe|einfachdeutsch|hamburgerlesehefte|yorknotes|sparknotes|cliffs?notes|gradesaver'
+                           r'|studyguide(?:to|for)|(?:study|student|school|schools|annotated|criticalstudies)edition|theannotated|fullyannotated|nortoncritical')  # F2363
 RE_YOUNG1691 = re.compile(r'(?:adapted|abridged|edited|retold)for(?:young(?:er)?(?:readers|adults|people)|children|kids)|young(?:reader|adult)s?(?:edition|adaptation|version)')
 RE_YOUNG_NAME1691 = re.compile(r"(?i)\byoung (?:reader|adult)[’']?s?[’']? (?:edition|adaptation|version)\b|\badapted for (?:young|younger|children|kids)\b")
 
@@ -749,6 +854,7 @@ def judge(x, b, others=(), titles=()):
     if not b.get('audio') and (m := next((r for r in T.sure if RE_FILM.search(_plain(r[0]))), None)) and (ours := [_k(w) for a in b.get('a') or [] for w in fold(a).split() if len(w) >= 3]) and max(_near(w, _k(T.flat)) for w in ours) < 0.7:
         return 'adaptation', f'a film poster: {m[0]}'  # F1221: 'RED CLARK PRESENTS / GRAY MATTER' without our author; with him it may be the novel to the film
     if (m := RE_YOUNG1691.search(T.flat)) and not RE_YOUNG1691.search(own): return 'adaptation', m.group(0)
+    if (m := RE_SCHOOL2363.search(T.flat)) and not RE_SCHOOL2363.search(own): return 'adaptation', m.group(0)
     if not re.search(r'foryoung(?:er)?(?:people|readers)', own) and any(re.fullmatch(r'foryoung(?:er)?(?:people|readers)', _plain(r[0])) for r in T.sure): return 'adaptation', 'for young people'  # F2292 ('The Third Chimpanzee'): a line of its own, no praise
     if w := manga1692(T, own): return 'adaptation', f'a manga: {w}'
     if w := shop1560(T, own) or parts1693(T): return 'shop', w
@@ -776,7 +882,7 @@ def nameless(x, b):
 # ---- F1182: refused pictures
 REFUSED = 'cover_refused.json'
 LISTED = 'on the list of refused covers (F1182)'
-SAME_DESIGN = ('MARK', 'TECH', 'PROOF', 'PHOTO', 'BARS', 'LABEL', 'FRAME')  # the right cover, a bad picture of it: the same design in a better picture is welcome
+SAME_DESIGN = ('MARK', 'TECH', 'PROOF', 'PHOTO', 'BARS', 'LABEL', 'FRAME', 'STRIP', 'LINE', 'GREY')  # the right cover, a bad picture of it: the same design in a better picture is welcome
 A = E = None
 
 
@@ -828,10 +934,23 @@ def refused(data, books):
     return None
 
 
+def cut2367(data, m):
+    """The part of this very picture that is the cover, as somebody has seen it ('cut' of its entry in the list, thousandths: left, top, right, bottom) -> box or None."""
+    _bind(); b = book_of(m, '', True); own = scope(b['t'], b['a'], b['lang']); f = md5(data)
+    return next((e['cut'] for e in refused_list() if e.get('f') == f and e.get('b') in (None, own) and isinstance(e.get('cut'), list) and len(e['cut']) == 4 and all(isinstance(v, int) and 0 <= v <= 1000 for v in e['cut']) and e['cut'][0] < e['cut'][2] and e['cut'][1] < e['cut'][3]), None)
+
+
+def names2367(data, m):
+    """One of our readers stands on the picture by his surname (4 letters or more)."""
+    _bind(); b = book_of(m, '', True); r = lettering(data); au = {w for n in b['a'] for w in fold(n).split()}
+    t = ' '.join(fold(q[0]) for q in (r or {}).get('x') or [] if q[1] >= 60)
+    return any(len(w) >= 4 and w not in au and re.search(rf'\b{re.escape(w)}\b', t) for n in b['n'] for w in fold(n).split()[-1:])
+
+
 # ---- the works of the authors, the kept letterings
 STORE = 'cover_text.json'
-RULES = 9  # 9: F2272, F2273. 8: F1930. 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
-RULES_AUDIO = -4  # 9 - 4 = 5: F2278, the audiobooks are judged once more (nothing is read again). -4 since F1930 (e-books only). -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
+RULES = 11  # 11: F2366 - F2368. 10: F2363. 9: F2272, F2273. 8: F1930. 7: F1690 - F1695. a new number: every kept lettering is judged once more (nothing is read again). 4: F1462, else 'Reckless', looked at on the day it came, is never judged again. 5: F1560 - F1562. 6: F1586
+RULES_AUDIO = -6  # -6 since F2366 (e-books only). -5 since F2363 (no audiobook cover in the stock has such a line). 9 - 4 = 5: F2278, the audiobooks are judged once more (nothing is read again). -4 since F1930 (e-books only). -3 since F1690 (two audiobook covers have the imprint: 'Lord Hornblower', 'Mortalis', both on the refused list). -2 since F1586 (a label for e-books); -1 since F1560 (5 - 1 = 4: all 4,922 audiobook letterings were judged by the new rules, none is hit; they are not looked at again). added to it for the audiobooks: a new rule only for them (F1260) does not send 5,264 e-books through the look again; 0 since F1462 (3 + 1 = 4 + 0: no audiobook has that sticker, they are not looked at again). Next rule for all: only RULES + 1
 _S = {'d': None, 'works': {}, 'own': {}, 'new': 0, 'said': False, 'read': 0, 'gone': set(), 'seen': set()}
 
 
@@ -858,7 +977,7 @@ def save(dry=False):
     x.update({h: {**e, 'x': json.dumps(e['x'], ensure_ascii=False, separators=(',', ':'))} for h, e in s['x'].items()})
     i = {k: v for k, v in (d.get('i') if isinstance(d.get('i'), dict) else {}).items() if k not in gone}
     i = {**s['i'], **i, **{k: s['i'][k] for k in seen if k in s['i']}}
-    A.rw_json(p, {'x': x, 'i': i, **({'n': s['n']} if s.get('n') else {})}); _S['new'] = 0
+    A.rw_json(p, {'x': x, 'i': i, **{k: s[k] for k in ('n', 'f_stock', 'f_new') if s.get(k)}}); _S['new'] = 0
 
 
 def begin(mod, em, rows=()):
@@ -882,10 +1001,56 @@ def begin(mod, em, rows=()):
             for k, (_, v) in (E.answers1044() if E._KEEP855['path'] else {}).items():
                 if k.startswith('aut871:') and (b := json.loads(zlib.decompress(v)).get('b')): add(b[1], b[0], k.rsplit(':', 1)[1])
         except Exception as e: logging.info(f"   🖼️ Titles of other works: Hardcover's kept answers could not be read ({type(e).__name__}: {e})")
+        n_ = {}  # F2361: publishers' ISBN blocks: seven digits that three books of ours or more have; 979-8 is Amazon's for everybody
+        for l, i in rows:
+            if (q := re.sub(r'\D', '', str(((i.get('media') or {}).get('metadata') or {}).get('isbn') or ''))) and len(q) == 13 and not q.startswith('9798'): n_.setdefault(q[:7], set()).add(q)
+        _S['houses'] = {k for k, v in n_.items() if len(v) >= 3}
         _S['works'], _S['own'], _S['first'] = w, mine, {k for k, v in first.items() if len(v) > 1}; _S['given'] = set(first)
         live = {i.get('id') for _, i in rows}; gone = [k for k in store()['i'] if k not in live]
         if len(gone) <= max(20, len(store()['i']) // 50):  # books that are gone; many at once = a library did not answer or was not asked: they would all be looked at again
             for k in gone: store()['i'].pop(k); _S['gone'].add(k)
+
+
+def houses(): return _S.get('houses') or set()
+
+
+RE_FILM2362 = re.compile(r'majormotionpicture|majorfilm|(?:now|soon)a(?:major|hit|new)?(?:tv|television|netflix|film|movie|series)|netflix|(?:original|tv|television|hbo|hit|streaming)series|appletv|primevideo|amazonoriginal|streamingnow|watchon.{0,2}(?:apple|tv|netflix|prime|hbo|hulu|disney|max)|movietiein|(?:buch|roman|vorlage)zum(?:film|kinofilm)|zurserie|jetztimkino|derkinofilm|verfilmt')
+
+
+def tie_in2362(data, cur):
+    """F2362: the edition to a film or a series, when the present cover is none."""
+    film = lambda d: bool((r := lettering(d) if d else None) and RE_FILM2362.search(Text(r['x']).flat)); return film(data) and not film(cur)
+
+
+FURTHER = {'stock': 60, 'new': 100}  # F2362: e-books with a small cover that ask the further sources, per day (at most 13 requests each). 60: about 3 of 4 below 500 px find something, the brake (F922) holds the whole rule from 100 covers a day
+
+
+def sibling2362(data, cur, m, hid=''):
+    """Review of F2362: another volume in the same design is no larger copy of ours ('Valiant' / 'Fearless', 'Settlement Stone' 2 / 3, 'The Green Sea' / 'Das Grüne Meer'; likeness does not tell them apart: 196 pairs in the library, 166 passed the
+    gate). Refused: our title is read on the present cover and not on the offer; the title of another work of the author stands on the offer, ours does not, and not on the present one either; another number stands on it. 94 of the 166 (most of the others differ only by a number: `E.same_volume2362`); of 51 true
+    larger copies none. -> why or ''"""
+    _bind(); a, c = lettering(data), lettering(cur); b = book_of(m, hid, False)
+    if a is None and shut(): return 'its lettering cannot be read now'  # F2364
+    if not a or not a['x']: return ''
+    if not titled(a, b):
+        if titled(c, b): return 'our title is not on it'
+        mine = {_k(w) for v in (b['t'], b['sub'], *(n for n, _ in b['s']), *b['a']) for w in content(v)}
+        for t in works(b['a'], hid, b['t']):
+            if _S['own'].get(t) is not None and any(len(w) >= 4 and _k(w) not in mine for w in content(t)) and titled(a, {**b, 't': t}) and not titled(c, {**b, 't': t}): return f"the title of '{t}' is on it"
+    ours = {int(n) for v in (b['t'], b['sub'], *(f"{n} {q or ''}" for n, q in b['s'])) for n in re.findall(r'\d+', str(v or ''))}
+    read = lambda r: {int(n) for q in (r or {'x': []})['x'] if q[1] >= 90 for n in re.findall(r'(?<![\d.,/#])0?(\d{1,2})(?![\d.,/%])(?!st|nd|rd|th)', str(q[0]))}; on = read(a)
+    return f'the number {min(w)} is on it' if ours and not on & ours and (w := on - read(c)) else ''
+
+
+def unread(): return _READER.get('mute', 0)  # F2364: pictures of this run that could not be read because the reader did not run
+
+
+def further(kind, count=True):
+    """One more book may ask -> True, counted."""
+    s = store(); day = time.strftime('%Y-%m-%d'); k = 'f_' + kind; got = s.get(k) or [day, 0]; n = got[1] if got[0] == day else 0
+    if n >= FURTHER[kind]: return False
+    if not count: return True
+    s[k] = [day, n + 1]; _S['new'] += 1; return True
 
 
 def works(authors, hid, title=''):
@@ -921,13 +1086,13 @@ def lettering(data, im=None):
     if h in s and not (s[h].get('c') and day - s[h]['c'] >= 30):
         e = s[h]; e['t'] = day
         if e.get('g') != SHAPES and not e.get('c') and (g := examine(data, im, True)):  # F1690: kept from before the shapes
-            for k in 'kbwrs': e.pop(k, None)
-            e.update({k: v for k, v in g.items() if k in ('g', 'k', 'b', 'w', 'r', 's')}); _S['new'] += 1
+            for k in SHAPE_KEYS: e.pop(k, None)
+            e.update({k: v for k, v in g.items() if k == 'g' or k in SHAPE_KEYS}); _S['new'] += 1
         return e
     if im is None and E._img750(data) is None: return None
     r = examine(data, im)
     if r is None:
-        if not _S['said']: _S['said'] = True; logging.info(f"   🖼️ The lettering of the covers is not read: {_READER['off'] or _ENGINE.get('why')}")
+        if not _S['said']: _S['said'] = True; logging.info(f"   🖼️ The lettering of the covers is not read: {_READER['off'] or _READER.get('why') or _ENGINE.get('why')}")
         return None
     r['t'] = day
     if r.get('c'): r['c'] = day
@@ -963,7 +1128,11 @@ def verdict(data, b, im=None):
     if r.get('k'): return 'TECH', "Amazon's 'Copyrighted Material' on it"  # F1690
     if r.get('b'): return 'PHOTO', 'a printed book at an angle'  # F1694
     if r.get('s') and not b['audio']: return 'PHOTO', 'the scan of a printed copy (its edge stands at an angle)'  # F1930
-    return ('FRAME', 'white all round it') if r.get('w') and not b['audio'] else None  # F1695: cut off, nothing is searched
+    if b['audio']: return None
+    if r.get('w'): return 'FRAME', 'white all round it'  # F1695: cut off, nothing is searched
+    if r.get('sp'): return 'STRIP', 'the strip of the flap or spine at its side'  # F2366: the same cover without it, else cut off
+    if r.get('ln'): return 'LINE', 'a thin light line at its edge'  # F2367: cut off
+    return ('GREY', 'black and white: is there one in colour?') if r.get('gr') else None  # F2368
 
 
 SURE_BITS = 10
@@ -1002,9 +1171,20 @@ def worded1697(r, b):
     return bool(r and len(w) > 1) and (T := Text(r['x'], b['a'])) is not None and sum(T.near(x) >= 0.8 for x in w) >= 0.6 * len(w)
 
 
+def mostly2365(data, m):
+    """F2365 ("Rutherford and Fry's Complete Guide to Absolutely Everything": EVERY / THING* in letters a hand high): a long title (four long words and more), most of it can be read."""
+    _bind(); b = book_of(m, '', False); return sum(len(x) >= 4 and not x.isdigit() for x in content(b['t'])) >= 4 and worded1697(lettering(data), b)
+
+
 def ours1697(data, cur, m):
     """The present picture has nothing of our title, the offered one has: our edition."""
     _bind(); b = book_of(m, '', False); a, c = lettering(data), lettering(cur); return (titled(a, b) or worded1697(a, b)) and bool(c) and not titled(c, b) and not worded1697(c, b)
+
+
+def other_volume2366(data, cur, m, hid):
+    """F2366, F2368: a picture that looks like the present one may be the next volume in the design of the series: our title can be read on the present one and not on this, or another book of the author's in the library is named on this alone."""
+    _bind(); b = book_of(m, hid, False); d, c = lettering(data), lettering(cur)
+    return bool(sibling2362(data, cur, m, hid)) or not titled(d, b) and (titled(c, b) or any(titled(d, {**b, 't': t}) and not titled(c, {**b, 't': t}) for t in certain(b['a'], b['hid'], b['t'])))
 
 
 def gate(m, hid, bad, audio=False, strict=True, readers=None):
@@ -1015,7 +1195,7 @@ def gate(m, hid, bad, audio=False, strict=True, readers=None):
         if bad(data): return True
         try:
             v = verdict(data, b)
-            if v and v[0] != 'FRAME':  # F1695: taken, its white is cut off afterwards
+            if v and v[0] not in CUT2366 and v[0] != 'GREY':  # F1695, F2366: taken, what is too much is cut off; F2368: most of those offered are designed so
                 if v[0] == 'READER' and readers is not None: readers.append(data)
                 logging.info(f"   🖼️ '{b['t']}': a cover offered is not taken ({v[1]})"); return True
             r = lettering(data) if strict else None
@@ -1135,14 +1315,16 @@ def answered(ent, data):
 PER_RUN, PER_DAY = 8, 36  # e-books of this list per full run / per day: each may ask Hardcover's editions once, Apple Books once and Amazon's pictures up to four times (~8 s)
 
 
-def portion(due, urgent=()):
+def portion(due, urgent=(), room=None):
     """due: [key] of e-books whose entry this file made and whose search is due. urgent: another book's or a foreign cover: half of the places are theirs before all others (else hundreds of new 'eBook' labels go before a wrong
     cover that is due again), not more: they come back at once when Apple does not answer. -> those that wait for a later run.
     F1563: who was searched longest ago (or never) comes first. In the order of the ids those in front were due again after a day, or at once when Apple had not answered, and used the 36 of the day up: 'The Return of the
-    King' (d7c950b3) and 'The Curious Incident of the Dog in the Night-Time' (db8d0da3), listed on 2026-12-23, had not been searched to the end once by the 25th."""
+    King' (d7c950b3) and 'The Curious Incident of the Dog in the Night-Time' (db8d0da3), listed on 2026-12-23, had not been searched to the end once by the 25th.
+    F2370 (2026-12-26: 142 of the 176 listed had never been searched, 'Exhalation' and 'White Fang' among them, for which six shops have a good cover; a list of new findings takes five days): twice as many as long as one was never
+    searched. room: what the brake leaves (`cover_room2370`)."""
     s = store(); day = time.strftime('%Y-%m-%d'); o = s.get('n') or [day, 0]; n = o[1] if o[0] == day else 0; now = int(time.time())
     last = {k: t for k, t in (o[2] if len(o) > 2 and isinstance(o[2], dict) else {}).items() if now - t < 100 * 86400}; due = sorted(due, key=lambda k: last.get(k, 0))
-    take = max(0, min(PER_RUN, PER_DAY - n)); front = [k for k in due if k in urgent][:(take + 1) // 2]; due = front + [k for k in due if k not in front]
+    more = 2 if any(k not in last for k in due) else 1; take = max(0, min(PER_RUN * more, PER_DAY * more - n, *([] if room is None else [room]))); front = [k for k in due if k in urgent][:(take + 1) // 2]; due = front + [k for k in due if k not in front]
     if due[:take]: s['n'] = [day, n + len(due[:take]), {**last, **dict.fromkeys(due[:take], now)}]; _S['new'] += 1
     return set(due[take:])
 

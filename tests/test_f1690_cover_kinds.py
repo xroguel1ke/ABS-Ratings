@@ -113,7 +113,7 @@ def src(monkeypatch):
     s = {'gb': None, 'amz': {}, 'ol': None, 'eds': [], 'asked': []}
     monkeypatch.setattr(CT, 'able', lambda: True); monkeypatch.setattr(CT, 'gate', lambda em, hid, bad, **k: bad); monkeypatch.setattr(CT, 'shows', lambda d, m: d not in s.get('mute', ())); monkeypatch.setattr(CT, 'signed1696', lambda d, m: True)
     monkeypatch.setattr(CT, 'another_work', lambda *a: False); monkeypatch.setattr(E, '_EDS766', type('M', (), {'get': lambda self, h, d=None: {'editions': s['eds']}})()); E._PLAIN1696.clear()
-    monkeypatch.setattr(E, 'apple_cover750', lambda t, a, l, bad=None, store='': s['asked'].append(store) or (('u', s['gb']) if s['gb'] and not bad(s['gb']) else None))
+    monkeypatch.setattr(E, 'apple_cover750', lambda t, a, l, bad=None, store='', **k: s['asked'].append(store) or (('u', s['gb']) if s['gb'] and not bad(s['gb']) else None))
     monkeypatch.setattr(E, '_amazon_picture1697', lambda i: s['asked'].append(i) or s['amz'].get(i)); monkeypatch.setattr(E, 'open_library853', lambda b: s['asked'].append('ol') or (True, s['ol']))
     return s
 
@@ -142,7 +142,7 @@ def test_the_publishers_plain_design_only_for_something_worse(src):
 
 # ---- F1698 / F1699
 def test_the_new_entries_of_the_list():
-    CT._REFUSED['d'] = None; L = CT.refused_list(); assert len(L) > 200 and all(e['c'] in {*CT.CODE.values(), *CT.SAME_DESIGN, 'READER', 'LANGUAGE', 'DEFAULT', 'PLAIN'} for e in L)
+    CT._REFUSED['d'] = None; L = CT.refused_list(); assert len(L) > 200 and all(e['c'] in {*CT.CODE.values(), *CT.SAME_DESIGN, 'READER', 'VOLUME', 'LANGUAGE', 'DEFAULT', 'PLAIN'} for e in L)
     assert 40 <= sum(e['c'] == 'BARS' for e in L) <= 60 and all(e.get('b') for e in L if e['c'] in ('BARS', 'TECH'))  # for its own book only; review: what bars1699 sees and 33 covers drawn that way for the audiobook are off the list
 
 

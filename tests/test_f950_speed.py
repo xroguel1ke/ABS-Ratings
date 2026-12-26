@@ -159,6 +159,7 @@ def test_f954_a_listed_cover_searched_in_vain_waits(monkeypatch, tmp_path):
     A.rw_json(str(tmp_path / E.COVER_CHECK763), {'L_a': {'code': 'WRONG', 'why': 'x'}}); real = _REAL_CHECK
     monkeypatch.setattr(E, 'cover_check763', lambda lid, it, *a, **k: looked.append(it['id']) or real(lid, it, *a, **k))
     monkeypatch.setattr(E, 'shown_cover857', lambda m: False); monkeypatch.setattr(E, '_file_cover763', lambda i: None); monkeypatch.setattr(E, 'best_cover765', lambda *a, **k: (None, '')); monkeypatch.setitem(E._HCF760, 'failed', False); monkeypatch.setitem(E._APPLE750, 'stopped', None)
+    monkeypatch.setattr(E, '_MUTE2362', type('M', (dict,), {'__setitem__': lambda self, k, v: None})(n=0))  # F2370: the sources this test does not play count as answered
     st = lambda: A.rw_json(str(tmp_path / 'state.json'))['a'].get('cl')
     monkeypatch.setitem(E._APPLE750, 'stopped', 'HTTP 403'); w.run(); assert looked == ['a'] and not st()  # a source did not answer: again next run
     monkeypatch.setitem(E._APPLE750, 'stopped', None); w.run(); assert looked == ['a'] * 2 and st()[1] == 1

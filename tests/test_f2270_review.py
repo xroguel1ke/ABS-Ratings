@@ -23,6 +23,7 @@ def small_with_artwork(W, size):
 
 @pytest.mark.parametrize('size, stays', [((310, 460), True), ((200, 300), False)])
 def test_the_stopgap_does_not_come_back_over_a_small_real_cover(ebook, monkeypatch, size, stays):
+    stays = stays or not CT.able()  # without the reader nothing can be read: the small cover stays
     W = ebook; small_with_artwork(W, size); monkeypatch.setattr(CT, 'lettering', lambda d, im=None: {'x': PLAIN}); old = W['cov']['e']
     assert E.cover_step742(EB, W['it'], False, {}) is not stays and (W['cov']['e'] == old) is stays
 

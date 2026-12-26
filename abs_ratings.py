@@ -2558,6 +2558,7 @@ def series_cleanup(lib, item_data, series, aud_series, book_authors, book_varian
     folder = parts[1] if len(parts) >= 3 else None
     me = {_first_author(', '.join(book_authors))}
     out, notes = [dict(x) for x in series], []
+    for x in [x for x in out if __import__('abs_series').genre_row2323(x['name'])]: out.remove(x); notes.append(f"'{x['name']}' removed (a genre, no series; F2323)")
     german_book = map_language(book_lang) == 'German'
     from abs_series import foreign_for_book as _ffb
     fm = re.match(r'^(?:book\s*)?(\d+(?:\.\d+)?)\s+-\s+', parts[-1]) if parts else None
@@ -4313,6 +4314,9 @@ def abs_update(iid, key, title, updates, old_meta, source, tags=None, old_tags=N
         if not updates and tags is None:
             if written is not None: written['_undone'] = True  # refused by a rule, no ABS error
             return False
+    if source == SP.SOURCE and 'subtitle' in updates and 'series' not in updates:  # F2410: the label in the subtitle goes only together with the series that takes its place
+        updates = {k_: v_ for k_, v_ in updates.items() if k_ != 'subtitle'}
+        if not updates and tags is None: return False
     # F922: held back = nothing of it is written (never half: a title without its subtitle); brake.reopen brings the book back
     if brake922(key, title, {**{f_: ((old_meta or {}).get(f_), v_) for f_, v_ in (updates or {}).items()}, **({'tags': (old_tags, tags)} if tags is not None else {})}, source): return False
     if not DRY_RUN:
@@ -8169,6 +8173,16 @@ def narr_as_author685(new_a, aud_authors, aud_narrators):
     return out or new_a
 
 
+def whole_label2329(title, series, cut):
+    """F2329 ('Warriors: A Starless Clan #1: River' -> 'Warriors: River'): the own series has a name of two parts and its first half stayed in front of the volume's own name -> 'River'."""
+    for s in series or []:
+        nm = str((s or {}).get('name') or '').strip(); q = str((s or {}).get('sequence') or '').strip()
+        if ': ' not in nm or not q or not str(title or '').lower().startswith(nm.lower()): continue
+        m = re.match(rf'(?i)[,:]?\s*(?:#|book |vol\.? |volume |band )?\s*{re.escape(q)}\s*:\s+(\S.*)$', title[len(nm):])
+        if m and normalize_title_text(cut) == normalize_title_text(f"{nm.split(': ')[0]}: {m[1]}") and len(m[1]) > 2 and not rest_not_name650(m[1]): return m[1].strip()
+    return cut
+
+
 def title_series_tail(title, series, aud_title=None, new650=False):
     """'Shaman's Crossing, Book One of the Soldier Son Trilogy' / 'X: Soldier Son Trilogy, Book 1' / 'X (Soldier Son Trilogy #1)' / 'X - Book 1 of the
     Soldier Son Trilogy': the title ends with one of the book's OWN series names + its own number -> the title without it, else None.
@@ -11686,6 +11700,15 @@ def hc_title_score(targets, book, extra_names=(), pure=False):
             best = max(best, sc)
     return best
 
+def part_entry2326(targets, book, year):
+    """F2326 ('The Story of Philosophy: Plato', 0 ratings, 2024, for the book of 1926): a search hit without a single rating that has one or two words behind our whole title and is ten years or more younger than our book."""
+    # Review: 'A Novel' / 'Ein Roman' is no name of its own, and 2000 is a file's year for 'none': a new book without ratings would lose its right entry
+    m = re.fullmatch(r'(.+?): (\S+(?: \S+)?)', str(book.get('title') or '').strip()); y = str(book.get('release_year') or '')
+    if not m or str(year) in ('1900', '2000') or re.fullmatch(r'(?i)(?:(?:an?|the|eine?|der|die|das)\s+)?(?:novel|novella|memoir|romance|romantasy|thriller|mystery|fantasy|litrpg|gamelit|story|biography|history|life|roman|krimi|biografie|novelle|liebesroman|\S+ (?:edition|ausgabe))', m[2]): return False
+    return not int(book.get('ratings_count') or 0) and str(year or '').isdigit() and y.isdigit() and int(y) - int(year) >= 10 and not extract_volume(m[2]) \
+        and any(normalize_title_text(t) == normalize_title_text(m[1]) for t in targets if t) and not any(normalize_title_text(t) == normalize_title_text(book.get('title')) for t in targets if t)
+
+
 def hc_part_of_ours(targets, book):
     """The Hardcover book fits only via an alternative title that names it a PART of our book ('The Green Mile, Part 5 : Night Journey'
     for 'The Green Mile', 'X, Teil 5: ...', 'X, Volume 2: ...') while our title has no such number: a part, not our book."""
@@ -11816,6 +11839,7 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
     series_ok = hc_series_check(book, abs_series)
     fs = book.get('featured_series') or book.get('cached_featured_series') or {}
     score = hc_title_score(targets, book, extra_names, pure)
+    if pure and authors and part_entry2326(targets, book, HC_CTX.get('y2326')): return False, score, 'an entry without ratings, years later, with a name of its own behind our title (F2326)'
     # F659 (Non-Fiction run 2026-12-12 #53 'Nature's Last Dance' vs Hardcover 'Nature's Last Dance: Tales of Wonder in an Age of Extinction',
     # title score 0.49): a title search hit of a MATCHING author whose main title (before ': ') is exactly ours - our title has no ': ' part
     # English books only and a real subtitle after the ': ' (no '/' list: 'Crown Vic: Ray Boyd isn't Stupid / Occasional Risk' is a bundle) - the
@@ -11956,7 +11980,7 @@ def hc_other_work(targets, book, abs_series=()):
     return ''
 
 
-def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False, twin=None, year=None, own=None, own_series=()):
+def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False, twin=None, year=None, own=None, own_series=(), file_year=None):
     """Returns (data, status) with status in 'found', 'not_found', 'blocked', 'disabled'.
     recent: the book was added within NEW_BOOK_DAYS (F668: a rated Hardcover entry beats an unrated duplicate / stub, hc_thin668)."""
     HC_CTX['lang'] = map_language(lang) if lang else None
@@ -11964,7 +11988,7 @@ def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_c
     HC_CTX['title'] = abs_title
     HC_CTX['key'] = key; HC_CTX['wrong849'] = wrong849(key, [*(targets or []), abs_title], abs_series)  # F849
     HC_CTX['ebook'] = bool(ebook)  # F759: the e-book step (ebook_meta.hc_step) - hc_acceptable also reads the volume of Hardcover's MAIN title
-    HC_CTX.update(year=year, own1151=own)  # F1096, F1151
+    HC_CTX.update(year=year, own1151=own, y2326=file_year)  # F1096, F1151
     HC_CTX['eb1095'] = twin; HC_CTX['gone1095'] = False  # F1095: ebook_match.plan() - the Hardcover book of the audiobook's e-book
     HC_CTX['kin'] = set()  # Hardcover books the F72 rule proved to be another book (the caller removes their old rating line)
     # audit 2026-11-28 (Relict Pyramid: the search asked 'The Mysteries of the Relict Pyramid Andrew Schmitt - translator'): role credits
@@ -18025,6 +18049,7 @@ def process_queue(work_queue, history, failed, recheck):
                             if (t661_ := own_tail661a(new_t, ser660_)): new_t = t661_
                             if (tr661_ := trope_tail661a(new_t)): new_t = tr661_
                         lbl_t = title_series_tail(new_t, ser_now, aud_title, new650=recent_) if lib_ok_ and new_t else None
+                        if lbl_t: lbl_t = whole_label2329(new_t, ser_now, lbl_t)  # F2329
                         if lbl_t and franchise_head677(lbl_t): lbl_t = None  # F677: 'Doctor Who: Time Lord Fairy Tales' stays
                         if lbl_t and recent_ and (sl685_ := series_label_glued685(new_t, aud_title, aud_sub, ser_now)): new_t = lbl_t = sl685_  # F685
                         if lbl_t:

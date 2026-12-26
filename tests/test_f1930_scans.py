@@ -78,7 +78,7 @@ def twin(cov, monkeypatch):
     pytest.importorskip('numpy')
     cov['audio'] = jpg(barred((128, 128, 128), picture(5)), 95); monkeypatch.setattr(E, '_abs_cover763', lambda i: cov['audio'] if i == 'aud' else cov['now']); monkeypatch.setattr(E, 'folder_key739', lambda p: ('k',))
     monkeypatch.setattr(E, '_AUDIO_BY750', {('__folder__', ('k',)): ('AUD', {'id': 'aud'})}); monkeypatch.setattr(CT, 'able', lambda: True); monkeypatch.setattr(CT, 'gate', lambda em, hid, bad, **k: bad)
-    monkeypatch.setattr(CT, 'shows', lambda d, m: d not in cov.get('mute', ())); monkeypatch.setattr(E, 'more_covers1697', lambda em, hid, bad, worse=False, front=None: (f, E.FRONT1931) if front and (f := front()) else (None, ''))
+    monkeypatch.setattr(CT, 'shows', lambda d, m: d not in cov.get('mute', ())); monkeypatch.setattr(E, 'more_covers1697', lambda em, hid, bad, worse=False, front=None, **k: (f, E.FRONT1931) if front and (f := front()) else (None, ''))
     return cov
 
 

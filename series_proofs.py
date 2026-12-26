@@ -329,7 +329,8 @@ def guard(A, key, up, old, source=''):
             if isinstance(x, dict) and low(x) not in now and any(low(x) == n.lower() or same_series859(x.get('name'), n) for n in gone): continue
             s.append({**x, 'sequence': now[low(x)] or None} if isinstance(x, dict) and low(x) in nr and (seq(x) in ('', nr[low(x)]) or range_from(now[low(x)], seq(x))) else x)
         old_names = {n.lower() for n, _ in e['was']}  # F1800-F1804: the name (or the wider series) that came with the entry stays, a source's list without it does not take it off
-        s = [{'name': n, 'sequence': q or None} for n, q in e['now'] if n.lower() not in old_names and not any(isinstance(x, dict) and (low(x) == n.lower() or same_series859(x.get('name'), n)) for x in s)] + s
+        add = [{'name': n, 'sequence': q or None} for n, q in e['now'] if n.lower() not in old_names and not any(isinstance(x, dict) and (low(x) == n.lower() or same_series859(x.get('name'), n)) for x in s)]
+        s = [x for x in add if x['name'] not in e.get('sub', ())] + s + [x for x in add if x['name'] in e.get('sub', ())]
         if ent(s) != ent(up['series']):
             up = {**up, 'series': s}
             if ent(s) == ent(old.get('series')): up.pop('series')
@@ -383,9 +384,31 @@ def rows_of(A, E, books, aud, fw=None):
         for x in (rec and a['meta_raw']['series'] or ()):  # Audible's kept list of a series (no request) that holds this book alone, also as another recording
             if isinstance(x, dict) and x.get('asin') and (c := lists.get(f"v2|api.{str(a.get('domain') or 'www.audible.com').replace('www.', '')}|{x['asin']}")) and (mem := c.get('members')): (lone if all(y.get('asin') == a['asin'] or y.get('title') and E.fold(y['title']) == E.fold(a.get('title_raw')) for y in mem) else more).append(str(x.get('name')))
         names_ = lambda f, g: {E.fold(n) for n, _ in e.get(f, ())} - {E.fold(n) for n, _ in e.get(g, ())}
-        rows.append({'isa': k in aud, 'tx': A.strip_rating_block(str(m.get('description') or '')) or '', 'ht': str(h.get('t') or (((E.answer_get855(E.key863(h['id'])) or {}).get('b') or [''])[0] if h.get('id') else '') or ''), 'lone': lone, 'more': more, 'gone': names_('was', 'now') if e.get('undo') else set(), 'gave': names_('now', 'was') if not e.get('ren') else set(), 'ren1800': e.get('ren') or {},
+        l24 = (E.answer_get855(E.key1161(h['id'])) or {}).get('b') if h.get('id') else None; mem_ = collections.defaultdict(dict)  # F2410: Hardcover's whole list of the book's series; F2413: Audible's kept list of the series, also of volumes that are not out yet
+        for x in (rec and a['meta_raw']['series'] or ()):
+            for y in ((lists.get(f"v2|api.{str(a.get('domain') or 'www.audible.com').replace('www.', '')}|{x['asin']}") or {}).get('members') or ()) if isinstance(x, dict) and x.get('asin') else ():
+                if y.get('title') and re.fullmatch(r'\d+', q_ := str(y.get('num') or '')):
+                    for t_ in {str(y['title']), str(y['title']).partition(': ')[0]}: mem_[E.fold(x.get('name'))].setdefault(E.fold(t_), set()).add(q_)
+        rows.append({'l': [(str(n), E.num(q)) for n, q in l24[1]] if l24 and len(l24) > 1 else [], 'mem': {n: {t: next(iter(q)) for t, q in d.items() if len(q) == 1} for n, d in mem_.items()}, 'isa': k in aud, 'tx': A.strip_rating_block(str(m.get('description') or '')) or '', 'ht': str(h.get('t') or (((E.answer_get855(E.key863(h['id'])) or {}).get('b') or [''])[0] if h.get('id') else '') or ''), 'lone': lone, 'more': more, 'gone': names_('was', 'now') if e.get('undo') else set(), 'gave': names_('now', 'was') if not e.get('ren') else set(), 'ren1800': e.get('ren') or {},
                      'fo': (p_[-2].replace('_ ', ': '), fn_, E.fold(E.folder_title854(it))) if len(fk_) == 3 and fn_ is not None else None, 'k': k, 'w': w, 't': str(m.get('title') or ''), 'sub': str(m.get('subtitle') or ''), 'd': str(m.get('description') or ''), 'nf': bool(A.library_nonfiction1103(l_)), 'au': au, 'ser': back(ser, e), 'hc': hc, 'a': rec, 'y': str(m.get('publishedYear') or ''), 'ren': e.get('ren') or {}, 'turn': {E.fold(n) for n, q in e.get('was', ()) for n2, q2 in e.get('now', ()) if n == n2 and q != q2 and q.isdigit() and q2.isdigit()}, 'fw': (fw or {}).get(k) or []})
     return rows
+
+
+def ask2410(A, E, rows, only, dry):
+    """F2410: Hardcover's whole list of a book's series is asked for only where Audible names a sub-series beside the main one, once per book and kept (one question per 100 books); a new e-book without an audiobook: when its series has such books here."""
+    P24, Q_ = __import__('series_places'), __import__('abs_series').franchise_series692
+    if not A.HARDCOVER_ENABLED or A.HC_STATE.get('disabled'): return
+    main = lambda r: [n for n, q in r['ser'] if q]; subs = {E.fold(n) for r in rows.values() if (STATE.get(r['k']) or {}).get('sub') for n in main(r)}; ids = {}
+    def said(r):
+        return [(a, b, E.num(p)) for x, p in [*(r['a'] or {}).get('ser', ()), *P24.labels(r)] if re.fullmatch(r'\d+', E.num(p)) and not any(P24.alike(x, n) or E.same_series859(x, n) or P24.alike(P24.last(x)[1], n) for n, _ in r['ser']) for a, b in [P24.last(x)] if a] if len(r['ser']) < 3 and not any(Q_(n) for n, _ in r['ser']) else []
+    apart = {E.fold(n) for r in rows.values() for n, q in r['ser'] if re.fullmatch(r'\d+', q) and any(p != q for _, _, p in said(r))}  # a sub-series counts otherwise than its main series, else it is only another name
+    for k, r in rows.items():
+        if only is not None and k.partition('_')[2] not in only or r['l'] or not str(h := A.hc_facts(k).get('id') or '').isdigit() or E.answer_get855(E.key1161(int(h))) is not None: continue
+        if any(E.fold(n) in apart for n in main(r)) and said(r) or not r['a'] and any(E.fold(n) in subs | apart for n in main(r)): ids[k] = int(h)
+    if not ids: return
+    got = E.hc_lists1161(sorted(set(ids.values()))[:300])
+    for k, h in ids.items():
+        if h in got: rows[k]['l'] = [(str(n), E.num(q)) for n, q in got[h][1]]
 
 
 def run(A, E, ebooks, audio, dry, st, only=None):
@@ -402,34 +425,65 @@ def run(A, E, ebooks, audio, dry, st, only=None):
         if o and o['ser'] == rows[k]['ser']: x = {**o, **x, 'by': sorted({*o['by'], *x['by']}), 'why': [*o['why'], *x['why']]}  # only authors go there
         elif o: x = {**o, 'ser': [(x.get('ren', {}).get(n, n), q) for n, q in o['ser']], 'ren': {**o.get('ren', {}), **x.get('ren', {})}, 'by': sorted({*o['by'], *x['by']})}
         p[k] = x
-    lost = lambda x: (r := rows.get(str(x)[2:])) and not r[{'a': 'a', 'h': 'hc', 't': 'ht', 'b': 'fw'}.get(str(x)[0], 'nf')]  # the answer is missing now
+    P24 = __import__('series_places'); ask2410(A, E, rows, only, dry)
+    item = {k: it for k, _, it, _, _ in books}
+    more, lines = P24.plan2410([{**r_, 'ser': p.get(k, r_)['ser'], 'lock': MF.held_(A, Q, k, item[k], 'series') or bool((A.OVERRIDES.get(k) or {}).get('ignore')), 'own': E.left_alone915(k), 'named': (STATE.get(k) or {}).get('sub')} for k, r_ in rows.items()], E.same_series859, E.fold, lambda n: bool(Q.franchise_series692(n)), lambda k, n: A.without_user_dropped_series(k, [{'name': n, 'sequence': None}], []) == [])  # F2410-F2414 see what the rules above have made
+    alone = {k: p.get(k) for k in more}  # what the other rules say, when the place has to wait
+    for k, x in more.items(): o = p.get(k) or {}; p[k] = {**o, **x, 'by': sorted({*o.get('by', ()), *x['by']}), 'why': [*o.get('why', ()), *x['why']]}
+    for t in lines if only is None else (): logging.info(f"   📚 {t}")  # F2414: for you to decide, nothing is written
+    W47 = __import__('series_watch')
+    for k, r_ in rows.items():  # F2475: an empty number of a Very Short Introduction, from the fixed list
+        if (s_ := W47.fill2475(r_, (p.get(k) or r_)['ser'], E.fold)) and not E.left_alone915(k): o = p.get(k) or {}; p[k] = {**o, 'ser': s_, 'by': o.get('by', []), 'why': [*o.get('why', ()), 'the number on the spine of the Very Short Introductions']}
+    lost = lambda x: (r := rows.get(str(x)[2:])) and not r[{'a': 'a', 'h': 'hc', 't': 'ht', 'b': 'fw', 'l': 'l', 'm': 'mem'}.get(str(x)[0], 'nf')]  # the answer is missing now
     new = {k: e for k, e in STATE.items() if k not in rows or k in p or e.get('t') == E.fold(rows[k]['t']) and any(map(lost, e.get('by', ())))}  # a book that is not listed keeps its entry
     for k, l_, it, m, ser in books:  # F1801: a second volume turned up - the first one gets the series back that was taken off
         e = STATE.get(k) or {}
         if k in p or k in new or not e.get('undo') or e.get('t') != E.fold(m.get('title')) or sorted(ser) != sorted(tuple(y) for y in e['now']): continue
         p[k] = {'ser': [*ser, *(tuple(y) for y in e['was'] if y not in e['now'])], 'why': ['the proof is gone, the series is back'], 'by': [], 'back': True}; new[k] = e  # until it is written
-    for k, l_, it, m, ser in books:
+    if only is not None: only = {*only, *(j.partition('_')[2] for k, x in more.items() if k.partition('_')[2] in only for j in x.get('with', ()))}  # review of F2411: a new book takes the number of one that is here: both at once
+    # a day's portion (review of F2410): 90 books at once would stop the brake, which then drops the rest for a month
+    units = P24.units2410(more, rows); of = {k: n for n, u in enumerate(units) for k in u}; now_ = {b[0]: sorted(b[4]) for b in books}; done, stay, rest = set(), {}, set(); B = A.BR; new_ = B._new
+    day_ = (B._now() - __import__('datetime').timedelta(hours=B.WINDOW_H)).isoformat(timespec='seconds'); done |= {k for k, e in STATE.items() if str(e.get('at') or '') >= day_}  # a missing number that is filled in counts here, the brake lets it pass
+    today = lambda: done | {k for k, t in list((B.RUN.seen.get(f'{SOURCE}|series') or {}).items()) if t >= B._now().timestamp() - B.WINDOW_H * 3600}
+    free = lambda k: new_(k) and not more[k].get('with')  # a new book does not wait for its older edition
+    def waits(n):
+        if n not in stay:
+            due = {k for k in units[n] if (only is None or k.partition('_')[2] in only) and now_[k] != sorted(p[k]['ser'])}; old = {k for k in due if not new_(k)} - today(); young = any(map(new_, units[n]))
+            stay[n] = bool(B.ON and old) and (len(today() | old) > P24.DAY2410 - (0 if young else P24.LATER2410) or not young and any(stay.values()))  # a new book alone costs nothing
+            if stay[n]: rest.update(k for k in due if not free(k))
+        return stay[n]
+    for k, l_, it, m, ser in sorted(books, key=lambda b: of.get(b[0], -1)):  # what the other rules of this source write comes first and counts
         if k not in p or only is not None and it['id'] not in only: continue
         try:
+            if k in of and waits(of[k]) and not free(k):
+                if k in STATE or not alone[k]: continue
+                p[k] = alone[k]
             x = p[k]; up = {}; e = {'t': E.fold(m.get('title')), 'by': x['by'], **({'undo': True} if x.get('undo') else {})}
             if x.get('back'): up['series'] = [{'name': n, 'sequence': q or None} for n, q in x['ser']]
             elif x['ser'] != rows[k]['ser']:
                 e.update(was=sorted(list(y) for y in rows[k]['ser']), now=sorted(list(y) for y in x['ser']))
                 if x.get('ren'): e['ren'] = x['ren']
+                if x.get('sub'): e.update(sub=x['sub'], **({'own': True} if E.left_alone915(k) else {}))  # F2410: they stand behind the main series; 'own': that one is yours, also after this write
                 if sorted(ser) != sorted(x['ser']): up['series'] = [{'name': n, 'sequence': q or None} for n, q in x['ser']]
+            if k in of and (t_ := (STATE.get(k) or {}).get('at')): e['at'] = t_
             if x.get('noau'):
                 e['noau'] = x['noau']; names = E.author_list732(m.get('authorName')); au = [n for n in names if A.name_key(n) not in x['noau']]
                 if au and au != names: up['authors'] = [{'name': n} for n in au]
-            if 'series' in up and E.left_alone915(k) or any(MF.held_(A, Q, k, it, f) for f in up): new.pop(k, None); continue  # your value
+            only_sub = x.get('sub') and all(y in x['ser'] for y in ser)  # F2410: the series you set by hand stay as they are, the sub-series goes behind them
+            if x.get('sub') and 'series' in up and any(y[0] in x['sub'] and P24.label_of(m.get('subtitle'), y) for y in x['ser']): up['subtitle'] = ''
+            if 'subtitle' in up and MF.held_(A, Q, k, it, 'subtitle'): up.pop('subtitle')
+            if 'series' in up and E.left_alone915(k) and not only_sub or any(MF.held_(A, Q, k, it, f) for f in up): new.pop(k, None); continue  # your value
             if up:
                 f_ = E.full(it['id']); em = f_['media']['metadata']; tags = f_['media'].get('tags')
                 if em.get('title') != m.get('title') or 'series' in up and sorted((s.get('name'), plain(E.num, s.get('sequence'))) for s in em.get('series') or []) != sorted(ser): continue  # changed since the listing
+                if 'subtitle' in up and (tag := A.file_tag_subtitle(f_)) and E.fold(tag) == E.fold(em.get('subtitle')): up.pop('subtitle')  # as audio_rules.write
                 if any(MF.held_(A, Q, k, it, f, tags) or A.listing_value(f, v) in A._UNDONE_VAL.get((k, f), ()) for f, v in up.items()): new.pop(k, None); continue
                 if not (dry and not A.DRY_RUN or A.abs_update(it['id'], k, em.get('title'), up, em, SOURCE)): continue
-                st['series_proofs'] = st.get('series_proofs', 0) + 1; logging.info(f"   📚 '{em.get('title')}': {', '.join(sorted(up))} corrected ({'; '.join(x['why'])})")
+                mine_ = 'series' in up and not new_(k); done.update([k] if mine_ else []); e.update({'at': B._now().isoformat(timespec='seconds')} if mine_ and k in of else {}); st['series_proofs'] = st.get('series_proofs', 0) + 1; logging.info(f"   📚 '{em.get('title')}': {', '.join(sorted(up))} corrected ({'; '.join(x['why'])})")
             if x.get('back'): new.pop(k, None)
             else: new[k] = e
         except Exception as e_: logging.warning(f"   📚 Series proofs of '{m.get('title')}' failed ({type(e_).__name__}: {e_})")
+    if rest: logging.info(f"   📚 {len(rest)} books get their place in the series on one of the next days: at most {P24.DAY2410 - P24.LATER2410} a day")
     if new != STATE:
         STATE.clear(); STATE.update(new); aliases1782(A)
         if not dry and not A.DRY_RUN: A.rw_json(os.path.join(A.SCRIPT_DIR, FILE), STATE)

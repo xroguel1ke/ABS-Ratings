@@ -5088,12 +5088,21 @@ RE_REMARK2242 = re.compile(r'(?i)(?<=[\w)\]!?.’])[\s,;:–-]*[(\[]\s*(?:abridg
 RE_SHELF2248 = re.compile(r"(?i)\s+(?:book ?shots|universe|series|(?:cos|coz)y (?:mystery|mysteries|crime)|mystery thriller|mystery|mysteries|thrillers?)")
 
 
+# F2323: a genre that stands as a series' name ('Epische Fantasy' #1 on Audible.de, 'Gay Romance', 'Historical Romance', 'A LitRPG Adventure', 'Historical', 'Liebesroman'): the shop's shelf or the subtitle. Of all names in the kept answers 8 of 10 authors, every one read.
+# Not 'Dark Mysteries', 'Roman Mysteries', 'The Dark', 'The Space Opera', 'The Short Stories', 'Memoir' (real names)
+RE_GENRE2323 = re.compile(r"(?i)^(?:(?:an?|eine?)\s+)?(?:(?:epische?r?|epic|dark|urban|high|gay|m/?m|paranormal|contemporary|historische?r?|historical|psychological|romantische?r?|cozy|cosy|military)\s+)*"
+                          r"(?:fantasy|romance|liebesromane?|science[- ]fiction|sci-?fi|litrpg(?:\s+(?:adventure|series|novel))?|thriller|krimis?|horror|(?<=historische )romane?|(?<=historischer )romane?|(?<=^)historical)$")
+
+
+def genre_row2323(name): return bool(RE_GENRE2323.match(str(name or '').strip()))
+
+
 def one_row2248(rows):
     """F2248 ('11th Hour': Audible lists 'Women's Murder Club BookShots' #11 in front of 'Women's Murder Club' #11; 'Armstrong and Oscar Cozy Mysteries', 'Ivy Bishop Mystery Thriller', 'The Elite Series'): two rows of one book with the SAME number, the
     longer name is the other one and a shelf word: one series, the plain name stays. Also the same name twice, once its remark is off (F2242). Rows of different numbers, orders and franchises ('Discworld: Rincewind') stay. rows [{'name', 'part', ...}]"""
     k = lambda n: re.sub(r"[\W_]+", ' ', str(n or '')).strip().casefold(); out = []
     for r in rows:
-        if any(k(x['name']) == k(r['name']) and x.get('part') == r.get('part') for x in out): continue
+        if genre_row2323(r['name']) or any(k(x['name']) == k(r['name']) and x.get('part') == r.get('part') for x in out): continue
         out.append(r)
     longer = lambda r: any(x is not r and r.get('part') and x.get('part') == r.get('part') and len(str(x['name'])) < len(str(r['name'])) and str(r['name']).casefold().startswith(str(x['name']).casefold() + ' ') and RE_SHELF2248.fullmatch(str(r['name'])[len(str(x['name'])):]) for x in out)
     return [r for r in out if not longer(r)]
@@ -7317,9 +7326,13 @@ def franchise_text692(text):
     return bool(t) and any(re.search(rf"(?i)(?:^|[\s:(\[-]){re.escape(h)}(?![\w'’])", t) for h in heads)
 
 
+# F2324 ('Star Wars Omnibus' -> 'Omnibus'): a word that only says what kind of book it is, is no title of its own
+RE_KIND2324 = re.compile(r"(?i)^(?:the\s+)?(?:(?:complete|classic|graphic|short|official|ultimate|annual)\s+)*(?:omnibus(?:es)?|collections?|anthology|box\s*set|boxset|bundle|stories|tales|adventures?|comics?|manga|magazine|annual|insider|trilogy|saga|sampler|guide|encyclopedia|atlas|novels?)(?:\s+(?:\d+|[ivx]+|vol(?:ume|\.)?\s*\d+))?$")
+
+
 def _f692_rest_ok(rest, subs_l, heads_l):
     r = rest.strip(' :-–—,')
-    return len(r) >= 2 and r.lower() not in subs_l and r.lower() not in heads_l and not re.fullmatch(rf'(?i){_UMB_WORDS692}', r + ' ')
+    return len(r) >= 2 and r.lower() not in subs_l and r.lower() not in heads_l and not re.fullmatch(rf'(?i){_UMB_WORDS692}', r + ' ') and not RE_KIND2324.match(r)
 
 
 def franchise_title692(title, sub_names=()):

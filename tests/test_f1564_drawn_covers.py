@@ -59,7 +59,7 @@ def test_a_mark_without_lettering_is_no_cover():
 # ---- the line in the log
 def offers(monkeypatch, pics):
     monkeypatch.setattr(E, 'editions766', lambda h: {'editions': [{'reading_format_id': 4, 'asin': f'B00000000{i}', 'title': 'Emma', 'language': {'language': 'English'}} for i in range(len(pics))]})
-    monkeypatch.setattr(E, 'amazon_cover765', lambda a: pics[int(a[-1])]); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None); monkeypatch.setattr(CT, 'gate', lambda em, hid, bad, **k: bad); E._DROP1564['said'].clear()
+    monkeypatch.setattr(E, 'amazon_cover765', lambda a: pics[int(a[-1])]); monkeypatch.setattr(E, 'apple_cover750', lambda *a, **k: None); monkeypatch.setattr(CT, 'gate', lambda em, hid, bad, **k: bad); E._DROP1564['said'].clear()
     return {'title': 'Emma', 'language': 'English', 'authors': [{'name': 'Jane Austen'}]}
 
 
@@ -94,7 +94,7 @@ def test_listed_covers_searched_in_vain_are_due_once_more(monkeypatch):
 def test_a_wrong_cover_goes_before_the_labels_but_not_alone():
     CT.store().pop('n', None); k = [f'l_{n:02}' for n in range(30)]; bad = {f'l_{n:02}' for n in range(20, 30)}
     CT.store()['n'] = ['2000-01-01', 0, {x: int(time.time()) - 86400 for x in bad}]; took = set(k) - CT.portion(k, bad)  # searched yesterday, due again; twenty labels never
-    assert len(took) == CT.PER_RUN and len(took & bad) == CT.PER_RUN // 2
+    assert len(took) == 2 * CT.PER_RUN and len(took & bad) == CT.PER_RUN  # F2370: twice as many as long as one was never searched
 
 
 # ---- F1560 / F1561 again

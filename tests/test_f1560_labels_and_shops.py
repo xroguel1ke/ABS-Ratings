@@ -103,7 +103,7 @@ def test_a_worse_one_does_not(cov, monkeypatch, size, seen):
 
 # ---- F1563
 def test_nobody_starves_in_the_search():
-    k = [f'l_{n:02}' for n in range(20)]; a = set(k) - CT.portion(k); assert a == set(k[:CT.PER_RUN])
-    b = set(k) - CT.portion(k); assert b == set(k[CT.PER_RUN:2 * CT.PER_RUN]) and set(k[2 * CT.PER_RUN:]) <= set(k) - CT.portion(k)  # those in front are due again at once: they wait
-    CT.store()['n'] = ['2000-01-01', 36]; assert set(k) - CT.portion(k) == set(k[:CT.PER_RUN])  # the form the file has today
+    k = [f'l_{n:02}' for n in range(40)]; m = 2 * CT.PER_RUN; a = set(k) - CT.portion(k); assert a == set(k[:m])  # F2370: twice as many as long as one was never searched
+    b = set(k) - CT.portion(k); assert b == set(k[m:2 * m]) and set(k[2 * m:]) <= set(k) - CT.portion(k)  # those in front are due again at once: they wait
+    CT.store()['n'] = ['2000-01-01', 36]; assert set(k) - CT.portion(k) == set(k[:m])  # the form the file has today
     CT.store()['n'][2]['gone'] = int(time.time()) - 200 * 86400; CT.portion(k); assert 'gone' not in CT.store()['n'][2]

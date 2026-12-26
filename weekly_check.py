@@ -12,7 +12,8 @@ FILE, VALUES, FOLDER = 'weekly_check.json', 'weekly_values.json', 'proof_backup'
 DAYS, KEEP, SETTLED_DAYS = 7, 3, 3
 ON = os.getenv('WEEKLY_CHECK', 'true').lower() == 'true'
 FIELDS = ('title', 'subtitle', 'authors', 'narrators', 'series', 'publishedYear', 'publisher', 'language')
-YOURS = ('applied:', 'manual', 'review', 'series_page', 'book_page', 'undo')
+READ = 'a new file, read by Audiobookshelf'  # F2320
+YOURS = ('applied:', 'manual', 'review', 'series_page', 'book_page', 'undo', READ)
 # what our own rules found out and cannot simply ask again (or only over many weeks). Caches of answers (Hardcover, Goodreads, Audible) are not in here: they are asked again
 STORES = ('series_proofs1610.json', 'page_years2072.json', 'ebook_content.json', 'year_both.json', 'year_imprint1107.json', 'origin_years.json', 'year_pair877.json', 'hand_years2243.json', 'main_fields924.json', 'same_title867.json', 'co_authors889.json',
           'author_typo1403.json', 'side_credit868.json', 'number880.json', 'clean_title879.json', 'series_text1210.json', 'series_aliases.json', 'spoken957.json', 'spoken1280.json', 'spoken_narrators.json', 'audio_readers1070.json', 'apple_text1310.json',
@@ -42,6 +43,11 @@ def writes(A, since):
                     if isinstance(e, dict) and not e.get('dry_run') and e.get('item') and e.get('field') in FIELDS:
                         out[(e['item'], e['field'])].append((e['ts'], plain(A, e['field'], e.get('old')), plain(A, e['field'], e.get('new')), str(e.get('source') or '?')))
         except OSError: continue
+    try: reads = json.load(open(os.path.join(d_, 'file_reads2320.json'), encoding='utf-8'))
+    except (OSError, ValueError): reads = {}
+    for k, fs in (reads if isinstance(reads, dict) else {}).items():  # F2320: ebook_meta.file_read2320
+        for f, rows in fs.items():
+            if f in FIELDS: out[(k.partition('_')[2], f)] += [(r[0], plain(A, f, r[1]), plain(A, f, r[2]), READ) for r in rows if r[0] >= since]
     for v in out.values(): v.sort(key=lambda x: x[0])
     return out
 
@@ -101,6 +107,8 @@ def run(A, stock):
     now = {f"{l}_{i['id']}": values(A, i) for l, i in stock if not i.get('isMissing') and t0 - float(i.get('addedAt') or 0) / 1000 > SETTLED_DAYS * 86400}  # a new import is still being worked on
     was = old.get('books') or {}
     if was and len(now) < 0.5 * len(was): logging.warning(f"📋 Weekly check: only {len(now)} of {len(was)} books are listed - not compared, the values of last week stay"); return None
+    try: __import__('series_watch').look2470(A, __import__('ebook_meta'), stock)  # F2470: what no rule could settle with proof
+    except Exception as e: logging.warning(f"🔢 Series watch failed ({type(e).__name__}: {e})")
     if was and old.get('fields') == list(FIELDS):
         since = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(float(old['at']))); n, by, lost, back = compare(was, now, writes(A, since)); name = lambda k: title.get(k) or k
         rep = {'at': int(t0), 'since': int(old['at']), 'books': n, 'by': dict(by.most_common()), 'unexplained': [[k, name(k), f, a[:200], b[:200]] for k, f, a, b in lost][:200], 'unexplained_n': len(lost), 'back_and_forth': [[k, name(k), f, s] for k, f, s in back][:200], 'back_n': len(back), 'stopped': (stop := stopped2395(A, float(old['at'])))[:200], 'stopped_n': len(stop)}
@@ -108,7 +116,7 @@ def run(A, stock):
         if lost: logging.warning(f"📋 Weekly check: {len(lost)} values changed without a line in the journal (changed in Audiobookshelf itself, a file read again, or a lost state): " + '; '.join(grouped(lost, name)[:6]))
         if back: logging.warning(f"📋 Weekly check: {len(back)} values went back and forth: " + '; '.join(f"'{name(k)}' {f}: {s}" for k, f, s in back[:5]))
         if stop: logging.info(f"📋 Weekly check: {len(stop)} values stand still because two rules wrote against each other: " + '; '.join(f"'{x[1]}' {x[2]}: '{x[3][:50]}' ({x[4]}), held back '{x[5][:50]}' ({x[6]})" for x in stop[:5]))
-        p = os.path.join(A.SCRIPT_DIR, FILE); A.rw_json(p, {'weeks': ([rep] + ((A.rw_json(p, track=False) or {}).get('weeks') or []))[:8]})
+        p = os.path.join(A.SCRIPT_DIR, FILE); d = A.rw_json(p, track=False); d = d if isinstance(d, dict) else {}; A.rw_json(p, {**d, 'weeks': ([rep] + (d.get('weeks') or []))[:8]})
     A.rw_json(os.path.join(A.SCRIPT_DIR, VALUES), {'at': t0, 'fields': list(FIELDS), 'books': now})
     backup(A)
     return True

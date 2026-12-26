@@ -591,6 +591,63 @@ def shown(y):
     x = y.get('audio' if YEAR_SHOWN != 'book' else 'book') or {}; return x.get('y') or '' if x.get('sure', True) else ''  # a (C) line alone names no first publication ('Dark Nocturne' (C) 2012, in Japan in the nineties): ABS keeps its year
 
 
+# F2322: short forms of a first name, only those that belong to one full name (not 'Chris' = 'Christina', 'Dan' = 'Danielle')
+NICK2322 = {'chris': 'christopher', 'rob': 'robert', 'bob': 'robert', 'robb': 'robert', 'matt': 'matthew', 'mike': 'michael', 'rick': 'richard', 'rich': 'richard', 'dick': 'richard', 'dan': 'daniel', 'tom': 'thomas', 'tim': 'timothy', 'jim': 'james', 'bill': 'william', 'will': 'william',
+            'ben': 'benjamin', 'dave': 'david', 'joe': 'joseph', 'ken': 'kenneth', 'greg': 'gregory', 'jeff': 'jeffrey', 'steve': 'steven', 'tony': 'anthony', 'andy': 'andrew', 'nate': 'nathaniel', 'kate': 'katherine', 'liz': 'elizabeth', 'cathy': 'catherine', 'jen': 'jennifer', 'jenny': 'jennifer'}
+
+
+# a frequent surname: 'Bradley Foster Smith' and 'Bradley Smith' play in the same part of 'Heroes Road' - two people; the middle name is there BECAUSE of the other
+COMMON2322 = set('smith johnson williams brown jones miller davis wilson anderson taylor thomas moore martin jackson thompson white harris clark lewis robinson walker young allen king wright scott green baker adams hall lee evans hill campbell mitchell roberts carter phillips parker turner collins stewart morris murphy cook rogers cooper james ross kelly gray'.split())
+
+
+def alike2322(a, b):
+    """May the two be spellings of ONE name? 'Chris / Christopher Genebach', 'Bradley (Foster) Smith', 'David (M.) Jourdan', 'Tracy (Lynn) Olivera', 'Colleen Delany / Delaney', 'Nanette / Nannette Savard'. Different middle names ('Michael John Casey', 'Michael Paul Casey') are two people."""
+    w = lambda n: [x for x in (re.sub(r'[^a-z]', '', unicodedata.normalize('NFKD', y).lower()) for y in re.split(r'[\s.]+', n)) if x]
+    x, y = w(a), w(b)
+    if a == b or len(x) < 2 or len(y) < 2: return False
+    if ''.join(x) == ''.join(y): return True
+    if x[-1] == y[-1] and x[-1] not in COMMON2322 and (x[0] == y[0] and len(x) != len(y) and min(len(x), len(y)) == 2 or len(x) == len(y) == 2 and NICK2322.get(x[0], x[0]) == NICK2322.get(y[0], y[0])): return True
+    slip = lambda p, q: p[0] == q[0] and min(len(p), len(q)) >= 3 and difflib.SequenceMatcher(None, p, q).ratio() >= 0.8
+    if x[-1] == y[-1] and len(x) == len(y) == 2: return min(len(x[0]), len(y[0])) >= 6 and difflib.SequenceMatcher(None, x[0], y[0]).ratio() >= 0.9 and x[0][-1] == y[0][-1]  # 'Nannette'; not 'Daniel' / 'Daniela'
+    return len(x) == len(y) and x[:-1] == y[:-1] and slip(x[-1], y[-1])
+
+
+def persons2322(st):
+    """F2322 (owner's library: 17 books with 'Chris Genebach', one with 'Christopher Genebach'; 'Bradley Foster Smith' 24, 'Bradley Smith' 15): one spelling for one reader of this company's ensemble. {spelling: the one to use}.
+    Proof that it is one person: the names are spellings of one another (`alike2322`), NEVER stand in the same production (363 productions, publisher's pages and Audible), and the people they play with are the same ensemble: at least 8 of them and half
+    of what the rarer one has. All 50 pairs among 412 names were read, none is two people. The most used form wins; the choice is kept in the state (`persons2322`) until another form is used twice as often, so equal numbers never swing. Only this library."""
+    size = (id(st), len(st['pages']), sum(len(e['p']) for e in st['audible'].values()))
+    if _PERSONS2322.get('size') == size: return _PERSONS2322['map']
+    rows, seen = [p.get('cast') or [] for p in st['pages'].values()], set()
+    for e in st['audible'].values():
+        for p in e['p']:
+            if RE_GA.search(str(p.get('publisher_name'))) and p.get('asin') not in seen: seen.add(p.get('asin')); rows.append([a['name'] for a in p['narrators']])
+    on, mates = collections.defaultdict(set), collections.defaultdict(set)
+    for i, c in enumerate(rows):
+        c = [x for x in c if name(x) not in ('fullcast', 'fullcastfullcast', 'afullcast', 'graphicaudioplayers')]
+        for x in c: on[x].add(i); mates[x] |= {name(y) for y in c if y != x}
+    by, group = collections.defaultdict(list), {}
+    for x in on: by[name(x)[:1]].append(x)  # every pair begins with the same letter ('Bob' / 'Robert' is left out on purpose)
+    for l in by.values():
+        for i, x in enumerate(l):
+            for y in l[i + 1:]:
+                if alike2322(x, y) and not on[x] & on[y] and len(s := mates[x] & mates[y]) >= 8 and 2 * len(s) >= min(len(mates[x]), len(mates[y])):
+                    g = group.get(x, {x}) | group.get(y, {y})
+                    if any(on[p] & on[q] for p in g for q in g if p < q): continue
+                    for p in g: group[p] = g
+    kept, out = st.get('persons2322') or {}, {}
+    for x, g in group.items():
+        n = {y: len(on[y]) for y in g}; best = max(sorted(g), key=lambda y: (n[y], "\u2019" not in y)); was = next((y for y in sorted(g) if y.replace('\u2019', "'") in {kept.get(z) for z in g}), None)
+        best = was if was and n[was] * 2 > n[best] else best
+        plain = lambda t: unicodedata.normalize('NFKD', t).encode('ascii', 'ignore').lower(); acc = [y for y in g if y != best and plain(y) == plain(best) and any(ord(c) > 0x2100 or 0xC0 <= ord(c) <= 0x24F for c in y) and n[y] >= 2 and n[y] * 10 >= n[best]]
+        out[x] = (max(sorted(acc), key=n.get) if acc else best).replace('\u2019', "'")  # F2134: an accent is information
+    if out: st['persons2322'] = out
+    _PERSONS2322.update(size=size, map=out); return out
+
+
+_PERSONS2322 = {}
+
+
 def spelled(st, ns):
     """One person, one spelling ('Zeke Altonn', 'Khaya Fraits' once on a page): the one the kept pages and Audible use at least three times as often,
     or the one Audible has when it never writes the page's (the first live test run knew few pages: 'Zeke Altonn' 14 times on the publisher's pages, 0 at Audible, 'Zeke Alton' 37 times there)."""
@@ -598,6 +655,7 @@ def spelled(st, ns):
     turn = lambda x: ' '.join(x.split()[1:] + x.split()[:1])  # 'Gabriel Rayner' once, 'Rayner Gabriel' 33 times
     ns = [t if len(x.split()) == 2 and n[t := turn(x)] >= 10 * max(n[x], 1) else x for x in ns]
     out = [max([y for y in n if y[:1] == x[:1] and (n[y] >= 3 * max(n[x], 1) or aud[y] and not aud[x] and name(x) != name(y)) and difflib.SequenceMatcher(None, name(x), name(y)).ratio() >= 0.92] or [x], key=n.get) for x in ns]
+    one = persons2322(st); out = [one.get(y) or one.get(x) or y for x, y in zip(ns, out)]
     return [__import__('abs_series').accents2134(y, n, 10) for y in out]  # F2134: a tenth of the publisher's pages, two at least, have the accent (one cast, one company); a single page may be a slip
 
 
@@ -632,7 +690,7 @@ def want(A, S, b, hit, w, ys, st, row=''):
         n = row or next((s for s in (*(bare(x['title'])[0] for p in au for x in p.get('series') or [] if x.get('title')), *(s for s, _ in b['series'])) if key(s) == key(sn[0])), sn[0]); put('series', [{'name': n, 'sequence': sn[1]}], sn[2])  # row: F2195
     elif ga and (x := glued(b)): put('series', x, 'folder')
     c = spelled(st, [x for q in ps for x in q['cast']]); c = [x for i, x in enumerate(c) if name(x) not in {name(y) for y in c[:i]}]
-    if ga: put('narrators', cast(c), 'publisher'); put('narrators', cast([n['name'] for p in au for n in p['narrators']]), 'Audible')
+    if ga: put('narrators', cast(c), 'publisher'); put('narrators', cast(spelled(st, [n['name'] for p in au for n in p['narrators']])), 'Audible')
     elif w and w.get('same'): put('narrators', [x for x in w['cast'] if x], lib)
     elif au and len(b['readers']) < 2: put('narrators', cast([n['name'] for n in au[0]['narrators']]), 'Audible')
     if one: put('asin', one['asin'], 'Audible')

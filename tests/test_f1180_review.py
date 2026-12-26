@@ -151,8 +151,9 @@ def test_the_reader_ends_when_idle_and_comes_back(monkeypatch, tmp_path):
     n = reader(monkeypatch, tmp_path); CT.lettering(b'last'); CT._READER['proc'].wait(10); assert CT.lettering(b'next')['x'] and n() == 2 and not CT._READER['bad']; CT.stop()
 
 
-def test_a_machine_that_cannot_run_it_is_asked_once(monkeypatch, tmp_path):
-    n = reader(monkeypatch, tmp_path, 'os.kill(os.getpid(), signal.SIGILL)'); assert CT.lettering(b'one') is None and CT.lettering(b'two') is None and n() == 1 and 'ended' in CT._READER['off']
+def test_a_machine_that_cannot_run_it_is_asked_three_times(monkeypatch, tmp_path):  # F2364: once more at once, once more after some minutes
+    n = reader(monkeypatch, tmp_path, 'os.kill(os.getpid(), signal.SIGILL)'); assert CT.lettering(b'one') is None and CT.lettering(b'two') is None and n() == 2 and not CT._READER['off'] and CT.shut() and CT.unread() == 2
+    CT._READER['next'] = 0; assert CT.lettering(b'one') is None and n() == 3 and 'ended' in CT._READER['off'] and CT.shut(); CT._READER['next'] = 0; assert CT.lettering(b'one') is None and n() == 3
 
 
 def test_a_reader_that_hangs(monkeypatch, tmp_path):
@@ -161,7 +162,7 @@ def test_a_reader_that_hangs(monkeypatch, tmp_path):
 
 def test_not_installed_starts_nothing(monkeypatch):
     monkeypatch.setattr(CT, '_READER', {'proc': None, 'inside': False, 'off': None, 'bad': 0}); monkeypatch.setattr('importlib.util.find_spec', lambda n, *a: None)
-    monkeypatch.setattr('subprocess.Popen', lambda *a, **k: 1 / 0); assert not CT.able() and 'not installed' in CT._READER['off']
+    monkeypatch.setattr('subprocess.Popen', lambda *a, **k: 1 / 0); assert not CT.able() and 'not installed' in CT._READER['off'] and not CT.shut() and CT.lettering(b'x') is None and CT.unread() == 0
 
 
 def test_the_real_reader(monkeypatch):
@@ -173,7 +174,8 @@ def test_the_real_reader(monkeypatch):
 
 # ---- how much is asked
 def test_searches_come_in_portions(monkeypatch):
-    k = [f'l_{n}' for n in range(60)]; assert CT.portion(k) == set(k[CT.PER_RUN:]) and CT.portion([]) == set()
+    k = [f'l_{n}' for n in range(60)]; CT.store()['n'] = ['2000-01-01', 0, dict.fromkeys(k, int(time.time()) - 86400)]  # F2370: all were searched before
+    assert CT.portion(k) == set(k[CT.PER_RUN:]) and CT.portion([]) == set()
     n = 1
     while len(CT.portion(k)) < 60: n += 1
     assert n * CT.PER_RUN >= CT.PER_DAY and CT.store()['n'][1] == CT.PER_DAY
@@ -202,3 +204,23 @@ def test_the_same_audiobook_design_in_a_better_picture(audio):
     W = audio; im = art(1000, 1000, 1); cur = png(im); W['add']('m', 'Stalingrad', cur); CT._REFUSED['d'] = [entry(im, 'TECH', b=CT.scope('Stalingrad', ['Antony Beevor'], 'english'))]
     W['shop']('ebook', 'Stalingrad', art(1000, 1500, 3)); assert not W['run']().get('set')  # no book cover in place of a square one
     W['age']('m', 8); d = W['shop']('audiobook', 'Stalingrad', im.resize((2000, 2000))); assert W['run']()['set'] == 1 and W['cov']['m'] == d and W['run']() == {}
+
+
+# ---- F2364
+def flaky(monkeypatch, fails):
+    import subprocess
+    real, n = subprocess.Popen, []
+    def start(*a, **k):
+        n.append(1)
+        if len(n) <= fails: raise OSError('no memory')
+        return real(*a, **k)
+    monkeypatch.setattr(subprocess, 'Popen', start); return n
+
+
+def test_one_failed_start_is_no_run_without_a_reader(monkeypatch, tmp_path):
+    reader(monkeypatch, tmp_path); n = flaky(monkeypatch, 1); assert CT.lettering(b'one')['x'] and len(n) == 2 and not CT.unread() and not CT._READER['fails']; CT.stop()
+
+
+def test_two_failed_starts_and_some_minutes(monkeypatch, tmp_path):
+    reader(monkeypatch, tmp_path); n = flaky(monkeypatch, 2); assert CT.lettering(b'one') is None and CT.lettering(b'two') is None and len(n) == 2 and 0 < CT._READER['next'] - time.monotonic() <= 300
+    CT._READER['next'] = 0; assert CT.lettering(b'one')['x'] and len(n) == 3 and not CT.shut(); CT.stop()

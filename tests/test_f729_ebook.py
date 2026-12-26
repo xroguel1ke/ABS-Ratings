@@ -492,7 +492,7 @@ def test_f742_cover(monkeypatch):
     monkeypatch.setattr(E, 'CV_DAYS765', (0,))
     monkeypatch.setattr(A, 'HC_CACHE', {})
     known = [True]; monkeypatch.setattr(E, 'isbn_known763', lambda i, h: known[0])
-    monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, 'apple_cover750', lambda *a, **k: None)
     monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
     import struct
     png = lambda w, h: b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + struct.pack('>II', w, h) + b'\x00' * 20
@@ -535,7 +535,7 @@ def test_f744_new_only(monkeypatch, tmp_path):
 
 
 def test_f745_cover_from_hardcover(monkeypatch):
-    monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, 'apple_cover750', lambda *a, **k: None)
     monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
     calls = []
     monkeypatch.setattr(E, 'full', lambda iid: {'media': {'metadata': {'title': 'The Poppy War', 'isbn': '', 'authors': [{'name': 'R. F. Kuang'}]}, 'tags': []}})
@@ -551,7 +551,7 @@ def test_f746_square_cover_replaced(monkeypatch):
     monkeypatch.setattr(E, 'best_cover765', lambda *a, **k: (None, '')); monkeypatch.setattr(E, '_CVSTATE765', {})   # the sources after Kindle / Apple / Hardcover
     monkeypatch.setattr(E, 'CV_DAYS765', (0,))
     monkeypatch.setattr(E, 'isbn_known763', lambda i, h: True)
-    monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, 'apple_cover750', lambda *a, **k: None)
     monkeypatch.setattr(E, '_candidate_ok750', lambda u: (u, b''))
     import struct
     png = lambda w, h: b'\x89PNG\r\n\x1a\n' + b'\x00\x00\x00\rIHDR' + struct.pack('>II', w, h) + b'\x00' * 20
@@ -1068,7 +1068,7 @@ def test_f763_cover_check(monkeypatch):
     monkeypatch.setattr(E, 'full', lambda i: {'media': {'metadata': {'title': 'Acme', 'authors': [{'name': 'D V'}]}, 'coverPath': 'c.jpg', 'tags': []}})
     monkeypatch.setattr(E, '_abs_cover763', lambda i: b'other book'); monkeypatch.setattr(E, '_file_cover763', lambda i: b'own')
     monkeypatch.setattr(E, 'cover_bad750', lambda d: ''); monkeypatch.setattr(E, 'same_picture763', lambda a, b, limit=48: a == b)
-    monkeypatch.setattr(E, 'cover_format765', lambda d: ''); monkeypatch.setattr(E, '_CVSTATE765', {}); monkeypatch.setattr(E, 'set_cover_bytes750', lambda i, k, t, data, src, rep: done.append(data) or True); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, 'cover_format765', lambda d: ''); monkeypatch.setattr(E, '_CVSTATE765', {}); monkeypatch.setattr(E, 'set_cover_bytes750', lambda i, k, t, data, src, rep: done.append(data) or True); monkeypatch.setattr(E, 'apple_cover750', lambda *a, **k: None)
     monkeypatch.setattr(E, '_REVIEW755', {}); monkeypatch.setattr(E, '_CHECKED755', set()); monkeypatch.setattr(E, '_AUDIO_BY750', {})
     monkeypatch.setattr(A, 'HC_CACHE', {})
     monkeypatch.setattr(E, '_COVERLIST763', {'d': {}, 'changed': False})
@@ -1104,7 +1104,7 @@ def test_f765_format_and_due():
 
 def test_f765_best_cover(monkeypatch):
     full_, small_ = _png765(1600, 2560), _png765(333, 500)
-    monkeypatch.setattr(E, 'text_like750', lambda d: False); monkeypatch.setattr(E, 'apple_cover750', lambda *a: None)
+    monkeypatch.setattr(E, 'text_like750', lambda d: False); monkeypatch.setattr(E, 'apple_cover750', lambda *a, **k: None)
     eds = [{'asin': 'B0AUDIO000', 'title': 'X Book', 'reading_format_id': 2}, {'asin': 'B0GERMAN00', 'title': 'X Book', 'reading_format_id': 4, 'language': {'language': 'German'}},
            {'asin': 'B0KINDLE00', 'title': 'X Book', 'reading_format_id': 4, 'language': {'language': 'English'}},
            {'asin': None, 'title': 'X Book', 'reading_format_id': 1, 'language': {'language': 'English'}, 'image': {'url': 'hc', 'width': 800, 'height': 1200}}]
@@ -1219,7 +1219,7 @@ def test_f776_same_design_first(monkeypatch):
     ed = lambda n, w, h: {'title': 'X', 'reading_format_id': 1, 'language': {'language': 'English'}, 'image': {'url': n, 'width': w, 'height': h}}
     eds = [ed('other', 1000, 1500), ed('same', 1151, 1734)]
     monkeypatch.setattr(E, 'editions766', lambda h: {'editions': eds}); monkeypatch.setattr(E, 'edition_title_fits767', lambda e, em: True)
-    monkeypatch.setattr(E, '_candidate_ok750', lambda u: (1, pics[u])); monkeypatch.setattr(E, 'apple_cover750', lambda *a: ('u', reprint)); hits = [1, 2]
+    monkeypatch.setattr(E, '_candidate_ok750', lambda u: (1, pics[u])); monkeypatch.setattr(E, 'apple_cover750', lambda *a, **k: ('u', reprint)); hits = [1, 2]
     monkeypatch.setattr(E, 'apple_hits770', lambda *a, **k: hits); em = {'title': 'X', 'language': 'English', 'authors': [{'name': 'A B'}]}
     assert E.best_cover765(em, 5, like=now) == (same, 'Hardcover edition')              # the same design, larger
     eds.pop(); assert E.best_cover765(em, 5, like=now) == (other, 'Hardcover edition')  # reprints in the shop: the known edition

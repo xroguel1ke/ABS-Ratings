@@ -74,7 +74,7 @@ def test_proven_years_stay(monkeypatch, tmp_path):
 
 
 def test_hardcover_does_not_raise_it_again(monkeypatch, tmp_path):
-    fixed = dict(RAISED, source='year_series847', old='2026', new='2023'); hc = {'year': 2026}
+    fixed = dict(RAISED, source='year_series847', old='2026', new='2023'); hc = {'year': 2026, 'edition_years': [2026] * 3}  # F2326: three editions
     monkeypatch.setattr(E, 'hc_year767', lambda h, em: '2026'); monkeypatch.setattr(E, 'twin_year766', lambda em, p: (None, None, ''))
     step = lambda y: (lambda wr: (E.year_step766('b', 'L_b', {'title': 'b', 'publishedYear': y}, set(), '', hc), wr))([])[0]
     for rows in ([RAISED, fixed], [RAISED, fixed, dict(RAISED, source='ebook_moved803', old='2026', new='2023')]):      # also after a move wrote it back

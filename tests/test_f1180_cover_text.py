@@ -160,7 +160,7 @@ def test_an_artwork_refused_on_the_e_book_is_right_on_the_audiobook(monkeypatch)
 
 def test_the_list_holds_only_fingerprints_and_yours_is_added(tmp_path):
     d = json.load(open(os.path.join(ROOT, CT.REFUSED), encoding='utf-8'))
-    assert len(d['refused']) > 100 and all(set(e) <= {'f', 'd', 'n', 'c', 'h', 'b'} and len(e['f']) == 16 for e in d['refused'])
+    assert len(d['refused']) > 100 and all(set(e) <= {'f', 'd', 'n', 'c', 'h', 'b', 'cut'} and len(e['f']) == 16 for e in d['refused'])
     (tmp_path / CT.REFUSED).write_text(json.dumps({'refused': [{'f': '0' * 16, 'c': 'WRONG'}, {'c': 'x'}, 3]})); CT._REFUSED['d'] = None
     assert len(CT.refused_list()) == len(d['refused']) + 1
     (tmp_path / CT.REFUSED).write_text('{broken'); CT._REFUSED['d'] = None
