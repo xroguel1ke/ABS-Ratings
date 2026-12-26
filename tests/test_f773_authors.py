@@ -57,7 +57,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setenv('AUTHOR_META_DIR', str(tmp_path))
     monkeypatch.setattr(A, 'journal_change', lambda *a: journal.append(a)); monkeypatch.setattr(A, 'scan_gate', lambda: None)
     monkeypatch.setattr(A, '_undone_ids', lambda: set()); monkeypatch.setattr(A, 'LIBRARY_IDS', [LIB]); monkeypatch.setattr(A, 'HARDCOVER_ENABLED', True); monkeypatch.setattr(A, 'library_fiction756', lambda l: True)
-    monkeypatch.setattr(M, '_audnexus', lambda *a: {}); monkeypatch.setattr(M, 'own_covers', lambda b: ())
+    monkeypatch.setattr(M, '_audnexus', lambda *a: {}); monkeypatch.setattr(M, 'own_covers', lambda b: ()); monkeypatch.setattr(M, 'night', lambda: False)  # the suite runs at 02:00, too
     monkeypatch.setattr(M, 'fetch_image', lambda u, c, cov=(): c['img'].setdefault(u, {'t': int(time.time()), 'why': '' if 'bad' not in u else 'picture too small (90x90)', 'sha': u.split('#')[0]}))
 
     def run(authors, items, books=None, aud=None, links=None, dry=False, state=None, block=None):

@@ -135,7 +135,7 @@ class _World:
         mp.setattr(A, 'HC_CACHE', cache); mp.setattr(A, 'HC_PREFETCH', {}); mp.setattr(A, 'hc_backlog_used', lambda: False); mp.setattr(A, 'user_year666', lambda *a: False)
         mp.setattr(A, 'hc_prefetch', lambda ks: self.asked.append(list(ks)) or A.HC_PREFETCH.update(prefetch or {})); mp.setattr(A, 'abs_update', self.update)
         mp.setattr(E, 'items', lambda lid: [dict(i) for i in self.its.values()] if lid == 'L' else []); mp.setattr(E, 'full', self.full); mp.setattr(E, 'plan_links', dict); mp.setattr(E, 'load_year_journal', dict)
-        mp.setattr(E, 'audio_waiting799', lambda: False); mp.setattr(E, 'isbn_pub_step755', lambda *a: True); mp.setattr(E, 'cover_due765', lambda *a: False)
+        mp.setattr(E, 'audio_waiting799', lambda: False); mp.setattr(__import__('ebook_content'), 'night', lambda now=None: False); mp.setattr(E, 'isbn_pub_step755', lambda *a: True); mp.setattr(E, 'cover_due765', lambda *a: False)
         for f in ('verify_matches771', 'cover_check763', 'cover_step742', 'genre_step761', 'hidden_swap738', 'fields_step733', 'twin_step', 'genre_audible825', 'series_spelling788', 'spelling_pass790', 'prefetch819', 'save_hc760', 'tags_step752', 'series_step732'):
             mp.setattr(E, f, lambda *a, **k: None)
         mp.setattr(E, 'hc_step', lambda lid, iid, st: self.done.append(iid)); mp.setitem(sys.modules, 'stock_check', None)

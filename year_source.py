@@ -102,6 +102,10 @@ RE_ABBR718 = re.compile(r"\b(Mr|Mrs|Ms|Dr|St)\b(\.?)")
 RE_ABBR718_FOLD = re.compile(r"\b(?:mr|mrs|ms|dr|st)\b")
 
 
+# F2112: set by abs_ratings (first_proofs.other_book2110 / rest2111): the words in front of the colon are the name of a series or world, no title ('World of Warcraft: The Shattering')
+BRAND2110, REST2111 = (lambda *a, **k: ''), (lambda *a, **k: ('', True))
+
+
 def title_variants(titles):
     out = []
     for t in titles or []:
@@ -109,7 +113,9 @@ def title_variants(titles):
         if len(t) < 2: continue
         vs = [t]
         # F700: never the part before ':' when the cut drops the companion words ('Heir to the Empire: Behind the Scenes')
-        if ':' in t and len(t.split(':')[0].strip()) >= 3 and not other_work700(t, t.split(':')[0]): vs.append(t.split(':')[0].strip())
+        if ':' in t and len(t.split(':')[0].strip()) >= 3 and not other_work700(t, t.split(':')[0]):
+            rest_, bare_ = REST2111(t)
+            vs += ([t.split(':')[0].strip()] if bare_ else []) + ([rest_] if rest_ else [])
         for v in list(vs):  # F718 (import 2026-12-18 'Mr Midshipman Hornblower' 1920 = Hardcover + Open Library's shared error; Wikidata's
             # label is 'Mr. Midshipman Hornblower', 1950): an abbreviation is asked with and without its period
             if RE_ABBR718.search(v): vs.append(RE_ABBR718.sub(lambda m: m.group(1) + ('' if m.group(2) else '.'), v))
@@ -254,6 +260,7 @@ def ol_parse(data, title, authors):
     for d in ((data or {}).get('docs') or [])[:5]:
         dt = fold(d.get('title'))
         if not (dt == ft or dt == ft0 or (len(ft0) >= 8 and dt.startswith(ft0))): continue
+        if BRAND2110([title], d.get('title')): continue  # F2112: 'Mistborn: The Hero of Ages' is not 'Mistborn: The Final Empire'
         if other_work700(title, d.get('title')): continue  # F700: the novel for its companion ('Heir to the Empire' for '...: Behind the Scenes')
         if not any(re.search(r'\b' + re.escape(s) + r'\b', fold(a)) for a in d.get('author_name') or [] for s in sns): continue
         y = d.get('first_publish_year')

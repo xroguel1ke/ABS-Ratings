@@ -1360,6 +1360,22 @@ def coauthor_again917(name, key, narrators, aud_asin=None, hc=None):
     return "taken off by an earlier run, no Hardcover answer to the contrary"
 
 
+SINCE2080 = 1797120000  # 2026-12-13: every book added since then had F665's look at its co-authors in its first run
+
+
+def coauthor_late2080(name, added, narrators, aud_asin=None, hc=None, others=(), status=None):
+    """F2080 ('World of Warcraft: Traveler' 2026-12-25: the first run refused the illustrator Samwise Didier, "not credited on this book's Hardcover entry", the second run six minutes later added him; before that 'Sharon Gelman', 'Cassandra Campbell'):
+    a book that is not new any more is judged like in its first run. Asked for the books added since F665 only - older ones keep F917 (their real co-authors were never judged: 'Ola Rosling'). Nothing is remembered in a file that could get lost:
+    the day the book was added decides. Without a cross-checked Hardcover answer with roles the name waits, unless Hardcover does not have the book ('not_found', as in a first run). Her own Audible page, a book of her own here or an
+    'Author' credit lets her in. -> why not, or None"""
+    if not added or added < SINCE2080: return None
+    if w_ := narrator_coauthor665(name, narrators, aud_asin, hc, others): return w_
+    k = name_key(name)
+    if not k or k in {name_key(x.get('name')) for x in aud_asin or [] if isinstance(x, dict) and x.get('asin')} or SOLO_AUTHORS.get(k, 0) >= 1 or status == 'not_found': return None
+    if (hc or {}).get('_cc_ok') and any(isinstance(c_, dict) and 'contribution' in c_ for c_ in hc.get('contributions') or []): return None
+    return 'no Hardcover answer to check the name against'
+
+
 # F665 (live import 2026-12-12 'How to Die in Space': narrator 'Paul M. Sutter' (= the author) replaced by Audible's 'Paul M. Sutter PhD'):
 # an academic degree after a narrator's name is no part of it (the author step keeps 'Paul M. Sutter' too) - capitalised forms only
 RE_NARR_DEGREE665 = re.compile(r'^(?P<n>\S.*?\S)(?:\s*,?\s+(?:Ph\.?\s?D\.?|PhD|M\.D\.|MD|DPhil|D\.Phil\.?|EdD|Ed\.D\.|PsyD|Psy\.D\.?|DDS|DVM|MSc|MBA|JD|J\.D\.|RN|LCSW|MPH))+\.?\s*$')
@@ -2297,6 +2313,7 @@ TYPO1403 = {}  # F1403: name_key of an author's misspelled name -> {'b': the rig
 CO_AUTHORS889 = {}  # F889: {library_item: {'a': the co-authors added, 't': the title then}}
 NUMBER880 = {}  # F880: {library_item: {'n': series, 'q': number, 'bad': the number it replaced}}
 import first_proofs as FP  # F1470 - F1482: proofs a first run had in its hands
+YS.BRAND2110, YS.REST2111 = FP.other_book2110, FP.rest2111  # F2112
 import first_kinds as FK  # F1590 - F1599: the kinds of error 243 fresh books showed
 import first_run as FR  # F1320 - F1326: a new book is right after its first run
 import series_proofs as SP  # F1610-F1616: series and numbers every source repeats and the library proves wrong
@@ -2973,7 +2990,7 @@ def certainty_score(search_title, authors, narrators, abs_dur, publisher, year, 
     Deductions: ASIN found by search -5, ratings of another edition -20, open review entry -15. Returns (score, {part: points})."""
     if not aud or not aud.get('title_raw'): return 0, {'no Audible product': 0}
     parts = {}
-    t = max(search_match_score(search_title, aud['title_raw'], aud.get('subtitle_raw')), title_similarity(clean_title(search_title), clean_title(aud['title_raw'])))  # (F209 taken back: no effect on its case, lower scores elsewhere)
+    t = max(search_match_score(search_title, aud['title_raw'], aud.get('subtitle_raw')), heads_score2112(search_title, aud['title_raw']))  # (F209 taken back: no effect on its case, lower scores elsewhere)
     parts['title'] = round(25 * min(1.0, t))
     # 2026-11-29 (Howling Dark, 55): the file's tags had author and narrator swapped - the run fixes that, the score counted it as a
     # mismatch. A name the book carries in the other field is the same evidence: it counts (Audible's values are never copied in - that
@@ -2997,10 +3014,15 @@ def certainty_score(search_title, authors, narrators, abs_dur, publisher, year, 
     if review_open: score -= 15; parts['open review entry'] = -15
     return max(0, min(100, score)), parts
 
+def heads_score2112(ours, theirs):
+    """The score of the parts in front of the colon - 0 when only a series' or world's name is common and another name stands behind it (F2112)."""
+    return 0.0 if FP.other_book2110([ours], theirs, kept=True) else title_similarity(clean_title(ours), clean_title(theirs or ''))
+
+
 def asin_plausibility(abs_title, abs_authors, aud_title, aud_sub, aud_authors, abs_narrators=(), aud_narrators=(), abs_dur=None, aud_dur=None):
     """Deterministic check (no LLM): does the product behind the ASIN look like THIS book?
     Returns (verdict, reasons): 'wrong' = title AND author contradict (the ASIN belongs to another book), 'suspicious' = one of them is off, 'ok'."""
-    t = max(search_match_score(abs_title, aud_title, aud_sub), title_similarity(clean_title(abs_title), clean_title(aud_title or "")))
+    t = max(search_match_score(abs_title, aud_title, aud_sub), heads_score2112(abs_title, aud_title))
     auth = match_author(abs_authors, ", ".join(aud_authors or [])) if (abs_authors and aud_authors) else None  # None = cannot tell
     reasons = [f"title {t:.2f}", "author " + {True: "✓", False: "✗", None: "?"}[auth]]
     if t < 0.5 and auth is False:
@@ -10405,6 +10427,11 @@ def gr_volume_conflict(a, b):
             kb = kb | {f"{float(m_.group(2)):g}"}  # F372: whole numbers only (prequels 0.1 / 0.5 are numbered differently by each source)
     return bool(ka and kb and not ka & kb and not ka & tok(b) and not kb & tok(a))
 
+def gr_other2112(title, name, kept=False):
+    """F2112: Goodreads' book shares only the brand with ours ('World of Warcraft: Arthas (World of Warcraft, #6)')."""
+    return bool(FP.other_book2110([title], re.sub(r'\s*\([^()]*\)\s*$', '', str(name or '')), GR_CTX.get('series') or (), kept=kept))
+
+
 def gr_page_matches(d, title, authors):
     """The Goodreads page must be THIS book: title similar and (author matches or page lists no author)."""
     t = max(title_similarity(clean_title(title), clean_title(d.get('name') or d.get('page_title') or '')),
@@ -10412,7 +10439,7 @@ def gr_page_matches(d, title, authors):
     a_ok = match_author(authors, d['author']) if d.get('author') else None
     # F274 (parallel review round 5): another VOLUME of the same series passed (Reincarnated ... Vol. 2-5 all on Volume 1's page, Shield Hero 1
     # on 11, Spice and Wolf 2 on 24) - both name a volume and they share none: another book
-    if gr_volume_conflict(title, d.get('name') or d.get('page_title')): return False, t, a_ok  # F303
+    if gr_volume_conflict(title, d.get('name') or d.get('page_title')) or gr_other2112(title, d.get('name') or d.get('page_title'), True): return False, t, a_ok  # F303, F2112
     return t >= 0.8 and a_ok is not False, t, a_ok
 
 def _gr_budget_left():
@@ -10610,7 +10637,8 @@ def _search_goodreads(isbn, title, authors, prim_auth, known_ids=None, list_only
                 d['source'] = src
                 logging.info(f"        ✅ Found via {src} (Count: {d.get('count')}, Rating: {round(safe_float(d.get('val')), 2)})")
                 return d
-    base_title = clean_title(title)
+    base_title = clean_title(title); rest_, bare_ = FP.rest2111(title, GR_CTX.get('series') or ())
+    if rest_ and not bare_: base_title = clean_title(rest_)  # F2112: the name behind the brand is asked
     searches = []
     # title first: 'title + author' mostly returns third-party summaries ('Summary of X by Y') for popular books
     for q in ([title, base_title, f"{base_title} {prim_auth}"] if list_only else [f"{title} {prim_auth}", f"{base_title} {prim_auth}", title, base_title]):
@@ -10654,6 +10682,8 @@ def _search_goodreads(isbn, title, authors, prim_auth, known_ids=None, list_only
                 if not match_author(authors, found_auth): continue
                 gid = (RE_GR_BOOK_ID.search(found_url) or [None, None])[1]
                 if gid not in known_ids and gr_volume_conflict(title, found_title): continue  # F274/F303: another volume (an id Hardcover named stays)
+                if gr_other2112(title, found_title): continue
+                if FP.main_rest2111([title], re.sub(r'\s*\([^()]*\)\s*$', '', found_title or ''), GR_CTX.get('series') or ()): t_score = max(t_score, 0.9)  # F2112
                 if gid in known_ids and t_score > 0.6 and found_rating:  # the id Hardcover / an earlier run named, author matches
                     d = {'url': found_url, 'val': found_rating[0], 'count': found_rating[1], 'source': 'Text Search (known id)'}
                     logging.info(f"        ✅ Found via Text Search (known Goodreads id {gid}, no page load) (Count: {d['count']}, Rating: {round(safe_float(d['val']), 2)})")
@@ -11183,7 +11213,7 @@ def hc_result(book, source):
             'edition_days': sorted({int(e['release_date'][:4]) for e in (book.get('editions') or []) if re.match(r'\d{4}-(?!01-01)\d\d-\d\d', str((e or {}).get('release_date') or ''))}),  # F1596: 1 January = only a year
             'subtitle': str(book.get('subtitle') or '').strip(),  # F666: a cross-checked Hardcover subtitle backs / fills a new book's subtitle
             'edition_years': eys_,
-            'alts': [t for t in (book.get('alternative_titles') or []) if t],
+            'alts': [t for t in (book.get('alternative_titles') or []) if t], **({'own2110': 1} if book.get('own2110') else {}),
             'range': str((book.get('featured_series') or book.get('cached_featured_series') or {}).get('details') or ''),  # F762: '1-6' for an omnibus
             'series_raw': str(((book.get('featured_series') or book.get('cached_featured_series') or {}).get('series') or {}).get('name') or ''),  # F915: with '(Chronological Order)'
             'description': str(book.get('description') or '').strip(),
@@ -11432,14 +11462,27 @@ def remember849(key, title, hid, slug, why, desc=None, series=(), hc_title=None)
     with IO_LOCK: HC_WRONG849[key] = {**(HC_WRONG849.get(key) or {}), str(hid): r}
 
 
-def hc_other849(book, targets, abs_series=()):
+def hc_other849(book, targets, abs_series=(), extra_names=(), title_hit=False):
     """The F849 check of one Hardcover answer for the book being looked up (HC_CTX) -> reason or ''."""
     key = HC_CTX.get('key')
     if not key or not (book or {}).get('id'): return ''
     if same_wrong849(HC_CTX.get('wrong849'), book): return 'proven to be another volume of the series before (F849)'
     sp_ = hc_series849(book); sub_, path_ = HC_CTX.get('own1151') or (None, None)
+    if not (OVERRIDES.get(key) or {}).get('hardcover') and (w_ := brand2110(key, [*targets, HC_CTX.get('title')], abs_series, book, extra_names, title_hit)): return w_
     if not (OVERRIDES.get(key) or {}).get('hardcover') and (w_ := part1151({'title': book.get('title'), 'place': {sp_[0]: sp_[1]} if sp_ else {}}, [*targets, HC_CTX.get('title')], abs_series, sub_, path_, HC_CTX.get('lang'))): return w_
     return other_volume849(key, [*targets, HC_CTX.get('title')], HC_CTX.get('lang'), abs_series, {'id': book['id'], 'title': book.get('title'), 'place': {'hc:' + sp_[0]: sp_[1]} if sp_ else {}})
+
+
+def brand2110(key, titles, series, book, extra_names=(), hits=False):
+    """F2110 for an answer of Hardcover: only the brand in front of the colon is common to both titles -> reason or ''. hits: a hit of the title search (the heads that several hits share are a brand, too)."""
+    if book.get('own2110'): return ''
+    fs = book.get('featured_series') or book.get('cached_featured_series') or {}
+    series = series or HC_CTX.get('series2110') or ()
+    ask = lambda alts: FP.other_book2110([t for t in titles if t], book.get('title'), series, book.get('subtitle'), alts, (HC_CTX.get('heads2110') or ()) if hits else (), str(key or '').split('_', 1)[0],
+                                         [((fs.get('series') or {}).get('name'), hc_position1414(fs))] if fs else (), HC_CTX.get('lang'), kept=not hits)
+    why = ask(())
+    if why and not ask([a for a in [*(book.get('alternative_titles') or []), *(extra_names or [])] if isinstance(a, str)]): book['own2110'] = 1; return ''  # kept with the match ('at'): the full record has no alternative titles
+    return why
 
 
 def hc_title_score(targets, book, extra_names=(), pure=False):
@@ -11554,7 +11597,7 @@ def hc_veto762(targets, book, abs_series=(), extra_names=()):
     # F811 (new import 2026-12-22, wrong rating + year): 'Die Henkerstochter und die Schwarze Madonna' took 'Die Henkerstochter und der schwarze
     # Mönch' (score 0.88) - one title, another distinctive word on each side. The same series + number, or our own edition's title, is the book
     # ('Harry Potter and the Sorcerer's Stone' = Hardcover's 'Philosopher's Stone' #1)
-    if ser_ok_ is not True and hc_title_score(targets, book, extra_names) < 0.95 and all(swapped811(t, ht_) for t in targets or [] if str(t or '').strip()): return f"'{ht_}' has another key word than our title"
+    if ser_ok_ is not True and hc_title_score(targets, book, extra_names) < 0.95 and not FP.main_rest2111(targets, ht_, abs_series or (), (fs.get('series') or {}).get('name') or '') and all(swapped811(t, ht_) for t in targets or [] if str(t or '').strip()): return f"'{ht_}' has another key word than our title"
     return ''
 
 def doubled1096(ours, theirs):
@@ -11582,8 +11625,8 @@ def hc_doubled1096(targets, authors, book, abs_series=()):
 def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=(), pure=False):
     """Same strict rules as the other sources. Returns (ok, score, reason).
     pure=True is the title search: stricter, because the hit is not tied to our ASIN/ISBN."""
-    if why849_ := hc_other849(book, targets, abs_series): return False, 0, why849_  # F849
     if hc_series_check(book, abs_series) is not True and FP.other_name1485(targets, book.get('title'), abs_series, [*(book.get('alternative_titles') or []), *(extra_names or [])]): return False, 0, 'another name behind the same series name'  # F1485
+    if why849_ := hc_other849(book, targets, abs_series, extra_names, pure): return False, 0, why849_  # F849, F2110
     # A Hardcover book without any author entry cannot contradict us; for ASIN/ISBN-tied hits (not a title search) the identifier decides.
     if authors and (hc_authors(book) or pure) and not match_author(authors, ', '.join(a for a in hc_authors(book) if a)) and not hc_doubled1096(targets, authors, book, abs_series) and not __import__('ebook_meta').typo_hc1403(targets, authors, book):
         return False, 0, f"author {hc_authors(book)[:3]}"
@@ -11598,6 +11641,7 @@ def hc_acceptable(targets, authors, book, min_score, abs_series=(), extra_names=
             and not re.search(r'[/;|]', str(book.get('title') or '').split(':', 1)[1]):
         hm_ = normalize_title_text(html_lib.unescape(str(book.get('title') or '').split(':')[0]))
         if len(hm_) >= 8 and any(':' not in str(t or '') and normalize_title_text(t) == hm_ for t in targets): score = max(score, 0.9)
+    if pure and authors and score < min_score and HC_CTX.get('lang') != 'German' and FP.main_rest2111(targets, book.get('title'), abs_series or HC_CTX.get('series2110') or (), (fs.get('series') or {}).get('name') or ''): score = 0.9  # F2111
     if pure and authors and score < min_score and stories_title1102(targets, book, abs_series): score = 0.9  # F1102
     if not HC_CTX.get('ebook') and (veto_ := hc_veto762(targets, book, abs_series, extra_names)): return False, score, veto_  # F762
     # Series numbers often differ between ABS and Hardcover (reading order, part/volume schemes), so a different
@@ -11729,7 +11773,7 @@ def hc_other_work(targets, book, abs_series=()):
     return ''
 
 
-def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False, twin=None, year=None, own=None):
+def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_cache=True, abs_series=(), lang=None, abs_title=None, recent=False, ebook=False, twin=None, year=None, own=None, own_series=()):
     """Returns (data, status) with status in 'found', 'not_found', 'blocked', 'disabled'.
     recent: the book was added within NEW_BOOK_DAYS (F668: a rated Hardcover entry beats an unrated duplicate / stub, hc_thin668)."""
     HC_CTX['lang'] = map_language(lang) if lang else None
@@ -11744,6 +11788,7 @@ def get_hardcover_data(key, targets, authors, asin, isbn, manual_url=None, use_c
     # are no authors for the search and the author check - the real authors only (unchanged when there are none)
     from abs_series import is_role_credit as _irc_h
     authors = [a for a in (authors or []) if not _irc_h(a)] or list(authors or [])
+    HC_CTX.update(series2110=list(own_series or abs_series or ()), heads2110=())  # F2110: the e-book step hands its series over for the brand alone
     if not HARDCOVER_ENABLED: return None, 'disabled'
     if HC_STATE['disabled']:
         logging.info(f"      -> ⏭️ Hardcover skipped ({HC_STATE['disabled']})")
@@ -11787,6 +11832,7 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
         if not book:
             data = hc_query(f"query($id:Int!){{ books(where:{{id:{{_eq:$id}}}}, limit:1){{ {HC_BOOK_FIELDS} }} }}", {'id': cached['id']})
             book = ((data or {}).get('books') or [None])[0]
+        if book and cached.get('at'): book = dict(book, own2110=1)
         if book and cached.get('eb') and not HC_CTX.get('ebook'):  # F1095: taken from the e-book - it has to fit the audiobook of today
             if d_ := __import__('ebook_match').again(key, cached, book, HC_CTX.get('eb1095'), targets, authors, abs_series): return d_
             HC_CTX['kin'] = {book.get('id')}; HC_CTX['gone1095'] = True; book = None
@@ -11834,18 +11880,23 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
         targets = [bt_] + [t for t in targets if t != bt_]  # F465: searched and scored without the edition label
     queries = []
     # Title + author first; title alone finds books whose author spelling or extra contributors confuse the search
-    for q in ([f"{targets[0]} {prim}", f"{clean_title(targets[0])} {prim}", targets[0]] if targets else []):
+    # F2111: 'World of Warcraft Christie Golden' finds every book of that world but ours: the name behind the brand is asked instead (beside it for a first volume, often called like its series)
+    lib_ = str(key or '').split('_', 1)[0]
+    def heads_(t):
+        r_, bare_ = FP.rest2111(t, HC_CTX.get('series2110') or (), lib_)
+        return [*([clean_title(t)] if bare_ else []), *([clean_title(r_)] if r_ else [])]
+    for q in ([f"{targets[0]} {prim}", *[f"{h_} {prim}" for h_ in heads_(targets[0])], targets[0]] if targets else []):
         q = q.strip()
         if q and q not in queries: queries.append(q)
-    queries = queries[:3]
+    queries = queries[:4]
     # F696 follow-up (hc_golden_check batch 51, Revan: the cleaned 'Revan' found nothing, the raw 'Star Wars: The Old Republic: Revan' was no
     # longer asked): a franchise-cleaned first target (hc_target_titles) never REPLACES the raw-title searches - they run after it
     from abs_series import franchise_text692 as _ftx696
     if targets and not _ftx696(targets[0]) and (raw696_ := next((t for t in targets[1:] if t and _ftx696(t)), None)):
-        for q in (f"{raw696_} {prim}", f"{clean_title(raw696_)} {prim}", raw696_):
+        for q in (f"{raw696_} {prim}", *[f"{h_} {prim}" for h_ in heads_(raw696_)], raw696_):
             q = q.strip()
             if q and q not in queries: queries.append(q)
-    eds = list(dict.fromkeys(clean_title(t) for t in targets[:3] if t and clean_title(t)))[:3]
+    eds = list(dict.fromkeys(h_ for t in targets[:3] if t for h_ in heads_(t) if h_))[:3]
     # One request per step, stopping at the first hit. (Measured 2026-11-05: Hardcover counts every search field of a request
     # against the minute AND daily limit, so combining steps in one request saves nothing and always pays for all steps.)
     def step(alias, q_single, vars_single, field): return hc_query(q_single, vars_single)
@@ -11882,6 +11933,7 @@ def _hardcover_lookup(key, targets, authors, asin, isbn, manual_url, use_cache, 
         if data is None: LOOKUP_HITS['hardcover'] = None
         elif LOOKUP_HITS['hardcover'] is not None: LOOKUP_HITS['hardcover'] += len(hits)
         cands, top_why_ = [], ''
+        HC_CTX['heads2110'] = FP.shared_heads2110(d_.get('title') for h in hits if (d_ := h.get('document') or {}) and authors and match_author(authors, ', '.join(a for a in hc_authors(d_) if a)) and not hc_foreign697(d_.get('title'), HC_CTX.get('lang')))  # F2110
         for h in hits:
             doc = h.get('document') or {}
             try: doc['id'] = int(doc.get('id'))
@@ -12822,7 +12874,7 @@ PROMO_SENTENCES = [re.compile(x, re.I) for x in (
     r"this title will be streaming in audible plus through [\w ,]{3,40}",
 )]
 
-# F2050 - F2056 (import 2026-12-25 'Rule of Wolves': '<p><b>The Grishaverse will be coming to Netflix soon with </b><b><i>Shadow and Bone</i></b><b>, an original series! </b></p>'): the other announcements of a
+# F2050 - F2055 (import 2026-12-25 'Rule of Wolves': '<p><b>The Grishaverse will be coming to Netflix soon with </b><b><i>Shadow and Bone</i></b><b>, an original series! </b></p>'): the other announcements of a
 # whole paragraph at either end of a text, English and German. Collected from the 10,230 descriptions; every sentence of the paragraph has to be one of them. A sentence with a word of _STORY2050 also speaks
 # of the book ('The basis for the film starring Will Smith, I Am Legend is a classic of horror') and stays; so do praise quotes, taglines, 'Read by ...', what an edition contains ('Includes an introduction by ...').
 _STORY2050 = re.compile(r"(?i)\b(?:this|these|here|tells?|follows?|stor(?:y|ies)|tales?|novels?|memoir|biography|when|who|whose|where|is|was|are|were|has|had|have|must|delivers?|brings?|comes|returns?|begins?|he|she|his|her|their|they|you|"
@@ -12920,9 +12972,73 @@ def award2053(x):
     return bool(RE_AWARD2053.search(x)) and x.count('"') % 2 == 0 and x.count('“') == x.count('”') and _shout_form2053(x)
 
 
-def promo_par2050(lead, award=False):
-    """A paragraph (HTML) in which every sentence is advertising. award: ... or names an award."""
-    known = lambda x: announce2050(x) or award and award2053(x)
+# F2056 - F2059 (2026-12-26, e-books 'Morgawr': 'NOW IN A NEW UNABRIDGED AUDIO EDITION, READ BY RAPHAEL CORKHILL', 'Apollo 13': 'An all-new recording of the landmark #1 bestseller!'): a line of its own that speaks only of the
+# recording. True at the audiobook, wrong at the e-book that has its text from there: strip_audio_notes2056 is called for e-books alone (ebook_meta). A sentence about the story, too, is none of them.
+_REC2056 = r"(?:audio ?books?|audio (?:edition|version|production|recording|adaptation|download)|recording)"
+_NEW2056 = r"(?:(?:brand|all)[- ])?new(?:ly)?"
+_AUD2056 = r"(?:audio ?books?|audio (?:edition|version|production|recording|adaptation|download))"  # without the bare 'recording' / 'audio': in a thriller that is a thing of the story ('This recording contains a secret message')
+_WITH2056 = r"[^!?]{0,60}\b(?:interview|pdf|foreword|afterword|introduction|conversation|bonus|music|sound effects)\b"
+_TIME2056 = r"(?:run(?:ning)? ?time|duration)\b:? ?(?:is |approx\w*\.? |about |ca\. )?\d[\d:., ]*(?:h|hrs?|hours?|m|mins?|minutes?)?\b(?:,? ?(?:and )?\d+ ?(?:m|mins?|minutes?))?(?: ?\(?approx\w*\.?\)?)?"
+_ONLY2056 = r"(?!.*\b(?:novellas?|novels|stories|books)\b)"  # what the volume holds ('This audiobook includes the novellas ...') is no word about the recording
+AUDIO_NOTE2056 = tuple(re.compile(x, re.I) for x in (
+    # F2056 the new edition
+    rf"(?:now |available |finally )*(?:(?:in|as|with) )?(?:an? |the )?(?:{_NEW2056} )?(?:unabridged |digital )*{_REC2056}(?:,? (?:read|narrated|performed) by (?P<reader>[^.!?]{{3,80}}))",
+    rf"(?:now |available |finally )*(?:(?:in|as) )?(?:an? |the )?(?:(?:brand|all)-new|{_NEW2056} unabridged|newly recorded|unabridged) (?:unabridged )?{_REC2056}(?: of (?:the|this) (?:[\w#1'-]+ ){{0,5}}(?:bestseller|novel|classic|book|story|tale|memoir|masterpiece|title|series|edition)(?: by [^.!?]{{3,60}})?)?",
+    rf"this (?:{_NEW2056} )?(?:unabridged )?(?:program|{_REC2056})\b(?: [^.!?]{{0,200}})? (?:is|was) (?:read|narrated|performed|recorded) by (?P<reader>[^!?]{{3,160}})",
+    r"(?P<reader>[^.!?]{3,120}) (?:narrates|reads) (?:an?|the|this) (?:(?:all-|brand-)?new |unabridged )+(?:recording|audio ?book)\b[^.!?]{0,90}",
+    r"(?:now |finally )?(?:available )?(?:on|in|as an?) audio(?: ?book)?(?: for the (?:very )?first time(?: ever)?)?",
+    r"(?:complete (?:and|&) )?unabridged(?: (?:edition|recording|audio ?book|reading))?",
+    r"(?:also |now )?available (?:in dolby atmos(?: on audible)?|on audible(?: narrated by [^!?]{3,80})?|for the first time in this recording)",
+    r"an? [\w .&'-]{2,30} audio production(?: from [^!?]{3,60})?",
+    r"[\w .&'-]{3,40} presents (?:the )?(?:unabridged,? |downloadable )*(?:audio ?book edition of (?:(?!\b(?:who|that|where|when)\b)[^!?]){3,90}? by (?P<reader>[^!?,]{3,60})(?:,? (?:read|narrated|performed) by (?P<reader2>[^!?]{3,90}))?|[^.!?]{3,90}, read by (?P<reader3>[^.!?]{3,90}))",
+    rf"please note:? (?:to accommodate this audio edition\b[^!?]{{3,200}}|this is a vintage recording\b[^!?]{{0,160}})",
+    # F2057 the reader, the cast
+    r"narrated in (?:a )?(?:duet|dual|multi[- ]?cast|full[- ]cast)\b[^.!?]{0,30}",
+    r"(?:an? )?(?:[\w-]+ )?(?:full|multi)[- ]?cast (?:(?:audio ?book|audio|recording|edition)\b[^.!?]{0,80}|(?:production|performance)(?: (?:with|featuring|by|including) (?P<reader>[^.!?]{3,80}))?)",
+    rf"(?:written|edited) by (?P<reader>[^!?]{{3,60}}?)[.,] (?:(?:narrated|read|performed) by (?P<reader2>[^!?]{{3,200}}?)(?:[.,;] {_TIME2056})?|{_TIME2056})", _TIME2056,
+    r"(?:winner of the |winner, |nominated, |an? )?(?:\d{4} )?(?:[\w/]+ )?audie awards?\b(?: [^.!?]{0,110}| ?-[^.!?]{0,90})?",
+    r"(?:the )?(?:complete |full )?list of narrators includes [^!?]{3,250}",
+    # F2058 what the recording comes with
+    r"(?:please note:? )?when you purchase this title,? the accompanying (?:pdf|reference material) will be available in your (?:audible )?library\b[^!?]{0,100}",
+    r"(?:please note:? )?(?:this (?:audio ?book|title|recording|edition|audio edition|program) )?(?:includes?|contains?|comes with|features) (?:an? )?(?:(?:bonus|supplementa(?:l|ry)|accompanying|downloadable|additional|free|enhanced|exclusive) )*pdf\b[^!?]{0,200}",
+    r"(?:an? |the )?(?:(?:bonus|supplementa(?:l|ry)|accompanying|downloadable) )*pdf (?:is|of|with|containing|accompanies)\b[^!?]{3,200}",
+    r"for [^.!?]{3,120}, please (?:download|see|consult) the (?:supplementa(?:l|ry)|accompanying|bonus) pdf",
+    rf"(?:please note:? )?{_ONLY2056}(?:this|the) (?:unabridged )?(?:{_AUD2056} (?:edition )?(?:includes|contains|comes with|was recorded|was produced|has been (?:re-?recorded|remastered))\b[^!?]{{3,220}}|(?:audio|recording) (?:(?:includes|contains|comes with){_WITH2056}[^!?]{{0,160}}|(?:was produced|has been (?:re-?recorded|remastered))\b[^!?]{{3,120}}))",
+    r"includes (?:an? |the )?(?:newly |re-?)recorded [^!?]{3,200}",
+    r"digital download exclusive\b[^?]{0,160}\brecording",
+    rf"{_ONLY2056}audio exclusive\b[^?]{{0,80}}", r"audio exclusive!? \w+ bonus (?:essays?|stories|story|chapters?|tracks?)",
+    r"(?:an? |the )?(?:audible (?:original|exclusive)|exclusively (?:on|from|at) audible)(?: (?:production|recording|audio ?book|drama|story))?",
+    # F2059 German; an audiobook publisher about itself; a review of the recording
+    r"(?:erstmals|endlich|jetzt|nun|exklusiv)\b[^.!?]{0,70}\b(?:als|in) (?:\w+ ){0,3}(?:lesung|hörbuch|hörspiel|hörfassung)",
+    r"(?:(?:die|eine) )?(?:vollständige |autorisierte |un)gekürzte[rn]?s? (?:lesung|hörbuch\w*|hörfassung|audiofassung)\b[^.!?]{0,90}", r"(?:die )?(?:vollständige|autorisierte) (?:lesung|hörfassung)\b[^.!?]{0,90}",
+    r"(?:>> ?)?diese (?:ungekürzte )?hörbuch-?fassung ist [^.!?]{3,70}", r"inszenierte lesung mit [^!?]{3,120}", r"[^.!?:]{3,70}: wo das hören zum \w+ wird", r"untermalt mit [^!?]{3,200}\bhör-?(?:abenteuer|erlebnis|genuss|vergnügen)\b[^!?]{0,70}",
+    r"\(?\d{1,2} (?:mp3-)?cds?\b,?(?: ?(?:mit )?(?:gesamt)?(?:laufzeit|spielzeit|spieldauer)\b[^!?]{0,40})?\)?",
+    r"about assembled stories: [^!?]{3,310}", r"[\"“](?=.*(?i:\b(?:narration|narrates|narrated|narrating|listen\w*|audio ?books?|performances?|performs|voices|voicing|vocal|recording|(?:read|performed) by|narrators are)\b)|.*\b[Nn]arrators? (?-i:[A-Z])).{10,280}[\"”] ?(?:\( ?|[–—-] ?)audiofile(?: magazine)?,?(?: ?\(?earphones award[\w ]{0,20})?\)?",
+))
+_MORE2056 = re.compile(r"(?i)(?:written|edited) by |audio exclusive|digital download exclusive|about assembled stories|please note|[\"“]")  # these alone may be more than one sentence ('Includes a PDF of the map. Mara knows ...' is judged sentence by sentence)
+RE_READER2057 = re.compile(r"(?i:(?:(?:un)?gekürzt )?(?:read|narrated|performed|voiced|vorgelesen|gelesen|gesprochen|eingelesen)(?: for you)? (?:by|von) )(.{5,120})")
+_READER2057 = frozenset("a an the and with & by author actor actress actors narrator narrators award-winning acclaimed bestselling best-selling full cast himself herself of from star winner bafta golden voice including others more introduction foreword afterword as und mit dem der die autor autorin schauspieler schauspielerin vom von".split())
+RE_AUDIO_PRIZE2057 = re.compile(r"(?i)\b(?:audies?\b(?! murphy)|earphones?\b|audio publishers association\b)")
+
+
+def audio_note2056(x):
+    """One sentence that speaks only of the recording. (A prize of the audio trade is one of the recording; 'Winner of the Hugo Award' stays.)"""
+    if re.search(r"(?i)\b(?:read|by|of|for|from|and|the|with|in|on|von|mit|und)$", x): return False  # the line goes on behind the bold print ('Penguin presents ... by Sylvain Neuvel, read')
+    if RE_AUDIO_PRIZE2057.search(x) and re.search(r'(?i)\b(?:hugo|nebula|pulitzer|booker|edgar|locus|national book)\b', x): return False  # a prize of the book beside it
+    if RE_AUDIO_PRIZE2057.search(x) and award2053(x): return True
+    if (_MORE2056.match(x) or not re.search(r'(?<=[a-zäöüß]{2})[.!?]["”]?\s+["“]?[A-ZÄÖÜ]', x)) and any((m := pt.fullmatch(x)) and all(_reader2057(v) for g, v in m.groupdict().items() if v) for pt in AUDIO_NOTE2056): return True
+    return bool((m := RE_READER2057.fullmatch(x)) and _reader2057(m[1]))
+
+
+def _reader2057(t):
+    """'Raphael Corkhill', 'actor Charlie Thurston', 'the author' - and no 'millions around the world', 'Death', 'Shakespeare's company'."""
+    w = re.findall(r"[^\W\d_][\w'.-]*", t); names = [y for y in w if y[0].isupper() and y.lower() not in _READER2057]
+    return bool(w) and (len(names) >= 2 or t.lower() in ('the author', 'a full cast', 'full cast', 'der autorin')) and all(y[0].isupper() or y in _READER2057 for y in w) and not re.search(r"(?i)\b(?:millions|thousands|hundreds|everyone|all|over|generations|readers|fans|children|kids|young|men|women|people|queen|king|prince|princess|god|death|devil)\b|'s\b", t)
+
+
+def promo_par2050(lead, award=False, also=None):
+    """A paragraph (HTML) in which every sentence is advertising. award: ... or names an award; also: ... or is one of these (audio_note2056)."""
+    known = lambda x: announce2050(x) or award and award2053(x) or also and also(x)
     def said(t):
         # '<b>Now a hit Netflix miniseries starring Carla Gugino</b> Past the rusted gates Hill House waits': five words and more outside the bold print are a sentence of their own
         if re.search(r'(?i)<(?:b|strong)>', t): t = re.sub(r'(?is)((?:^|</(?:b|strong)>))((?:(?!</?(?:b|strong)>).)+)(?=$|<(?:b|strong)>)', lambda m: m[1] + ('\0' + m[2] + '\0' if len(_plain_text(m[2]).split()) >= 5 else m[2]), t)
@@ -12950,7 +13066,7 @@ RE_BESIDE2050 = re.compile(r"(?i)(?:(?:read|narrated|performed) by [^.!?]{3,60}|
 _even2050 = lambda t: all(len(re.findall(rf'(?i)<{x}\b[^>]*>', t)) == len(re.findall(rf'(?i)</{x}>', t)) for x in ('b', 'strong', 'i', 'em', 'u', 'p'))
 
 
-def strip_promo_lead(html):
+def strip_promo_lead(html, par=promo_par2050):
     """Audible summary without leading advertising (see PROMO_SENTENCES, F2050): a first paragraph, or a BOLD lead inside the first
     paragraph ('<p><b>Brought to you by Penguin.</b> Murder, Politics ...'), whose every sentence is advertising. Unchanged when in doubt."""
     if not html: return html
@@ -12964,9 +13080,9 @@ def strip_promo_lead(html):
     for _ in range(8):  # 'Brought to you by Penguin.' + 'Over 1 million Discworld audiobooks sold ...' as two leads
         mb = re.match(r'(?is)(\s*(?:<p[^>]*>)?\s*)<(b|strong)>((?:(?!</?(?:b|strong)>).){1,300}?)</\2>', out)
         mp = re.match(_PAR2050, out)
-        if mp and _even2050(mp.group(1)) and promo_par2050(mp.group(1)):
+        if mp and _even2050(mp.group(1)) and par(mp.group(1)):
             rest = _without2050(out, mp)
-        elif mb and _even2050(mb.group(3)) and promo_par2050(mb.group(3)) and not (mp and not promo_par2050(mp.group(1)) and promo_par2050(mp.group(1), award=True)):  # beside an award in the same line all of it stays
+        elif mb and _even2050(mb.group(3)) and par(mb.group(3)) and not (mp and not par(mp.group(1)) and par(mp.group(1), award=True)):  # beside an award in the same line all of it stays
             rest = mb.group(1) + re.sub(r'^(?:\s|<br\s*/?>)+', '', out[mb.end():], flags=re.I)
             rest = re.sub(r'^\s*<p[^>]*>\s*</p>\s*', '', rest)  # the bold lead was the whole first paragraph
             rest = re.sub(r'(?i)^(\s*(?:<p[^>]*>)?\s*)[•|]\s*', r'\1', rest)  # 'NATIONAL BESTSELLER</b> • “Captivating ...'
@@ -12977,11 +13093,11 @@ def strip_promo_lead(html):
     for _ in range(8):  # F2050: behind 'Read by Hugh Fraser', a signed quote or an award (they stay)
         mp = re.compile(_PAR2050).match(out, at)
         if not mp: break
-        if at and mp.group(1).strip() and _even2050(mp.group(1)) and promo_par2050(mp.group(1)):
+        if at and mp.group(1).strip() and _even2050(mp.group(1)) and par(mp.group(1)):
             rest = _without2050(out, mp)
             if len(_plain_text(rest)) < DESC_MIN_LEN or not whole(rest[at:]): break
             out = rest; continue
-        if not (t_ := re.sub(r'\s+', ' ', _plain_text(mp.group(1))).strip()) or RE_BESIDE2050.fullmatch(t_) or _even2050(mp.group(1)) and promo_par2050(mp.group(1), award=True): at = mp.end(); continue
+        if not (t_ := re.sub(r'\s+', ' ', _plain_text(mp.group(1))).strip()) or RE_BESIDE2050.fullmatch(t_) or _even2050(mp.group(1)) and par(mp.group(1), award=True): at = mp.end(); continue
         break
     return out
 
@@ -12989,7 +13105,7 @@ def strip_promo_lead(html):
 RE_ORDER2051 = re.compile(r"(?i)(?<=[.!?…])\s+(?:<(?:b|strong|i|em)>)*(?:grab|get|order|pre-?order|buy|download)_your_copy_(?:today|now)\s?[.!]+(?:</(?:b|strong|i|em)>)*(?=\s*(?:</p>)?\s*$)".replace('_', r'(?:\s|</?(?:b|strong|i|em)>)+'))
 
 
-def strip_promo_tail(html):
+def strip_promo_tail(html, par=promo_par2050):
     """F2050: the same paragraphs at the end of a text, and 'Grab your copy today!' as its last sentence."""
     out = html or ''
     for _ in range(4):
@@ -13001,14 +13117,41 @@ def strip_promo_tail(html):
         elif k: h, d, z = t[:k], t[k:], ''
         else: h, d, z = '', '', ''
         n = None
-        if h and _even2050(d) and promo_par2050(d): n = re.sub(r'(?i)(?:\s|<br\s*/?>)+$', '', h) + z
+        if h and _even2050(d) and par(d): n = re.sub(r'(?i)(?:\s|<br\s*/?>)+$', '', h) + z
         elif x := RE_ORDER2051.search(t):  # 'Grab your</b><b><i> </i></b><b>copy today!</b>'
             n = ''.join(re.findall(r'<[^>]+>', x[0]))
             while (n_ := re.sub(r'(?i)<(b|strong|i|em)>\s*</\1>', '', n)) != n: n = n_
             n = t[:x.start()] + n + t[x.end():]
+        elif par is not promo_par2050 and (x := re.search(r'(?is)\s*<(b|strong)>((?:(?!</?(?:b|strong)>).){3,320})</\1>\s*(</p>)?$', t)) and par(x[2]) and _even2050(t[:x.start()] + (x[3] or '')) == _even2050(t) and not promo_par2050(x[2]):  # F2058: '... the soul of a nation. <b>Includes a PDF of the Family Tree</b>'
+            n = t[:x.start()] + (x[3] or '')
         if n is None or len(_plain_text(n)) < DESC_MIN_LEN or not re.search(r"[.!?…\"”“»«’')\]*]$", _plain_text(n).strip()): break
         out = n
     return out if out != (html or '') else html
+
+
+RE_CAPS2056 = re.compile(r"((?:\s|<[^>]+>)*)([A-Z][^a-z<]{15,200}?)\s+(?=[\"“‘']|[A-Z][a-z]|[A-Z]\s+[a-z])")
+
+
+def strip_audio_notes2056(html):
+    """F2056 - F2059, for E-BOOKS alone: a text without the lines at its two ends that speak only of the recording. Another sentence, one inside the text and a text of nothing else stay."""
+    out = html or ''; words = re.findall(r"[^\W\d_][\w'-]*", _plain_text(out).replace('’', "'").lower())
+    def note(x):
+        """'Narrated by Huckleberry Finn' of a book that goes on about Huck Finn: somebody of the story. (The name stands in the text once more; a reader introduced in the text keeps his line, too.)"""
+        m = re.match(r"(?i)(?:(?:written|edited) by .{3,60}?[.,] )?(?:read|narrated|performed|voiced|gelesen|gesprochen) (?:for you )?(?:by|von) (.{3,120})", x); names = [w[-1].lower() for y in re.split(r",|&| (?:and|with|und|mit) ", m[1]) if (w := [w for w in re.findall(r"[^\W\d_][\w'-]*", y) if w[0].isupper() and w.lower() not in _READER2057])] if m else []  # surnames
+        here = re.findall(r"[^\W\d_][\w'-]*", x.lower()); return audio_note2056(x) and not any(words.count(w) > here.count(w) for w in names)
+    par = functools.partial(promo_par2050, also=note)
+    for _ in range(4):
+        n = strip_promo_tail(strip_promo_lead(out, par), par)
+        # 'NOW IN A NEW UNABRIDGED AUDIO EDITION, READ BY RAPHAEL CORKHILL “The action is fast and furious ...': the bold print got lost, the capitals did not
+        if (m := RE_CAPS2056.match(n)) and note(m[2].strip(' *•|–—-').rstrip(' .!')) and len(_plain_text(n[m.end():])) >= DESC_MIN_LEN: n = m[1] + n[m.end():]
+        if n == out: break
+        out = n
+    # only advertising went ('Hounded': "Don't miss any of Kevin Hearne's ... novels: ...") and no line about the recording: not this function's matter
+    ad = html or ''
+    for _ in range(4):
+        if (n := strip_promo_tail(strip_promo_lead(ad))) == ad: break
+        ad = n
+    return html if out in (ad, html or '') else out
 
 # F475 (main-library dry run 2026-12-03, Lichtbringer 'Ungekürzte Lesung mit Bodo Primus ca. 27h 11min', Schattenblender '(Laufzeit ca.
 # 17 h)'): a LAST paragraph of Audible's summary that only gives the reading / running time is no part of the blurb
@@ -15865,6 +16008,7 @@ def hc_cache_entry(key, hc_data):
     rating-only pass dropped them: the next run's genre step lost the LitRPG / Fantasy votes for ~90 days)."""
     old = HC_CACHE.get(key) or {}
     e = {'id': hc_data['id'], 'slug': hc_data.get('slug')}
+    if hc_data.get('own2110') or old.get('at') and old.get('id') == hc_data['id']: e['at'] = 1  # F2110: Hardcover lists our title for it, too
     if hc_data.get('eb1095'): e['eb'] = hc_data['eb1095']  # F1095: from the e-book - no witness for it
     if hc_data.get('rate1095'): return {**e, 'ro': 1}  # nothing else, not from an earlier full entry of the same book either
     if old.get('gv') and old.get('id') == hc_data['id']: e['gv'] = old['gv']
@@ -19637,7 +19781,9 @@ def process_queue(work_queue, history, failed, recheck):
                 hc_wrong = False  # a cached / linked Hardcover book turned out to be another book (its old rating line must go)
                 hc_kin_ = False
                 tw1095_ = __import__('ebook_match').plan(key, meta, item_data.get('path'), aud_data if aud_data and not aud_data.get('related_edition') and not skip_meta else None, due='hardcover' in src_due)  # F1095
-                if 'hardcover' in src_due or not HARDCOVER_ENABLED or tw1095_:
+                # F2080 review: a co-author Audible names for a book that is not new is judged in the same step - Hardcover and Audible are seldom due in the same run (found on another day), the name would have waited for ever
+                ask2080_ = bool(co_late and co_late[1] and not new_book and added_ >= SINCE2080 and not rating_removed(key, 'hardcover'))
+                if 'hardcover' in src_due or not HARDCOVER_ENABLED or tw1095_ or ask2080_:
                     hc_data, hc_status = get_hardcover_data(key, hc_targets, list(dict.fromkeys([*authors, *((aud_data or {}).get('authors_raw') or [])])),  # ABS and Audible authors (ABS sometimes lists the translator)
                                                              None if locals().get('aud_other_book_') else asin, meta.get('isbn'), ov.get('hardcover'),  # F357: an ASIN proven wrong this run
                                                             use_cache=not item.get('_manual_trigger'),
@@ -20050,7 +20196,7 @@ def process_queue(work_queue, history, failed, recheck):
                         nar665_ = list(meta.get('narrators') or []) + list(folder_narrators(item_data) or []) + list((aud_data or {}).get('narrators_raw') or [])
                         for an in list(add_):
                             # F917: a book that is not new - only the names an earlier run took off this book
-                            if (w665_ := (narrator_coauthor665(an, nar665_, (aud_data or {}).get('authors_asin'), hc_data, co_late[0]) if new_book else None) or coauthor_again917(an, key, nar665_, (aud_data or {}).get('authors_asin'), hc_data)):
+                            if (w665_ := (narrator_coauthor665(an, nar665_, (aud_data or {}).get('authors_asin'), hc_data, co_late[0]) if new_book else None) or coauthor_again917(an, key, nar665_, (aud_data or {}).get('authors_asin'), hc_data) or (None if new_book else coauthor_late2080(an, added_, nar665_, (aud_data or {}).get('authors_asin'), hc_data, co_late[0], locals().get('hc_status')))):
                                 logging.info(f"        ℹ️ Not added as author: {an} ({w665_})")
                                 add_.remove(an); drop665_.add(an)
                     for an in co_late[2]:

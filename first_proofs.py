@@ -197,6 +197,140 @@ def other_name1485(targets, title, series, alts=()):
     return not any(_k(a) in [_k(x) for x in [*targets, *ours]] for a in alts or ())
 
 
+# ------------------------------------------------------------------------------------------------ the name of a series or world in front of the title
+COMMON2110 = 'in common with our title'
+_BRANDS2110 = {}  # library -> (state of the listing, names)
+
+
+def split2110(t):
+    """'<head>: <rest>' (also ' - ', '(...)', '[...]') -> (head, rest), both '' without a rest."""
+    t = re.sub(r'\s+', ' ', __import__('html').unescape(str(t or ''))).strip()
+    m = re.match(r'(.{2,60}?)(?:\s*:\s+|\s+[-–—]\s+)(\S.*)$', t) or re.match(r'(.{2,60}?)\s*[(\[]([^()\[\]]{2,80})[)\]]$', t)
+    return (m[1].strip(), m[2].strip()) if m else ('', '')
+
+
+def library_brands2110(lib=None):
+    """{name of a series in the library (words, without article and 'Series'): True}, from the listing."""
+    A = FR.mod(); sig = (len(A.SERIES_BOOKS), len(A.SIB849)); at = _BRANDS2110.get(lib)
+    if not at or at[0] != sig: at = _BRANDS2110[lib] = (sig, {' '.join(_bare(n)) for d in (A.SERIES_BOOKS, A.SIB849) for l, n in list(d) if lib in (None, l)} - {''})
+    return at[1]
+
+
+def is_brand2110(head, series=(), more=(), lib=None):
+    """F2110: the words in front of the colon name a series, a world or a brand and no book: the book's own series (its whole name or two words and more / one long word of it: 'Warcraft' in 'World of Warcraft'), a series of the library, a
+    franchise of the list, or (more) a head that several different hits of one search carry."""
+    import abs_series as Q
+    b = ' '.join(_bare(head))
+    if not b: return False
+    own = [' '.join(_bare(n)) for n, *_ in series or [] if n]
+    return any(b == n or len(b) >= 5 and f' {b} ' in f' {n} ' for n in own) or b in library_brands2110(lib) or ' '.join(_k(head)) in Q._FRANCH810 or b in {' '.join(_bare(x)) for x in more}
+
+
+def shared_heads2110(titles):
+    """The heads that three or more different titles of one search answer (the caller: of our author, not in a foreign language; two are often one book with two subtitles: 'Spy the Lie', 'The Five Love Languages') carry in front of different names ('World of Warcraft: Arthas', 'World of Warcraft: Illidan')."""
+    d = {}
+    for t in titles:
+        h, r = split2110(t)
+        v = d.setdefault(' '.join(_bare(h)), [])
+        if r and name2110(r) and all(apart2110(r, x) for _, x in v): v.append((h, r))
+    return [v[0][0] for k, v in d.items() if k and len(v) >= 3]
+
+
+_NONAME2110 = {'novel', 'novels', 'roman', 'edition', 'ausgabe', 'novella', 'series', 'serie', 'reihe', 'saga', 'litrpg', 'gamelit', 'complete', 'collection', 'collected', 'omnibus', 'boxset', 'graphic', 'comic', 'manga', 'thriller', 'krimi',
+               'unabridged', 'ungekürzt', 'audiobook', 'hörbuch', 'hörspiel', 'trilogy', 'trilogie', 'trilogía', 'books', 'anniversary', 'volume', 'band', 'book', 'buch', 'teil', 'part', 'memoir', 'biography', 'history', 'geschichte', 'guide'}
+
+
+# a tagline: 'How to Express Heartfelt Commitment to Your Mate', 'An Easy & Proven Way to Build Good Habits', 'A Kaiju Tale', 'Tales by Masters of Fantasy' (not 'A New Dawn', 'Tales from Jabba's Palace')
+_TAGLINE2110 = re.compile(r"(?i)^(?:(?:how|why|wie|warum)\s+(?:\S+\s+){2,}\S|(?:an?|eine?|einen)\s+(?:\S+\s+){3,}\S|(?:an?|eine?)\s.*\b(?:tales?|story|journey|autobiography|life|mystery|erzählung|geschichte)\b|(?:tales|stories|essays|poems)\s+by\b|(?:\S+\s+){8,}\S)|^(?:rewrite|rewritten|revised|remastered|autobiography)$")
+
+
+def name2110(x):
+    """What stands behind the head is a name of its own, no number, label, kind of book or tagline."""
+    return bool(x) and _real(x) and not _TAGLINE2110.search(x.strip()) and not FR._numbered(x) and not re.search(r'\d', x) and not FR.genre_like(x) and not set(_k(x)) & _NONAME2110
+
+
+def _big2110(x): return {w for w in _k(x) if w not in FR._ART and len(w) > 2}
+
+
+def apart2110(a, b):
+    """Two names of which none is the other in another spelling or a longer form: each has a word the other lacks ('Folk & Fairy Tales of Azeroth' / 'The Shattering', 'War Crimes' / 'War of the Ancients')."""
+    ratio = lambda x, y: __import__('difflib').SequenceMatcher(None, x, y, autojunk=False).ratio()
+    p, q = _big2110(a), _big2110(b)
+    if not p or not q or p <= q or q <= p or ratio(''.join(_k(a)), ''.join(_k(b))) >= 0.75: return False
+    x, y = p - q, q - p
+    return not any(ratio(i, j) >= 0.75 for i in x for j in y)
+
+
+def rest2111(title, series=(), lib=None):
+    """F2111: the name behind the brand ('World of Warcraft: The Shattering' -> 'The Shattering') -> (name, may the brand alone be the title: the first volume of its series) or ('', True)."""
+    import abs_series as Q
+    h, r = split2110(title)
+    if not r or not name2110(r) or Q.franchise_series692(r) or is_brand2110(r, series) or not is_brand2110(h, series, lib=lib): return '', True
+    b = ' '.join(_bare(h)); own = [_q(q) for n, q, *_ in series or [] if n and f" {b} " in f" {' '.join(_bare(n))} "]
+    return r, '0' in own or '1' in own or may_be_title2110(h, series, lib) or not own and ' '.join(_k(h)) not in Q._FRANCH810 and not Q.franchise_series692(h)
+
+
+def main_rest2111(titles, title, series, hc_series=''):
+    """F2111: Hardcover's main title (in front of its colon) is exactly the name behind our brand: 'The Shattering: Prelude to Cataclysm' for 'World of Warcraft: The Shattering'. A name of one short word ('Arthas') needs Hardcover's series, too. The
+    author, the numbers and the kind of book are the caller's checks."""
+    h, x = split2110(title)
+    if not x or re.search(r'[/;|]', x): return False
+    for t in titles or []:
+        r, h_, x_ = rest2111(t, series)[0], h, x
+        if r and ' '.join(_bare(h)) == ' '.join(_bare(split2110(t)[0])): h_, x_ = split2110(x)  # 'World of Warcraft: The Shattering: Prelude to Cataclysm'
+        if r and x_ and _k(r) == _k(h_) and (len(_big2110(r)) >= 2 or len(''.join(_k(r))) >= 8 or f" {' '.join(_bare(split2110(t)[0]))} " in f" {' '.join(_bare(hc_series))} "): return True
+    return False
+
+
+def titled2110(head, lib=None):
+    """A volume of the library's series <head> is called like the series ('Jane Eyre', 'The Wandering Inn')."""
+    A = FR.mod(); b = ' '.join(_bare(head))
+    return any(' '.join(_bare(x)) == b for D in (A.SIB849, A.SERIES_BOOKS) for (l, n), rows in list(D.items()) if lib in (None, l) and ' '.join(_bare(n)) == b for r in rows or () if isinstance(r, dict) for x in [str(r.get('title') or '')])
+
+
+def may_be_title2110(head, series=(), lib=None, kept=False, world=False):
+    """The words in front of the colon may be the book's own title: the first volume of the series of that name, or one word out of the name of its series that is no series itself ('Nemesis: ...' in 'Project Nemesis'). kept: also when only the
+    library's series has the name, our book no number in it, and a volume there is called so ('Jane Eyre: ...').
+    world: the hit has a name behind the head, too: a franchise of the list is never the title then ('Halo: The Flood' for 'Halo: The Fall of Reach' #1)."""
+    import abs_series as Q
+    b = ' '.join(_bare(head)); own = [(' '.join(_bare(n)), _q(q)) for n, q, *_ in series or [] if n]; own = [(n, q) for n, q in own if f' {b} ' in f' {n} ']
+    if ' '.join(_k(head)) in Q._FRANCH810 or Q.franchise_series692(head): return not world and any(n == b and q in ('0', '1') for n, q in own)  # 'Star Wars: ...' #1 of a sub-series is not called 'Star Wars'
+    if any(q in ('0', '1') for _, q in own): return True
+    if own and ' ' not in b and all(n != b for n, _ in own) and b not in library_brands2110(lib): return True
+    return kept and not any(q for _, q in own) and titled2110(head, lib)
+
+
+def other_book2110(titles, title, series=(), subtitle='', alts=(), more=(), lib=None, place=(), lang=None, sure=True, kept=False):
+    """F2110 ('World of Warcraft: The Shattering' got Hardcover's 'World of Warcraft: Folk & Fairy Tales of Azeroth' through the search with 'World of Warcraft' alone): the head is a brand (is_brand2110) and the hit has only that in common with us; what
+    stands behind it is another name. The same
+    - when the hit is called by the brand alone (sure: its title is known, not made from an address) - but the first volume is often called like its series ('Eragon', 'Legion: The Many Lives of Stephen Leeds'), and so may be a book that has the bare name among its own titles;
+    - when our title has lost the brand by now ('The Shattering', English) and the hit still has our series' name in front of another name.
+    Not when one of our titles or a title Hardcover lists (alts) says the hit's name, nor when both stand at the same number of the same series (place: Hardcover's; a translation has other words). kept: the match stands already (or an ASIN / ISBN brought it): what is not clear - the head may be the title itself and both rests taglines (may_be_title2110) - stays; a new match by the words of a title is not taken on it. -> reason or ''"""
+    import abs_series as Q
+    world = lambda x: is_brand2110(x, series) or bool(Q.franchise_series692(x)); real = lambda x: name2110(x) and not world(x); key = lambda x: ' '.join(_bare(x))
+    titles = [h if r and Q.franchise_series692(r) or r and key(r) in {key(n) for n, *_ in series or [] if n} else t for t in titles or [] if t for h, r in [split2110(t)]]  # 'The Shattering (World of Warcraft)'
+    ht = __import__('html').unescape(str(title or '')).strip(); h2, x = split2110(ht); rows = [split2110(t) for t in titles]
+    ours = [(h, r) for h, r in rows if r and is_brand2110(h, series, more, lib)]; heads = {key(h) for h, _ in ours}
+    if not x and key(ht) in heads and name2110(str(subtitle or '')): h2, x = ht, str(subtitle)
+    if not ours:  # our title without the brand
+        if lang != 'English' or not x or any(r for _, r in rows) or not titles or key(h2) not in {key(n) for n, *_ in series or [] if n} or not all(map(real, titles)): return ''
+        heads, names = {key(h2)}, titles
+    else: names = [r for _, r in ours]
+    if not names or not all(map(real, names)): return ''
+    bare = any(key(t) in heads for t in titles); mine = [t for t, (_, r) in zip(titles, rows) if not r and key(t) not in heads]
+    nums = {(key(n), _q(q)) for n, q, *_ in series or [] if n and _q(q)}
+    if any((key(n), _q(f'{float(q):g}')) in nums for n, q in place or () if n and _f(str(q)) is not None): return ''
+    if any(_big2110(y) & _big2110(r) and not apart2110(r, y) for r in [*names, *mine] for a in alts or () for y in [split2110(a)[1] or a] if y): return ''
+    if x and not FR.german1392(x) and (lang not in (None, '', 'English') or not lang and any(map(FR.german1392, names))): return ''  # the original's or another edition's title says nothing against a translation
+    open_ = lambda k_, w_=False: any(may_be_title2110(h, series, lib, k_, w_) for h, _ in ours)
+    if x:
+        if key(h2) not in heads or not real(x) or not all(apart2110(r, x) for r in [*names, *mine]): return ''
+        # Hardcover's own number in that series is another one than ours: clear
+        if kept and open_(True, True) and not any(key(n) in heads and _f(str(q)) is not None and any(k == key(n) for k, _ in nums) for n, q in place or ()): return ''
+    elif not ours or not sure or bare or key(ht) not in heads or open_(kept): return ''
+    return f"'{ht}' has only '{h2 or ht}' {COMMON2110}"
+
+
 # ------------------------------------------------------------------------------------------------ series beside the other volumes
 def folder_named1860(r, ser, carry, key, umbrella, held, counted, book=lambda: None):
     """F1860 (set frisch9, 3 of 175 new e-books: 'Dragonheart' with the file's 'Pern Pass 3' #4 in 'Pern/20 - ...', 'Sailing to Sarantium' with 'Kay Historical' #4 in 'Sarantine Mosaic/01 - ...', 'The Measure of the Magic' with
@@ -285,7 +419,16 @@ def more_series(rows, plan, facts=lambda k: {}, lists=None, umbrella=lambda n: F
         return counts[u, h]
     for r in rows:
         ser, why = [(n, str(q or '')) for n, q in (plan[r['k']][0] if r['k'] in plan else r['ser'])], []
-        if not r['fix'] or not ser or not r['au'] or r.get('rg') or any(umbrella(n) for n, _ in ser): continue
+        if r['fix'] and not ser and r['au'] and not r.get('rg') and r['au'] & set(FR._w(r['dir'].split('/')[0])) and (x := folder_named1860(r, ser, carry, key, umbrella, held, counted)):
+            # F2081 ('The Hunter' in 'Victor the Assassin/01 - ...', Hardcover: Victor the Assassin #1; 12 of 133 foreign e-books): a new book without ANY series was left out here - the folder and Hardcover's entry of this very book (title and
+            # author checked) name the same series and number. Stock: both agree on 1,903 e-books, 1,902 have that series, 1,897 with that number
+            out[r['k']] = x; continue
+        # review of F2080 ('Deutsche Geschichte - Ein Versuch' of the folder, taken over with the file's title before Hardcover was asked; bench probe3): a folder cannot hold a colon, Hardcover's series of this very book is the same name with it. No other book here has the folder's form
+        if r['fix'] and r.get('fresh') and isinstance(sp_ := r.get('hc'), (list, tuple)) and sp_ and (i_ := next((i for i, (n, _) in enumerate(ser) if ' - ' in n and n == str(r['fs'] or '').strip() and n.replace(' - ', ': ').lower() == str(sp_[0]).lower()), None)) is not None and not others(ser[i_][0], r):
+            why.append(f"'{ser[i_][0]}' -> '{ser[i_][0].replace(' - ', ': ')}' (Hardcover's sign, no folder can have it)"); ser[i_] = (ser[i_][0].replace(' - ', ': '), ser[i_][1])
+        if not r['fix'] or not ser or not r['au'] or r.get('rg') or any(umbrella(n) for n, _ in ser):
+            if why: out[r['k']] = (ser, '; '.join([*([plan[r['k']][1]] if r['k'] in plan else []), *why]))
+            continue
         if x := folder_named1860(r, ser, carry, key, umbrella, held, counted, lambda: (lists([int(i_)]) or {}).get(int(i_)) if lists and str(i_ := (facts(r['k']) or {}).get('id') or '').isdigit() else None): ser, w_ = x; why.append(w_)
         have = lambda n: next((i for i, (m, _) in enumerate(ser) if m.lower() == n.lower()), None); no = _q(r['no'])
         mates = [b for v in ripe(dirs.get(r['dir']) or {}, r).values() for b in v if not b['raw']] if r['dir'] else []
